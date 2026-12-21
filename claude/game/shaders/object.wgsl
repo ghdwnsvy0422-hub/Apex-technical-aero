@@ -16,13 +16,14 @@ struct ObjectIn {
 struct ObjectOut {
   @builtin(position) clip: vec4f,
   @location(0) world: vec3f,
-  @location(1) normal: vec3f,
+  @location(1) @interpolate(perspective, centroid) normal: vec3f,
   @location(2) local: vec3f,
   @location(3) local_normal: vec3f,
   @location(4) uv: vec2f,
   @location(5) @interpolate(flat) material: u32,
   @location(6) now: vec4f,
   @location(7) before: vec4f,
+  @location(8) @interpolate(perspective, centroid) cover: vec3f,
 }
 
 @vertex fn object_vertex(in: ObjectIn) -> ObjectOut {
@@ -33,7 +34,8 @@ struct ObjectOut {
   out.local = in.pos;
   out.local_normal = in.normal;
   out.uv = in.uv;
-  out.material = in.material;
+  out.material = in.material & 255u;
+  out.cover = vec3f(f32((in.material >> 8u) & 255u), f32((in.material >> 16u) & 255u), f32(in.material >> 24u)) / 255.0;
   out.clip = frame.view_proj * world;
   out.now = out.clip;
   out.before = frame.previous_view_proj * (object.previous * vec4f(in.pos, 1.0));
@@ -141,6 +143,21 @@ fn board_palette(kind: f32) -> array<vec3f, 2> {
   }
 }
 
+fn shirt_colour(pick: f32, value: f32) -> vec3f {
+  let k = i32(pick * 16.0);
+  var colour = vec3f(0.56, 0.56, 0.55);
+  if (k == 0 || k == 1 || k == 2) { colour = vec3f(0.018, 0.019, 0.022); }
+  else if (k == 3 || k == 4) { colour = vec3f(0.012, 0.022, 0.075); }
+  else if (k == 5 || k == 6) { colour = vec3f(0.42, 0.022, 0.014); }
+  else if (k == 7) { colour = vec3f(0.17, 0.175, 0.18); }
+  else if (k == 8) { colour = vec3f(0.05, 0.10, 0.20); }
+  else if (k == 9) { colour = vec3f(0.55, 0.25, 0.02); }
+  else if (k == 10) { colour = vec3f(0.035, 0.075, 0.035); }
+  else if (k == 11) { colour = vec3f(0.32, 0.26, 0.19); }
+  else if (k == 12) { colour = vec3f(0.09, 0.22, 0.42); }
+  return colour * mix(0.65, 1.1, value);
+}
+
 fn stains(world: vec3f, height: f32) -> f32 {
   let streak = noise(vec2f((world.x + world.z) * 2.6, world.y * 0.35)) * 0.6 + noise(vec2f((world.x - world.z) * 9.0, world.y * 0.8)) * 0.4;
   return clamp(streak * 0.7 + (1.0 - smoothstep(0.0, 0.35, height)) * 0.6, 0.0, 1.0);
@@ -158,10 +175,22 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
   let ln = normalize(in.local_normal) * face;
   var s = plain_surface(n);
   var alpha = 1.0;
+  s.occlusion = 1.0 - select(in.cover.y, in.cover.x, front);
+  let hidden = (in.cover.z * 255.0 - 128.0) / 2000.0;
+  let hidden_width = max(fwidth(hidden) * 0.7, 0.0002);
+  let concealed = smoothstep(-hidden_width, hidden_width, hidden) * step(0.002, in.cover.z);
   s.local_reflection = step(f32(in.material), 31.0);
   switch (in.material) {
-    case 0u: { livery(&s, p, ln); }
-    case 1u: { carbon(&s, p, ln, 0.75); }
+    case 0u: {
+      s.albedo = vec3f(0.85, 0.20, 0.0);
+      s.roughness = 0.38;
+      s.coat = 1.0;
+      if (concealed > 0.5) { carbon(&s, p, ln, 0.6); }
+    }
+    case 1u: {
+      carbon(&s, p, ln, 0.75);
+      if (concealed > 0.5) { s.albedo = vec3f(0.006); s.coat = 0.0; s.roughness = 0.9; }
+    }
     case 2u: {
       let across = abs(in.uv.y - 0.5) * 2.0;
       let spin = object.params.x;
@@ -180,12 +209,11 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let compound = vec3f(0.78, 0.50, 0.015);
       s.albedo = mix(s.albedo, compound, max(ring * gaps, text) * 0.92);
     }
-    case 3u, 15u: {
+    case 3u: {
       s.albedo = vec3f(0.028, 0.029, 0.031);
       s.metallic = 0.65;
       s.roughness = 0.34;
       s.coat = 0.25;
-      if (in.material == 15u && object.params.x > 0.5) { alpha = 0.0; }
     }
     case 14u: {
       let radius = length(p.yz);
@@ -194,6 +222,25 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = 0.5;
       alpha = select(0.0, mix(0.95, 0.5, smoothstep(0.05, 0.20, radius)), object.params.x > 0.5);
     }
+    case 15u: {
+      let radius = length(p.yz);
+      let angle = atan2(p.y, p.z);
+      carbon(&s, vec3f(p.x, angle * 0.12, radius), vec3f(1.0, 0.0, 0.0), 0.8);
+      let spokes = abs(fract(angle / 6.28318 * 12.0) - 0.5) * 2.0;
+      let pw = max(fwidth(radius), 0.0003);
+      let blade = band(radius, 0.098, 0.184, pw) * smoothstep(0.72, 0.76 + fwidth(spokes), spokes) * (1.0 - object.params.x);
+      s.albedo = mix(s.albedo, vec3f(0.003), blade);
+      s.coat *= 1.0 - blade;
+      s.albedo = mix(s.albedo, vec3f(0.62), band(radius, 0.190, 0.1935, pw) * 0.8);
+    }
+    case 16u: { s.albedo = vec3f(0.016, 0.017, 0.019); s.roughness = 0.78; }
+    case 18u: {
+      let pick = hash21(floor(p.xy * 60.0));
+      s.albedo = mix(mix(vec3f(0.5, 0.02, 0.01), vec3f(0.02, 0.25, 0.05), step(0.33, pick)), vec3f(0.6, 0.4, 0.02), step(0.66, pick));
+      s.roughness = 0.35;
+      s.coat = 0.5;
+    }
+    case 19u: { s.albedo = vec3f(0.004, 0.005, 0.009); s.roughness = 0.05; s.coat = 1.0; }
     case 4u: {
       let q = p - vec3f(0.0, 0.725, -0.115);
       let pw = max(fwidth(q.z) + fwidth(q.y), 0.0004);
@@ -205,6 +252,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo = colour;
       s.roughness = 0.4;
       s.coat = 1.0;
+      if (concealed > 0.5) { s.albedo = vec3f(0.006, 0.006, 0.009); s.roughness = 0.08; }
     }
     case 5u: { s.albedo = vec3f(0.012); s.roughness = 0.82; }
     case 6u: {
@@ -259,7 +307,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let g = abs(fract(q) - 0.5);
       let w = max(fwidth(q.x), fwidth(q.y));
       let wire = 1.0 - smoothstep(0.036, 0.036 + w, min(0.5 - g.x, 0.5 - g.y));
-      alpha = mix(wire, 0.115, smoothstep(0.18, 0.55, w));
+      alpha = mix(wire, 0.05, smoothstep(0.12, 0.42, w));
       s.albedo = vec3f(0.30, 0.31, 0.32);
       s.metallic = 0.6;
       s.roughness = 0.55;
@@ -292,16 +340,17 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 40u: {
       let kind = floor(in.uv.x * 0.5);
       let tone = fract(in.uv.x);
-      let shade_of = in.uv.y;
-      let hue = 0.5 + 0.5 * cos(6.28318 * (tone + vec3f(0.0, 0.33, 0.67)));
-      let shirt = mix(mix(vec3f(0.42), hue * 0.45, 0.65), vec3f(0.55), step(0.7, shade_of));
-      let skin = mix(vec3f(0.42, 0.25, 0.17), vec3f(0.13, 0.065, 0.04), shade_of * shade_of);
-      let cap = mix(vec3f(0.025, 0.018, 0.014), hue * 0.5, step(0.55, tone));
-      let trousers = mix(vec3f(0.03, 0.04, 0.07), vec3f(0.16, 0.14, 0.11), step(0.6, tone));
+      let depth = in.uv.y;
+      let shirt = shirt_colour(fract(tone * 7.31 + depth * 3.17), depth);
+      let skin = mix(vec3f(0.36, 0.21, 0.145), vec3f(0.10, 0.052, 0.032), depth * depth);
+      let hair = mix(vec3f(0.012, 0.009, 0.007), vec3f(0.10, 0.060, 0.030), step(0.75, depth));
+      let cap = mix(hair, shirt_colour(tone, 1.0 - depth), step(0.52, tone));
+      let trousers = mix(vec3f(0.020, 0.030, 0.055), vec3f(0.13, 0.115, 0.09), step(0.66, tone));
       if (kind < 0.5) { s.albedo = shirt; }
-      else if (kind < 1.5) { s.albedo = mix(skin, cap, step(0.25, ln.y)); }
+      else if (kind < 1.5) { s.albedo = mix(skin, cap, smoothstep(0.10, 0.22, ln.y)); }
       else { s.albedo = trousers; }
-      s.roughness = 0.85;
+      s.roughness = 0.88;
+      s.occlusion = 0.7;
     }
     case 41u: {
       s.albedo = vec3f(0.024) * mix(0.8, 1.6, noise(in.uv * vec2f(1.2, 6.0)));

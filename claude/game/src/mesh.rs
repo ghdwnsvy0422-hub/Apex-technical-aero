@@ -1,5 +1,8 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Pod, Zeroable, Debug)]
@@ -42,8 +45,22 @@ struct NativeMesh {
     index_capacity: u32,
 }
 
+#[repr(C)]
+struct OcclusionTree {
+    hidden: [u8; 0],
+}
+
+struct SharedTree(*mut OcclusionTree);
+
+unsafe impl Sync for SharedTree {}
+
 extern "C" {
+    fn apex_occlusion_tree(vertices: *const Vertex, indices: *const u32, index_count: u32) -> *mut OcclusionTree;
+    fn apex_occlusion_bake(tree: *const OcclusionTree, vertices: *mut Vertex, count: u32, grounded: bool);
+    fn apex_occlusion_free(tree: *mut OcclusionTree);
     fn apex_build_car(part: u32) -> *mut NativeMesh;
+    fn apex_piece_count() -> u32;
+    fn apex_sculpt(piece: u32, cell: f32, slab: u32, slabs: u32) -> *mut NativeMesh;
     fn apex_free_mesh(mesh: *mut NativeMesh);
     fn apex_optimize_vertex_cache(indices: *mut u32, index_count: u32, vertex_count: u32);
     fn apex_update_particles(particles: *mut Particle, count: u32, wind: *const [f32; 3], dt: f32) -> u32;
@@ -84,16 +101,153 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    pub fn car(part: u32) -> Mesh {
+    fn adopt(native: *mut NativeMesh) -> Mesh {
         let mut mesh = Mesh::default();
         unsafe {
-            let native = apex_build_car(part);
             let view = &*native;
-            mesh.vertices = std::slice::from_raw_parts(view.vertices, view.vertex_count as usize).to_vec();
-            mesh.indices = std::slice::from_raw_parts(view.indices, view.index_count as usize).to_vec();
+            if view.index_count > 0 {
+                mesh.vertices = std::slice::from_raw_parts(view.vertices, view.vertex_count as usize).to_vec();
+                mesh.indices = std::slice::from_raw_parts(view.indices, view.index_count as usize).to_vec();
+            }
             apex_free_mesh(native);
         }
+        mesh
+    }
+
+    fn append(&mut self, other: &Mesh) {
+        let base = self.vertices.len() as u32;
+        self.vertices.extend(&other.vertices);
+        self.indices.extend(other.indices.iter().map(|i| i + base));
+    }
+
+    fn weld(&mut self) {
+        let mut names = HashMap::with_capacity(self.vertices.len());
+        let mut kept = Vec::with_capacity(self.vertices.len());
+        let places: Vec<u32> = self
+            .vertices
+            .iter()
+            .map(|vertex| {
+                *names.entry((vertex.pos.map(f32::to_bits), vertex.material)).or_insert_with(|| {
+                    kept.push(*vertex);
+                    kept.len() as u32 - 1
+                })
+            })
+            .collect();
+        self.vertices = kept;
+        self.indices.iter_mut().for_each(|i| *i = places[*i as usize]);
+    }
+
+    pub fn car_body(cell: f32) -> Mesh {
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) as u32;
+        let pieces = unsafe { apex_piece_count() };
+        let slabs = threads * 3;
+        let next = AtomicU32::new(0);
+        let total = pieces * slabs + 5;
+        let work = || {
+            let mut own = Mesh::default();
+            loop {
+                let job = next.fetch_add(1, Ordering::Relaxed);
+                if job >= total {
+                    return own;
+                }
+                let native = unsafe {
+                    if job < 5 {
+                        apex_build_car(job)
+                    } else {
+                        apex_sculpt((job - 5) / slabs, cell, (job - 5) % slabs, slabs)
+                    }
+                };
+                own.append(&Mesh::adopt(native));
+            }
+        };
+        let mut mesh = Mesh::default();
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+            jobs.into_iter().for_each(|job| mesh.append(&job.join().unwrap()));
+        });
+        mesh.weld();
+        mesh
+    }
+
+    pub fn car_wheel(index: u32) -> Mesh {
+        let mut mesh = Mesh::adopt(unsafe { apex_build_car(5 + index) });
         mesh.optimize();
+        mesh
+    }
+
+    pub fn bake_occlusion(&mut self, blockers: &[Mesh], grounded: bool) {
+        let mut scene = self.clone();
+        for blocker in blockers {
+            let base = scene.vertices.len() as u32;
+            scene.vertices.extend(&blocker.vertices);
+            scene.indices.extend(blocker.indices.iter().map(|i| i + base));
+        }
+        let tree = unsafe {
+            SharedTree(apex_occlusion_tree(scene.vertices.as_ptr(), scene.indices.as_ptr(), scene.indices.len() as u32))
+        };
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let share = self.vertices.len().div_ceil(threads).max(1);
+        std::thread::scope(|scope| {
+            for part in self.vertices.chunks_mut(share) {
+                let tree = &tree;
+                scope.spawn(move || unsafe { apex_occlusion_bake(tree.0, part.as_mut_ptr(), part.len() as u32, grounded) });
+            }
+        });
+        unsafe { apex_occlusion_free(tree.0) }
+    }
+
+    pub fn car_parts(cell: f32, centres: [Vec3; 4], folder: &Path) -> Vec<Mesh> {
+        let path = folder.join(format!("car_{}_{:.1}.bin", env!("SHAPE_KEY"), cell * 1000.0));
+        if let Some(parts) = std::fs::read(&path).ok().and_then(|bytes| Mesh::unpack(&bytes)) {
+            return parts;
+        }
+        let mut body = Mesh::car_body(cell);
+        let mut wheels: Vec<Mesh> = (0..4).map(Mesh::car_wheel).collect();
+        let placed: Vec<Mesh> = wheels.iter().zip(centres).map(|(wheel, centre)| wheel.moved(centre)).collect();
+        body.bake_occlusion(&placed, true);
+        wheels.iter_mut().for_each(|wheel| wheel.bake_occlusion(&[], false));
+        let parts: Vec<Mesh> = std::iter::once(body).chain(wheels).collect();
+        if std::fs::create_dir_all(folder).is_ok() {
+            if let Err(error) = std::fs::write(&path, Mesh::pack(&parts)) {
+                eprintln!("{}: {error}", path.display());
+            }
+        }
+        parts
+    }
+
+    fn pack(parts: &[Mesh]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for part in parts {
+            bytes.extend((part.vertices.len() as u32).to_le_bytes());
+            bytes.extend((part.indices.len() as u32).to_le_bytes());
+            bytes.extend(bytemuck::cast_slice::<_, u8>(&part.vertices));
+            bytes.extend(bytemuck::cast_slice::<_, u8>(&part.indices));
+        }
+        bytes
+    }
+
+    fn unpack(mut bytes: &[u8]) -> Option<Vec<Mesh>> {
+        let mut parts = Vec::new();
+        while !bytes.is_empty() {
+            let (head, rest) = bytes.split_at_checked(8)?;
+            let vertices = u32::from_le_bytes(head[..4].try_into().ok()?) as usize * std::mem::size_of::<Vertex>();
+            let indices = u32::from_le_bytes(head[4..].try_into().ok()?) as usize * 4;
+            let (vertex_bytes, rest) = rest.split_at_checked(vertices)?;
+            let (index_bytes, rest) = rest.split_at_checked(indices)?;
+            parts.push(Mesh {
+                vertices: bytemuck::pod_collect_to_vec(vertex_bytes),
+                indices: bytemuck::pod_collect_to_vec(index_bytes),
+            });
+            bytes = rest;
+        }
+        (parts.len() == 5).then_some(parts)
+    }
+
+    pub fn moved(&self, offset: Vec3) -> Mesh {
+        let mut mesh = self.clone();
+        for vertex in &mut mesh.vertices {
+            vertex.pos = (Vec3::from(vertex.pos) + offset).into();
+        }
         mesh
     }
 

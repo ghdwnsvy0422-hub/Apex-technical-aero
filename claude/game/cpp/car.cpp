@@ -1,4 +1,4 @@
-#include "apex.h"
+#include "sdf.h"
 
 namespace {
 
@@ -18,7 +18,11 @@ enum Material : uint32_t {
   kAccent = 12,
   kScreen = 13,
   kBlurDisc = 14,
-  kSpoke = 15,
+  kCover = 15,
+  kFoam = 16,
+  kLouvre = 17,
+  kButton = 18,
+  kLens = 19,
 };
 
 struct Part {
@@ -215,7 +219,7 @@ void block(Mesh& mesh, V3 centre, V3 half, float round, uint32_t material) {
 template <class Frame>
 void wing(Mesh& mesh, int spans, float thickness, float camber, uint32_t top, uint32_t bottom, Frame frame) {
   Part part(mesh, 48.0f);
-  constexpr int kLoop = 36;
+  constexpr int kLoop = 48;
   auto foil = [&](float u) {
     float angle = u * kTau;
     float x = 0.5f + 0.5f * std::cos(angle);
@@ -276,316 +280,358 @@ void panel(Mesh& mesh, int rows, int columns, float thickness, uint32_t material
   grid(mesh, 1, 4 * (rows > columns ? rows : columns), rim, shade);
 }
 
-float cockpit_mask(float x, float z) {
-  float a = x / 0.235f, b = (z + 0.36f) / 0.47f;
-  return a * a * a * a + b * b * b * b;
-}
+constexpr float kFrontAxle = -1.836f;
+constexpr float kRearAxle = 1.564f;
+constexpr float kFrontWheelX = 0.810f;
+constexpr float kRearWheelX = 0.7625f;
+constexpr float kHub = 0.360f;
 
-void build_tub(Mesh& mesh) {
-  const Section s[] = {
-      {-3.05f, 0, 0.200f, 0.060f, 0.016f, 0.016f, 2.4f, 2.4f, 0}, {-3.02f, 0, 0.203f, 0.098f, 0.032f, 0.030f, 2.4f, 2.4f, 0},
-      {-2.93f, 0, 0.216f, 0.130f, 0.050f, 0.046f, 2.6f, 2.6f, 0}, {-2.60f, 0, 0.272f, 0.143f, 0.072f, 0.072f, 2.8f, 2.8f, 0},
-      {-2.25f, 0, 0.345f, 0.162f, 0.105f, 0.105f, 3.0f, 3.0f, 0}, {-1.95f, 0, 0.395f, 0.186f, 0.135f, 0.140f, 3.2f, 3.0f, 0},
-      {-1.50f, 0, 0.425f, 0.232f, 0.175f, 0.190f, 3.4f, 2.8f, 0}, {-1.10f, 0, 0.420f, 0.290f, 0.212f, 0.230f, 3.4f, 2.8f, 0},
-      {-0.80f, 0, 0.405f, 0.332f, 0.243f, 0.260f, 3.3f, 2.8f, 0}, {-0.30f, 0, 0.390f, 0.362f, 0.268f, 0.290f, 3.2f, 3.0f, 0},
-      {0.20f, 0, 0.380f, 0.365f, 0.270f, 0.290f, 3.0f, 3.0f, 0},  {0.70f, 0, 0.360f, 0.340f, 0.230f, 0.270f, 2.8f, 3.0f, 0},
-      {1.30f, 0, 0.300f, 0.260f, 0.160f, 0.200f, 2.5f, 2.8f, 0},  {1.90f, 0, 0.270f, 0.150f, 0.110f, 0.130f, 2.3f, 2.4f, 0},
-      {2.28f, 0, 0.290f, 0.070f, 0.070f, 0.060f, 2.2f, 2.2f, 0},
-  };
-  loft(
-      mesh, s, 15, 260, 128, 60.0f,
-      [](V3 p) {
-        float mask = cockpit_mask(p.x, p.z);
-        if (p.y > 0.42f && mask < 1.0f) p.y -= 0.40f * (1.0f - smooth(0.80f, 1.0f, mask));
-        return p;
+void pebble(Mesh& mesh, V3 centre, V3 half, float power, int detail, uint32_t material) {
+  Part part(mesh, 70.0f);
+  grid(
+      mesh, detail, detail * 2,
+      [&](float u, float v) {
+        float a = u * kTau, b = (v - 0.5f) * kPi;
+        float cb = signed_power(std::cos(b), 2.0f / power), sb = signed_power(std::sin(b), 2.0f / power);
+        return centre + V3{signed_power(std::cos(a), 2.0f / power) * cb * half.x, sb * half.y,
+                           signed_power(std::sin(a), 2.0f / power) * cb * half.z};
       },
-      [](V3 p, float u, float) {
-        bool inside = cockpit_mask(p.x, p.z) < 0.98f && u > 0.0f && u < 0.5f && p.z > -0.84f && p.z < 0.12f;
-        return uint32_t(inside ? kDark : kPaint);
-      },
-      kPaint, kCarbon);
-
-  constexpr int kRing = 33;
-  V3 ring[kRing];
-  for (int i = 0; i < kRing; i++) {
-    float a = kTau * i / (kRing - 1);
-    float x = signed_power(std::cos(a), 0.5f) * 0.238f;
-    float z = signed_power(std::sin(a), 0.5f) * 0.474f - 0.36f;
-    Section at = section_at(s, 15, z);
-    float reach = clampf(std::fabs(x) / at.half_width, 0, 1);
-    float y = at.cy + at.top * std::pow(1.0f - std::pow(reach, at.top_power), 1.0f / at.top_power);
-    ring[i] = {x, y + 0.004f, z};
-  }
-  tube(mesh, ring, kRing, 0.020f, 0.016f, {0, 1, 0}, kCarbon, 160, 12);
+      [&](V3, float, float) { return material; });
 }
 
-void build_engine_cover(Mesh& mesh) {
-  const Section s[] = {
-      {0.085f, 0, 0.800f, 0.118f, 0.112f, 0.092f, 2.3f, 2.2f, 0}, {0.13f, 0, 0.795f, 0.134f, 0.128f, 0.110f, 2.3f, 2.2f, 0},
-      {0.30f, 0, 0.745f, 0.158f, 0.178f, 0.250f, 2.2f, 2.2f, 0},  {0.60f, 0, 0.665f, 0.205f, 0.222f, 0.330f, 2.0f, 2.2f, 0},
-      {1.00f, 0, 0.560f, 0.232f, 0.238f, 0.320f, 1.9f, 2.2f, 0},  {1.45f, 0, 0.470f, 0.205f, 0.205f, 0.260f, 1.8f, 2.2f, 0},
-      {1.90f, 0, 0.405f, 0.130f, 0.145f, 0.180f, 1.8f, 2.2f, 0},  {2.22f, 0, 0.370f, 0.062f, 0.085f, 0.090f, 2.0f, 2.2f, 0},
+void arm(Mesh& mesh, V3 outer, V3 inner, float chord, float thickness, float flare, uint32_t material) {
+  Part part(mesh, 60.0f);
+  V3 along = normalize(inner - outer);
+  V3 back = normalize(V3{0, 0, 1} - along * along.z);
+  V3 up = cross(back, along);
+  auto position = [&](float u, float v) {
+    float root = smooth(0.84f, 1.0f, v) * flare + smooth(0.10f, 0.0f, v) * flare * 0.5f;
+    float wide = chord * 0.5f * (1.0f + root), tall = thickness * 0.5f * (1.0f + root * 1.6f);
+    float a = u * kTau, x = std::cos(a);
+    float shape = std::sqrt(clampf((1.0f + x) * 0.5f, 0, 1)) * (1.2f - 0.45f * (1.0f + x) * 0.5f);
+    return mix(outer, inner, v) - back * (x * wide) + up * (std::sin(a) * tall * mixf(1.0f, shape, 0.75f));
   };
-  loft(
-      mesh, s, 8, 150, 96, 60.0f, [](V3 p) { return p; }, [](V3, float, float) { return uint32_t(kPaint); }, kDark,
-      kCarbon);
-  const Section inlet[] = {{0.080f, 0, 0.802f, 0.100f, 0.094f, 0.074f, 2.3f, 2.2f, 0},
-                           {0.086f, 0, 0.802f, 0.100f, 0.094f, 0.074f, 2.3f, 2.2f, 0}};
-  loft(
-      mesh, inlet, 2, 1, 48, 30.0f, [](V3 p) { return p; }, [](V3, float, float) { return uint32_t(kDark); }, kDark,
-      kDark);
-  V3 lip[25];
-  for (int i = 0; i < 25; i++) lip[i] = on_section(s[0], i / 24.0f);
-  tube(mesh, lip, 25, 0.012f, 0.012f, {0, 0, 1}, kCarbon, 72, 10);
-
-  panel(mesh, 10, 48, 0.012f, kPaint, [&](float u, float v) {
-    float z = mixf(0.62f, 2.12f, u);
-    Section at = section_at(s, 8, z);
-    float low = at.cy + at.top - 0.03f;
-    float high = mixf(0.885f, 0.835f, u) - 0.35f * std::pow(clampf((u - 0.86f) / 0.14f, 0, 1), 2.0f);
-    float rise = smooth(0.0f, 0.18f, u);
-    return V3{0.0f, mixf(low, high > low ? high : low, v * rise), z + 0.05f * v};
-  });
-  block(mesh, {0, 0.955f, 0.22f}, {0.028f, 0.020f, 0.055f}, 0.10f, kAccent);
-  strut(mesh, {0, 0.90f, 0.22f}, {0, 0.945f, 0.22f}, 0.03f, 0.008f, kCarbon);
-  V3 exhaust[2] = {{0, 0.455f, 1.95f}, {0, 0.475f, 2.34f}};
-  tube(mesh, exhaust, 2, 0.052f, 0.052f, {1, 0, 0}, kMetal, 4, 28);
-  V3 bore[2] = {{0, 0.475f, 2.330f}, {0, 0.4752f, 2.343f}};
-  tube(mesh, bore, 2, 0.044f, 0.044f, {1, 0, 0}, kDark, 1, 28);
+  grid(mesh, 28, 28, position, [&](V3, float, float) { return material; });
 }
 
-void build_sidepod(Mesh& mesh, float side) {
-  Section s[] = {
-      {-0.36f, 0.500f, 0.470f, 0.175f, 0.086f, 0.074f, 3.4f, 3.2f, 0.00f}, {-0.30f, 0.505f, 0.466f, 0.196f, 0.102f, 0.094f, 3.2f, 3.0f, 0.03f},
-      {-0.10f, 0.512f, 0.450f, 0.218f, 0.128f, 0.160f, 2.9f, 2.6f, 0.12f}, {0.20f, 0.505f, 0.415f, 0.232f, 0.150f, 0.235f, 2.6f, 2.3f, 0.17f},
-      {0.60f, 0.465f, 0.350f, 0.248f, 0.160f, 0.250f, 2.4f, 2.1f, 0.14f},  {1.00f, 0.385f, 0.270f, 0.255f, 0.140f, 0.190f, 2.2f, 2.1f, 0.08f},
-      {1.40f, 0.275f, 0.200f, 0.222f, 0.105f, 0.130f, 2.0f, 2.1f, 0.02f},  {1.80f, 0.170f, 0.150f, 0.130f, 0.060f, 0.070f, 2.0f, 2.0f, 0.00f},
-  };
-  for (Section& section : s) section.cx *= side;
-  loft(
-      mesh, s, 8, 130, 80, 55.0f, [](V3 p) { return p; }, [](V3, float, float) { return uint32_t(kPaint); }, kDark,
-      kCarbon);
-  V3 lip[33];
-  for (int i = 0; i < 33; i++) lip[i] = on_section(s[0], i / 32.0f);
-  tube(mesh, lip, 33, 0.013f, 0.011f, {0, 0, 1}, kCarbon, 96, 10);
-  for (int i = 0; i < 9; i++) {
-    float z = 0.42f + 0.052f * i;
-    Section at = section_at(s, 8, z);
-    float x0 = at.cx - side * at.half_width * 0.18f, x1 = at.cx + side * at.half_width * 0.42f;
-    float r0 = 0.18f, r1 = 0.42f;
-    auto lid = [&](float r) { return at.cy + at.top * std::pow(1.0f - std::pow(r, at.top_power), 1.0f / at.top_power); };
-    strut(mesh, {x0, lid(r0) - 0.002f, z}, {x1, lid(r1) - 0.002f, z + 0.03f}, 0.014f, 0.007f, kDark);
-  }
+void bolt(Mesh& mesh, V3 centre, V3 axis, float radius, float height, uint32_t material) {
+  V3 points[2] = {centre - axis * height, centre + axis * height};
+  V3 wide = std::fabs(axis.y) > 0.7f ? V3{1, 0, 0} : V3{0, 1, 0};
+  tube(mesh, points, 2, radius, radius, wide, material, 1, 12);
 }
 
 float floor_half_width(float z) {
-  float w = mixf(0.34f, 0.70f, smooth(-1.02f, -0.62f, z));
-  w = mixf(w, 0.755f, smooth(-0.6f, 0.3f, z));
-  w = mixf(w, 0.545f, smooth(1.02f, 1.26f, z));
-  return mixf(w, 0.50f, smooth(1.4f, 2.2f, z));
+  float w = mixf(0.300f, 0.715f, smooth(-0.92f, -0.42f, z));
+  w = mixf(w, 0.735f, smooth(-0.2f, 0.7f, z));
+  return mixf(w, 0.555f, smooth(1.00f, 1.20f, z));
 }
 
 void build_floor(Mesh& mesh) {
-  panel(mesh, 90, 48, 0.018f, kCarbon, [](float u, float v) {
-    float z = mixf(-1.02f, 1.62f, v);
+  panel(mesh, 150, 72, 0.016f, kCarbon, [](float u, float v) {
+    float z = mixf(-0.92f, 1.32f, v);
     float across = (u - 0.5f) * 2.0f;
     float w = floor_half_width(z);
-    float edge = smooth(0.90f, 1.0f, std::fabs(across));
-    float mouth = 0.12f * (1.0f - smooth(-1.02f, -0.55f, z));
-    return V3{across * w, 0.058f + mouth + 0.026f * edge * smooth(-0.5f, 0.0f, z), z};
+    float edge = smooth(0.86f, 1.0f, std::fabs(across));
+    float mouth = 0.070f * (1.0f - smooth(-0.92f, -0.50f, z));
+    float roll = 0.022f * edge * smooth(-0.4f, 0.1f, z) - 0.010f * smooth(0.95f, 1.0f, std::fabs(across));
+    return V3{across * w, 0.060f + mouth + roll, z};
   });
-  panel(mesh, 24, 24, 0.016f, kCarbon, [](float u, float v) {
-    float z = mixf(1.60f, 2.28f, v);
+  panel(mesh, 40, 16, 0.020f, kCarbon, [](float u, float v) {
+    float z = mixf(-1.34f, -0.72f, v);
+    float w = 0.200f * std::sqrt(smooth(-1.38f, -1.16f, z));
+    return V3{(u - 0.5f) * 2.0f * w, 0.056f + 0.012f * (1.0f - v), z};
+  });
+  block(mesh, {0, 0.040f, 0.0f}, {0.150f, 0.008f, 1.30f}, 0.0f, kDark);
+  panel(mesh, 40, 48, 0.014f, kCarbon, [](float u, float v) {
+    float z = mixf(1.30f, 1.955f, v);
     float across = (u - 0.5f) * 2.0f;
-    return V3{across * 0.52f, 0.058f + 0.235f * std::pow(v, 1.5f), z};
+    float w = mixf(0.555f, 0.500f, smooth(0.0f, 0.5f, v));
+    float arch = 1.0f - 0.22f * smooth(0.72f, 1.0f, std::fabs(across));
+    return V3{across * w, 0.060f + 0.245f * std::pow(v, 1.45f) * arch, z};
   });
-  for (float x : {-0.52f, -0.34f, -0.17f, 0.17f, 0.34f, 0.52f}) {
-    panel(mesh, 6, 18, 0.008f, kCarbon, [&](float u, float v) {
-      float z = mixf(1.62f, 2.30f, u);
-      float roof = 0.058f + 0.235f * std::pow(u, 1.5f);
-      return V3{x, mixf(0.05f + 0.04f * u, roof, v), z};
+  panel(mesh, 3, 48, 0.006f, kCarbon, [](float u, float v) {
+    float across = (u - 0.5f) * 2.0f;
+    float arch = 1.0f - 0.22f * smooth(0.72f, 1.0f, std::fabs(across));
+    return V3{across * 0.500f, 0.060f + 0.245f * arch + 0.026f * v, 1.957f + 0.004f * v};
+  });
+  for (float x : {-0.500f, -0.330f, -0.175f, 0.175f, 0.330f, 0.500f}) {
+    panel(mesh, 12, 28, 0.007f, kCarbon, [&](float u, float v) {
+      float z = mixf(1.31f, 1.985f, u);
+      float t = clampf((z - 1.30f) / 0.655f, 0, 1);
+      float roof = 0.060f + 0.245f * std::pow(t, 1.45f) * (std::fabs(x) > 0.45f ? 0.80f : 0.97f);
+      float low = 0.045f + 0.055f * t * t;
+      return V3{x * mixf(1.06f, 1.0f, t), mixf(low, std::fmax(roof, low + 0.002f), v), z};
     });
   }
   for (float side : {-1.0f, 1.0f}) {
+    panel(mesh, 26, 34, 0.009f, kCarbon, [&](float u, float v) {
+      float front = mixf(-0.935f, -0.850f, v * v), back = mixf(-0.415f, -0.455f, v);
+      float z = mixf(front, back, u);
+      float bow = 0.030f * std::sin(v * kPi) - 0.060f * (1.0f - u) * (1.0f - u);
+      return V3{side * (0.690f + bow), mixf(0.060f, mixf(0.330f, 0.385f, u), v), z};
+    });
     for (int i = 0; i < 4; i++) {
-      float x = 0.24f + 0.10f * i;
-      panel(mesh, 8, 20, 0.007f, kCarbon, [&](float u, float v) {
-        float z = mixf(-1.08f + 0.05f * i, -0.42f, u);
-        float flare = 0.09f * (1.0f - u) * (1.0f - u);
-        return V3{side * (x + flare + 0.05f * u), mixf(0.05f, 0.215f - 0.09f * u, v), z};
+      float y = 0.118f + 0.062f * float(i);
+      wing(mesh, 14, 0.09f, 0.05f, kCarbon, kCarbon, [&](float v, V3& lead, float& chord, float& pitch) {
+        lead = {side * mixf(0.690f, 0.735f + 0.006f * i, v), y + 0.012f * v, -0.835f + 0.028f * i + 0.05f * v};
+        chord = mixf(0.330f, 0.250f, v) - 0.022f * float(i);
+        pitch = 0.16f;
       });
     }
-    panel(mesh, 4, 30, 0.007f, kCarbon, [&](float u, float v) {
-      float z = mixf(0.15f, 1.0f, u);
-      return V3{side * (floor_half_width(z) - 0.03f), mixf(0.07f, 0.125f - 0.03f * std::cos(u * kPi * 5.0f), v), z};
+    panel(mesh, 18, 10, 0.008f, kCarbon, [&](float u, float v) {
+      float z = mixf(-0.900f, -0.420f, v);
+      return V3{side * mixf(0.45f, 0.742f, u), 0.058f + 0.010f * std::sin(u * kPi), z};
     });
+    panel(mesh, 8, 60, 0.006f, kCarbon, [&](float u, float v) {
+      float z = mixf(-0.12f, 0.98f, u);
+      float wave = 0.010f * smooth(0.35f, 0.65f, std::fabs(std::fmod(u * 5.0f, 1.0f) - 0.5f) * 2.0f);
+      return V3{side * (floor_half_width(z) - 0.010f + 0.012f * v), mixf(0.072f, 0.116f + wave, v), z};
+    });
+    for (int i = 0; i < 3; i++) {
+      panel(mesh, 8, 14, 0.005f, kCarbon, [&](float u, float v) {
+        float z = mixf(0.86f + 0.07f * i, 1.10f + 0.03f * i, u);
+        return V3{side * (0.700f - 0.052f * i - 0.040f * u), mixf(0.070f, 0.125f + 0.030f * u, v), z};
+      });
+    }
+    V3 stay[2] = {{side * 0.700f, 0.092f, 0.62f}, {side * 0.560f, 0.300f, 0.56f}};
+    tube(mesh, stay, 2, 0.0045f, 0.0045f, {0, 0, 1}, kMetal, 1, 10);
   }
-  block(mesh, {0, 0.036f, 0.1f}, {0.15f, 0.010f, 1.5f}, 0.0f, kDark);
+}
+
+struct WingLine {
+  V3 lead;
+  float chord, pitch;
+};
+
+WingLine front_wing_line(int element, float t) {
+  float sweep = 0.150f * t * t;
+  float hump = std::sin(clampf(t * 1.06f, 0, 1) * kPi);
+  float spoon = 1.0f - smooth(0.05f, 0.34f, t);
+  float outer = smooth(0.70f, 1.0f, t);
+  WingLine line;
+  if (element == 0) {
+    line.lead = {0, 0.074f + 0.036f * spoon + 0.014f * hump + 0.018f * outer, -2.880f + sweep};
+    line.chord = 0.235f - 0.030f * outer;
+    line.pitch = 0.055f + 0.05f * hump;
+  } else if (element == 1) {
+    line.lead = {0, 0.108f + 0.030f * spoon + 0.030f * hump + 0.010f * outer, -2.668f + sweep * 0.82f};
+    line.chord = 0.165f - 0.018f * outer - 0.030f * spoon;
+    line.pitch = 0.270f + 0.10f * hump - 0.08f * outer;
+  } else {
+    line.lead = {0, 0.158f + 0.026f * spoon + 0.052f * hump - 0.004f * outer, -2.535f + sweep * 0.66f};
+    line.chord = 0.150f - 0.020f * outer - 0.045f * spoon;
+    line.pitch = 0.440f + 0.13f * hump - 0.16f * outer;
+  }
+  return line;
 }
 
 void build_front_wing(Mesh& mesh) {
-  for (int element = 0; element < 4; element++) {
-    for (float side : {-1.0f, 1.0f}) {
-      uint32_t top = element == 3 ? kAccent : (element == 0 ? kCarbon : kPaint);
-      wing(mesh, 40, element == 0 ? 0.11f : 0.09f, 0.055f, top, kCarbon, [&](float v, V3& lead, float& chord, float& pitch) {
-        float start = element == 0 ? 0.0f : 0.125f;
-        float x = mixf(start, 0.935f, v);
-        float t = x / 0.935f;
-        float hump = std::sin(clampf(t, 0, 1) * kPi);
-        float outer = smooth(0.72f, 1.0f, t);
-        lead.x = side * x;
-        lead.z = -3.13f + element * 0.128f + 0.17f * t * t - 0.05f * outer * element / 3.0f;
-        lead.y = 0.078f + 0.028f * hump * (1.0f - element * 0.12f) + element * (0.050f - 0.012f * outer) +
-                 (element > 0 ? 0.03f * (1.0f - smooth(0.12f, 0.45f, t)) : 0.075f * (1.0f - smooth(0.02f, 0.28f, t)));
-        chord = (element == 0 ? 0.185f : 0.158f - 0.008f * element) * (1.0f - 0.16f * outer);
-        pitch = (element == 0 ? 0.06f : 0.16f + 0.13f * element) * (1.0f - 0.35f * outer);
-      });
-    }
-  }
+  constexpr float kSpan = 0.892f;
+  wing(mesh, 120, 0.105f, 0.060f, kPaint, kCarbon, [&](float v, V3& lead, float& chord, float& pitch) {
+    float x = mixf(-kSpan, kSpan, v);
+    WingLine line = front_wing_line(0, std::fabs(x) / kSpan);
+    lead = line.lead + V3{x, 0, 0};
+    chord = line.chord;
+    pitch = line.pitch;
+  });
   for (float side : {-1.0f, 1.0f}) {
-    panel(mesh, 18, 30, 0.010f, kPaint, [&](float u, float v) {
-      float z = mixf(-3.00f + 0.10f * v * v, -2.50f, u);
-      float top = 0.185f + 0.135f * smooth(0.0f, 0.75f, u);
-      float y = mixf(0.050f, top, v);
-      float bow = 0.030f * std::sin(v * kPi) + 0.035f * u * u;
-      return V3{side * (0.935f + bow - 0.02f), y, z};
-    });
-    panel(mesh, 6, 26, 0.009f, kCarbon, [&](float u, float v) {
-      float z = mixf(-2.98f, -2.52f, u);
-      return V3{side * (0.92f + 0.055f * v), 0.050f + 0.018f * v * v, z};
-    });
-    strut(mesh, {side * 0.105f, 0.17f, -2.98f}, {side * 0.105f, 0.115f, -3.02f}, 0.10f, 0.010f, kCarbon);
-    for (float x : {0.36f, 0.66f}) {
-      panel(mesh, 5, 14, 0.005f, kCarbon, [&](float u, float v) {
-        return V3{side * x, mixf(0.105f, 0.155f + 0.12f * u, v), mixf(-2.98f, -2.62f, u) + 0.08f * x};
+    for (int element = 1; element < 3; element++) {
+      wing(mesh, 80, 0.080f, 0.062f, kPaint, kCarbon, [&](float v, V3& lead, float& chord, float& pitch) {
+        float x = mixf(element == 1 ? 0.092f : 0.110f, kSpan, v);
+        WingLine line = front_wing_line(element, x / kSpan);
+        lead = line.lead + V3{side * x, 0, 0};
+        chord = line.chord;
+        pitch = line.pitch;
       });
     }
+    {
+      Part part(mesh, 60.0f);
+      auto position = [&](float u, float v) {
+        float a = u * kTau;
+        float chord = mixf(0.085f, 0.105f, v);
+        float z = mixf(-2.752f, -2.700f, v) + 0.012f * std::sin(v * kPi);
+        return V3{side * (mixf(0.074f, 0.066f, v) + 0.0065f * std::sin(a) * (1.0f + 0.8f * std::pow(std::fabs(v - 0.5f) * 2, 6.0f))),
+                  mixf(0.112f, 0.232f, v), z + chord * std::cos(a)};
+      };
+      grid(mesh, 24, 32, position, [](V3, float, float) { return uint32_t(kCarbon); });
+    }
+    for (float x : {0.300f, 0.560f}) {
+      WingLine middle = front_wing_line(1, x / kSpan), high = front_wing_line(2, x / kSpan);
+      V3 a = middle.lead + V3{side * x, 0.022f, 0.050f}, b = high.lead + V3{side * x, 0.050f, 0.075f};
+      pebble(mesh, mix(a, b, 0.5f), {0.011f, 0.017f, 0.105f}, 2.2f, 18, kCarbon);
+    }
+    panel(mesh, 30, 44, 0.009f, kPaint, [&](float u, float v) {
+      float front = -2.765f + 0.075f * std::pow(v, 1.6f), back = -2.292f - 0.030f * (1.0f - v) + 0.01f * v;
+      float z = mixf(front, back, u);
+      float top = mixf(0.150f, 0.318f, smooth(0.02f, 0.62f, u)) - 0.030f * std::pow(clampf((u - 0.86f) / 0.14f, 0, 1), 2.0f);
+      float y = mixf(0.048f, top, v);
+      float curl = 0.034f * std::sin(v * kPi * 0.9f) * (0.35f + 0.65f * u) + 0.040f * u * u * (1.0f - 0.45f * v);
+      return V3{side * (kSpan - 0.004f + curl), y, z};
+    });
+    panel(mesh, 14, 36, 0.008f, kCarbon, [&](float u, float v) {
+      float z = mixf(-2.750f, -2.300f, u);
+      float lift = 0.026f * v * v * smooth(0.10f, 0.55f, u);
+      return V3{side * mixf(kSpan - 0.030f, 0.950f, v * std::sqrt(smooth(-0.05f, 0.22f, u))), 0.047f + lift, z};
+    });
+    wing(mesh, 18, 0.07f, 0.09f, kPaint, kCarbon, [&](float v, V3& lead, float& chord, float& pitch) {
+      lead = {side * mixf(0.915f, 0.950f, v), 0.148f + 0.020f * v, mixf(-2.625f, -2.545f, v)};
+      chord = mixf(0.240f, 0.150f, v);
+      pitch = 0.30f;
+    });
+    pebble(mesh, {side * 0.172f, 0.352f, -2.480f}, {0.017f, 0.017f, 0.044f}, 2.6f, 16, kCarbon);
+    arm(mesh, {side * 0.170f, 0.350f, -2.480f}, {side * 0.118f, 0.340f, -2.470f}, 0.034f, 0.008f, 0.0f, kCarbon);
+    bolt(mesh, {side * 0.172f, 0.352f, -2.524f}, {0, 0, 1}, 0.010f, 0.002f, kLens);
   }
 }
 
 void build_rear_wing(Mesh& mesh) {
-  auto bend = [](float t) { return smooth(0.80f, 1.0f, std::fabs(t)); };
-  wing(mesh, 64, 0.10f, 0.095f, kCarbon, kCarbon, [&](float v, V3& lead, float& chord, float& pitch) {
-    float t = v * 2 - 1;
-    lead = {t * 0.475f, 0.775f + 0.022f * std::cos(t * kPi) - 0.02f * bend(t), 1.98f + 0.02f * bend(t)};
-    chord = 0.300f - 0.02f * bend(t);
-    pitch = 0.17f;
-  });
-  wing(mesh, 64, 0.085f, 0.075f, kAccent, kPaint, [&](float v, V3& lead, float& chord, float& pitch) {
-    float t = v * 2 - 1;
-    lead = {t * 0.475f, 0.850f - 0.008f * bend(t), 2.245f};
-    chord = 0.170f - 0.02f * bend(t);
-    pitch = 0.58f;
-  });
-  for (int element = 0; element < 2; element++) {
-    wing(mesh, 40, 0.09f, 0.07f, kCarbon, kCarbon, [&](float v, V3& lead, float& chord, float& pitch) {
-      float t = v * 2 - 1;
-      lead = {t * 0.40f, 0.345f + 0.055f * element + 0.03f * t * t, 2.06f + 0.11f * element};
-      chord = 0.17f;
-      pitch = 0.22f + 0.2f * element;
+  constexpr float kHalf = 0.512f;
+  struct Element {
+    float y, z, chord, pitch, thickness, camber;
+    uint32_t top, bottom;
+  };
+  const Element elements[] = {{0.762f, 1.835f, 0.262f, 0.150f, 0.105f, 0.085f, kPaint, kCarbon},
+                              {0.812f, 2.075f, 0.165f, 0.400f, 0.085f, 0.075f, kPaint, kPaint},
+                              {0.878f, 2.205f, 0.128f, 0.620f, 0.080f, 0.065f, kPaint, kPaint}};
+  for (const Element& e : elements) {
+    wing(mesh, 88, e.thickness, e.camber, e.top, e.bottom, [&](float v, V3& lead, float& chord, float& pitch) {
+      float t = v * 2 - 1, tip = smooth(0.70f, 1.0f, std::fabs(t));
+      lead = {t * kHalf, e.y + 0.016f * std::cos(t * kPi) - 0.010f * tip, e.z + 0.014f * tip};
+      chord = e.chord - 0.012f * tip;
+      pitch = e.pitch * (1.0f - 0.12f * tip);
     });
   }
   for (float side : {-1.0f, 1.0f}) {
-    panel(mesh, 40, 34, 0.012f, kPaint, [&](float u, float v) {
-      float front = mixf(2.02f, 1.93f, smooth(0.25f, 0.8f, v));
-      float back = mixf(2.24f, 2.46f, smooth(0.30f, 0.62f, v));
-      float pinch = smooth(0.0f, 0.42f, v);
-      float corner = 0.06f * std::pow(clampf((v - 0.86f) / 0.14f, 0, 1), 2.0f);
-      float z = mixf(front + corner, back - corner, u);
-      return V3{side * mixf(0.395f, 0.482f, pinch), mixf(0.24f, 0.945f, v), z};
+    panel(mesh, 44, 44, 0.011f, kPaint, [&](float u, float v) {
+      float front = mixf(1.880f, 1.800f, smooth(0.0f, 0.55f, v));
+      float back = mixf(2.150f, 2.338f, smooth(0.10f, 0.50f, v));
+      float corner = 0.050f * std::pow(clampf((v - 0.88f) / 0.12f, 0, 1), 2.0f);
+      float z = mixf(front + corner * 1.4f, back - corner * 0.5f, u);
+      float x = mixf(0.478f, kHalf + 0.004f, smooth(0.0f, 0.45f, v));
+      return V3{side * x, mixf(0.520f, 0.938f, v), z};
     });
-    V3 pylon[4] = {{side * 0.075f, 0.44f, 2.05f},
-                   {side * 0.075f, 0.68f, 1.97f},
-                   {side * 0.075f, 0.845f, 1.99f},
-                   {side * 0.075f, 0.815f, 2.09f}};
-    tube(mesh, pylon, 4, 0.045f, 0.007f, {0, 0, 1}, kCarbon, 30, 14);
+    for (int i = 0; i < 3; i++) {
+      panel(mesh, 2, 12, 0.004f, kDark, [&](float u, float v) {
+        float y = 0.836f + 0.022f * float(i);
+        return V3{side * (kHalf + 0.0105f), y + 0.006f * v, mixf(1.850f, 1.990f, u)};
+      });
+    }
+    block(mesh, {side * (kHalf + 0.004f), 0.700f, 2.338f}, {0.006f, 0.095f, 0.004f}, 0.0f, kRainLight);
+    V3 pylon[6] = {{side * 0.070f, 0.350f, 1.900f}, {side * 0.070f, 0.540f, 1.800f}, {side * 0.070f, 0.720f, 1.755f},
+                   {side * 0.070f, 0.838f, 1.790f}, {side * 0.070f, 0.858f, 1.870f}, {side * 0.070f, 0.790f, 1.930f}};
+    tube(mesh, pylon, 6, 0.048f, 0.0065f, {0, 0, 1}, kCarbon, 60, 20);
   }
-  block(mesh, {0, 0.350f, 2.44f}, {0.034f, 0.060f, 0.040f}, 0.02f, kDark);
-  block(mesh, {0, 0.350f, 2.482f}, {0.027f, 0.052f, 0.004f}, 0.02f, kRainLight);
+  pebble(mesh, {0, 0.905f, 2.115f}, {0.020f, 0.022f, 0.115f}, 2.3f, 20, kCarbon);
+  V3 rod[2] = {{0, 0.895f, 2.200f}, {0, 0.915f, 2.270f}};
+  tube(mesh, rod, 2, 0.007f, 0.007f, {1, 0, 0}, kMetal, 1, 12);
+  V3 exhaust[2] = {{0, 0.445f, 1.740f}, {0, 0.462f, 2.060f}};
+  tube(mesh, exhaust, 2, 0.056f, 0.056f, {1, 0, 0}, kMetal, 6, 40);
+  V3 bore[2] = {{0, 0.4622f, 2.050f}, {0, 0.4625f, 2.063f}};
+  tube(mesh, bore, 2, 0.049f, 0.049f, {1, 0, 0}, kDark, 1, 40);
+  for (float side : {-1.0f, 1.0f}) {
+    V3 gate[2] = {{side * 0.074f, 0.424f, 1.780f}, {side * 0.070f, 0.436f, 1.985f}};
+    tube(mesh, gate, 2, 0.017f, 0.017f, {1, 0, 0}, kMetal, 1, 20);
+  }
+  block(mesh, {0, 0.312f, 2.218f}, {0.040f, 0.062f, 0.030f}, 0.02f, kDark);
+  block(mesh, {0, 0.312f, 2.250f}, {0.031f, 0.052f, 0.004f}, 0.02f, kRainLight);
 }
 
 void build_suspension(Mesh& mesh) {
   for (float side : {-1.0f, 1.0f}) {
-    auto front = [&](float x, float y, float z) { return V3{side * x, y, z}; };
-    float hub = 0.665f;
-    strut(mesh, front(0.17f, 0.500f, -2.18f), front(hub, 0.490f, -1.98f), 0.040f, 0.010f, kCarbon);
-    strut(mesh, front(0.20f, 0.515f, -1.62f), front(hub, 0.490f, -1.90f), 0.040f, 0.010f, kCarbon);
-    strut(mesh, front(0.14f, 0.290f, -2.20f), front(hub, 0.215f, -1.98f), 0.040f, 0.010f, kCarbon);
-    strut(mesh, front(0.18f, 0.270f, -1.60f), front(hub, 0.215f, -1.90f), 0.040f, 0.010f, kCarbon);
-    strut(mesh, front(0.17f, 0.520f, -1.92f), front(0.60f, 0.250f, -1.94f), 0.022f, 0.012f, kCarbon);
-    strut(mesh, front(0.16f, 0.420f, -2.24f), front(hub, 0.400f, -2.10f), 0.026f, 0.009f, kCarbon);
-    strut(mesh, front(0.12f, 0.440f, 1.34f), front(0.62f, 0.480f, 1.62f), 0.042f, 0.010f, kCarbon);
-    strut(mesh, front(0.09f, 0.430f, 1.96f), front(0.62f, 0.480f, 1.70f), 0.042f, 0.010f, kCarbon);
-    strut(mesh, front(0.14f, 0.230f, 1.30f), front(0.62f, 0.220f, 1.62f), 0.042f, 0.010f, kCarbon);
-    strut(mesh, front(0.10f, 0.240f, 1.98f), front(0.62f, 0.220f, 1.70f), 0.042f, 0.010f, kCarbon);
-    strut(mesh, front(0.12f, 0.330f, 1.66f), front(0.63f, 0.355f, 1.66f), 0.050f, 0.022f, kCarbon);
-    strut(mesh, front(0.12f, 0.470f, 1.58f), front(0.58f, 0.260f, 1.64f), 0.022f, 0.012f, kCarbon);
-    for (int axle = 0; axle < 2; axle++) {
-      float z = axle == 0 ? -1.944f : 1.656f;
-      float x = axle == 0 ? 0.672f : 0.622f;
-      V3 drum[2] = {front(x, 0.36f, z), front(x + 0.07f, 0.36f, z)};
-      tube(mesh, drum, 2, 0.205f, 0.205f, {0, 0, 1}, kCarbon, 1, 40);
-      panel(mesh, 8, 10, 0.008f, kCarbon, [&](float u, float v) {
-        float a = mixf(0.20f, 1.05f, v) * kPi;
-        float r = 0.215f;
-        return V3{side * (x - 0.055f + 0.07f * u), 0.36f + r * std::sin(a), z - r * std::cos(a)};
+    auto at = [&](float x, float y, float z) { return V3{side * x, y, z}; };
+    auto link = [&](V3 hub, V3 aim, float chord, float thickness, float flare) {
+      V3 toward = normalize(aim - hub);
+      V3 root = drop_onto(body_field, hub, toward, length(aim - hub));
+      arm(mesh, hub, root + toward * 0.012f, chord, thickness, flare, kCarbon);
+    };
+    float z = kFrontAxle;
+    link(at(0.640f, 0.515f, z - 0.030f), at(0.050f, 0.520f, z - 0.300f), 0.085f, 0.017f, 0.55f);
+    link(at(0.640f, 0.515f, z + 0.030f), at(0.050f, 0.560f, z + 0.330f), 0.080f, 0.017f, 0.55f);
+    link(at(0.640f, 0.215f, z - 0.030f), at(0.050f, 0.300f, z - 0.330f), 0.085f, 0.017f, 0.45f);
+    link(at(0.640f, 0.215f, z + 0.030f), at(0.050f, 0.300f, z + 0.340f), 0.085f, 0.017f, 0.45f);
+    link(at(0.600f, 0.250f, z + 0.010f), at(0.040f, 0.580f, z + 0.030f), 0.048f, 0.024f, 0.60f);
+    link(at(0.645f, 0.420f, z - 0.120f), at(0.050f, 0.430f, z - 0.215f), 0.052f, 0.016f, 0.40f);
+    z = kRearAxle;
+    link(at(0.560f, 0.495f, z - 0.020f), at(0.000f, 0.440f, z - 0.330f), 0.085f, 0.018f, 0.50f);
+    link(at(0.560f, 0.495f, z + 0.045f), at(0.000f, 0.330f, z + 0.330f), 0.080f, 0.018f, 0.50f);
+    link(at(0.560f, 0.225f, z - 0.020f), at(0.000f, 0.250f, z - 0.360f), 0.090f, 0.018f, 0.40f);
+    link(at(0.560f, 0.225f, z + 0.045f), at(0.000f, 0.260f, z + 0.350f), 0.085f, 0.018f, 0.40f);
+    link(at(0.560f, 0.260f, z + 0.110f), at(0.000f, 0.280f, z + 0.200f), 0.050f, 0.016f, 0.40f);
+    link(at(0.555f, 0.440f, z + 0.010f), at(0.000f, 0.250f, z - 0.050f), 0.044f, 0.022f, 0.50f);
+    link(at(0.560f, 0.360f, z), at(0.000f, 0.335f, z), 0.100f, 0.048f, 0.30f);
+    for (int i = 0; i < 5; i++) {
+      wing(mesh, 10, 0.07f, 0.08f, kCarbon, kCarbon, [&](float v, V3& lead, float& chord, float& pitch) {
+        lead = {side * mixf(0.485f, 0.560f, v), 0.155f + 0.082f * float(i), z + 0.115f + 0.03f * std::sin(i * 0.8f)};
+        chord = 0.120f;
+        pitch = 0.30f;
       });
     }
-    panel(mesh, 26, 6, 0.007f, kCarbon, [&](float u, float v) {
-      float a = mixf(0.18f, 0.66f, v) * kPi;
-      return V3{side * mixf(0.655f, 0.735f, u), 0.36f + 0.392f * std::sin(a), -1.944f - 0.392f * std::cos(a)};
-    });
+    V3 hose[4] = {at(0.600f, 0.505f, kFrontAxle + 0.040f), at(0.460f, 0.548f, kFrontAxle + 0.110f), at(0.300f, 0.548f, kFrontAxle + 0.170f),
+                  at(0.165f, 0.535f, kFrontAxle + 0.210f)};
+    tube(mesh, hose, 4, 0.005f, 0.005f, {0, 0, 1}, kDark, 24, 8);
   }
 }
 
-void build_cockpit(Mesh& mesh) {
-  for (float side : {-1.0f, 1.0f}) {
-    V3 hoop[7] = {{0, 0.868f, -0.700f},           {side * 0.115f, 0.872f, -0.640f}, {side * 0.225f, 0.872f, -0.480f},
-                  {side * 0.282f, 0.862f, -0.270f}, {side * 0.300f, 0.835f, -0.060f}, {side * 0.292f, 0.770f, 0.100f},
-                  {side * 0.272f, 0.660f, 0.190f}};
-    tube(mesh, hoop, 7, 0.030f, 0.021f, {0, 1, 0}, kPaint, 72, 18);
-    block(mesh, {side * 0.475f, 0.700f, -0.640f}, {0.092f, 0.036f, 0.030f}, 0.05f, kPaint);
-    block(mesh, {side * 0.475f, 0.700f, -0.608f}, {0.080f, 0.026f, 0.003f}, 0.04f, kMirror);
-    strut(mesh, {side * 0.29f, 0.615f, -0.60f}, {side * 0.42f, 0.672f, -0.64f}, 0.028f, 0.006f, kCarbon);
-    strut(mesh, {side * 0.50f, 0.560f, -0.33f}, {side * 0.49f, 0.668f, -0.62f}, 0.022f, 0.005f, kCarbon);
-    ellipsoid(mesh, {side * 0.185f, 0.500f, -0.12f}, {0.10f, 0.105f, 0.13f}, 18,
-              [](V3, float, float) { return uint32_t(kSuit); });
-    V3 arm[4] = {{side * 0.19f, 0.50f, -0.16f}, {side * 0.205f, 0.455f, -0.30f}, {side * 0.180f, 0.500f, -0.42f}, {side * 0.150f, 0.555f, -0.505f}};
-    tube(mesh, arm, 4, 0.046f, 0.044f, {0, 1, 0}, kSuit, 24, 16);
-    ellipsoid(mesh, {side * 0.138f, 0.575f, -0.525f}, {0.034f, 0.048f, 0.042f}, 14,
-              [](V3, float, float) { return uint32_t(kDark); });
-    ellipsoid(mesh, {side * 0.175f, 0.640f, 0.01f}, {0.045f, 0.060f, 0.15f}, 16,
-              [](V3, float, float) { return uint32_t(kDark); });
-  }
-  V3 pillar[4] = {{0, 0.600f, -0.930f}, {0, 0.700f, -0.860f}, {0, 0.800f, -0.780f}, {0, 0.868f, -0.700f}};
-  tube(mesh, pillar, 4, 0.034f, 0.012f, {0, 0, 1}, kPaint, 24, 18);
-  ellipsoid(mesh, {0, 0.480f, -0.10f}, {0.19f, 0.13f, 0.15f}, 20, [](V3, float, float) { return uint32_t(kSuit); });
-  ellipsoid(mesh, {0, 0.640f, 0.085f}, {0.17f, 0.085f, 0.055f}, 18, [](V3, float, float) { return uint32_t(kDark); });
-  ellipsoid(mesh, {0, 0.725f, -0.115f}, {0.122f, 0.138f, 0.150f}, 56, [](V3 p, float, float) {
-    float y = p.y - 0.725f, z = p.z + 0.115f;
-    bool visor = z < -0.035f && y > -0.028f && y < 0.052f;
-    return uint32_t(visor ? kVisor : kHelmet);
+void build_details(Mesh& mesh) {
+  panel(mesh, 14, 72, 0.011f, kPaint, [](float u, float v) {
+    float z = mixf(0.780f, 1.960f, u);
+    V3 base = drop_onto(body_field, {0, 1.05f, std::fmin(z, 1.842f)}, {0, -1, 0}, 0.8f);
+    float low = base.y - 0.020f;
+    float high = mixf(0.905f, 0.862f, smooth(0.0f, 1.0f, u)) - 0.42f * std::pow(clampf((u - 0.90f) / 0.10f, 0, 1), 2.2f);
+    float rise = smooth(0.0f, 0.30f, u);
+    return V3{0.0f, mixf(low, std::fmax(mixf(low + 0.02f, high, rise), low + 0.004f), v), z};
   });
-  block(mesh, {0, 0.690f, -0.262f}, {0.052f, 0.020f, 0.012f}, 0.05f, kHelmet);
-  {
-    Section wheel[2] = {{-0.575f, 0, 0.585f, 0.135f, 0.070f, 0.072f, 4.0f, 3.2f, 0},
-                        {-0.545f, 0, 0.590f, 0.128f, 0.064f, 0.066f, 4.0f, 3.2f, 0}};
-    loft(
-        mesh, wheel, 2, 2, 48, 40.0f, [](V3 p) { return V3{p.x, p.y, p.z - (p.y - 0.585f) * 0.35f}; },
-        [](V3, float, float) { return uint32_t(kCarbon); }, kCarbon, kCarbon);
-    panel(mesh, 1, 1, 0.003f, kScreen, [](float u, float v) {
-      float y = mixf(0.590f, 0.640f, v);
-      return V3{(u - 0.5f) * 0.115f, y, -0.541f - (y - 0.585f) * 0.35f};
-    });
-    for (int i = 0; i < 8; i++) {
-      float x = (i % 4 - 1.5f) * 0.052f, y = i < 4 ? 0.572f : 0.545f;
-      ellipsoid(mesh, {x, y, -0.541f - (y - 0.585f) * 0.35f}, {0.009f, 0.009f, 0.007f}, 8,
-                [&](V3, float, float) { return uint32_t(i % 3 == 0 ? kAccent : kMetal); });
+  for (float side : {-1.0f, 1.0f}) {
+    for (int i = 0; i < 11; i++) {
+      float z = 0.300f + 0.058f * float(i);
+      float reach = 0.150f - 0.006f * float(i);
+      float centre = mixf(0.480f, 0.335f, float(i) / 10.0f);
+      auto strip = [&](float lift_front, float lift_back, float shift, uint32_t material) {
+        panel(mesh, 3, 14, 0.0022f, material, [&](float u, float v) {
+          float x = centre + (u - 0.5f) * reach;
+          float ends = std::sin(clampf(u, 0, 1) * kPi);
+          float zz = z + shift + (v - 0.5f) * (material == kDark ? 0.030f : 0.034f) + 0.030f * (u - 0.5f);
+          V3 hit = drop_onto(body_field, {side * x, 0.90f, zz}, {0, -1, 0}, 0.7f);
+          V3 n = normalize(field_normal(body_field, hit, 0.004f));
+          return hit + n * (0.0014f + mixf(lift_front, lift_back, v) * std::sqrt(ends));
+        });
+      };
+      strip(0.0004f, 0.0120f, -0.016f, kPaint);
+      strip(0.0005f, 0.0005f, 0.011f, kDark);
     }
+    pebble(mesh, {side * 0.560f, 0.745f, -0.640f}, {0.098f, 0.034f, 0.036f}, 3.2f, 34, kPaint);
+    block(mesh, {side * 0.560f, 0.745f, -0.602f}, {0.084f, 0.024f, 0.003f}, 0.03f, kMirror);
+    arm(mesh, {side * 0.520f, 0.722f, -0.640f}, {side * 0.300f, 0.600f, -0.585f}, 0.050f, 0.008f, 0.4f, kCarbon);
+    arm(mesh, {side * 0.610f, 0.720f, -0.635f}, {side * 0.560f, 0.590f, -0.300f}, 0.038f, 0.007f, 0.4f, kCarbon);
+    V3 mast[2] = {{side * 0.070f, 0.640f, -1.250f}, {side * 0.070f, 0.720f, -1.235f}};
+    tube(mesh, mast, 2, 0.012f, 0.0022f, {0, 0, 1}, kDark, 1, 12);
   }
-  strut(mesh, {0, 0.655f, -1.02f}, {0, 0.735f, -1.03f}, 0.006f, 0.004f, kMetal);
-  V3 pitot[2] = {{0, 0.733f, -1.03f}, {0, 0.733f, -1.12f}};
-  tube(mesh, pitot, 2, 0.004f, 0.004f, {1, 0, 0}, kMetal, 1, 10);
+  strut(mesh, {0, 0.630f, -1.300f}, {0, 0.728f, -1.310f}, 0.010f, 0.004f, kCarbon);
+  V3 pitot[2] = {{0, 0.726f, -1.300f}, {0, 0.726f, -1.395f}};
+  tube(mesh, pitot, 2, 0.004f, 0.004f, {1, 0, 0}, kMetal, 1, 12);
+  arm(mesh, {0, 1.018f, 0.200f}, {0, 0.955f, 0.215f}, 0.080f, 0.020f, 0.3f, kCarbon);
+  pebble(mesh, {0, 1.030f, 0.195f}, {0.086f, 0.019f, 0.046f}, 3.0f, 30, kAccent);
+  for (float x : {-0.052f, 0.052f}) bolt(mesh, {x, 1.030f, 0.151f}, {0, 0, 1}, 0.011f, 0.003f, kLens);
+  for (int i = 0; i < 3; i++) {
+    V3 whisker[2] = {{0.030f * float(i - 1), 0.960f, 0.330f + 0.02f * i}, {0.030f * float(i - 1), 1.030f, 0.340f + 0.02f * i}};
+    tube(mesh, whisker, 2, 0.0022f, 0.0022f, {1, 0, 0}, kDark, 1, 8);
+  }
+  panel(mesh, 1, 1, 0.002f, kScreen, [](float u, float v) {
+    float y = mixf(0.572f, 0.622f, v);
+    return V3{(u - 0.5f) * 0.108f, y, -0.5585f - (y - 0.575f) * 0.35f};
+  });
+  for (int i = 0; i < 16; i++) {
+    float column = float(i % 4) - 1.5f;
+    float x = i < 8 ? (column < 0 ? -0.078f : 0.078f) + std::fmod(float(i), 2.0f) * 0.022f - 0.011f : column * 0.026f;
+    float y = i < 8 ? 0.612f - 0.024f * float(i / 4) : 0.552f - 0.024f * float((i - 8) / 4);
+    float zz = -0.5560f - (y - 0.575f) * 0.35f;
+    bolt(mesh, {x, y, zz}, normalize(V3{0, 0.33f, 1}), i % 5 == 0 ? 0.0085f : 0.0060f, 0.005f, i % 5 == 0 ? kMetal : kButton);
+  }
+  for (float side : {-1.0f, 1.0f}) {
+    V3 strap[5] = {{side * 0.070f, 0.602f, -0.060f}, {side * 0.076f, 0.610f, -0.150f}, {side * 0.074f, 0.570f, -0.235f},
+                   {side * 0.062f, 0.480f, -0.275f}, {side * 0.040f, 0.400f, -0.290f}};
+    tube(mesh, strap, 5, 0.026f, 0.003f, {1, 0, 0}, kAccent, 30, 12);
+  }
 }
 
 template <class Profile>
@@ -611,93 +657,160 @@ V2 polyline(const V2* points, int n, float t) {
 
 void build_wheel(Mesh& mesh, float width, float side) {
   float h = width * 0.5f;
-  constexpr int kProfile = 65;
+  constexpr int kProfile = 97;
   V2 tyre[kProfile];
   for (int i = 0; i < kProfile; i++) {
     float t = float(i) / (kProfile - 1) * 2 - 1;
     float a = std::fabs(t), sign = t < 0 ? -1.0f : 1.0f;
     float axial, radius;
-    if (a < 0.45f) {
-      axial = a / 0.45f * (h - 0.050f);
-      radius = 0.360f - 0.004f * (a / 0.45f) * (a / 0.45f);
+    if (a < 0.40f) {
+      float q = a / 0.40f;
+      axial = q * (h - 0.046f);
+      radius = 0.3600f - 0.0045f * q * q * q;
     } else {
-      float b = (a - 0.45f) / 0.55f;
-      float angle = b * kPi * 0.5f;
-      axial = h - 0.050f + 0.050f * std::pow(std::sin(clampf(angle * 1.75f, 0, kPi * 0.5f)), 0.9f) -
-              0.022f * smooth(0.6f, 1.0f, b);
-      radius = mixf(0.356f, 0.226f, std::pow(b, 1.7f));
+      float b = (a - 0.40f) / 0.60f;
+      float turn = clampf(b / 0.36f, 0, 1) * kPi * 0.5f;
+      float fall = clampf((b - 0.36f) / 0.64f, 0, 1);
+      axial = h - 0.046f + 0.040f * std::sin(turn) + 0.006f * std::sin(fall * kPi) - 0.020f * fall * fall;
+      radius = 0.3555f - 0.036f * (1.0f - std::cos(turn)) - (0.3195f - 0.2300f) * fall;
     }
     tyre[i] = {sign * axial, radius};
   }
-  lathe(mesh, 64, 96, 60.0f, kTyre, [&](float v) { return polyline(tyre, kProfile, v); });
+  lathe(mesh, 96, 160, 60.0f, kTyre, [&](float v) { return polyline(tyre, kProfile, v); });
 
-  float face = side * (h - 0.030f);
-  const V2 rim[] = {{side * (h - 0.018f), 0.2300f}, {side * (h - 0.014f), 0.2250f}, {side * (h - 0.020f), 0.2170f},
-                    {side * (h - 0.050f), 0.2120f}, {side * (h - 0.110f), 0.2080f}, {-side * (h - 0.05f), 0.2080f},
-                    {-side * (h - 0.018f), 0.2280f}};
-  Part* open = new Part(mesh, 35.0f);
-  grid(
-      mesh, 24, 96,
-      [&](float u, float v) {
-        V2 p = polyline(rim, 7, v);
-        float a = u * kTau;
-        return V3{p.x, p.y * std::sin(a), p.y * std::cos(a)};
-      },
-      [](V3, float, float) { return uint32_t(kRim); });
-  delete open;
+  float face = side * (h - 0.026f);
+  const V2 rim[] = {{side * (h - 0.030f), 0.2360f}, {side * (h - 0.0220f), 0.2345f}, {side * (h - 0.0200f), 0.2300f},
+                    {side * (h - 0.0215f), 0.2255f}, {side * (h - 0.0300f), 0.2225f}, {side * (h - 0.0450f), 0.2210f}};
+  lathe(mesh, 20, 144, 32.0f, kRim, [&](float v) { return polyline(rim, 6, v); });
+  const V2 inner[] = {{side * (h - 0.044f), 0.2205f}, {0, 0.2190f}, {-side * (h - 0.050f), 0.2210f}, {-side * (h - 0.026f), 0.2340f}};
+  lathe(mesh, 9, 96, 40.0f, kRim, [&](float v) { return polyline(inner, 4, v); });
 
-  constexpr int kSpokes = 10;
-  for (int i = 0; i < kSpokes; i++) {
-    for (float split : {-1.0f, 1.0f}) {
-      float a0 = kTau * i / kSpokes, a1 = a0 + split * 0.13f;
-      V3 spoke[4];
-      for (int k = 0; k < 4; k++) {
-        float t = k / 3.0f;
-        float r = mixf(0.050f, 0.216f, t);
-        float a = mixf(a0, a1, smooth(0.15f, 1.0f, t));
-        float x = face - side * (0.040f * (1.0f - t) * (1.0f - t) - 0.006f);
-        spoke[k] = {x, r * std::sin(a), r * std::cos(a)};
-      }
-      tube(mesh, spoke, 4, 0.016f, 0.0065f, {1, 0, 0}, kSpoke, 12, 12);
-    }
-  }
+  constexpr int kDish = 9;
+  const V2 dish[kDish] = {{face - side * 0.012f, 0.2215f}, {face - side * 0.006f, 0.2060f}, {face - side * 0.010f, 0.1880f},
+                          {face - side * 0.020f, 0.1500f}, {face - side * 0.030f, 0.1150f}, {face - side * 0.036f, 0.0900f},
+                          {face - side * 0.034f, 0.0760f}, {face - side * 0.022f, 0.0660f}, {face - side * 0.020f, 0.0500f}};
+  lathe(mesh, 64, 144, 40.0f, kCover, [&](float v) { return polyline(dish, kDish, v); });
+  const V2 hub[] = {{face - side * 0.024f, 0.0520f}, {face - side * 0.010f, 0.0500f}, {face - side * 0.008f, 0.0460f},
+                    {face - side * 0.012f, 0.0420f}, {face - side * 0.030f, 0.0400f}};
+  lathe(mesh, 20, 72, 30.0f, kMetal, [&](float v) { return polyline(hub, 5, v); });
   {
-    Part disc_part(mesh, 80.0f);
+    Part part(mesh, 25.0f);
     grid(
-        mesh, 4, 64,
+        mesh, 6, 96,
         [&](float u, float v) {
-          float r = mixf(0.050f, 0.214f, v), a = u * kTau;
-          return V3{face - side * 0.030f * (1.0f - v) * (1.0f - v), r * std::sin(a), r * std::cos(a)};
+          const float x[7] = {-0.036f, -0.004f, 0.002f, 0.003f, 0.001f, -0.010f, -0.024f};
+          const float r[7] = {0.0385f, 0.0385f, 0.0360f, 0.0300f, 0.0260f, 0.0250f, 0.0240f};
+          int k = int(v * 6.0f + 0.5f);
+          float a = u * kTau;
+          float teeth = k >= 1 && k <= 3 ? 0.0024f * (std::fmod(u * 12.0f, 1.0f) < 0.5f ? 1.0f : -1.0f) : 0.0f;
+          float rr = r[k] + teeth;
+          return V3{face + side * x[k], rr * std::sin(a), rr * std::cos(a)};
         },
-        [](V3, float, float) { return uint32_t(kBlurDisc); });
+        [](V3, float, float) { return uint32_t(kAccent); });
   }
-  V3 hub[2] = {{face - side * 0.075f, 0, 0}, {face - side * 0.018f, 0, 0}};
-  tube(mesh, hub, 2, 0.058f, 0.058f, {0, 0, 1}, kRim, 1, 32);
-  V3 nut[2] = {{face - side * 0.020f, 0, 0}, {face + side * 0.008f, 0, 0}};
-  tube(mesh, nut, 2, 0.034f, 0.034f, {0, 0, 1}, kAccent, 1, 6);
-  V3 disc[2] = {{face - side * 0.105f, 0, 0}, {face - side * 0.077f, 0, 0}};
-  tube(mesh, disc, 2, 0.165f, 0.165f, {0, 0, 1}, kBrake, 1, 64);
-  V3 drum[2] = {{face - side * 0.135f, 0, 0}, {face - side * 0.112f, 0, 0}};
-  tube(mesh, drum, 2, 0.206f, 0.206f, {0, 0, 1}, kDark, 1, 48);
+  V3 bore[2] = {{face - side * 0.030f, 0, 0}, {face - side * 0.022f, 0, 0}};
+  tube(mesh, bore, 2, 0.024f, 0.024f, {0, 0, 1}, kDark, 1, 32);
+  V3 disc[2] = {{face - side * 0.130f, 0, 0}, {face - side * 0.098f, 0, 0}};
+  tube(mesh, disc, 2, 0.164f, 0.164f, {0, 0, 1}, kBrake, 1, 96);
+  V3 drum[2] = {{-side * (h - 0.070f), 0, 0}, {face - side * 0.150f, 0, 0}};
+  tube(mesh, drum, 2, 0.208f, 0.208f, {0, 0, 1}, kDark, 1, 72);
 }
 
+float corner_field(V3 p) {
+  float x = std::fabs(p.x);
+  bool front = p.z < 0.0f;
+  float axle = front ? kFrontAxle : kRearAxle;
+  float inner = front ? 0.612f : 0.528f, outer = front ? 0.730f : 0.650f;
+  float dy = p.y - kHub, dz = p.z - axle;
+  float r = std::sqrt(dy * dy + dz * dz);
+  float barrel = smooth_max(r - 0.206f, std::fabs(x - (inner + outer) * 0.5f) - (outer - inner) * 0.5f, 0.018f);
+  float dish = std::sqrt((x - inner + 0.004f) * (x - inner + 0.004f) + r * r * 0.05f) - 0.034f;
+  float d = smooth_max(barrel, -std::fmax(dish, r - 0.150f), 0.014f);
+  V3 q{x, p.y, p.z};
+  float mouth = front ? 0.455f : 0.450f;
+  V3 a{inner + 0.012f, mouth, axle - 0.272f}, b{inner + 0.050f, mouth - 0.035f, axle - 0.080f};
+  V3 s{q.x, a.y + (q.y - a.y) * 0.52f, q.z};
+  float scoop = capsule_distance(s, a, b, 0.044f, 0.070f);
+  scoop = smooth_max(scoop, axle - 0.268f - p.z, 0.010f);
+  d = smooth_min(d, scoop, 0.040f);
+  float throat = capsule_distance(s, a - V3{0, 0, 0.1f}, b - V3{0, 0, 0.030f}, 0.035f, 0.038f);
+  d = smooth_max(d, -throat, 0.006f);
+  float upright = ellipsoid_distance(q, {inner + 0.010f, kHub, axle}, {0.052f, 0.190f, 0.085f});
+  return smooth_min(d, upright, 0.030f);
+}
+
+float corner_mask(V3 p) {
+  float x = std::fabs(p.x);
+  float axle = p.z < 0.0f ? kFrontAxle : kRearAxle;
+  float inner = p.z < 0.0f ? 0.612f : 0.528f;
+  float mouth = p.z < 0.0f ? 0.455f : 0.450f;
+  V3 a{inner + 0.012f, mouth, axle - 0.272f}, b{inner + 0.050f, mouth - 0.035f, axle - 0.080f};
+  V3 s{x, a.y + (p.y - a.y) * 0.52f, p.z};
+  return 0.003f - capsule_distance(s, a - V3{0, 0, 0.1f}, b - V3{0, 0, 0.030f}, 0.035f, 0.038f);
+}
+
+float wheel_grip_field(V3 p) {
+  V3 q{std::fabs(p.x), p.y - 0.575f, p.z + 0.570f + (p.y - 0.575f) * 0.35f};
+  float plate = box_distance(q, {0, 0, 0}, {0.112f, 0.070f, 0.013f}, 0.012f);
+  float grip = capsule_distance(q, {0.128f, 0.058f, 0.002f}, {0.120f, -0.058f, 0.002f}, 0.0165f, 0.0165f);
+  float top = capsule_distance(q, {0.060f, 0.074f, 0}, {0.126f, 0.062f, 0.002f}, 0.012f, 0.015f);
+  float d = smooth_min(smooth_min(plate, grip, 0.020f), top, 0.014f);
+  float hole = capsule_distance({q.x, q.y, 0}, {0.098f, 0.026f, 0}, {0.096f, -0.026f, 0}, 0.011f, 0.011f);
+  return smooth_max(d, -hole, 0.006f);
+}
+
+float headrest_field(V3 p) {
+  float a = std::fabs(p.x) / 0.140f, b = (p.z + 0.330f) / 0.330f;
+  float ratio = std::pow(std::pow(a, 3.0f) + std::pow(std::fabs(b), 3.0f), 1.0f / 3.0f);
+  float reach = std::sqrt(p.x * p.x + (p.z + 0.330f) * (p.z + 0.330f));
+  float inner = ratio < 1e-3f ? -0.14f : std::fmax(reach * (1.0f - 1.0f / ratio), -0.14f);
+  float a2 = std::fabs(p.x) / 0.212f, b2 = (p.z + 0.405f) / 0.455f;
+  float ratio2 = std::pow(std::pow(a2, 2.7f) + std::pow(std::fabs(b2), 2.7f), 1.0f / 2.7f);
+  float reach2 = std::sqrt(p.x * p.x + (p.z + 0.405f) * (p.z + 0.405f));
+  float outer = ratio2 < 1e-3f ? -0.2f : std::fmax(reach2 * (1.0f - 1.0f / ratio2), -0.2f);
+  float top = 0.655f + 0.035f * smooth(-0.35f, -0.02f, p.z);
+  float d = std::fmax(outer + 0.003f, 0.480f - p.y);
+  d = smooth_max(d, p.y - top, 0.024f);
+  d = smooth_max(d, -inner, 0.030f);
+  return smooth_max(d, -0.560f - p.z, 0.030f);
+}
+
+struct Piece {
+  Field field, mask;
+  V3 low, high;
+  uint32_t material;
+  float fineness;
+};
+
+const Piece kPieces[] = {
+    {body_field, body_mask, {-0.80f, 0.030f, -2.860f}, {0.80f, 1.010f, 2.260f}, kPaint, 1.0f},
+    {helmet_field, helmet_mask, {-0.14f, 0.560f, -0.380f}, {0.14f, 0.900f, 0.010f}, kHelmet, 0.62f},
+    {driver_field, nullptr, {-0.30f, 0.270f, -0.640f}, {0.30f, 0.680f, 0.020f}, kSuit, 0.80f},
+    {corner_field, corner_mask, {-0.76f, 0.130f, -2.140f}, {0.76f, 0.600f, -1.580f}, kCarbon, 1.0f},
+    {corner_field, corner_mask, {-0.68f, 0.130f, 1.250f}, {0.68f, 0.600f, 1.820f}, kCarbon, 1.0f},
+    {wheel_grip_field, nullptr, {-0.17f, 0.470f, -0.640f}, {0.17f, 0.680f, -0.510f}, kDark, 0.55f},
+    {headrest_field, nullptr, {-0.23f, 0.460f, -0.600f}, {0.23f, 0.720f, 0.080f}, kFoam, 1.0f},
+};
+
+}
+
+extern "C" uint32_t apex_piece_count() { return sizeof(kPieces) / sizeof(kPieces[0]); }
+
+extern "C" Mesh* apex_sculpt(uint32_t piece, float cell, uint32_t slab, uint32_t slabs) {
+  Mesh* mesh = static_cast<Mesh*>(std::calloc(1, sizeof(Mesh)));
+  const Piece& p = kPieces[piece];
+  sculpt(*mesh, p.field, p.mask, p.low, p.high, cell * p.fineness, p.material, int(slab), int(slabs));
+  return mesh;
 }
 
 extern "C" Mesh* apex_build_car(uint32_t part) {
   Mesh* mesh = static_cast<Mesh*>(std::calloc(1, sizeof(Mesh)));
-  if (part == 0) {
-    build_tub(*mesh);
-    build_engine_cover(*mesh);
-    build_sidepod(*mesh, -1.0f);
-    build_sidepod(*mesh, 1.0f);
-    build_floor(*mesh);
-    build_front_wing(*mesh);
-    build_rear_wing(*mesh);
-    build_suspension(*mesh);
-    build_cockpit(*mesh);
-  } else {
-    build_wheel(*mesh, part <= 2 ? 0.305f : 0.405f, part % 2 == 1 ? -1.0f : 1.0f);
-  }
+  if (part == 0) build_floor(*mesh);
+  if (part == 1) build_front_wing(*mesh);
+  if (part == 2) build_rear_wing(*mesh);
+  if (part == 3) build_suspension(*mesh);
+  if (part == 4) build_details(*mesh);
+  if (part >= 5) build_wheel(*mesh, part <= 6 ? 0.280f : 0.375f, part % 2 == 1 ? -1.0f : 1.0f);
   return mesh;
 }
 

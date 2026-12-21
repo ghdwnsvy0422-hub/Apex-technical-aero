@@ -18,7 +18,6 @@ fn motion(now: vec4f, before: vec4f) -> vec2f {
 
 @fragment fn object_thin(in: ObjectOut, @builtin(front_facing) front: bool) -> Thin {
   if (in.material == 14u && object.params.x <= 0.5) { discard; }
-  if (in.material == 15u && object.params.x > 0.5) { discard; }
   let n = normalize(in.normal) * select(-1.0, 1.0, front);
   return Thin(vec4f(motion(in.now, in.before), encode_normal(n)));
 }

@@ -213,7 +213,7 @@ impl Sky {
             }
         }
         let measured = luma(sun) * sun_direction.y;
-        let warm = Vec3::new(1.0, 0.925, 0.815);
+        let warm = Vec3::new(1.0, 0.95, 0.875);
         let strength = (luma(upward) * 4.6).max(measured.min(luma(upward) * 7.0)) / sun_direction.y / luma(warm);
         let sun_colour = warm * strength;
         let ground = (upward + sun_colour * sun_direction.y * 0.8) * Vec3::new(0.095, 0.105, 0.075) / std::f32::consts::PI;

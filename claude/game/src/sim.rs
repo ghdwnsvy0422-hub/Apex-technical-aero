@@ -2,8 +2,8 @@ use crate::track::{Surface, Track};
 use glam::{EulerRot, Mat3, Mat4, Quat, Vec3};
 
 pub const TICK: f32 = 1.0 / 240.0;
-pub const WHEELBASE: f32 = 3.60;
-pub const TRACK_WIDTH: f32 = 1.60;
+pub const WHEELBASE: f32 = 3.40;
+pub const TRACK_WIDTH: [f32; 2] = [1.62, 1.525];
 pub const WHEEL_RADIUS: f32 = 0.36;
 pub const FRONT_AXLE_Z: f32 = -WHEELBASE * 0.54;
 pub const REAR_AXLE_Z: f32 = WHEELBASE * 0.46;
@@ -134,8 +134,13 @@ fn torque_share(rpm: f32) -> f32 {
     (1.0 - 0.55 * x * x).clamp(0.0, 1.0)
 }
 
+pub fn wheel_centre(index: usize) -> Vec3 {
+    let mount = wheel_mount(index);
+    Vec3::new(mount.x, WHEEL_RADIUS, mount.z)
+}
+
 fn wheel_mount(index: usize) -> Vec3 {
-    let x = if index % 2 == 0 { -0.5 } else { 0.5 } * TRACK_WIDTH;
+    let x = if index % 2 == 0 { -0.5 } else { 0.5 } * TRACK_WIDTH[index / 2];
     let z = if index < 2 { FRONT_AXLE_Z } else { REAR_AXLE_Z };
     Vec3::new(x, 0.0, z)
 }

@@ -162,8 +162,8 @@ fn film(colour: vec3f) -> vec3f {
   v = clamp(log2(max(v, vec3f(1e-10))), vec3f(-12.47393), vec3f(4.026069));
   v = agx_curve((v + 12.47393) / 16.5);
   let luma = dot(v, vec3f(0.2126, 0.7152, 0.0722));
-  v = pow(max(v, vec3f(0.0)), vec3f(1.24));
-  v = max(mix(vec3f(pow(luma, 1.24)), v, 1.26), vec3f(0.0));
+  v = pow(max(v, vec3f(0.0)), vec3f(1.32));
+  v = max(mix(vec3f(pow(luma, 1.32)), v, 1.38), vec3f(0.0));
   return pow(clamp(out * v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
 }
 
@@ -180,8 +180,8 @@ fn exposed(uv: vec2f) -> vec3f {
   let limit = colour * 0.35 + 0.02;
   colour = max(colour + clamp((colour - around) * 0.28, -limit, limit), vec3f(0.0));
   let bloom = textureSampleLevel(second, smooth_sampler, in.uv, 0.0).rgb;
-  colour = mix(colour, bloom, 0.045);
-  let vignette = 1.0 - 0.34 * smoothstep(0.25, 0.95, length(centred * vec2f(1.15, 1.0)) * 1.25);
+  colour = mix(colour, bloom / 6.0, 0.075);
+  let vignette = 1.0 - 0.18 * smoothstep(0.25, 0.95, length(centred * vec2f(1.15, 1.0)) * 1.25);
   colour = film(colour * post.look.y * vignette);
   let grain = interleaved(in.clip.xy + vec2f(post.look.z * 37.0, post.look.z * 17.0)) - 0.5;
   colour = max(colour + grain * 0.0045 * sqrt(colour + 0.002), vec3f(0.0));

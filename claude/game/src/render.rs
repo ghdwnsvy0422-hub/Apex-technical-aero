@@ -1,6 +1,7 @@
 use crate::assets::{self, Ink, Pixels, Sky};
 use crate::hud::{Hud, HudVertex};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
+use crate::sim::wheel_centre;
 use crate::world::{Chunk, Plant, PlantPatch, World};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
@@ -26,15 +27,16 @@ pub struct Quality {
     pub capture_size: u32,
     pub capture_faces: u32,
     pub grass_distance: f32,
+    pub body_cell: f32,
 }
 
 impl Quality {
     pub fn named(name: &str) -> Quality {
         match name {
-            "low" => Quality { shadow_size: 1024, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0 },
-            "medium" => Quality { shadow_size: 2048, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0 },
-            "ultra" => Quality { shadow_size: 4096, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0 },
-            _ => Quality { shadow_size: 2048, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0 },
+            "low" => Quality { shadow_size: 1024, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, body_cell: 0.016 },
+            "medium" => Quality { shadow_size: 2048, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, body_cell: 0.011 },
+            "ultra" => Quality { shadow_size: 4096, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, body_cell: 0.0075 },
+            _ => Quality { shadow_size: 2048, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, body_cell: 0.0075 },
         }
     }
 }
@@ -814,9 +816,11 @@ impl Renderer {
             (1, BindingResource::TextureView(&glyph_view)),
             (2, BindingResource::Sampler(&shared.clamped)),
         ]);
-        let car_spans = (0..5)
-            .map(|part| {
-                let mesh = Mesh::car(part);
+        let cell = std::env::var("APEX_CELL").ok().and_then(|c| c.parse().ok()).unwrap_or(quality.body_cell);
+        let parts = Mesh::car_parts(cell, std::array::from_fn(wheel_centre), &assets::folder().join("cache"));
+        let car_spans = parts
+            .into_iter()
+            .map(|mesh| {
                 let bounds = Bounds::around(mesh.vertices.iter().map(|v| &v.pos));
                 object_span(&device, &mesh.vertices, &mesh.indices, bounds)
             })
@@ -883,7 +887,7 @@ impl Renderer {
             targets: None,
             previous_view_proj: Mat4::ZERO,
             previous_objects: Vec::new(),
-            exposure: 4.6 / light,
+            exposure: 6.8 / light,
             grid_line: track_length,
             capture_depth: capture_depth.create_view(&Default::default()),
             near_ready: false,

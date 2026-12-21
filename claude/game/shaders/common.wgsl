@@ -158,7 +158,7 @@ fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
   let v = normalize(frame.eye.xyz - world);
   let l = frame.sun_direction.xyz;
   let n = s.normal;
-  let nv = max(abs(dot(n, v)), 1e-3);
+  let nv = max(dot(n, v), 0.02);
   let nl = dot(n, l);
   let variance = dpdx(n) * dpdx(n) + dpdy(n) * dpdy(n);
   let spread = min(dot(variance, vec3f(1.0)) * 0.5, 0.18);
@@ -198,13 +198,16 @@ fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
 
   if (s.coat > 0.0) {
     let cn = s.coat_normal;
-    let cnv = max(abs(dot(cn, v)), 1e-3);
+    let cnv = max(dot(cn, v), 0.02);
+    let cv = dpdx(cn) * dpdx(cn) + dpdy(cn) * dpdy(cn);
+    let coat_roughness = clamp(sqrt(sqrt(0.00003 + min(dot(cv, vec3f(1.0)) * 0.5, 0.1))), 0.06, 0.6);
     let cr = reflect(-v, cn);
+    let coat_ao = clamp(pow(cnv + ao, 0.45) - 1.0 + ao, 0.0, 1.0);
     let cf = (0.04 + 0.96 * pow(1.0 - cnv, 5.0)) * s.coat;
-    var gloss = reflected(cr, 0.03, s.local_reflection) * cf * mix(1.0, specular_ao, 0.7);
+    var gloss = reflected(cr, coat_roughness, s.local_reflection) * cf * coat_ao;
     let cnl = dot(cn, l);
     if (cnl > 0.0 && sun > 0.0) {
-      let ca = 0.0036;
+      let ca = coat_roughness * coat_roughness;
       let cs = (0.04 + 0.96 * pow(1.0 - vh, 5.0)) * s.coat;
       gloss += min(distribution(max(dot(cn, h), 0.0), ca) * visibility(cnv, cnl, ca), 900.0) * cs * radiance * cnl;
     }
