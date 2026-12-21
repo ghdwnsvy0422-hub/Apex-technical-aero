@@ -1,0 +1,401 @@
+use crate::track::{Surface, Track};
+use glam::{EulerRot, Mat3, Mat4, Quat, Vec3};
+
+pub const TICK: f32 = 1.0 / 240.0;
+pub const WHEELBASE: f32 = 3.60;
+pub const TRACK_WIDTH: f32 = 1.60;
+pub const WHEEL_RADIUS: f32 = 0.36;
+pub const FRONT_AXLE_Z: f32 = -WHEELBASE * 0.54;
+pub const REAR_AXLE_Z: f32 = WHEELBASE * 0.46;
+pub const GEARS: usize = 8;
+const MASS: f32 = 800.0;
+const GRAVITY: f32 = 9.81;
+const REST_LENGTH: f32 = 0.12;
+const TRAVEL: f32 = 0.10;
+const STIFFNESS: f32 = 130_000.0;
+const BUMP_STOP: f32 = 600_000.0;
+const DAMPING_COMPRESSION: f32 = 5500.0;
+const DAMPING_REBOUND: f32 = 7500.0;
+const CONTACT_DEPTH: f32 = REST_LENGTH + WHEEL_RADIUS;
+const COM_OFFSET: f32 = 0.28 - CONTACT_DEPTH;
+const STATIC_COMPRESSION: f32 = MASS * GRAVITY * 0.25 / STIFFNESS;
+const WHEEL_INERTIA: f32 = 0.9 * 12.0 * WHEEL_RADIUS * WHEEL_RADIUS;
+const ENGINE_INERTIA: f32 = 0.10;
+const TYRE_FRICTION: f32 = 1.70;
+const LOAD_SENSITIVITY: f32 = 0.85;
+const REFERENCE_LOAD: f32 = 2000.0;
+const ROLLING_RESISTANCE: f32 = 0.014;
+const IDLE_RPM: f32 = 3500.0;
+pub const MAX_RPM: f32 = 13_000.0;
+const PEAK_RPM: f32 = 10_500.0;
+const PEAK_TORQUE: f32 = 480.0;
+const RATIOS: [f32; GEARS] = [3.90, 3.10, 2.60, 2.25, 1.98, 1.76, 1.58, 1.41];
+const FINAL_DRIVE: f32 = 3.40;
+const EFFICIENCY: f32 = 0.95;
+const SHIFT_UP: f32 = 12_400.0;
+const SHIFT_DOWN: f32 = 8200.0;
+const SHIFT_TIME: f32 = 0.06;
+const SHIFT_COOLDOWN: f32 = 0.30;
+const MAX_BRAKE: f32 = 9000.0;
+const BRAKE_BALANCE: f32 = 0.58;
+const DOWNFORCE_AREA: f32 = 4.0;
+const DRAG_AREA: f32 = 0.70 + 0.16 * DOWNFORCE_AREA;
+const AIR: f32 = 1.225;
+const AERO_BALANCE: f32 = 0.43;
+const MAX_STEER: f32 = 0.36;
+const HIGH_SPEED_STEER: f32 = 0.22;
+const STEER_REFERENCE: f32 = 75.0;
+const LOW_SPEED: f32 = 2.0;
+const HULL: [(f32, f32); 4] = [(-0.95, -2.75), (0.95, -2.75), (-0.95, 2.35), (0.95, 2.35)];
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Controls {
+    pub throttle: f32,
+    pub brake: f32,
+    pub steer: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Wheel {
+    pub steer: f32,
+    pub spin: f32,
+    pub angle: f32,
+    pub compression: f32,
+    pub load: f32,
+    pub slip_ratio: f32,
+    pub slip_angle: f32,
+    pub sliding: f32,
+    pub grounded: bool,
+    pub contact: Vec3,
+    pub surface: Surface,
+    heat: f32,
+}
+
+impl Default for Wheel {
+    fn default() -> Self {
+        Wheel {
+            steer: 0.0,
+            spin: 0.0,
+            angle: 0.0,
+            compression: STATIC_COMPRESSION,
+            load: 0.0,
+            slip_ratio: 0.0,
+            slip_angle: 0.0,
+            sliding: 0.0,
+            grounded: false,
+            contact: Vec3::ZERO,
+            surface: Surface::Road,
+            heat: 0.0,
+        }
+    }
+}
+
+impl Wheel {
+    pub fn brake_heat(&self) -> f32 {
+        self.heat
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Car {
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub velocity: Vec3,
+    pub spin: Vec3,
+    pub wheels: [Wheel; 4],
+    pub controls: Controls,
+    pub gear: usize,
+    pub rpm: f32,
+    pub acceleration: Vec3,
+    pub impact: f32,
+    shift_timer: f32,
+    cooldown: f32,
+    hint: usize,
+}
+
+fn magic(slip: f32, b: f32, c: f32, e: f32) -> f32 {
+    let x = b * slip;
+    (c * (x - e * (x - x.atan())).atan()).sin()
+}
+
+pub fn longitudinal_grip(slip: f32) -> f32 {
+    magic(slip, 12.0, 1.60, 0.60)
+}
+
+pub fn lateral_grip(slip: f32) -> f32 {
+    magic(slip, 23.0, 1.40, 0.60)
+}
+
+fn torque_share(rpm: f32) -> f32 {
+    if rpm > MAX_RPM {
+        return 0.0;
+    }
+    let x = (rpm - PEAK_RPM) / (PEAK_RPM - IDLE_RPM);
+    (1.0 - 0.55 * x * x).clamp(0.0, 1.0)
+}
+
+fn wheel_mount(index: usize) -> Vec3 {
+    let x = if index % 2 == 0 { -0.5 } else { 0.5 } * TRACK_WIDTH;
+    let z = if index < 2 { FRONT_AXLE_Z } else { REAR_AXLE_Z };
+    Vec3::new(x, 0.0, z)
+}
+
+impl Car {
+    pub fn on_grid(track: &Track, s: f32, d: f32) -> Car {
+        let sample = track.at(s);
+        let (index, _) = track.sample_at(s);
+        let (height, _) = track.profile(&sample, d);
+        let ground = sample.pos + sample.right * d;
+        let back = -sample.tangent;
+        let rotation = Quat::from_mat3(&Mat3::from_cols(sample.right, Vec3::Y, back));
+        let origin = Vec3::new(ground.x, height + CONTACT_DEPTH - STATIC_COMPRESSION, ground.z);
+        Car {
+            position: origin + Vec3::Y * COM_OFFSET,
+            rotation,
+            velocity: Vec3::ZERO,
+            spin: Vec3::ZERO,
+            wheels: [Wheel::default(); 4],
+            controls: Controls::default(),
+            gear: 0,
+            rpm: IDLE_RPM,
+            acceleration: Vec3::ZERO,
+            impact: 0.0,
+            shift_timer: 0.0,
+            cooldown: 0.0,
+            hint: index,
+        }
+    }
+
+    pub fn forward(&self) -> Vec3 {
+        self.rotation * Vec3::NEG_Z
+    }
+
+    pub fn up(&self) -> Vec3 {
+        self.rotation * Vec3::Y
+    }
+
+    pub fn speed_kph(&self) -> f32 {
+        self.velocity.length() * 3.6
+    }
+
+    pub fn track_index(&self) -> usize {
+        self.hint
+    }
+
+    fn mount_origin(&self) -> Vec3 {
+        self.position - self.up() * COM_OFFSET
+    }
+
+    pub fn body_transform(&self) -> Mat4 {
+        let origin = self.mount_origin() - self.up() * (CONTACT_DEPTH - STATIC_COMPRESSION);
+        Mat4::from_rotation_translation(self.rotation, origin)
+    }
+
+    pub fn wheel_transform(&self, index: usize) -> Mat4 {
+        let wheel = &self.wheels[index];
+        let mount = wheel_mount(index);
+        let drop = REST_LENGTH - wheel.compression.min(TRAVEL);
+        let camber = if index < 2 { 0.05 } else { 0.025 } * if index % 2 == 0 { -1.0 } else { 1.0 };
+        let local = Quat::from_euler(EulerRot::YZX, -wheel.steer, camber, -wheel.angle);
+        Mat4::from_translation(self.mount_origin())
+            * Mat4::from_quat(self.rotation)
+            * Mat4::from_rotation_translation(local, mount - Vec3::Y * drop)
+    }
+
+    pub fn step(&mut self, track: &Track) {
+        self.shift_timer = (self.shift_timer - TICK).max(0.0);
+        self.cooldown = (self.cooldown - TICK).max(0.0);
+        self.impact *= 1.0 - 4.0 * TICK;
+        let before = self.velocity;
+        let mut force = Vec3::NEG_Y * MASS * GRAVITY;
+        let mut torque = Vec3::ZERO;
+
+        let speed = self.velocity.length();
+        let authority = 1.0 + (HIGH_SPEED_STEER - 1.0) * (speed / STEER_REFERENCE).min(1.0);
+        let angle = self.controls.steer.clamp(-1.0, 1.0) * MAX_STEER * authority;
+        self.wheels[0].steer = angle;
+        self.wheels[1].steer = angle;
+
+        let drive = self.powertrain();
+        for index in 0..4 {
+            self.simulate_wheel(index, drive, track, &mut force, &mut torque);
+        }
+
+        let pressure = 0.5 * AIR * speed;
+        force -= self.velocity * pressure * DRAG_AREA;
+        let down = -self.up() * pressure * speed * DOWNFORCE_AREA;
+        let origin = self.mount_origin();
+        for (z, share) in [(FRONT_AXLE_Z, AERO_BALANCE), (REAR_AXLE_Z, 1.0 - AERO_BALANCE)] {
+            let arm = origin + self.rotation * Vec3::new(0.0, 0.0, z) - self.position;
+            force += down * share;
+            torque += arm.cross(down * share);
+        }
+
+        self.velocity += force / MASS * TICK;
+        let inertia = Vec3::new(
+            MASS / 12.0 * (0.25 + 23.04),
+            MASS / 12.0 * (1.0 + 23.04),
+            MASS / 12.0 * (2.56 + 0.25),
+        );
+        let local_spin = self.rotation.inverse() * self.spin;
+        let local_torque = self.rotation.inverse() * torque - local_spin.cross(inertia * local_spin);
+        self.spin += self.rotation * (local_torque / inertia) * TICK;
+        self.position += self.velocity * TICK;
+        self.rotation = (Quat::from_scaled_axis(self.spin * TICK) * self.rotation).normalize();
+        self.resolve_barriers(track);
+        self.acceleration = self
+            .acceleration
+            .lerp((self.velocity - before) / TICK, 1.0 - (-TICK * 12.0f32).exp());
+        self.hint = track
+            .locate(self.position.x, self.position.z, Some(self.hint))
+            .index;
+    }
+
+    pub fn needs_rescue(&self) -> bool {
+        self.up().y < 0.35 || !self.position.is_finite()
+    }
+
+    fn powertrain(&mut self) -> f32 {
+        let to_rpm = 60.0 / std::f32::consts::TAU;
+        let ratio = RATIOS[self.gear] * FINAL_DRIVE;
+        let driven = (self.wheels[2].spin + self.wheels[3].spin) * 0.5;
+        self.rpm = (driven.abs() * ratio * to_rpm).max(IDLE_RPM);
+        let road = self.velocity.dot(self.forward()).abs() / WHEEL_RADIUS * ratio * to_rpm;
+        if self.shift_timer <= 0.0 && self.cooldown <= 0.0 {
+            let reference = self.rpm.min(road.max(IDLE_RPM));
+            let next = if reference >= SHIFT_UP && self.gear + 1 < GEARS {
+                self.gear + 1
+            } else if reference <= SHIFT_DOWN && self.gear > 0 {
+                self.gear - 1
+            } else {
+                self.gear
+            };
+            if next != self.gear {
+                self.gear = next;
+                self.shift_timer = SHIFT_TIME;
+                self.cooldown = SHIFT_COOLDOWN;
+            }
+        }
+        let throttle = if self.shift_timer > 0.0 { 0.0 } else { self.controls.throttle.clamp(0.0, 1.0) };
+        PEAK_TORQUE * torque_share(self.rpm) * throttle * ratio * EFFICIENCY * 0.5
+    }
+
+    fn simulate_wheel(&mut self, index: usize, drive: f32, track: &Track, force: &mut Vec3, torque: &mut Vec3) {
+        let front = index < 2;
+        let up = self.up();
+        let mount = self.mount_origin() + self.rotation * wheel_mount(index);
+        let (height, normal, surface, _) = track.ground(mount.x, mount.z, Some(self.hint));
+        let distance = (mount.y - height) * normal.y / up.dot(normal).max(0.2);
+        let share = if front { BRAKE_BALANCE } else { 1.0 - BRAKE_BALANCE };
+        let brake = MAX_BRAKE * share * 0.5 * self.controls.brake.clamp(0.0, 1.0);
+        let ratio = RATIOS[self.gear] * FINAL_DRIVE;
+        let inertia = if front {
+            WHEEL_INERTIA
+        } else {
+            WHEEL_INERTIA + ENGINE_INERTIA * ratio * ratio * 0.5
+        };
+        let drive = if front { 0.0 } else { drive };
+        let (velocity, spin, position) = (self.velocity, self.spin, self.position);
+        let forward_axis = self.forward();
+        let wheel = &mut self.wheels[index];
+        let heating = brake * wheel.spin.abs() * 6e-6;
+        wheel.heat = (wheel.heat + (heating - wheel.heat * 0.9) * TICK).clamp(0.0, 1.0);
+        wheel.angle = (wheel.angle + wheel.spin * TICK).rem_euclid(std::f32::consts::TAU);
+        wheel.surface = surface;
+
+        if distance > CONTACT_DEPTH {
+            wheel.grounded = false;
+            wheel.compression = (wheel.compression - TICK * 2.0).max(0.0);
+            wheel.load = 0.0;
+            wheel.sliding = 0.0;
+            integrate_spin(wheel, drive, brake, 0.0, inertia, 0.0);
+            return;
+        }
+        wheel.grounded = true;
+        let contact = mount - up * distance;
+        wheel.contact = contact;
+        let squash = CONTACT_DEPTH - distance;
+        wheel.compression = squash;
+        let arm = contact - position;
+        let at_contact = velocity + spin.cross(arm);
+        let axis_speed = at_contact.dot(up);
+        let damping = if axis_speed < 0.0 { DAMPING_COMPRESSION } else { DAMPING_REBOUND };
+        let spring = STIFFNESS * squash + BUMP_STOP * (squash - TRAVEL).max(0.0);
+        let load = (spring - damping * axis_speed).max(0.0);
+        wheel.load = load;
+
+        let heading = Quat::from_axis_angle(up, -wheel.steer) * forward_axis;
+        let along = (heading - normal * heading.dot(normal)).normalize();
+        let across = along.cross(normal).normalize();
+        let forward_speed = at_contact.dot(along);
+        let side_speed = at_contact.dot(across);
+        let reference = forward_speed.abs().max(LOW_SPEED);
+        let slip_speed = wheel.spin * WHEEL_RADIUS - forward_speed;
+        wheel.slip_ratio = slip_speed / reference;
+        wheel.slip_angle = (-side_speed).atan2(reference);
+        let mut demand = glam::Vec2::new(longitudinal_grip(wheel.slip_ratio), lateral_grip(wheel.slip_angle));
+        if demand.length() > 1.0 {
+            demand = demand.normalize();
+        }
+        let friction = TYRE_FRICTION * surface.grip();
+        let limit = friction * REFERENCE_LOAD * (load / REFERENCE_LOAD).powf(LOAD_SENSITIVITY);
+        let arrest = MASS * 0.25 * 0.5 * side_speed.abs() / TICK;
+        let lateral = (demand.y * limit).clamp(-arrest, arrest);
+        let stale = demand.x * limit;
+        let stiffness = if slip_speed.abs() < 0.001 { 0.0 } else { (stale / slip_speed).max(0.0) };
+        let rolling = ROLLING_RESISTANCE * load * WHEEL_RADIUS;
+        integrate_spin(wheel, drive, brake + rolling, stale, inertia, stiffness);
+        let available = limit * (1.0 - demand.y * demand.y).max(0.0).sqrt();
+        let settled = wheel.spin * WHEEL_RADIUS - forward_speed;
+        let longitudinal = if slip_speed.abs() < 0.001 {
+            stale.clamp(-available, available)
+        } else {
+            (stale * settled / slip_speed).clamp(-available, available)
+        };
+        wheel.sliding = (settled * settled + side_speed * side_speed).sqrt() * (load / REFERENCE_LOAD).min(2.0);
+        let plough = -along * surface.drag() * load * (forward_speed / 5.0).clamp(-1.0, 1.0);
+        let total = up * load + along * longitudinal + across * lateral + plough;
+        *force += total;
+        *torque += arm.cross(total);
+    }
+
+    fn resolve_barriers(&mut self, track: &Track) {
+        for (x, z) in HULL {
+            let arm = self.rotation * Vec3::new(x, 0.0, z);
+            let point = self.position + arm;
+            let located = track.locate(point.x, point.z, Some(self.hint));
+            let sample = track.interpolated(located.index, located.blend);
+            let side = (located.d > 0.0) as usize;
+            let depth = located.d.abs() - sample.barrier[side];
+            if depth <= 0.0 {
+                continue;
+            }
+            let normal = if side == 1 { -sample.right } else { sample.right };
+            self.position += normal * depth;
+            let closing = (self.velocity + self.spin.cross(arm)).dot(normal);
+            if closing >= 0.0 {
+                continue;
+            }
+            let yaw_inertia = MASS / 12.0 * 24.04;
+            let lever = arm.cross(normal).y;
+            let effective = 1.0 / (1.0 / MASS + lever * lever / yaw_inertia);
+            let push = -closing * 1.2 * effective;
+            let along = sample.tangent * self.velocity.dot(sample.tangent).signum();
+            let impulse = normal * push - along * push * 0.25;
+            self.velocity += impulse / MASS;
+            self.spin.y += arm.cross(impulse).y / yaw_inertia;
+            self.impact = self.impact.max(-closing);
+        }
+    }
+}
+
+fn integrate_spin(wheel: &mut Wheel, drive: f32, braking: f32, tyre: f32, inertia: f32, stiffness: f32) {
+    let resisted = inertia + stiffness * WHEEL_RADIUS * WHEEL_RADIUS * TICK;
+    wheel.spin += (drive - tyre * WHEEL_RADIUS) / resisted * TICK;
+    let stop = braking / resisted * TICK;
+    if wheel.spin.abs() <= stop {
+        wheel.spin = 0.0;
+    } else {
+        wheel.spin -= wheel.spin.signum() * stop;
+    }
+}

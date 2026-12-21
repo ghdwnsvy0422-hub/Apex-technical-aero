@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+import concurrent.futures
+import hashlib
+import json
+import pathlib
+import sys
+import urllib.request
+
+ROOT = pathlib.Path(__file__).parent
+OUT = ROOT / "assets"
+RAW = ROOT / "assets_raw"
+API = "https://api.polyhaven.com/files/"
+AGENT = {"User-Agent": "asset-fetch"}
+TEXTURES = {
+    "asphalt_track": "2k",
+    "leafy_grass": "2k",
+    "gravel_floor_02": "1k",
+    "concrete_wall_008": "1k",
+}
+MAPS = {"Diffuse": "diff", "nor_gl": "nor", "Rough": "rough"}
+SKY = ("kloofendal_48d_partly_cloudy_puresky", "4k")
+TREES = ["fir_tree_01", "jacaranda_tree", "tree_small_02", "island_tree_01"]
+FONTS = {
+    "font_bold.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/rajdhani/Rajdhani-Bold.ttf",
+    "font_medium.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/rajdhani/Rajdhani-SemiBold.ttf",
+}
+
+
+def read(url):
+    return urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=60)
+
+
+def listing(asset):
+    return json.load(read(API + asset))
+
+
+def job(url, path, md5=None):
+    if path.exists():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.md5()
+    part = path.with_suffix(path.suffix + ".part")
+    with read(url) as source, open(part, "wb") as sink:
+        while block := source.read(1 << 20):
+            digest.update(block)
+            sink.write(block)
+    if md5 and digest.hexdigest() != md5:
+        part.unlink()
+        raise RuntimeError(f"checksum mismatch: {path.name}")
+    part.rename(path)
+    return path
+
+
+def main():
+    jobs = [(url, OUT / name, None) for name, url in FONTS.items()]
+    for asset, size in TEXTURES.items():
+        files = listing(asset)
+        for source, short in MAPS.items():
+            entry = files[source][size]["jpg"]
+            jobs.append((entry["url"], OUT / f"{asset}_{short}.jpg", entry["md5"]))
+    entry = listing(SKY[0])["hdri"][SKY[1]]["hdr"]
+    jobs.append((entry["url"], OUT / "sky.hdr", entry["md5"]))
+    if "--trees" in sys.argv:
+        for tree in TREES:
+            entry = listing(tree)["gltf"]["1k"]["gltf"]
+            jobs.append((entry["url"], RAW / tree / f"{tree}.gltf", entry["md5"]))
+            for name, item in entry["include"].items():
+                if "_arm_" not in name:
+                    jobs.append((item["url"], RAW / tree / name, item["md5"]))
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        for path in pool.map(lambda item: job(*item), jobs):
+            print(path.relative_to(ROOT), path.stat().st_size)
+
+
+main()

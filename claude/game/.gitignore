@@ -1,0 +1,7 @@
+target/
+assets/*
+!assets/trees_albedo.png
+!assets/trees_normal.png
+assets_raw/
+shots/
+dist/
