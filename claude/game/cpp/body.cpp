@@ -111,7 +111,8 @@ float cockpit_distance(V3 p) {
 
 float inlet_distance(V3 p) {
   float shell = loft_distance(kPod, size_of(kPod), {p.x, p.y, std::fmax(p.z, -0.400f)}, 0.019f);
-  return std::fmax(shell, std::fmax(p.z - 0.05f, -0.55f - p.z));
+  float wall = 0.020f - loft_distance(kTub, size_of(kTub), p);
+  return smooth_max(std::fmax(shell, std::fmax(p.z - 0.05f, -0.55f - p.z)), wall, 0.020f);
 }
 
 float airbox_distance(V3 p) {
@@ -155,8 +156,8 @@ float body_field(V3 p) {
   float d = bodywork(p);
   if (p.z > -1.1f && p.z < 0.3f) d = smooth_max(d, -cockpit_distance(p), 0.020f);
   if (p.y > 0.45f && p.z > -1.2f && p.z < 0.4f) d = smooth_min(d, halo_distance(p), 0.050f);
-  if (p.z < 0.3f && p.z > -0.8f) d = smooth_max(d, -inlet_distance(p), 0.014f);
-  if (p.z > -0.2f && p.z < 0.6f) d = smooth_max(d, -airbox_distance(p), 0.012f);
+  if (p.z < 0.3f && p.z > -0.8f) d = smooth_max(d, -inlet_distance(p), 0.020f);
+  if (p.z > -0.2f && p.z < 0.6f) d = smooth_max(d, -airbox_distance(p), 0.018f);
   if (p.z > 1.4f) {
     float hole = exit_distance(p);
     float keep = loft_distance(kGearbox, size_of(kGearbox), p);
@@ -183,8 +184,6 @@ float helmet_field(V3 p) {
   float jaw = ellipsoid_distance(q, {0, -0.062f, -0.058f}, {0.094f, 0.068f, 0.098f});
   float neck = ellipsoid_distance(q, {0, -0.090f, 0.030f}, {0.096f, 0.062f, 0.098f});
   float d = smooth_min(smooth_min(shell, jaw, 0.060f), neck, 0.050f);
-  float lens = std::fmax(std::fabs(q.y - 0.012f - q.z * 0.06f) - 0.040f, q.z - 0.012f);
-  d = smooth_max(d, -smooth_max(std::fabs(d + 0.001f) - 0.0022f, std::fabs(lens) - 0.0022f, 0.002f), 0.002f);
   float lip = ellipsoid_distance(q, {0, 0.108f, 0.105f}, {0.070f, 0.010f, 0.062f});
   d = smooth_min(d, lip, 0.030f);
   float vent = capsule_distance(q, {0.024f, -0.072f, -0.170f}, {0.052f, -0.066f, -0.150f}, 0.007f, 0.007f);
@@ -194,7 +193,8 @@ float helmet_field(V3 p) {
 
 float helmet_mask(V3 p) {
   V3 q = p - kHead;
-  return -std::fmax(std::fabs(q.y - 0.012f - q.z * 0.06f) - 0.040f, q.z - 0.012f);
+  float tall = 0.041f - 0.016f * smooth(-0.075f, 0.020f, q.z);
+  return -smooth_max(std::fabs(q.y - 0.012f - q.z * 0.06f) - tall, q.z - 0.016f, 0.014f);
 }
 
 float driver_field(V3 p) {

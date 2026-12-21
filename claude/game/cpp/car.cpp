@@ -265,19 +265,14 @@ void panel(Mesh& mesh, int rows, int columns, float thickness, uint32_t material
   auto front = face(1.0f), back = face(-1.0f);
   grid(mesh, rows, columns, front, shade);
   grid(mesh, rows, columns, [&](float u, float v) { return back(1.0f - u, v); }, shade);
-  auto rim = [&](float u, float v) {
-    float x = u * 4.0f;
-    int side = int(x) % 4;
-    float t = x - int(x);
-    if (u >= 1.0f) {
-      side = 3;
-      t = 1.0f;
-    }
-    float a = side == 0 ? t : side == 1 ? 1.0f : side == 2 ? 1.0f - t : 0.0f;
-    float b = side == 0 ? 0.0f : side == 1 ? t : side == 2 ? 1.0f : 1.0f - t;
-    return mix(back(a, b), front(a, b), v);
-  };
-  grid(mesh, 1, 4 * (rows > columns ? rows : columns), rim, shade);
+  for (int side = 0; side < 4; side++) {
+    auto rim = [&](float t, float v) {
+      float a = side == 0 ? t : side == 1 ? 1.0f : side == 2 ? 1.0f - t : 0.0f;
+      float b = side == 0 ? 0.0f : side == 1 ? t : side == 2 ? 1.0f : 1.0f - t;
+      return mix(back(a, b), front(a, b), v);
+    };
+    grid(mesh, 1, side % 2 == 0 ? columns : rows, rim, shade);
+  }
 }
 
 constexpr float kFrontAxle = -1.836f;
@@ -582,10 +577,10 @@ void build_details(Mesh& mesh) {
     return V3{0.0f, mixf(low, std::fmax(mixf(low + 0.02f, high, rise), low + 0.004f), v), z};
   });
   for (float side : {-1.0f, 1.0f}) {
-    for (int i = 0; i < 11; i++) {
-      float z = 0.300f + 0.058f * float(i);
+    for (int i = 0; i < 9; i++) {
+      float z = 0.280f + 0.068f * float(i);
       float reach = 0.150f - 0.006f * float(i);
-      float centre = mixf(0.480f, 0.335f, float(i) / 10.0f);
+      float centre = mixf(0.480f, 0.335f, float(i) / 8.0f);
       auto strip = [&](float lift_front, float lift_back, float shift, uint32_t material) {
         panel(mesh, 3, 14, 0.0022f, material, [&](float u, float v) {
           float x = centre + (u - 0.5f) * reach;
@@ -603,12 +598,12 @@ void build_details(Mesh& mesh) {
     block(mesh, {side * 0.560f, 0.745f, -0.602f}, {0.084f, 0.024f, 0.003f}, 0.03f, kMirror);
     arm(mesh, {side * 0.520f, 0.722f, -0.640f}, {side * 0.300f, 0.600f, -0.585f}, 0.050f, 0.008f, 0.4f, kCarbon);
     arm(mesh, {side * 0.610f, 0.720f, -0.635f}, {side * 0.560f, 0.590f, -0.300f}, 0.038f, 0.007f, 0.4f, kCarbon);
-    V3 mast[2] = {{side * 0.070f, 0.640f, -1.250f}, {side * 0.070f, 0.720f, -1.235f}};
-    tube(mesh, mast, 2, 0.012f, 0.0022f, {0, 0, 1}, kDark, 1, 12);
+    V3 mast[2] = {{side * 0.050f, 0.630f, -1.200f}, {side * 0.050f, 0.682f, -1.188f}};
+    tube(mesh, mast, 2, 0.008f, 0.0018f, {0, 0, 1}, kDark, 1, 12);
   }
-  strut(mesh, {0, 0.630f, -1.300f}, {0, 0.728f, -1.310f}, 0.010f, 0.004f, kCarbon);
-  V3 pitot[2] = {{0, 0.726f, -1.300f}, {0, 0.726f, -1.395f}};
-  tube(mesh, pitot, 2, 0.004f, 0.004f, {1, 0, 0}, kMetal, 1, 12);
+  strut(mesh, {0, 0.615f, -1.330f}, {0, 0.692f, -1.340f}, 0.007f, 0.003f, kCarbon);
+  V3 pitot[2] = {{0, 0.692f, -1.330f}, {0, 0.692f, -1.410f}};
+  tube(mesh, pitot, 2, 0.0032f, 0.0032f, {1, 0, 0}, kMetal, 1, 12);
   arm(mesh, {0, 1.018f, 0.200f}, {0, 0.955f, 0.215f}, 0.080f, 0.020f, 0.3f, kCarbon);
   pebble(mesh, {0, 1.030f, 0.195f}, {0.086f, 0.019f, 0.046f}, 3.0f, 30, kAccent);
   for (float x : {-0.052f, 0.052f}) bolt(mesh, {x, 1.030f, 0.151f}, {0, 0, 1}, 0.011f, 0.003f, kLens);
@@ -784,7 +779,7 @@ struct Piece {
 
 const Piece kPieces[] = {
     {body_field, body_mask, {-0.80f, 0.030f, -2.860f}, {0.80f, 1.010f, 2.260f}, kPaint, 1.0f},
-    {helmet_field, helmet_mask, {-0.14f, 0.560f, -0.380f}, {0.14f, 0.900f, 0.010f}, kHelmet, 0.62f},
+    {helmet_field, helmet_mask, {-0.14f, 0.560f, -0.380f}, {0.14f, 0.900f, 0.010f}, kHelmet, 0.45f},
     {driver_field, nullptr, {-0.30f, 0.270f, -0.640f}, {0.30f, 0.680f, 0.020f}, kSuit, 0.80f},
     {corner_field, corner_mask, {-0.76f, 0.130f, -2.140f}, {0.76f, 0.600f, -1.580f}, kCarbon, 1.0f},
     {corner_field, corner_mask, {-0.68f, 0.130f, 1.250f}, {0.68f, 0.600f, 1.820f}, kCarbon, 1.0f},

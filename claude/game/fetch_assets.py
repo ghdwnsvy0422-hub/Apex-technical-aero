@@ -3,6 +3,7 @@ import concurrent.futures
 import hashlib
 import json
 import pathlib
+import re
 import sys
 import urllib.request
 
@@ -20,9 +21,14 @@ TEXTURES = {
 MAPS = {"Diffuse": "diff", "nor_gl": "nor", "Rough": "rough"}
 SKY = ("kloofendal_48d_partly_cloudy_puresky", "4k")
 TREES = ["fir_tree_01", "jacaranda_tree", "tree_small_02", "island_tree_01"]
+FONT_CSS = "https://fonts.googleapis.com/css2?family="
 FONTS = {
-    "font_bold.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/rajdhani/Rajdhani-Bold.ttf",
-    "font_medium.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/rajdhani/Rajdhani-SemiBold.ttf",
+    "font_bold.ttf": "Rajdhani:wght@700",
+    "font_medium.ttf": "Rajdhani:wght@600",
+    "font_wide.ttf": "Montserrat:wght@800",
+    "font_slant.ttf": "Exo+2:ital,wght@1,800",
+    "font_narrow.ttf": "Barlow+Condensed:wght@700",
+    "font_round.ttf": "Poppins:wght@600",
 }
 
 
@@ -32,6 +38,10 @@ def read(url):
 
 def listing(asset):
     return json.load(read(API + asset))
+
+
+def font_url(family):
+    return re.search(r"url\((https://[^)]+\.ttf)\)", read(FONT_CSS + family).read().decode()).group(1)
 
 
 def job(url, path, md5=None):
@@ -52,7 +62,7 @@ def job(url, path, md5=None):
 
 
 def main():
-    jobs = [(url, OUT / name, None) for name, url in FONTS.items()]
+    jobs = [(font_url(family), OUT / name, None) for name, family in FONTS.items() if not (OUT / name).exists()]
     for asset, size in TEXTURES.items():
         files = listing(asset)
         for source, short in MAPS.items():
