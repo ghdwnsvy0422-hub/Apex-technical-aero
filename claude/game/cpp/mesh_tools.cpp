@@ -153,11 +153,11 @@ extern "C" void apex_optimize_vertex_cache(uint32_t* indices, uint32_t index_cou
   std::free(output);
 }
 
-extern "C" void apex_dent(Vertex* vertices, uint32_t count, V3 point, V3 push, float radius) {
+extern "C" void apex_dent(Vertex* vertices, uint32_t count, const V3* point, const V3* push, float radius) {
   for (uint32_t i = 0; i < count; i++) {
-    float distance = length(vertices[i].pos - point);
+    float distance = length(vertices[i].pos - *point);
     if (distance >= radius) continue;
     float t = 1.0f - distance / radius;
-    vertices[i].pos = vertices[i].pos + push * (t * t);
+    vertices[i].pos = vertices[i].pos + *push * (t * t);
   }
 }

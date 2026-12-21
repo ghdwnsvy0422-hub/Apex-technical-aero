@@ -1,1 +1,159 @@
-fn main() {}
+use apex::game::{parade, Game, View};
+use apex::hud::Status;
+use apex::render::{Quality, Renderer, Scene};
+use apex::sim::Controls;
+use apex::world::World;
+use glam::{Vec2, Vec3};
+use std::time::Instant;
+use wgpu::*;
+
+struct Options {
+    shot: Option<String>,
+    size: (u32, u32),
+    start: Option<f32>,
+    run: f32,
+    view: View,
+    orbit: Option<Vec<f32>>,
+    grid: usize,
+    hud: bool,
+    quality: String,
+    autopilot: bool,
+}
+
+fn options() -> Options {
+    let mut options = Options {
+        shot: None,
+        size: (1280, 720),
+        start: None,
+        run: 0.0,
+        view: View::Chase,
+        orbit: None,
+        grid: 1,
+        hud: true,
+        quality: "high".into(),
+        autopilot: false,
+    };
+    for argument in std::env::args().skip(1) {
+        let (key, value) = argument.split_once('=').unwrap_or((&argument, ""));
+        match key {
+            "--shot" => options.shot = Some(value.into()),
+            "--size" => {
+                if let Some((w, h)) = value.split_once('x') {
+                    options.size = (w.parse().unwrap_or(1280), h.parse().unwrap_or(720));
+                }
+            }
+            "--start" => options.start = value.parse().ok(),
+            "--run" => options.run = value.parse().unwrap_or(0.0),
+            "--view" => options.view = View::named(value),
+            "--orbit" => options.orbit = Some(value.split(',').filter_map(|v| v.parse().ok()).collect()),
+            "--grid" => options.grid = value.parse().unwrap_or(1),
+            "--no-hud" => options.hud = false,
+            "--quality" => options.quality = value.into(),
+            "--autopilot" => options.autopilot = true,
+            _ => eprintln!("unknown option {key}"),
+        }
+    }
+    options
+}
+
+fn shot(options: &Options, path: &str) -> Result<(), String> {
+    let clock = Instant::now();
+    let instance = Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).map_err(|e| e.to_string())?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).map_err(|e| e.to_string())?;
+    let mut game = Game::new(options.start);
+    game.view = options.view;
+    game.autopilot = true;
+    let world = World::build(&game.track);
+    println!("world {:?}", clock.elapsed());
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let quality = Quality::named(&options.quality);
+    let mut renderer = Renderer::new(device, queue, format, &world, game.track.length, quality)?;
+    println!("renderer {:?} {}", clock.elapsed(), renderer.describe_light());
+    let (width, height) = options.size;
+    renderer.resize(width, height);
+    let frame = 1.0 / 60.0;
+    let steps = (options.run / frame) as usize;
+    for _ in 0..steps {
+        game.advance(Controls::default(), frame);
+    }
+    let target = renderer.device().create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let passes = if options.run > 0.0 { 2 } else { 1 };
+    for pass in 0..passes {
+        if pass > 0 {
+            game.advance(Controls::default(), frame);
+        }
+        let camera = match &options.orbit {
+            Some(v) if v.len() >= 3 => {
+                let focus = Vec3::new(*v.get(3).unwrap_or(&0.0), *v.get(4).unwrap_or(&0.45), *v.get(5).unwrap_or(&-0.3));
+                game.orbit(v[0], v[1], v[2], focus, *v.get(6).unwrap_or(&32.0))
+            }
+            _ => game.camera(),
+        };
+        let cars = parade(&game, options.grid);
+        if options.hud {
+            let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None };
+            renderer.hud.build(Vec2::new(width as f32, height as f32), &status);
+        }
+        renderer.render(&view, options.size, &Scene {
+            camera,
+            cars: &cars,
+            particles: &game.particles,
+            time: game.time,
+            shutter: 0.5,
+            start_lights: if options.run > 0.0 { 0.0 } else { 1.0 },
+            refresh_reflections: pass == 0,
+        });
+    }
+    let device = renderer.device();
+    let row = (width * 4).next_multiple_of(256);
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: (row * height) as u64,
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        target.as_image_copy(),
+        TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+        },
+        target.size(),
+    );
+    renderer.queue().submit([encoder.finish()]);
+    buffer.slice(..).map_async(MapMode::Read, |result| result.expect("readback"));
+    device.poll(PollType::Wait).map_err(|e| e.to_string())?;
+    let data = buffer.slice(..).get_mapped_range();
+    let pixels: Vec<u8> = data
+        .chunks(row as usize)
+        .flat_map(|line| line[..width as usize * 4].chunks(4).flat_map(|p| [p[0], p[1], p[2]]))
+        .collect();
+    let image = image::RgbImage::from_raw(width, height, pixels).ok_or("bad frame")?;
+    image.save(path).map_err(|e| e.to_string())?;
+    println!("{path} {:?} {:.0} km/h", clock.elapsed(), game.car.speed_kph());
+    Ok(())
+}
+
+fn main() {
+    let options = options();
+    let result = match &options.shot {
+        Some(path) => shot(&options, path),
+        None => Err("windowed mode is not ready".into()),
+    };
+    if let Err(error) = result {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}

@@ -1,0 +1,170 @@
+use crate::assets::{Glyph, GLYPH_SIZES};
+use crate::driver::LapTimer;
+use crate::sim::{Car, MAX_RPM};
+use crate::track::Track;
+use bytemuck::{Pod, Zeroable};
+use glam::Vec2;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct HudVertex {
+    pub pos: [f32; 2],
+    pub uv: [f32; 2],
+    pub colour: [f32; 4],
+}
+
+pub struct Hud {
+    pub vertices: Vec<HudVertex>,
+    tables: Vec<Vec<Glyph>>,
+    size: Vec2,
+    unit: f32,
+}
+
+const WHITE: [f32; 4] = [0.92, 0.93, 0.95, 1.0];
+const MUTED: [f32; 4] = [0.45, 0.48, 0.52, 1.0];
+const PANEL: [f32; 4] = [0.004, 0.006, 0.010, 0.72];
+const SIGNAL: [f32; 4] = [0.85, 0.07, 0.02, 1.0];
+const GREEN: [f32; 4] = [0.05, 0.62, 0.20, 1.0];
+const AMBER: [f32; 4] = [0.85, 0.42, 0.02, 1.0];
+const BLUE: [f32; 4] = [0.08, 0.20, 0.90, 1.0];
+
+pub fn clock(seconds: f32) -> String {
+    let millis = (seconds * 1000.0) as u32;
+    format!("{}:{:02}.{:03}", millis / 60_000, millis / 1000 % 60, millis % 1000)
+}
+
+pub struct Status<'a> {
+    pub car: &'a Car,
+    pub track: &'a Track,
+    pub timer: &'a LapTimer,
+    pub fps: Option<f32>,
+    pub note: Option<&'a str>,
+}
+
+impl Hud {
+    pub fn new(tables: Vec<Vec<Glyph>>) -> Hud {
+        Hud { vertices: Vec::new(), tables, size: Vec2::ONE, unit: 1.0 }
+    }
+
+    fn quad(&mut self, corners: [Vec2; 4], uv: [Vec2; 4], colour: [f32; 4]) {
+        for i in [0, 1, 2, 0, 2, 3] {
+            self.vertices.push(HudVertex { pos: corners[i].into(), uv: uv[i].into(), colour });
+        }
+    }
+
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, colour: [f32; 4]) {
+        let corners = [Vec2::new(x, y), Vec2::new(x + w, y), Vec2::new(x + w, y + h), Vec2::new(x, y + h)];
+        self.quad(corners, [Vec2::splat(-1.0); 4], colour);
+    }
+
+    fn line(&mut self, a: Vec2, b: Vec2, width: f32, colour: [f32; 4]) {
+        let side = (b - a).normalize_or(Vec2::X).perp() * width * 0.5;
+        self.quad([a + side, b + side, b - side, a - side], [Vec2::splat(-1.0); 4], colour);
+    }
+
+    fn width(&self, text: &str, face: usize, height: f32) -> f32 {
+        let scale = height / GLYPH_SIZES[face];
+        text.bytes().map(|c| self.tables[face][(c.clamp(32, 126) - 32) as usize].advance * scale).sum()
+    }
+
+    fn text(&mut self, text: &str, x: f32, baseline: f32, face: usize, height: f32, align: f32, colour: [f32; 4]) {
+        let scale = height / GLYPH_SIZES[face];
+        let mut pen = Vec2::new(x - self.width(text, face, height) * align, baseline);
+        for c in text.bytes() {
+            let glyph = self.tables[face][(c.clamp(32, 126) - 32) as usize];
+            let low = pen + glyph.offset * scale;
+            let high = low + glyph.size * scale;
+            let corners = [low, Vec2::new(high.x, low.y), high, Vec2::new(low.x, high.y)];
+            let uv = [glyph.low, Vec2::new(glyph.high.x, glyph.low.y), glyph.high, Vec2::new(glyph.low.x, glyph.high.y)];
+            self.quad(corners, uv, colour);
+            pen.x += glyph.advance * scale;
+        }
+    }
+
+    pub fn build(&mut self, size: Vec2, status: &Status) {
+        self.vertices.clear();
+        self.size = size;
+        self.unit = size.y / 1080.0;
+        self.timing(status);
+        self.dash(status.car);
+        self.map(status);
+        let u = self.unit;
+        if let Some(fps) = status.fps {
+            self.text(&format!("{fps:.0} FPS"), size.x - 24.0 * u, 34.0 * u, 0, 22.0 * u, 1.0, MUTED);
+        }
+        if let Some(note) = status.note {
+            self.text(note, size.x * 0.5, size.y * 0.24, 1, 40.0 * u, 0.5, WHITE);
+        }
+    }
+
+    fn timing(&mut self, status: &Status) {
+        let u = self.unit;
+        let (x, y) = (36.0 * u, 36.0 * u);
+        self.rect(x, y, 268.0 * u, 118.0 * u, PANEL);
+        self.rect(x, y, 4.0 * u, 118.0 * u, SIGNAL);
+        self.text(&format!("LAP {}", status.timer.lap.max(1)), x + 20.0 * u, y + 32.0 * u, 0, 24.0 * u, 0.0, MUTED);
+        let colour = if status.timer.valid || status.timer.lap == 0 { WHITE } else { AMBER };
+        self.text(&clock(status.timer.current), x + 248.0 * u, y + 34.0 * u, 1, 34.0 * u, 1.0, colour);
+        for (k, (label, value)) in [("LAST", status.timer.last), ("BEST", status.timer.best)].into_iter().enumerate() {
+            let row = y + (70.0 + k as f32 * 30.0) * u;
+            self.text(label, x + 20.0 * u, row, 0, 22.0 * u, 0.0, MUTED);
+            let shown = value.map_or("-:--.---".to_string(), clock);
+            self.text(&shown, x + 248.0 * u, row, 0, 26.0 * u, 1.0, WHITE);
+        }
+    }
+
+    fn dash(&mut self, car: &Car) {
+        let u = self.unit;
+        let (w, h) = (430.0 * u, 128.0 * u);
+        let (x, y) = (self.size.x * 0.5 - w * 0.5, self.size.y - h - 30.0 * u);
+        self.rect(x, y, w, h, PANEL);
+        let share = ((car.rpm - 6000.0) / (MAX_RPM - 6000.0)).clamp(0.0, 1.0);
+        for i in 0..15 {
+            let lit = share * 15.0 > i as f32 + 0.2;
+            let colour = match (lit, i) {
+                (false, _) => [0.05, 0.055, 0.065, 1.0],
+                (true, 0..=4) => GREEN,
+                (true, 5..=9) => SIGNAL,
+                _ => BLUE,
+            };
+            self.rect(x + (14.0 + i as f32 * 27.0) * u, y + 12.0 * u, 23.0 * u, 9.0 * u, colour);
+        }
+        self.text(&format!("{}", car.gear + 1), x + w * 0.5, y + 108.0 * u, 2, 96.0 * u, 0.5, WHITE);
+        self.text(&format!("{:.0}", car.speed_kph()), x + 128.0 * u, y + 88.0 * u, 2, 58.0 * u, 1.0, WHITE);
+        self.text("KM/H", x + 128.0 * u, y + 112.0 * u, 0, 18.0 * u, 1.0, MUTED);
+        let bars = [(car.controls.throttle, GREEN), (car.controls.brake, SIGNAL)];
+        for (k, (value, colour)) in bars.into_iter().enumerate() {
+            let by = y + (46.0 + k as f32 * 22.0) * u;
+            self.rect(x + 290.0 * u, by, 122.0 * u, 12.0 * u, [0.05, 0.055, 0.065, 1.0]);
+            self.rect(x + 290.0 * u, by, 122.0 * u * value.clamp(0.0, 1.0), 12.0 * u, colour);
+        }
+        let by = y + 94.0 * u;
+        self.rect(x + 290.0 * u, by, 122.0 * u, 12.0 * u, [0.05, 0.055, 0.065, 1.0]);
+        let steer = car.controls.steer.clamp(-1.0, 1.0);
+        self.rect(x + (349.0 + steer * 57.0) * u, by, 5.0 * u, 12.0 * u, WHITE);
+    }
+
+    fn map(&mut self, status: &Status) {
+        let u = self.unit;
+        let extent = 210.0 * u;
+        let samples = &status.track.samples;
+        let (mut low, mut high) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        for sample in samples {
+            let p = Vec2::new(sample.pos.x, sample.pos.z);
+            low = low.min(p);
+            high = high.max(p);
+        }
+        let scale = extent / (high - low).max_element();
+        let corner = Vec2::new(36.0 * u, self.size.y - 30.0 * u - (high.y - low.y) * scale);
+        let at = |x: f32, z: f32| corner + (Vec2::new(x, z) - low) * scale;
+        for (width, colour) in [(8.0, [0.0, 0.0, 0.0, 0.55]), (3.5, WHITE)] {
+            for i in (0..samples.len()).step_by(8) {
+                let (a, b) = (samples[i].pos, samples[(i + 8) % samples.len()].pos);
+                self.line(at(a.x, a.z), at(b.x, b.z), width * u, colour);
+            }
+        }
+        let p = at(status.car.position.x, status.car.position.z);
+        self.rect(p.x - 7.0 * u, p.y - 7.0 * u, 14.0 * u, 14.0 * u, [0.0, 0.0, 0.0, 0.8]);
+        self.rect(p.x - 5.0 * u, p.y - 5.0 * u, 10.0 * u, 10.0 * u, SIGNAL);
+    }
+}

@@ -1,0 +1,350 @@
+use glam::{Vec2, Vec3};
+use std::path::{Path, PathBuf};
+
+pub const SURFACES: [&str; 4] = ["asphalt_track", "leafy_grass", "gravel_floor_02", "concrete_wall_008"];
+pub const SURFACE_SIZE: u32 = 2048;
+pub const SKY_TURN_TARGET: f32 = 3.95;
+
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub levels: Vec<Vec<u8>>,
+}
+
+pub struct Sky {
+    pub width: u32,
+    pub height: u32,
+    pub packed: Vec<u32>,
+    pub turn: f32,
+    pub sun_direction: Vec3,
+    pub sun_colour: Vec3,
+    pub irradiance: [[f32; 4]; 9],
+    pub ground: Vec3,
+}
+
+pub fn folder() -> PathBuf {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|p| p.join("assets")))
+        .filter(|p| p.join("sky.hdr").exists());
+    beside.unwrap_or_else(|| {
+        let local = PathBuf::from("assets");
+        if local.join("sky.hdr").exists() {
+            local
+        } else {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("assets")
+        }
+    })
+}
+
+fn open(name: &str) -> Result<image::DynamicImage, String> {
+    let path = folder().join(name);
+    let mut reader = image::ImageReader::open(&path)
+        .map_err(|error| format!("{}: {error}", path.display()))?
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?;
+    reader.no_limits();
+    reader.decode().map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn to_linear(v: u8) -> f32 {
+    let x = v as f32 / 255.0;
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn to_srgb(x: f32) -> u8 {
+    let y = if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+    (y.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+fn mip_chain(base: Vec<u8>, width: u32, height: u32, srgb: bool, cutout: bool, limit: usize) -> Pixels {
+    let table: Vec<f32> = (0..256).map(|v| if srgb { to_linear(v as u8) } else { v as f32 / 255.0 }).collect();
+    let mut levels = vec![base];
+    let (mut w, mut h) = (width as usize, height as usize);
+    while (w > 1 || h > 1) && levels.len() < limit {
+        let source = levels.last().unwrap();
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = vec![0u8; nw * nh * 4];
+        for y in 0..nh {
+            for x in 0..nw {
+                let mut total = [0f32; 4];
+                let mut weight = 0.0;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let k = ((y * 2 + dy).min(h - 1) * w + (x * 2 + dx).min(w - 1)) * 4;
+                    let alpha = source[k + 3] as f32 / 255.0;
+                    let share = if cutout { alpha + 0.001 } else { 1.0 };
+                    (0..3).for_each(|c| total[c] += table[source[k + c] as usize] * share);
+                    total[3] += alpha;
+                    weight += share;
+                }
+                let k = (y * nw + x) * 4;
+                for c in 0..3 {
+                    let value = total[c] / weight;
+                    next[k + c] = if srgb { to_srgb(value) } else { (value * 255.0 + 0.5) as u8 };
+                }
+                next[k + 3] = (total[3] * 0.25 * 255.0 + 0.5) as u8;
+            }
+        }
+        levels.push(next);
+        (w, h) = (nw, nh);
+    }
+    Pixels { width, height, levels }
+}
+
+pub fn surface(name: &str) -> Result<(Pixels, Pixels), String> {
+    let load = |suffix: &str| {
+        open(&format!("{name}_{suffix}.jpg")).map(|image| {
+            image
+                .resize_exact(SURFACE_SIZE, SURFACE_SIZE, image::imageops::FilterType::Triangle)
+                .to_rgba8()
+        })
+    };
+    let mut colour = load("diff")?;
+    let rough = load("rough")?;
+    for (pixel, rough) in colour.pixels_mut().zip(rough.pixels()) {
+        pixel[3] = rough[0];
+    }
+    let normal = load("nor")?;
+    Ok((
+        mip_chain(colour.into_raw(), SURFACE_SIZE, SURFACE_SIZE, true, false, 12),
+        mip_chain(normal.into_raw(), SURFACE_SIZE, SURFACE_SIZE, false, false, 12),
+    ))
+}
+
+pub fn trees() -> Result<(Pixels, Pixels), String> {
+    let colour = open("trees_albedo.png")?.to_rgba8();
+    let normal = open("trees_normal.png")?.to_rgba8();
+    let (w, h) = colour.dimensions();
+    Ok((
+        mip_chain(colour.into_raw(), w, h, true, true, 6),
+        mip_chain(normal.into_raw(), w, h, false, false, 6),
+    ))
+}
+
+fn pack(c: Vec3) -> u32 {
+    let c = c.clamp(Vec3::ZERO, Vec3::splat(65408.0));
+    let peak = c.max_element();
+    if peak < 1e-9 {
+        return 0;
+    }
+    let mut exponent = (peak.log2().floor() as i32 + 16).clamp(0, 31);
+    let mut scale = 2f32.powi(24 - exponent);
+    if (peak * scale + 0.5).floor() >= 512.0 {
+        exponent += 1;
+        scale *= 0.5;
+    }
+    let q = |v: f32| ((v * scale + 0.5) as u32).min(511);
+    q(c.x) | q(c.y) << 9 | q(c.z) << 18 | (exponent as u32) << 27
+}
+
+fn sky_direction(u: f32, v: f32, turn: f32) -> Vec3 {
+    let angle = (u - 0.5) * std::f32::consts::TAU - turn;
+    let (sy, cy) = (v * std::f32::consts::PI).sin_cos();
+    Vec3::new(angle.sin() * sy, cy, -angle.cos() * sy)
+}
+
+fn luma(c: Vec3) -> f32 {
+    c.dot(Vec3::new(0.2126, 0.7152, 0.0722))
+}
+
+impl Sky {
+    pub fn load() -> Result<Sky, String> {
+        let image = open("sky.hdr")?.into_rgb32f();
+        let (width, height) = image.dimensions();
+        let texels: Vec<Vec3> = image.pixels().map(|p| Vec3::from(p.0)).collect();
+        let at = |x: u32, y: u32| texels[(y * width + x % width) as usize];
+        let brightest = (0..texels.len())
+            .max_by(|a, b| luma(texels[*a]).total_cmp(&luma(texels[*b])))
+            .unwrap() as u32;
+        let (bx, by) = (brightest % width, brightest / width);
+        let u = (bx as f32 + 0.5) / width as f32;
+        let turn = (u - 0.5) * std::f32::consts::TAU - SKY_TURN_TARGET;
+        let sun_direction = sky_direction(u, (by as f32 + 0.5) / height as f32, turn);
+
+        let step = std::f32::consts::PI / height as f32;
+        let mut sun = Vec3::ZERO;
+        let mut coefficients = [Vec3::ZERO; 9];
+        let mut upward = Vec3::ZERO;
+        let skip = 4;
+        let basis = |d: Vec3| {
+            [
+                0.282095,
+                0.488603 * d.y,
+                0.488603 * d.z,
+                0.488603 * d.x,
+                1.092548 * d.x * d.y,
+                1.092548 * d.y * d.z,
+                0.315392 * (3.0 * d.z * d.z - 1.0),
+                1.092548 * d.x * d.z,
+                0.546274 * (d.x * d.x - d.y * d.y),
+            ]
+        };
+        let reach = (0.03 / step) as i32;
+        for dy in -reach..=reach {
+            for dx in -reach * 3..=reach * 3 {
+                let y = (by as i32 + dy).clamp(0, height as i32 - 1) as u32;
+                let x = (bx as i32 + dx).rem_euclid(width as i32) as u32;
+                let v = (y as f32 + 0.5) / height as f32;
+                let d = sky_direction((x as f32 + 0.5) / width as f32, v, turn);
+                if d.dot(sun_direction) > 0.9995 {
+                    let excess = (at(x, y) - Vec3::splat(45.0)).max(Vec3::ZERO);
+                    sun += excess * step * step * (v * std::f32::consts::PI).sin();
+                }
+            }
+        }
+        let area = (skip * skip) as f32 * step * step;
+        let mut rows = Vec::new();
+        for y in (0..height).step_by(skip as usize) {
+            let v = (y as f32 + 0.5) / height as f32;
+            let weight = area * (v * std::f32::consts::PI).sin();
+            for x in (0..width).step_by(skip as usize) {
+                let d = sky_direction((x as f32 + 0.5) / width as f32, v, turn);
+                if d.y > 0.0 {
+                    let c = at(x, y).min(Vec3::splat(45.0));
+                    upward += c * weight * d.y;
+                    rows.push((d, c * weight));
+                } else {
+                    rows.push((d, Vec3::splat(-weight)));
+                }
+            }
+        }
+        let measured = luma(sun) * sun_direction.y;
+        let warm = Vec3::new(1.0, 0.925, 0.815);
+        let strength = (luma(upward) * 4.6).max(measured.min(luma(upward) * 7.0)) / sun_direction.y / luma(warm);
+        let sun_colour = warm * strength;
+        let ground = (upward + sun_colour * sun_direction.y * 0.8) * Vec3::new(0.095, 0.105, 0.075) / std::f32::consts::PI;
+        for (d, c) in rows {
+            let light = if d.y > 0.0 { c } else { ground * -c.x };
+            for (k, value) in basis(d).into_iter().enumerate() {
+                coefficients[k] += light * value;
+            }
+        }
+        let spread = [3.141593, 2.094395, 2.094395, 2.094395, 0.785398, 0.785398, 0.785398, 0.785398, 0.785398];
+        let ones = [0.282095, 0.488603, 0.488603, 0.488603, 1.092548, 1.092548, 0.315392, 1.092548, 0.546274];
+        let mut irradiance = [[0f32; 4]; 9];
+        for k in 0..9 {
+            irradiance[k] = (coefficients[k] * spread[k] * ones[k]).extend(0.0).into();
+        }
+        let packed = texels.iter().map(|c| pack(c.min(Vec3::splat(120.0)))).collect();
+        Ok(Sky { width, height, packed, turn, sun_direction, sun_colour, irradiance, ground })
+    }
+}
+
+pub struct Ink {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+impl Ink {
+    fn new(width: u32, height: u32) -> Ink {
+        Ink { width, height, data: vec![0; (width * height) as usize] }
+    }
+
+    fn stamp(&mut self, x: i32, y: i32, w: usize, coverage: &[u8]) {
+        for (k, &value) in coverage.iter().enumerate() {
+            let (px, py) = (x + (k % w) as i32, y + (k / w) as i32);
+            if px >= 0 && py >= 0 && px < self.width as i32 && py < self.height as i32 {
+                let cell = &mut self.data[py as usize * self.width as usize + px as usize];
+                *cell = (*cell).max(value);
+            }
+        }
+    }
+}
+
+pub fn font(name: &str) -> Result<fontdue::Font, String> {
+    let path = folder().join(name);
+    let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    fontdue::Font::from_bytes(bytes, fontdue::FontSettings { scale: 100.0, ..Default::default() }).map_err(str::to_string)
+}
+
+fn fit_text(ink: &mut Ink, font: &fontdue::Font, text: &str, cell: [u32; 4], fill: f32) {
+    let [x, y, w, h] = cell;
+    let measure = |size: f32| -> f32 { text.chars().map(|c| font.metrics(c, size).advance_width).sum() };
+    let mut size = h as f32 * fill / 0.66;
+    let wide = measure(size);
+    if wide > w as f32 * 0.94 {
+        size *= w as f32 * 0.94 / wide;
+    }
+    let mut pen = x as f32 + (w as f32 - measure(size)) * 0.5;
+    let baseline = y as f32 + h as f32 * 0.5 + size * 0.33;
+    for c in text.chars() {
+        let (metrics, coverage) = font.rasterize(c, size);
+        let top = baseline - metrics.ymin as f32 - metrics.height as f32;
+        if metrics.width > 0 {
+            ink.stamp((pen + metrics.xmin as f32) as i32, top as i32, metrics.width, &coverage);
+        }
+        pen += metrics.advance_width;
+    }
+}
+
+pub fn decals() -> Result<Ink, String> {
+    let font = font("font_bold.ttf")?;
+    let mut ink = Ink::new(2048, 2048);
+    let boards = [
+        "APEX RACING", "NOVA MOTORSPORT", "ORION GP", "TITAN RACING", "VELOCITY WORKS", "VANTOR LUBRICANTS",
+        "KELDRA TYRES", "HELIOQ ENERGY", "ZEPHRA TELECOM", "AURORA SPEEDWAY", "AURORA SPEEDWAY",
+    ];
+    for (row, text) in boards.iter().enumerate() {
+        fit_text(&mut ink, &font, text, [0, row as u32 * 128, 2048, 128], 0.62);
+    }
+    for (k, text) in ["50", "100", "150", "200"].iter().enumerate() {
+        fit_text(&mut ink, &font, text, [k as u32 * 512, 11 * 128, 512, 128], 0.80);
+    }
+    for (text, row, x, w) in [
+        ("27", 12, 0, 256), ("APEX", 12, 256, 768), ("27", 12, 1024, 384), ("VANTOR", 13, 0, 640),
+        ("HELIOQ", 13, 640, 768), ("KELDRA", 13, 1408, 512),
+    ] {
+        fit_text(&mut ink, &font, text, [x, row * 128, w, 128], 0.86);
+    }
+    Ok(ink)
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Glyph {
+    pub low: Vec2,
+    pub high: Vec2,
+    pub offset: Vec2,
+    pub size: Vec2,
+    pub advance: f32,
+}
+
+pub const GLYPH_SIZES: [f32; 3] = [26.0, 46.0, 104.0];
+
+pub fn glyphs() -> Result<(Ink, Vec<Vec<Glyph>>), String> {
+    let mut ink = Ink::new(1024, 1024);
+    let fonts = [font("font_medium.ttf")?, font("font_bold.ttf")?, font("font_bold.ttf")?];
+    let (mut x, mut y, mut line) = (2u32, 2u32, 0u32);
+    let mut tables = Vec::new();
+    for (font, size) in fonts.iter().zip(GLYPH_SIZES) {
+        let mut table = Vec::new();
+        for code in 32u8..127 {
+            let (metrics, coverage) = font.rasterize(code as char, size);
+            let (w, h) = (metrics.width as u32, metrics.height as u32);
+            if x + w + 2 > ink.width {
+                x = 2;
+                y += line + 2;
+                line = 0;
+            }
+            if w > 0 {
+                ink.stamp(x as i32, y as i32, metrics.width, &coverage);
+            }
+            let sheet = Vec2::new(ink.width as f32, ink.height as f32);
+            table.push(Glyph {
+                low: Vec2::new(x as f32, y as f32) / sheet,
+                high: Vec2::new((x + w) as f32, (y + h) as f32) / sheet,
+                offset: Vec2::new(metrics.xmin as f32, -(metrics.ymin as f32) - h as f32),
+                size: Vec2::new(w as f32, h as f32),
+                advance: metrics.advance_width,
+            });
+            x += w + 2;
+            line = line.max(h);
+        }
+        tables.push(table);
+    }
+    Ok((ink, tables))
+}

@@ -17,6 +17,8 @@ enum Material : uint32_t {
   kMirror = 11,
   kAccent = 12,
   kScreen = 13,
+  kBlurDisc = 14,
+  kSpoke = 15,
 };
 
 struct Part {
@@ -656,8 +658,18 @@ void build_wheel(Mesh& mesh, float width, float side) {
         float x = face - side * (0.040f * (1.0f - t) * (1.0f - t) - 0.006f);
         spoke[k] = {x, r * std::sin(a), r * std::cos(a)};
       }
-      tube(mesh, spoke, 4, 0.016f, 0.0065f, {1, 0, 0}, kRim, 12, 12);
+      tube(mesh, spoke, 4, 0.016f, 0.0065f, {1, 0, 0}, kSpoke, 12, 12);
     }
+  }
+  {
+    Part disc_part(mesh, 80.0f);
+    grid(
+        mesh, 4, 64,
+        [&](float u, float v) {
+          float r = mixf(0.050f, 0.214f, v), a = u * kTau;
+          return V3{face - side * 0.030f * (1.0f - v) * (1.0f - v), r * std::sin(a), r * std::cos(a)};
+        },
+        [](V3, float, float) { return uint32_t(kBlurDisc); });
   }
   V3 hub[2] = {{face - side * 0.075f, 0, 0}, {face - side * 0.018f, 0, 0}};
   tube(mesh, hub, 2, 0.058f, 0.058f, {0, 0, 1}, kRim, 1, 32);

@@ -1,0 +1,231 @@
+struct Frame {
+  view_proj: mat4x4f,
+  previous_view_proj: mat4x4f,
+  inverse_view_proj: mat4x4f,
+  cascades: array<mat4x4f, 4>,
+  cascade_ends: vec4f,
+  cascade_texels: vec4f,
+  eye: vec4f,
+  sun_direction: vec4f,
+  sun_colour: vec4f,
+  irradiance: array<vec4f, 9>,
+  viewport: vec4f,
+  options: vec4f,
+  blob: vec4f,
+  forward: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var shadow_maps: texture_depth_2d_array;
+@group(0) @binding(2) var shadow_sampler: sampler_comparison;
+@group(0) @binding(3) var tiled: sampler;
+@group(0) @binding(4) var clamped: sampler;
+@group(0) @binding(5) var sky_cube: texture_cube<f32>;
+@group(0) @binding(6) var near_cube: texture_cube<f32>;
+@group(0) @binding(7) var occlusion: texture_2d<f32>;
+@group(0) @binding(8) var surface_colour: texture_2d_array<f32>;
+@group(0) @binding(9) var surface_normal: texture_2d_array<f32>;
+@group(0) @binding(10) var decals: texture_2d<f32>;
+@group(0) @binding(11) var tree_colour: texture_2d<f32>;
+@group(0) @binding(12) var tree_normal: texture_2d<f32>;
+
+@group(0) @binding(13) var sky_map: texture_2d<f32>;
+
+const PI: f32 = 3.14159265;
+
+struct Surface {
+  albedo: vec3f,
+  roughness: f32,
+  normal: vec3f,
+  metallic: f32,
+  coat: f32,
+  coat_normal: vec3f,
+  occlusion: f32,
+  emission: vec3f,
+  local_reflection: f32,
+  translucency: f32,
+}
+
+fn plain_surface(normal: vec3f) -> Surface {
+  return Surface(vec3f(0.5), 0.6, normal, 0.0, 0.0, normal, 1.0, vec3f(0.0), 0.0, 0.0);
+}
+
+fn hash21(p: vec2f) -> f32 {
+  var q = fract(vec3f(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+
+fn hash22(p: vec2f) -> vec2f {
+  var q = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.xx + q.yz) * q.zy);
+}
+
+fn noise(p: vec2f) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = mix(hash21(i), hash21(i + vec2f(1.0, 0.0)), u.x);
+  let b = mix(hash21(i + vec2f(0.0, 1.0)), hash21(i + vec2f(1.0, 1.0)), u.x);
+  return mix(a, b, u.y);
+}
+
+fn layered_noise(p: vec2f) -> f32 {
+  return noise(p) * 0.5 + noise(p * 2.13 + 17.0) * 0.27 + noise(p * 4.31 + 5.0) * 0.15 + noise(p * 9.1) * 0.08;
+}
+
+fn band(x: f32, low: f32, high: f32, softness: f32) -> f32 {
+  let w = max(softness, 1e-5);
+  return smoothstep(low - w, low + w, x) * (1.0 - smoothstep(high - w, high + w, x));
+}
+
+fn sky_irradiance(n: vec3f) -> vec3f {
+  let c = frame.irradiance;
+  var e = c[0].rgb + c[1].rgb * n.y + c[2].rgb * n.z + c[3].rgb * n.x;
+  e += c[4].rgb * n.x * n.y + c[5].rgb * n.y * n.z + c[6].rgb * (3.0 * n.z * n.z - 1.0);
+  e += c[7].rgb * n.x * n.z + c[8].rgb * (n.x * n.x - n.y * n.y);
+  return max(e, vec3f(0.0));
+}
+
+fn sun_visibility(world: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
+  let depth = dot(world - frame.eye.xyz, frame.forward.xyz);
+  var cascade = 3;
+  for (var i = 0; i < 4; i++) {
+    if (depth < frame.cascade_ends[i]) {
+      cascade = i;
+      break;
+    }
+  }
+  let texel = frame.cascade_texels[cascade];
+  let slope = 1.0 - clamp(dot(normal, frame.sun_direction.xyz), 0.0, 1.0);
+  let offset = world + normal * texel * (1.2 + 2.2 * slope);
+  let clip = frame.cascades[cascade] * vec4f(offset, 1.0);
+  let uv = clip.xy * vec2f(0.5, -0.5) + 0.5;
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || clip.z > 1.0) {
+    return 1.0;
+  }
+  let angle = hash21(floor(pixel)) * 2.0 * PI;
+  let turn = mat2x2f(cos(angle), sin(angle), -sin(angle), cos(angle));
+  let radius = clamp(0.028 / texel, 1.1, 3.6) / f32(textureDimensions(shadow_maps).x);
+  var total = 0.0;
+  for (var i = 0; i < 12; i++) {
+    let r = sqrt((f32(i) + 0.5) / 12.0);
+    let a = f32(i) * 2.399963;
+    let tap = turn * vec2f(cos(a), sin(a)) * r * radius;
+    total += textureSampleCompareLevel(shadow_maps, shadow_sampler, uv + tap, cascade, clip.z - 0.0002);
+  }
+  let fade = smoothstep(frame.cascade_ends.w * 0.85, frame.cascade_ends.w, depth);
+  return mix(total / 12.0, 1.0, fade);
+}
+
+fn distribution(nh: f32, a: f32) -> f32 {
+  let a2 = a * a;
+  let d = nh * nh * (a2 - 1.0) + 1.0;
+  return a2 / (PI * d * d);
+}
+
+fn visibility(nv: f32, nl: f32, a: f32) -> f32 {
+  let a2 = a * a;
+  let v = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+  let l = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+  return 0.5 / max(v + l, 1e-5);
+}
+
+fn fresnel(f0: vec3f, vh: f32) -> vec3f {
+  return f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+}
+
+fn environment_brdf(f0: vec3f, roughness: f32, nv: f32) -> vec3f {
+  let c0 = vec4f(-1.0, -0.0275, -0.572, 0.022);
+  let c1 = vec4f(1.0, 0.0425, 1.04, -0.04);
+  let r = roughness * c0 + c1;
+  let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+  let ab = vec2f(-1.04, 1.04) * a004 + r.zw;
+  return f0 * ab.x + ab.y;
+}
+
+fn reflected(direction: vec3f, roughness: f32, local: f32) -> vec3f {
+  let level = roughness * 6.0;
+  let sky = textureSampleLevel(sky_cube, clamped, direction, level).rgb;
+  if (local <= 0.0) {
+    return sky;
+  }
+  return mix(sky, textureSampleLevel(near_cube, clamped, direction, level).rgb, local);
+}
+
+fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
+  let v = normalize(frame.eye.xyz - world);
+  let l = frame.sun_direction.xyz;
+  let n = s.normal;
+  let nv = max(abs(dot(n, v)), 1e-3);
+  let nl = dot(n, l);
+  let variance = dpdx(n) * dpdx(n) + dpdy(n) * dpdy(n);
+  let spread = min(dot(variance, vec3f(1.0)) * 0.5, 0.18);
+  let roughness = clamp(sqrt(sqrt(pow(s.roughness, 4.0) + spread)), 0.045, 1.0);
+  let a = roughness * roughness;
+  let f0 = mix(vec3f(0.04), s.albedo, s.metallic);
+  let diffuse_colour = s.albedo * (1.0 - s.metallic);
+  let screen_ao = textureLoad(occlusion, clamp(vec2i(pixel * frame.options.y), vec2i(0), vec2i(textureDimensions(occlusion)) - 1), 0).r;
+  let ao = min(s.occlusion, mix(1.0, screen_ao, frame.options.x));
+
+  var light = vec3f(0.0);
+  var sun = 0.0;
+  if (nl > 0.0 || s.translucency > 0.0) {
+    sun = sun_visibility(world, s.coat_normal, pixel);
+  }
+  let radiance = frame.sun_colour.rgb * sun;
+  let h = normalize(l + v);
+  let vh = max(dot(v, h), 0.0);
+  var coat_loss = 1.0;
+  if (nl > 0.0 && sun > 0.0) {
+    let nh = max(dot(n, h), 0.0);
+    let f = fresnel(f0, vh);
+    let specular = f * distribution(nh, a) * visibility(nv, nl, a);
+    let diffuse = diffuse_colour * (1.0 - f) / PI;
+    light += (diffuse + specular) * radiance * nl;
+  }
+  if (s.translucency > 0.0) {
+    let through = pow(max(dot(-v, l), 0.0), 3.0) * 0.6 + 0.35;
+    light += diffuse_colour * vec3f(1.05, 1.15, 0.45) * radiance * through * s.translucency * max(0.0, 0.55 - 0.45 * nl) / PI;
+  }
+  let r = reflect(-v, n);
+  let bounce = diffuse_colour * sky_irradiance(n) / PI;
+  let horizon = clamp(1.0 + 1.4 * dot(r, s.coat_normal), 0.0, 1.0);
+  let specular_ao = clamp(pow(nv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
+  let mirror = reflected(r, roughness, s.local_reflection) * environment_brdf(f0, roughness, nv) * horizon * horizon;
+  light += bounce * ao + mirror * specular_ao;
+
+  if (s.coat > 0.0) {
+    let cn = s.coat_normal;
+    let cnv = max(abs(dot(cn, v)), 1e-3);
+    let cr = reflect(-v, cn);
+    let cf = (0.04 + 0.96 * pow(1.0 - cnv, 5.0)) * s.coat;
+    var gloss = reflected(cr, 0.03, s.local_reflection) * cf * mix(1.0, specular_ao, 0.7);
+    let cnl = dot(cn, l);
+    if (cnl > 0.0 && sun > 0.0) {
+      let ca = 0.0036;
+      let cs = (0.04 + 0.96 * pow(1.0 - vh, 5.0)) * s.coat;
+      gloss += min(distribution(max(dot(cn, h), 0.0), ca) * visibility(cnv, cnl, ca), 900.0) * cs * radiance * cnl;
+    }
+    light = light * (1.0 - cf) + gloss;
+  }
+  return light + s.emission;
+}
+
+fn haze(colour: vec3f, world: vec3f) -> vec3f {
+  let to = world - frame.eye.xyz;
+  let distance = length(to);
+  let direction = to / max(distance, 1e-3);
+  let amount = 1.0 - exp(-distance * 0.000165 - max(distance - 900.0, 0.0) * 0.00012);
+  let flat_direction = normalize(vec3f(direction.x, max(direction.y, 0.03), direction.z));
+  let air = textureSampleLevel(sky_cube, clamped, flat_direction, 4.5).rgb;
+  let glow = pow(max(dot(direction, frame.sun_direction.xyz), 0.0), 8.0);
+  return mix(colour, air * vec3f(0.93, 0.98, 1.05) + frame.sun_colour.rgb * 0.012 * glow, amount);
+}
+
+fn perturb(normal: vec3f, tangent: vec3f, detail: vec3f, strength: f32) -> vec3f {
+  let t = normalize(tangent - normal * dot(normal, tangent));
+  let b = cross(normal, t);
+  return normalize(t * detail.x * strength + b * detail.y * strength + normal * max(detail.z, 0.2));
+}

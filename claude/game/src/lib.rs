@@ -1,3 +1,9 @@
+pub mod assets;
 pub mod driver;
+pub mod game;
+pub mod hud;
+pub mod mesh;
+pub mod render;
 pub mod sim;
 pub mod track;
+pub mod world;
