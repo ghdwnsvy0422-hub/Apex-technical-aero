@@ -5,6 +5,7 @@ use glam::Vec3;
 const WHEELBASE: f32 = 3.4;
 const UNDERSTEER: f32 = 0.0006;
 const SLIDE_CATCH: f32 = 0.22;
+const LINE_ROOM: f32 = 1.3;
 const RETREAT: f32 = 3.0;
 
 pub fn autopilot(car: &Car, track: &Track) -> Controls {
@@ -13,7 +14,7 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
     let target = track.at(located.s + speed * 0.45).speed;
     let braking_target = track.at(located.s + speed * 0.20).speed;
     let planned = target - track.at(located.s).speed;
-    let mut controls = steer_along(car, track, located.s);
+    let mut controls = steer_along(car, track, located.s, 0.0);
 
     controls.brake = if speed < braking_target + 0.6 {
         0.0
@@ -29,12 +30,14 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
     controls
 }
 
-pub fn steer_along(car: &Car, track: &Track, s: f32) -> Controls {
+pub fn steer_along(car: &Car, track: &Track, s: f32, shift: f32) -> Controls {
     let speed = car.velocity.length();
     let bend = (-10..9).map(|k| track.at(s + k as f32 * 4.0).curvature.abs()).fold(0.0, f32::max);
     let tight = smoothstep(0.010, 0.022, bend);
     let reach = mix((speed * 0.62).clamp(14.0, 75.0), (speed * 0.34).clamp(6.5, 24.0), tight);
-    let aim = track.at(s + reach).line_pos;
+    let ahead = track.at(s + reach);
+    let room = (track.half_width - LINE_ROOM).max(ahead.line.abs());
+    let aim = ahead.pos + ahead.right * (ahead.line + shift).clamp(-room, room);
     let mut to_aim = aim - car.position;
     to_aim.y = 0.0;
     let forward = car.forward();

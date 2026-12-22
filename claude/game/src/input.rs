@@ -11,6 +11,9 @@ pub enum Command {
     Skip,
     NextTime,
     NextTrack,
+    NewRace,
+    Easier,
+    Harder,
 }
 
 #[derive(Default)]
@@ -30,6 +33,9 @@ impl Keyboard {
             KeyCode::F2 => Some(Command::Setup),
             KeyCode::KeyM => Some(Command::NextTrack),
             KeyCode::KeyT => Some(Command::NextTime),
+            KeyCode::KeyN => Some(Command::NewRace),
+            KeyCode::Minus => Some(Command::Easier),
+            KeyCode::Equal => Some(Command::Harder),
             KeyCode::Enter => Some(Command::Skip),
             _ => None,
         }

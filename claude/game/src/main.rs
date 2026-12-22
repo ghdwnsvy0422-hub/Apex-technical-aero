@@ -39,6 +39,9 @@ struct Options {
     settle: usize,
     tyre: usize,
     inputs: Vec<(Option<Controls>, f32)>,
+    cars: Option<usize>,
+    laps: u32,
+    level: Option<f32>,
 }
 
 fn defaults() -> Options {
@@ -66,6 +69,9 @@ fn defaults() -> Options {
         settle: 3,
         tyre: 0,
         inputs: Vec::new(),
+        cars: None,
+        laps: 5,
+        level: None,
     }
 }
 
@@ -112,6 +118,9 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             },
             "--inputs" => options.inputs = value.split(';').filter_map(step).collect(),
             "--settle" => options.settle = value.parse().unwrap_or(3).max(1),
+            "--cars" => options.cars = value.parse().ok(),
+            "--laps" => options.laps = value.parse().unwrap_or(5).max(1),
+            "--level" => options.level = value.parse().ok(),
             "--autopilot" => options.autopilot = true,
             _ => eprintln!("unknown option {key}"),
         }
@@ -153,6 +162,10 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     game.autopilot = true;
     game.driver = options.driver;
     game.tyre = options.tyre;
+    if let Some(cars) = options.cars.filter(|cars| *cars > 1) {
+        game.team = options.teams.first().copied().unwrap_or(0);
+        game.line_up(cars.min(22), options.level.unwrap_or(60.0), options.laps, 1);
+    }
     let (width, height) = options.size;
     renderer.resize(width, height);
     renderer.forget();
@@ -201,7 +214,8 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             renderer.hud.display(&game.car, &game.timer);
             renderer.hud.vertices.clear();
             if options.hud {
-                let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit };
+                let board = game.board();
+                let status = Status { board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit };
                 renderer.hud.build(Vec2::new(width as f32, height as f32), &status);
             }
             renderer.render(&view, options.size, &Scene {
@@ -287,6 +301,9 @@ fn start(options: &Options) -> Result<(), String> {
             time: Time::named(&options.time)?,
             track: Track::named(&options.track)?,
             effects: Effects::without(&options.without)?,
+            cars: options.cars.unwrap_or(8),
+            laps: options.laps,
+            level: options.level,
         }),
     }
 }

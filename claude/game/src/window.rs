@@ -9,16 +9,18 @@ use crate::light::{Effects, Time};
 use crate::pads::Devices;
 use crate::plugs::Plugs;
 use crate::render::{Quality, Renderer, Scene};
+use crate::rival::HARDEST;
 use crate::store::Store;
 use crate::track::Track;
 use crate::world::World;
 use glam::Vec2;
+use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wgpu::*;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -27,14 +29,17 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-const HELP: &str = "W S A D   C  VIEW   T  TIME   M  TRACK   R  RESET   ESC  QUIT";
+const HELP: &str = "W S A D   C  VIEW   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   R  RESET   ESC  QUIT";
 const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   Y  VIEW   BACK  RESET";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
 const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
 const NOTHING: &str = "NO CONTROLLER FOUND";
 const READY: &str = "CONTROLLER READY";
 const BINDING: &str = "controller.json";
+const SETTINGS: &str = "settings.json";
+const LEVEL_STEP: f32 = 5.0;
 const NOTICE_SECONDS: f32 = 6.0;
+const MOST_CARS: usize = 22;
 const HELP_SECONDS: f32 = 6.0;
 const STEADY_FRAMES: u32 = 60;
 const MOST_FAILURES: u32 = 3;
@@ -56,6 +61,21 @@ pub struct Launch {
     pub time: Time,
     pub track: Track,
     pub effects: Effects,
+    pub cars: usize,
+    pub laps: u32,
+    pub level: Option<f32>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub level: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { level: 60.0 }
+    }
 }
 
 impl Launch {
@@ -66,6 +86,10 @@ impl Launch {
         game.team = self.team;
         game.driver = self.driver;
         game.tyre = self.tyre;
+        if self.cars > 1 && self.start.is_none() {
+            let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
+            game.line_up(self.cars.min(MOST_CARS), self.level.unwrap_or(Settings::default().level), self.laps, seed);
+        }
         game
     }
 }
@@ -110,11 +134,16 @@ struct App {
     error: Option<String>,
 }
 
-pub fn run(launch: Launch) -> Result<(), String> {
+pub fn run(mut launch: Launch) -> Result<(), String> {
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.set_control_flow(ControlFlow::Wait);
-    let game = launch.game();
     let store = Store::open();
+    let settings: Settings = store.load(SETTINGS).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        None
+    }).unwrap_or_default();
+    launch.level = Some(launch.level.unwrap_or(settings.level).clamp(0.0, HARDEST));
+    let game = launch.game();
     let binding = store.load(BINDING).unwrap_or_else(|error| {
         eprintln!("{error}");
         None
@@ -308,6 +337,7 @@ impl App {
             let help = if self.devices.controls().is_some() { PAD_HELP } else { HELP };
             let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && !game.autopilot).then_some(help));
             let prompt = self.devices.prompt();
+            let board = game.board();
             let status = Status {
                 car: &game.car,
                 track: &game.track,
@@ -316,6 +346,7 @@ impl App {
                 note: note.filter(|_| prompt.is_none()),
                 prompt: prompt.as_ref(),
                 inside: game.view == View::Cockpit,
+                board: board.as_ref(),
             };
             renderer.hud.build(Vec2::new(size.0 as f32, size.1 as f32), &status);
         }
@@ -328,7 +359,7 @@ impl App {
             skids: &game.skids,
             time: game.time,
             shutter: 0.5,
-            start_lights: 0.0,
+            start_lights: game.race.as_ref().map_or(0.0, |race| (race.lights() > 0.0) as u8 as f32),
             own: game.view == View::Cockpit,
             mirrors: matches!(game.view, View::Cockpit | View::Overhead),
             refresh_reflections: true,
@@ -403,6 +434,9 @@ impl App {
                 }
                 Err(reason) => eprintln!("{reason}"),
             },
+            Command::NewRace => self.game.restart(),
+            Command::Easier => self.change_level(-LEVEL_STEP),
+            Command::Harder => self.change_level(LEVEL_STEP),
             Command::NextView => self.game.view = self.game.view.next(),
             Command::Reset => self.game.reset(),
             Command::Setup => {
@@ -417,6 +451,16 @@ impl App {
             }
             Command::Quit => self.devices.cancel_setup(),
         }
+    }
+
+    fn change_level(&mut self, by: f32) {
+        let level = (self.game.level + by).clamp(0.0, HARDEST);
+        self.game.set_level(level);
+        self.launch.level = Some(level);
+        if let Err(error) = self.store.save(SETTINGS, &Settings { level }) {
+            eprintln!("{error}");
+        }
+        self.say(&format!("AI LEVEL {level:.0} / {HARDEST:.0}"));
     }
 
     fn report(&self) {

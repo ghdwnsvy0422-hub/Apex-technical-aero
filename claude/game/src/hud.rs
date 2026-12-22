@@ -47,6 +47,27 @@ pub struct Status<'a> {
     pub note: Option<&'a str>,
     pub prompt: Option<&'a Prompt>,
     pub inside: bool,
+    pub board: Option<&'a Board>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub code: String,
+    pub colour: [f32; 3],
+    pub gap: f32,
+    pub place: Vec2,
+    pub player: bool,
+    pub finished: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Board {
+    pub rows: Vec<Row>,
+    pub lap: u32,
+    pub laps: u32,
+    pub lights: f32,
+    pub over: bool,
+    pub level: f32,
 }
 
 impl Hud {
@@ -98,6 +119,9 @@ impl Hud {
             self.dash(status.car);
         }
         self.map(status);
+        if let Some(board) = status.board {
+            self.standings(board);
+        }
         let u = self.unit;
         if let Some(fps) = status.fps {
             self.text(&format!("{fps:.0} FPS"), size.x - 24.0 * u, 34.0 * u, 0, 22.0 * u, 1.0, MUTED);
@@ -178,6 +202,41 @@ impl Hud {
         }
     }
 
+    fn standings(&mut self, board: &Board) {
+        let u = self.unit;
+        let (x, y, w, row) = (36.0 * u, 170.0 * u, 268.0 * u, 34.0 * u);
+        self.rect(x, y, w, row * (board.rows.len() as f32 + 1.2), PANEL);
+        self.text(&format!("RACE  {} / {}", board.lap, board.laps), x + 20.0 * u, y + 28.0 * u, 0, 24.0 * u, 0.0, WHITE);
+        self.text(&format!("AI {:.0}", board.level), x + 248.0 * u, y + 28.0 * u, 0, 22.0 * u, 1.0, MUTED);
+        for (k, entry) in board.rows.iter().enumerate() {
+            let top = y + row * (k as f32 + 1.1);
+            let base = top + 25.0 * u;
+            if entry.player {
+                self.rect(x, top, w, row, [0.16, 0.17, 0.20, 0.85]);
+            }
+            let [r, g, b] = entry.colour;
+            self.text(&format!("{}", k + 1), x + 42.0 * u, base, 0, 24.0 * u, 1.0, WHITE);
+            self.rect(x + 54.0 * u, top + 6.0 * u, 5.0 * u, row - 12.0 * u, [r, g, b, 1.0]);
+            self.text(&entry.code, x + 70.0 * u, base, 0, 24.0 * u, 0.0, WHITE);
+            let gap = if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else { format!("+{:.1}", entry.gap) };
+            self.text(&gap, x + 248.0 * u, base, 0, 22.0 * u, 1.0, if entry.finished { GREEN } else { MUTED });
+        }
+        if board.lights > 0.0 {
+            let (size, step) = (54.0 * u, 74.0 * u);
+            let left = self.size.x * 0.5 - step * 2.5;
+            self.rect(left - 12.0 * u, 60.0 * u, step * 5.0 + 24.0 * u, size + 24.0 * u, [0.004, 0.005, 0.008, 0.9]);
+            for k in 0..5 {
+                let colour = if board.lights > k as f32 { [1.0, 0.03, 0.01, 1.0] } else { [0.03, 0.03, 0.035, 1.0] };
+                self.rect(left + k as f32 * step + (step - size) * 0.5, 72.0 * u, size, size, colour);
+            }
+        }
+        if board.over {
+            let place = board.rows.iter().position(|r| r.player).map_or(0, |k| k + 1);
+            self.text(&format!("FINISHED  P{place}"), self.size.x * 0.5, self.size.y * 0.34, 1, 72.0 * u, 0.5, WHITE);
+            self.text("N  NEW RACE", self.size.x * 0.5, self.size.y * 0.34 + 50.0 * u, 0, 30.0 * u, 0.5, MUTED);
+        }
+    }
+
     fn dash(&mut self, car: &Car) {
         let u = self.unit;
         let (w, h) = (430.0 * u, 128.0 * u);
@@ -227,6 +286,11 @@ impl Hud {
                 let (a, b) = (samples[i].pos, samples[(i + 8) % samples.len()].pos);
                 self.line(at(a.x, a.z), at(b.x, b.z), width * u, colour);
             }
+        }
+        for row in status.board.iter().flat_map(|board| &board.rows).filter(|row| !row.player) {
+            let (p, [r, g, b]) = (at(row.place.x, row.place.y), row.colour);
+            self.rect(p.x - 5.5 * u, p.y - 5.5 * u, 11.0 * u, 11.0 * u, [0.0, 0.0, 0.0, 0.8]);
+            self.rect(p.x - 4.0 * u, p.y - 4.0 * u, 8.0 * u, 8.0 * u, [r, g, b, 1.0]);
         }
         let p = at(status.car.position.x, status.car.position.z);
         self.rect(p.x - 7.0 * u, p.y - 7.0 * u, 14.0 * u, 14.0 * u, [0.0, 0.0, 0.0, 0.8]);

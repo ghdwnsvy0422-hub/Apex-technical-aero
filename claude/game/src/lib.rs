@@ -15,6 +15,7 @@ pub mod mesh;
 pub mod pads;
 pub mod plugs;
 pub mod props;
+pub mod race;
 pub mod render;
 pub mod rival;
 pub mod shore;

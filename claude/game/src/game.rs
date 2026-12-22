@@ -1,12 +1,15 @@
 use crate::cockpit;
 use crate::driver::{autopilot, LapTimer, Smoother};
+use crate::hud::{Board, Row};
 use crate::mesh::{update_particles, Particle};
+use crate::race::{Phase, Race};
 use crate::skids::Skids;
+use crate::teams::Season;
 use crate::spray::Spray;
 use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
 use crate::track::Track;
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 
 const START_BACK: f32 = 12.0;
 const HEAD_LEAN: f32 = 0.06;
@@ -52,6 +55,10 @@ pub struct Game {
     pub tyre: usize,
     pub view: View,
     pub time: f32,
+    pub race: Option<Race>,
+    pub level: f32,
+    names: Vec<[(String, [f32; 3]); 2]>,
+    others: Vec<Car>,
     before: Car,
     shown: Car,
     safe: f32,
@@ -75,6 +82,10 @@ impl Game {
             timer: LapTimer::new(s.rem_euclid(track.length)),
             heading: car.forward(),
             lag: Vec3::ZERO,
+            race: None,
+            level: 60.0,
+            names: Vec::new(),
+            others: Vec::new(),
             before: car.clone(),
             shown: car.clone(),
             safe: s.rem_euclid(track.length),
@@ -94,13 +105,94 @@ impl Game {
         }
     }
 
+    pub fn line_up(&mut self, count: usize, level: f32, laps: u32, seed: u32) {
+        let race = Race::new(&self.track, count, Some(count - 1), level, laps, seed);
+        self.level = level;
+        self.names = Season::load().map(|season| season.teams).unwrap_or_default().iter().map(name_plates).collect();
+        self.enter(race);
+    }
+
+    pub fn restart(&mut self) {
+        if let Some(race) = &self.race {
+            let again = race.again(&self.track, self.level);
+            self.enter(again);
+        }
+    }
+
+    pub fn set_level(&mut self, level: f32) {
+        self.level = level;
+        if let Some(race) = &mut self.race {
+            race.set_difficulty(&self.track, level);
+        }
+    }
+
+    fn enter(&mut self, race: Race) {
+        let racer = &race.racers[race.player.unwrap_or(0)];
+        self.car = racer.car.clone();
+        self.safe = racer.s;
+        self.timer = LapTimer::new(racer.s);
+        self.skids = Skids::default();
+        self.smoother = Smoother::default();
+        self.others = race.racers.iter().map(|r| r.car.clone()).collect();
+        self.race = Some(race);
+        self.stand();
+    }
+
+    fn seat(&self, racer: usize) -> (usize, usize) {
+        let mine = self.team * 2 + self.driver;
+        let player = self.race.as_ref().and_then(|race| race.player).unwrap_or(0);
+        let ahead = (racer + 22 - player) % 22;
+        let seat = (mine + ahead * 5) % 22;
+        (seat / 2, seat % 2)
+    }
+
+    pub fn board(&self) -> Option<Board> {
+        let race = self.race.as_ref()?;
+        let order = race.order();
+        let first = &race.racers[order[0]];
+        let rows = order
+            .iter()
+            .map(|&k| {
+                let racer = &race.racers[k];
+                let (team, driver) = self.seat(k);
+                let (code, colour) = self.names.get(team).map_or((String::new(), [1.0; 3]), |seats| seats[driver].clone());
+                let gap = match (racer.finish, first.finish) {
+                    (Some(time), Some(best)) => time - best,
+                    _ => (first.distance - racer.distance).max(0.0) / racer.car.velocity.length().max(25.0),
+                };
+                Row { code, colour, gap, place: Vec2::new(racer.car.position.x, racer.car.position.z), player: Some(k) == race.player, finished: racer.finish.is_some() }
+            })
+            .collect::<Vec<_>>();
+        let mut held = 0.0f32;
+        let rows = rows
+            .into_iter()
+            .map(|mut row| {
+                held = held.max(row.gap);
+                row.gap = held;
+                row
+            })
+            .collect();
+        let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
+        Some(Board { rows, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, level: self.level })
+    }
+
     pub fn reset(&mut self) {
         self.car = Car::on_grid(&self.track, self.safe, self.track.at(self.safe).line * 0.5);
+        if let Some(race) = &mut self.race {
+            if race.phase() == Phase::Grid {
+                self.car = race.racers[race.player.unwrap_or(0)].car.clone();
+            }
+            race.racers[race.player.unwrap_or(0)].car = self.car.clone();
+        }
+        self.timer.valid = false;
+        self.stand();
+    }
+
+    fn stand(&mut self) {
         self.before = self.car.clone();
         self.shown = self.car.clone();
         self.heading = self.car.forward();
         self.lag = Vec3::ZERO;
-        self.timer.valid = false;
         self.particles.clear();
     }
 
@@ -115,15 +207,33 @@ impl Game {
                 self.reset();
             }
             before = Some(self.car.clone());
-            self.car.controls = if self.autopilot {
+            let controls = if self.autopilot {
                 autopilot(&self.car, &self.track)
             } else {
                 self.smoother.advance(wanted, TICK)
             };
-            self.car.step(&self.track);
+            if let Some(race) = &mut self.race {
+                if self.leftover < TICK {
+                    self.others.clear();
+                    self.others.extend(race.racers.iter().map(|r| r.car.clone()));
+                }
+                race.step(&self.track, controls);
+                for (k, racer) in race.racers.iter().enumerate() {
+                    let right = racer.car.rotation * Vec3::X;
+                    if Some(k) != race.player {
+                        self.skids.record(k + 1, &racer.car.wheels, right, racer.car.velocity);
+                    }
+                }
+                self.car = race.racers[race.player.unwrap_or(0)].car.clone();
+            } else {
+                self.car.controls = controls;
+                self.car.step(&self.track);
+            }
             let located = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
             self.safe = located.s;
-            self.timer.advance(located.s, self.track.length, TICK);
+            if self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid) {
+                self.timer.advance(located.s, self.track.length, TICK);
+            }
             let right = self.car.rotation * Vec3::X;
             self.skids.record(0, &self.car.wheels, right, self.car.velocity);
         }
@@ -148,20 +258,19 @@ impl Game {
     }
 
     pub fn car_view(&self) -> CarView {
-        let wheels = std::array::from_fn(|k| self.shown.wheel_transform(k));
-        let spin = self.shown.wheels.iter().map(|w| w.spin.abs()).fold(0.0, f32::max);
-        CarView {
-            body: self.shown.body_transform(),
-            wheels,
-            spin,
-            heat: self.shown.wheels[0].brake_heat(),
-            braking: if self.shown.controls.brake > 0.05 { 1.0 } else { 0.0 },
-            team: self.team,
-            driver: self.driver,
-            compound: self.tyre as f32,
-            turn: cockpit::turn(self.shown.wheels[0].steer),
-            lights: cockpit::lights(self.shown.rpm),
+        portrait(&self.shown, (self.team, self.driver), self.tyre)
+    }
+
+    pub fn views(&self) -> Vec<CarView> {
+        let mut cars = vec![self.car_view()];
+        let Some(race) = &self.race else { return cars };
+        let share = self.leftover / TICK;
+        for (k, (racer, before)) in race.racers.iter().zip(&self.others).enumerate() {
+            if Some(k) != race.player {
+                cars.push(portrait(&before.towards(&racer.car, share), self.seat(k), k % 3));
+            }
         }
+        cars
     }
 
     pub fn camera(&self) -> Camera {
@@ -240,7 +349,32 @@ impl Game {
     }
 }
 
+fn name_plates(team: &crate::teams::Team) -> [(String, [f32; 3]); 2] {
+    let digits = u32::from_str_radix(team.paint.base.trim_start_matches('#'), 16).unwrap_or(0xffffff);
+    let part = |shift: u32| ((digits >> shift & 255) as f32 / 255.0).powf(2.2);
+    let colour = [part(16), part(8), part(0)];
+    std::array::from_fn(|k| (team.drivers.get(k).map_or(String::new(), |d| d.code.clone()), colour))
+}
+
+fn portrait(car: &Car, seat: (usize, usize), tyre: usize) -> CarView {
+    CarView {
+        body: car.body_transform(),
+        wheels: std::array::from_fn(|k| car.wheel_transform(k)),
+        spin: car.wheels.iter().map(|w| w.spin.abs()).fold(0.0, f32::max),
+        heat: car.wheels[0].brake_heat(),
+        braking: if car.controls.brake > 0.05 { 1.0 } else { 0.0 },
+        team: seat.0,
+        driver: seat.1,
+        compound: tyre as f32,
+        turn: cockpit::turn(car.wheels[0].steer),
+        lights: cockpit::lights(car.rpm),
+    }
+}
+
 pub fn parade(game: &Game, count: usize) -> Vec<CarView> {
+    if game.race.is_some() {
+        return game.views();
+    }
     let mut cars = vec![game.car_view()];
     for k in 1..count {
         let s = game.track.length - START_BACK - k as f32 * 8.0;

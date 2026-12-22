@@ -39,7 +39,7 @@ fn run(track: &Track, laps: usize, mut drive: impl FnMut(&Car) -> Controls) -> R
 fn rival_run(track: &Track, difficulty: f32, seed: u32, laps: usize) -> Run {
     let pace = Arc::new(Pace::new(track, difficulty));
     let mut rival = Rival::new(pace, seed);
-    run(track, laps, |car| rival.drive(car, track))
+    run(track, laps, |car| rival.alone(car, track))
 }
 
 fn together<T: Send>(jobs: Vec<Box<dyn Fn() -> T + Send + Sync>>) -> Vec<T> {

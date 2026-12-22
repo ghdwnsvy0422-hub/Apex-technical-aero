@@ -46,6 +46,10 @@ pub const MAX_STEER: f32 = 0.36;
 const HIGH_SPEED_STEER: f32 = 0.22;
 const STEER_REFERENCE: f32 = 75.0;
 const LOW_SPEED: f32 = 2.0;
+const REACH_UP: f32 = 1.1;
+const REACH_ALONG: f32 = 36.0;
+const BOUNCE: f32 = 0.15;
+const SCRAPE: f32 = 0.25;
 const HULL: [(f32, f32); 4] = [(-0.95, -2.75), (0.95, -2.75), (-0.95, 2.35), (0.95, 2.35)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -448,6 +452,83 @@ impl Car {
             self.impact = self.impact.max(-closing);
         }
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Overlap {
+    pub depth: f32,
+    pub normal: Vec3,
+    pub point: Vec3,
+}
+
+pub fn overlap(a: &Car, b: &Car) -> Option<Overlap> {
+    let between = b.position - a.position;
+    if between.y.abs() > REACH_UP || between.length_squared() > REACH_ALONG {
+        return None;
+    }
+    let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
+    let corners = |car: &Car| HULL.map(|(x, z)| car.position + car.rotation * Vec3::new(x, 0.0, z));
+    let (first, second) = (corners(a), corners(b));
+    let span = |points: &[Vec3; 4], axis: Vec3| {
+        points.iter().fold((f32::MAX, f32::MIN), |(low, high), p| (low.min(p.dot(axis)), high.max(p.dot(axis))))
+    };
+    let axes = [a.rotation * Vec3::X, a.forward(), b.rotation * Vec3::X, b.forward()].map(flat);
+    let mut found: Option<(f32, Vec3)> = None;
+    for axis in axes {
+        let ((a_low, a_high), (b_low, b_high)) = (span(&first, axis), span(&second, axis));
+        let (after, before) = (a_high - b_low, b_high - a_low);
+        let depth = after.min(before);
+        if depth <= 0.0 {
+            return None;
+        }
+        if found.is_none_or(|(least, _)| depth < least) {
+            found = Some((depth, if after < before { axis } else { -axis }));
+        }
+    }
+    let (depth, normal) = found?;
+    let inside = |car: &Car, p: Vec3| {
+        let local = car.rotation.inverse() * (p - car.position);
+        local.x.abs() < HULL[1].0 + 0.02 && local.z > HULL[0].1 - 0.02 && local.z < HULL[2].1 + 0.02
+    };
+    let held: Vec<Vec3> = first
+        .iter()
+        .filter(|p| inside(b, **p))
+        .chain(second.iter().filter(|p| inside(a, **p)))
+        .copied()
+        .collect();
+    let point = if held.is_empty() { (a.position + b.position) * 0.5 } else { held.iter().sum::<Vec3>() / held.len() as f32 };
+    Some(Overlap { depth, normal, point })
+}
+
+pub fn collide(a: &mut Car, b: &mut Car) -> f32 {
+    let Some(hit) = overlap(a, b) else { return 0.0 };
+    let normal = hit.normal;
+    a.position -= normal * hit.depth * 0.5;
+    b.position += normal * hit.depth * 0.5;
+    let (arm_a, arm_b) = (hit.point - a.position, hit.point - b.position);
+    let between = (a.velocity + a.spin.cross(arm_a)) - (b.velocity + b.spin.cross(arm_b));
+    let closing = between.dot(normal);
+    if closing <= 0.0 {
+        return 0.0;
+    }
+    let yaw_inertia = MASS / 12.0 * 24.04;
+    let share = |axis: Vec3| {
+        let turn = |arm: Vec3| arm.cross(axis).y.powi(2) / yaw_inertia;
+        1.0 / (2.0 / MASS + turn(arm_a) + turn(arm_b))
+    };
+    let push = closing * (1.0 + BOUNCE) * share(normal);
+    let mut slide = between - normal * closing;
+    slide.y = 0.0;
+    let along = slide.normalize_or_zero();
+    let rub = (slide.length() * share(along)).min(push * SCRAPE);
+    let impulse = normal * push + along * rub;
+    a.velocity -= impulse / MASS;
+    b.velocity += impulse / MASS;
+    a.spin.y -= arm_a.cross(impulse).y / yaw_inertia;
+    b.spin.y += arm_b.cross(impulse).y / yaw_inertia;
+    a.impact = a.impact.max(closing);
+    b.impact = b.impact.max(closing);
+    closing
 }
 
 pub fn steer_lock(speed: f32) -> f32 {

@@ -1,0 +1,272 @@
+use apex::game::Game;
+use apex::race::{Race, Phase};
+use apex::rival::Pace;
+use apex::sim::{collide, overlap, Car, Controls, TICK};
+use apex::track::Track;
+use glam::{Quat, Vec3};
+
+fn pair(track: &Track, s: f32, ahead: f32, d: f32, speeds: [f32; 2]) -> [Car; 2] {
+    let mut cars = [Car::on_grid(track, s, 0.0), Car::on_grid(track, s + ahead, d)];
+    for (car, speed) in cars.iter_mut().zip(speeds) {
+        car.velocity = car.forward() * speed;
+        for wheel in &mut car.wheels {
+            wheel.spin = speed / apex::sim::WHEEL_RADIUS;
+        }
+    }
+    cars
+}
+
+fn settle(track: &Track, cars: &mut [Car; 2], seconds: f32) -> f32 {
+    let mut highest = 0.0f32;
+    for _ in 0..(seconds / TICK) as usize {
+        for car in cars.iter_mut() {
+            car.controls = Controls::default();
+            car.step(track);
+            let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+            let (floor, ..) = track.ground(car.position.x, car.position.z, Some(place.index));
+            highest = highest.max(car.position.y - floor);
+        }
+        let [a, b] = cars;
+        collide(a, b);
+    }
+    highest
+}
+
+#[test]
+fn cars_never_end_up_inside_each_other() {
+    let track = Track::aurora();
+    for (ahead, d, speeds) in [(9.0, 0.0, [83.0, 0.0]), (9.0, 1.2, [83.0, 40.0]), (5.6, 0.3, [30.0, 20.0]), (0.5, 2.4, [60.0, 60.0])] {
+        let mut cars = pair(&track, 40.0, ahead, d, speeds);
+        if ahead < 1.0 {
+            cars[0].velocity += cars[0].rotation * Vec3::X * 8.0;
+        }
+        let before: f32 = cars.iter().map(|c| c.velocity.length_squared()).sum();
+        let highest = settle(&track, &mut cars, 3.0);
+        let after: f32 = cars.iter().map(|c| c.velocity.length_squared()).sum();
+        let deep = overlap(&cars[0], &cars[1]).map_or(0.0, |hit| hit.depth);
+        println!("{ahead} {d} {speeds:?} deep {deep:.3} highest {highest:.2} speeds {:.1} {:.1}", cars[0].velocity.length(), cars[1].velocity.length());
+        assert!(deep < 0.03, "{deep}");
+        assert!(after <= before, "{after} {before}");
+        assert!(highest < 1.2, "{highest}");
+        assert!(cars.iter().all(|c| !c.needs_rescue()));
+    }
+}
+
+#[test]
+fn a_shunt_pushes_the_car_in_front_and_slows_the_one_behind() {
+    let track = Track::aurora();
+    let mut cars = pair(&track, 40.0, 6.0, 0.0, [50.0, 30.0]);
+    settle(&track, &mut cars, 0.15);
+    assert!(cars[1].velocity.length() > 33.0 && cars[0].velocity.length() < 46.0, "{} {}", cars[0].velocity.length(), cars[1].velocity.length());
+    assert!(cars[0].impact > 3.0 && cars[1].impact > 3.0);
+}
+
+#[test]
+fn cars_on_different_levels_do_not_touch() {
+    let track = Track::aurora();
+    let [a, mut b] = pair(&track, 40.0, 1.0, 0.5, [0.0, 0.0]);
+    assert!(overlap(&a, &b).is_some());
+    b.position.y += 5.0;
+    assert!(overlap(&a, &b).is_none());
+    b.position.y -= 5.0;
+    b.position += b.rotation * Vec3::X * 2.2;
+    assert!(overlap(&a, &b).is_none());
+    b.rotation = Quat::from_rotation_y(1.4) * b.rotation;
+    assert!(overlap(&a, &b).is_some());
+}
+
+struct Outcome {
+    finished: usize,
+    places: Vec<usize>,
+    passes: usize,
+    hardest: f32,
+    rescues: usize,
+    leader: f32,
+}
+
+fn hold(track: &Track, difficulty: f32, cars: usize, laps: u32, seed: u32) -> Outcome {
+    let mut race = Race::new(track, cars, None, difficulty, laps, seed);
+    let mut order = race.order();
+    let mut outcome = Outcome { finished: 0, places: vec![], passes: 0, hardest: 0.0, rescues: 0, leader: 0.0 };
+    for tick in 0..(1500.0 / TICK) as usize {
+        race.step(track, Controls::default());
+        if tick % 240 == 0 {
+            let now = race.order();
+            outcome.passes += now.iter().zip(&order).filter(|(a, b)| a != b).count() / 2;
+            order = now;
+        }
+        outcome.hardest = outcome.hardest.max(race.bump);
+        if race.phase() == Phase::Over {
+            break;
+        }
+    }
+    outcome.finished = race.racers.iter().filter(|r| r.finish.is_some()).count();
+    outcome.places = race.order();
+    outcome.rescues = race.racers.iter().map(|r| r.rescues).sum();
+    outcome.leader = race.racers[outcome.places[0]].finish.unwrap_or(f32::MAX);
+    outcome
+}
+
+#[test]
+fn nobody_moves_before_the_lights_go_out() {
+    let track = Track::aurora();
+    let mut race = Race::new(&track, 8, Some(7), 50.0, 3, 1);
+    let places: Vec<Vec3> = race.racers.iter().map(|r| r.car.position).collect();
+    while race.phase() == Phase::Grid {
+        race.step(&track, Controls { throttle: 1.0, ..Default::default() });
+        for (racer, place) in race.racers.iter().zip(&places) {
+            assert!(racer.car.position.distance(*place) < 0.1);
+        }
+        assert!(race.clock < 12.0);
+    }
+    assert!(race.clock > 4.0, "{}", race.clock);
+    for _ in 0..(3.0 / TICK) as usize {
+        race.step(&track, Controls { throttle: 1.0, ..Default::default() });
+    }
+    assert!(race.racers.iter().all(|r| r.car.velocity.length() > 12.0));
+    assert_eq!(race.order().len(), 8);
+}
+
+#[test]
+fn eight_cars_race_cleanly_and_change_places() {
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for (id, difficulty, seed) in [("aurora_speedway", 80.0, 1), ("monaco", 60.0, 2), ("monza", 40.0, 3)] {
+            let results = &results;
+            scope.spawn(move || {
+                let track = Track::named(id).unwrap();
+                let o = hold(&track, difficulty, 8, 3, seed);
+                println!("{id} finished {} order {:?} passes {} hardest {:.1} rescues {} leader {:.1}", o.finished, o.places, o.passes, o.hardest, o.rescues, o.leader);
+                results.lock().unwrap().push((id, o));
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+    assert_eq!(results.len(), 3);
+    for (id, o) in results {
+        assert!(o.finished == 8, "{id} {}", o.finished);
+        assert!(o.rescues == 0, "{id} {}", o.rescues);
+        assert!(o.hardest < 6.0, "{id} {}", o.hardest);
+        if id != "monaco" {
+            assert!(o.passes >= 3, "{id} {}", o.passes);
+        }
+    }
+}
+
+#[test]
+fn rivals_drive_around_a_parked_player() {
+    let track = Track::aurora();
+    let mut race = Race::new(&track, 8, Some(0), 70.0, 1, 4);
+    let mut hardest = 0.0f32;
+    for _ in 0..(40.0 / TICK) as usize {
+        race.step(&track, Controls::default());
+        hardest = hardest.max(race.bump);
+    }
+    let last = race.order()[7];
+    println!("hardest {hardest:.1}");
+    assert_eq!(last, 0);
+    assert!(hardest < 1.0, "{hardest}");
+    assert!(race.racers.iter().skip(1).all(|r| r.distance > 600.0));
+}
+
+#[test]
+fn the_pace_can_be_shared_and_swapped_during_a_race() {
+    let track = Track::aurora();
+    let mut race = Race::new(&track, 4, Some(3), 20.0, 3, 1);
+    race.set_difficulty(&track, 90.0);
+    let expected = Pace::new(&track, 90.0).lap;
+    let fastest = race.racers.iter().filter_map(|r| r.rival.as_ref()).map(|r| r.pace.lap).fold(f32::MAX, f32::min);
+    assert!((fastest / expected - 1.0).abs() < 0.01, "{fastest} {expected}");
+    assert!(race.racers[3].rival.is_none());
+}
+
+fn racing(count: usize) -> Game {
+    let mut game = Game::on(Track::aurora(), None);
+    game.team = 3;
+    game.driver = 1;
+    game.line_up(count, 60.0, 3, 2);
+    game
+}
+
+#[test]
+fn a_game_with_rivals_shows_every_car_with_its_own_driver() {
+    let mut game = racing(8);
+    let seats: std::collections::HashSet<(usize, usize)> = game.views().iter().map(|v| (v.team, v.driver)).collect();
+    assert_eq!(seats.len(), 8);
+    assert!(seats.contains(&(3, 1)));
+    let full = Controls { throttle: 0.8, ..Default::default() };
+    let start: Vec<Vec3> = game.views().iter().map(|v| v.body.transform_point3(Vec3::ZERO)).collect();
+    for _ in 0..60 * 12 {
+        game.advance(full, 1.0 / 60.0);
+    }
+    for (view, place) in game.views().iter().zip(&start) {
+        assert!(view.body.transform_point3(Vec3::ZERO).distance(*place) > 50.0);
+    }
+    let race = game.race.as_ref().unwrap();
+    assert!(game.car.position.distance(race.racers[race.player.unwrap()].car.position) < 1e-3);
+}
+
+#[test]
+fn putting_the_player_back_on_the_road_keeps_the_race_going() {
+    let mut game = racing(4);
+    for _ in 0..60 * 14 {
+        game.advance(Controls { throttle: 1.0, steer: 0.4, ..Default::default() }, 1.0 / 60.0);
+    }
+    game.reset();
+    let place = game.car.position;
+    game.advance(Controls { brake: 1.0, ..Default::default() }, 1.0 / 60.0);
+    assert!(game.car.position.distance(place) < 0.2);
+    assert!(game.car.velocity.length() < 1.0);
+}
+
+#[test]
+fn the_board_lists_everyone_from_first_to_last() {
+    let mut game = racing(8);
+    for _ in 0..60 * 30 {
+        game.advance(Controls { throttle: 0.3, ..Default::default() }, 1.0 / 60.0);
+    }
+    let board = game.board().unwrap();
+    assert_eq!(board.rows.len(), 8);
+    assert_eq!(board.rows.iter().filter(|r| r.player).count(), 1);
+    assert_eq!(board.rows[0].gap, 0.0);
+    assert!(board.rows.windows(2).all(|w| w[1].gap >= w[0].gap), "{:?}", board.rows);
+    assert_eq!(board.laps, 3);
+    assert_eq!(board.lap, 1);
+    assert!(board.rows.iter().any(|r| r.code == "HAM" && r.player));
+}
+
+#[test]
+fn the_lap_clock_waits_for_the_lights() {
+    let mut game = racing(4);
+    while game.race.as_ref().unwrap().phase() == Phase::Grid {
+        assert_eq!(game.timer.current, 0.0);
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    for _ in 0..60 {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    assert!((0.9..1.2).contains(&game.timer.current), "{}", game.timer.current);
+}
+
+#[test]
+fn the_board_knows_where_everyone_is() {
+    let game = racing(8);
+    let board = game.board().unwrap();
+    for row in &board.rows {
+        let found = game.track.locate(row.place.x, row.place.y, None);
+        assert!(found.d.abs() < 5.0 && found.s > game.track.length - 90.0, "{found:?}");
+    }
+}
+
+#[test]
+fn a_finished_race_can_be_started_again() {
+    let mut game = racing(4);
+    for _ in 0..60 * 15 {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    game.restart();
+    let race = game.race.as_ref().unwrap();
+    assert_eq!(race.phase(), Phase::Grid);
+    assert_eq!(race.racers.len(), 4);
+    assert!(game.car.velocity.length() < 0.1 && game.timer.lap == 0);
+}
