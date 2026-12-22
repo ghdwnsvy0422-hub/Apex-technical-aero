@@ -1,21 +1,25 @@
+use crate::canvas::Canvas;
 use crate::course::Course;
 use crate::driver::autopilot;
 use crate::game::{parade, Game, View};
 use crate::gpu::Gpu;
 use crate::hud::Status;
 use crate::assets::Sky;
-use crate::input::{choose, Command, Keyboard};
+use crate::input::{choose, menu_key, Command, Keyboard};
 use crate::light::{Effects, Time};
+use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
+use crate::overlay::Overlay;
 use crate::pads::Devices;
+use crate::pages::{hit, stage, Standing, View as Pages};
 use crate::plugs::Plugs;
-use crate::render::{Quality, Renderer, Scene};
+use crate::render::{Glass, Quality, Renderer, Scene};
 use crate::rival::HARDEST;
 use crate::sound::Sound;
 use crate::store::Store;
+use crate::teams::Season;
 use crate::track::Track;
 use crate::world::World;
 use glam::Vec2;
-use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -25,23 +29,22 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wgpu::*;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-const HELP: &str = "W S A D   C  VIEW   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   K  SOUND   R  RESET   ESC  QUIT";
-const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   Y  VIEW   BACK  RESET";
+const HELP: &str = "W S A D   C  VIEW   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   K  SOUND   R  RESET   ESC  MENU";
+const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   Y  VIEW   BACK  RESET   START  MENU";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
 const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
 const NOTHING: &str = "NO CONTROLLER FOUND";
 const READY: &str = "CONTROLLER READY";
 const SOUND: [&str; 2] = ["SOUND ON", "SOUND OFF"];
 const BINDING: &str = "controller.json";
-const SETTINGS: &str = "settings.json";
 const LEVEL_STEP: f32 = 5.0;
 const NOTICE_SECONDS: f32 = 6.0;
-const MOST_CARS: usize = 22;
+const CALM_SECONDS: f32 = 0.35;
 const HELP_SECONDS: f32 = 6.0;
 const STEADY_FRAMES: u32 = 60;
 const MOST_FAILURES: u32 = 3;
@@ -52,45 +55,28 @@ pub struct Launch {
     pub view: View,
     pub grid: usize,
     pub hud: bool,
-    pub quality: Quality,
     pub autopilot: bool,
-    pub team: usize,
-    pub driver: usize,
-    pub tyre: usize,
     pub trace: bool,
     pub drop_device: Option<f32>,
     pub pads: Option<String>,
-    pub time: Time,
-    pub track: Track,
     pub effects: Effects,
-    pub cars: usize,
-    pub laps: u32,
-    pub level: Option<f32>,
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Settings {
-    pub level: f32,
-}
-
-impl Default for Settings {
-    fn default() -> Settings {
-        Settings { level: 60.0 }
-    }
+    pub track: Option<Track>,
+    pub asked: Asked,
+    pub menu: Option<Page>,
 }
 
 impl Launch {
-    fn game(&self) -> Game {
-        let mut game = Game::on(self.track.clone(), self.start);
+    fn game(&self, track: Track, chosen: &Settings, mode: Mode) -> Game {
+        let mut game = Game::on(track, self.start);
         game.view = self.view;
         game.autopilot = self.autopilot;
-        game.team = self.team;
-        game.driver = self.driver;
-        game.tyre = self.tyre;
-        if self.cars > 1 && self.start.is_none() {
+        game.team = chosen.team;
+        game.driver = chosen.driver;
+        game.tyre = chosen.tyre;
+        game.level = chosen.level;
+        if mode == Mode::Race && self.start.is_none() {
             let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
-            game.line_up(self.cars.min(MOST_CARS), self.level.unwrap_or(Settings::default().level), self.laps, seed);
+            game.line_up(chosen.cars, chosen.level, chosen.laps, seed);
         }
         game
     }
@@ -107,6 +93,7 @@ struct Screen {
     device: Device,
     queue: Queue,
     lost: Arc<AtomicBool>,
+    overlay: Overlay,
 }
 
 struct Rate {
@@ -117,6 +104,18 @@ struct Rate {
 
 struct App {
     launch: Launch,
+    menu: Menu,
+    kept: Settings,
+    canvas: Canvas,
+    season: Season,
+    repeat: Repeat,
+    cursor: Vec2,
+    clicked: Option<Press>,
+    waited: f32,
+    changed: Instant,
+    quality: String,
+    time: Time,
+    over: bool,
     game: Game,
     keyboard: Keyboard,
     sound: Sound,
@@ -141,12 +140,23 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.set_control_flow(ControlFlow::Wait);
     let store = Store::open();
-    let settings: Settings = store.load(SETTINGS).unwrap_or_else(|error| {
-        eprintln!("{error}");
-        None
-    }).unwrap_or_default();
-    launch.level = Some(launch.level.unwrap_or(settings.level).clamp(0.0, HARDEST));
-    let game = launch.game();
+    let kept = Settings::load(&store);
+    let usual = Settings::default();
+    let base = match launch.menu {
+        Some(_) => kept.clone(),
+        None => Settings { circuit: usual.circuit, team: usual.team, driver: usual.driver, tyre: usual.tyre, cars: usual.cars, laps: usual.laps, time: usual.time, ..kept.clone() },
+    };
+    let mut chosen = launch.asked.over(base);
+    let track = launch.track.take().map_or_else(|| Track::named(&chosen.circuit), Ok)?;
+    chosen.circuit = track.id.clone();
+    let time = Time::named(&chosen.time)?;
+    let mode = if launch.menu.is_some() { Mode::Free } else { launch.asked.mode() };
+    let game = launch.game(track, &chosen, mode);
+    let mut menu = Menu::driving(chosen, launch.asked.mode());
+    if let Some(page) = launch.menu {
+        menu.open(Page::Main);
+        menu.open(page);
+    }
     let binding = store.load(BINDING).unwrap_or_else(|error| {
         eprintln!("{error}");
         None
@@ -158,6 +168,18 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         focused: true,
         notice: None,
         launch,
+        quality: menu.settings.quality.clone(),
+        menu,
+        kept,
+        canvas: Canvas::new()?,
+        season: Season::load()?,
+        repeat: Repeat::default(),
+        cursor: Vec2::ZERO,
+        clicked: None,
+        waited: 0.0,
+        changed: Instant::now(),
+        time,
+        over: false,
         game,
         keyboard: Keyboard::default(),
         sound: Sound::open(),
@@ -172,6 +194,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         failures: 0,
         error: None,
     };
+    app.tune();
     events.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)
 }
@@ -213,7 +236,8 @@ impl Screen {
             view_formats: vec![],
         };
         surface.configure(&gpu.device, &config);
-        Ok(Screen { surface, config, limit, device: gpu.device, queue: gpu.queue, lost: gpu.lost })
+        let overlay = Overlay::new(&gpu.device, &gpu.queue, format);
+        Ok(Screen { surface, config, limit, device: gpu.device, queue: gpu.queue, lost: gpu.lost, overlay })
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -236,24 +260,6 @@ impl Screen {
             }
         }
     }
-
-    fn blank(&mut self) -> Result<(), String> {
-        let Some(frame) = self.frame()? else { return Ok(()) };
-        let view = frame.texture.create_view(&Default::default());
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.begin_render_pass(&RenderPassDescriptor {
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations { load: LoadOp::Clear(Color { r: 0.004, g: 0.005, b: 0.008, a: 1.0 }), store: StoreOp::Store },
-            })],
-            ..Default::default()
-        });
-        self.queue.submit([encoder.finish()]);
-        frame.present();
-        Ok(())
-    }
 }
 
 impl App {
@@ -262,6 +268,7 @@ impl App {
         self.renderer = None;
         self.screen = None;
         self.screen = Some(Screen::open(window)?);
+        self.canvas.stale = true;
         self.load();
         Ok(())
     }
@@ -270,8 +277,9 @@ impl App {
         let Some(screen) = &self.screen else { return };
         self.renderer = None;
         self.dawn = None;
+        self.quality = self.menu.settings.quality.clone();
         let (device, queue, format) = (screen.device.clone(), screen.queue.clone(), screen.config.format);
-        let (quality, track, time) = (self.launch.quality, self.game.track.clone(), self.launch.time.clone());
+        let (quality, track, time) = (Quality::named(&self.quality), self.game.track.clone(), self.time.clone());
         let cars = parade(&self.game, self.launch.grid);
         let (send, receive) = channel();
         thread::spawn(move || {
@@ -287,11 +295,28 @@ impl App {
         self.window.as_ref().expect("window").set_title("Apex - loading");
     }
 
-    fn loaded(&mut self) -> Result<bool, String> {
-        let Some(receive) = &self.loading else { return Ok(self.renderer.is_some()) };
+    fn dress(&mut self) {
+        let cars = parade(&self.game, self.launch.grid);
+        if self.menu.is_open() || self.renderer.as_ref().is_none_or(|renderer| renderer.has_bodies(&cars)) {
+            return;
+        }
+        let Some(mut renderer) = self.renderer.take() else { return };
+        let (send, receive) = channel();
+        thread::spawn(move || {
+            renderer.load_bodies(&cars);
+            let _ = send.send(Ok(renderer));
+        });
+        self.loading = Some(receive);
+    }
+
+    fn loaded(&mut self) -> Result<(), String> {
+        let Some(receive) = &self.loading else {
+            self.dress();
+            return Ok(());
+        };
         let made = match receive.try_recv() {
             Ok(made) => made,
-            Err(TryRecvError::Empty) => return Ok(false),
+            Err(TryRecvError::Empty) => return Ok(()),
             Err(TryRecvError::Disconnected) => Err("loading stopped unexpectedly".into()),
         };
         self.loading = None;
@@ -302,7 +327,8 @@ impl App {
         self.renderer = Some(renderer);
         self.last = Instant::now();
         self.window.as_ref().expect("window").set_title("Apex");
-        Ok(true)
+        self.dress();
+        Ok(())
     }
 
     fn draw(&mut self) -> Result<(), String> {
@@ -315,63 +341,95 @@ impl App {
             println!("reopening the graphics device");
             self.open()?;
         }
-        if !self.loaded()? {
-            thread::sleep(Duration::from_millis(15));
-            return self.screen.as_mut().map_or(Ok(()), Screen::blank);
-        }
+        self.loaded()?;
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
         self.poll(dt);
-        if self.devices.prompt().is_none() {
+        self.waited += dt;
+        let held = self.clicked.or_else(|| self.keyboard.direction()).or_else(|| self.devices.direction()).filter(|_| self.menu.is_open());
+        if let Some(press) = self.repeat.advance(held, dt) {
+            self.press(press);
+        }
+        if self.menu.is_open() {
+            self.show_choice();
+        } else if self.renderer.is_some() && self.devices.prompt().is_none() {
             let controller = self.devices.controls().filter(|_| self.focused);
             self.game.advance(choose(self.keyboard.controls(), controller), dt);
             self.sound.follow(&self.game.car);
         }
         self.rate.count();
-        let (Some(screen), Some(renderer)) = (&mut self.screen, &mut self.renderer) else { return Ok(()) };
-        if let Some(made) = self.dawn.as_ref().and_then(|made| made.try_recv().ok()) {
+        self.paint()
+    }
+
+    fn paint(&mut self) -> Result<(), String> {
+        let Some(screen) = &mut self.screen else { return Ok(()) };
+        if self.renderer.is_none() {
+            thread::sleep(Duration::from_millis(15));
+        }
+        if let (Some(renderer), Some(made)) = (&mut self.renderer, self.dawn.as_ref().and_then(|made| made.try_recv().ok())) {
             let (time, sky) = made?;
             renderer.set_sky(&time, sky);
             self.dawn = None;
         }
         let Some(frame) = screen.frame()? else { return Ok(()) };
+        let target = frame.texture.create_view(&Default::default());
         let size = (screen.config.width, screen.config.height);
+        let room = Vec2::new(size.0 as f32, size.1 as f32);
         let game = &self.game;
-        if self.launch.hud {
-            let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
-            let help = if self.devices.controls().is_some() { PAD_HELP } else { HELP };
-            let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && !game.autopilot).then_some(help));
-            let prompt = self.devices.prompt();
-            let board = game.board();
-            let status = Status {
-                car: &game.car,
-                track: &game.track,
-                timer: &game.timer,
-                fps: self.rate.shown,
-                note: note.filter(|_| prompt.is_none()),
-                prompt: prompt.as_ref(),
-                inside: game.view == View::Cockpit,
-                board: board.as_ref(),
-            };
-            renderer.hud.build(Vec2::new(size.0 as f32, size.1 as f32), &status);
+        let (open, staged) = (self.menu.is_open(), self.menu.is_open() && !self.menu.is_paused());
+        if let Some(renderer) = &mut self.renderer {
+            renderer.hud.vertices.clear();
+            renderer.hud.miles = self.menu.settings.miles;
+            if self.launch.hud && !open {
+                let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
+                let help = if self.devices.controls().is_some() { PAD_HELP } else { HELP };
+                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && !game.autopilot).then_some(help));
+                let prompt = self.devices.prompt();
+                let board = game.board();
+                let status = Status {
+                    car: &game.car,
+                    track: &game.track,
+                    timer: &game.timer,
+                    fps: self.rate.shown.filter(|_| self.menu.settings.frames),
+                    note: note.filter(|_| prompt.is_none()),
+                    prompt: prompt.as_ref(),
+                    inside: game.view == View::Cockpit,
+                    board: board.as_ref(),
+                };
+                renderer.hud.build(room, &status);
+            }
+            let cars = parade(game, self.launch.grid);
+            renderer.hud.display(&game.car, &game.timer);
+            renderer.render(&target, size, &Scene {
+                camera: if staged { stage(game, room, self.waited) } else { game.camera() },
+                cars: &cars,
+                particles: &game.particles,
+                skids: &game.skids,
+                time: game.time,
+                shutter: if staged { 0.0 } else { 0.5 },
+                start_lights: game.race.as_ref().map_or(0.0, |race| (race.lights() > 0.0) as u8 as f32),
+                own: game.view == View::Cockpit && !staged,
+                mirrors: matches!(game.view, View::Cockpit | View::Overhead) && !staged,
+                refresh_reflections: true,
+                glass: if staged { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
+            });
         }
-        let cars = parade(game, self.launch.grid);
-        renderer.hud.display(&game.car, &game.timer);
-        renderer.render(&frame.texture.create_view(&Default::default()), size, &Scene {
-            camera: game.camera(),
-            cars: &cars,
-            particles: &game.particles,
-            skids: &game.skids,
-            time: game.time,
-            shutter: 0.5,
-            start_lights: game.race.as_ref().map_or(0.0, |race| (race.lights() > 0.0) as u8 as f32),
-            own: game.view == View::Cockpit,
-            mirrors: matches!(game.view, View::Cockpit | View::Overhead),
-            refresh_reflections: true,
-            glass: game.glass(),
-        });
+        self.canvas.begin();
+        let standing = Standing::of(game);
+        let pages = Pages { size: room, pad: self.devices.controls().is_some(), standing: Some(&standing), season: &self.season };
+        if open {
+            pages.draw(&mut self.canvas, &self.menu);
+        } else if self.renderer.is_none() {
+            pages.loading(&mut self.canvas, self.menu.settings.circuit(), self.waited);
+        }
+        if open || self.renderer.is_none() {
+            screen.overlay.draw(&target, size, &mut self.canvas, self.renderer.is_none());
+        }
         self.window.as_ref().expect("window").pre_present_notify();
         frame.present();
+        if self.renderer.is_none() {
+            return Ok(());
+        }
         self.steady += 1;
         if self.steady > STEADY_FRAMES {
             self.failures = 0;
@@ -384,6 +442,114 @@ impl App {
             self.screen.as_ref().expect("screen").device.destroy();
         }
         Ok(())
+    }
+
+    fn press(&mut self, press: Press) {
+        let before = self.menu.settings.clone();
+        let act = self.menu.press(press);
+        if self.menu.settings != before {
+            self.kept = self.menu.settings.clone();
+            self.changed = Instant::now();
+            self.tune();
+            self.keep();
+        }
+        match act {
+            Some(Act::Start(mode)) => self.begin(mode),
+            Some(Act::Restart) if self.game.race.is_some() => self.game.restart(),
+            Some(Act::Restart) => {
+                let view = self.game.view;
+                self.game = self.launch.game(self.game.track.clone(), &self.raced(), Mode::Free);
+                self.game.view = view;
+            }
+            Some(Act::Leave) => {
+                self.launch.view = self.game.view;
+                self.game = self.launch.game(self.game.track.clone(), &self.menu.settings, Mode::Free);
+            }
+            Some(Act::Quit) => self.over = true,
+            Some(Act::Resume) | None => {}
+        }
+        if self.menu.page() != Some(Page::Settings) && self.quality != self.menu.settings.quality {
+            self.load();
+        }
+        self.show_cursor();
+    }
+
+    fn raced(&self) -> Settings {
+        Settings { team: self.game.team, driver: self.game.driver, tyre: self.game.tyre, ..self.menu.settings.clone() }
+    }
+
+    fn begin(&mut self, mode: Mode) {
+        let same = self.game.track.id == self.menu.settings.circuit;
+        let track = if same { Ok(self.game.track.clone()) } else { Track::named(&self.menu.settings.circuit) };
+        match track {
+            Ok(track) => {
+                self.launch.view = self.game.view;
+                self.launch.start = None;
+                self.game = self.launch.game(track, &self.menu.settings, mode);
+                self.light();
+                if !same {
+                    self.load();
+                }
+                if self.devices.unknown().is_some() {
+                    self.say(UNKNOWN);
+                }
+            }
+            Err(reason) => {
+                eprintln!("{reason}");
+                self.menu.open(Page::Main);
+            }
+        }
+    }
+
+    fn show_choice(&mut self) {
+        if !self.menu.is_paused() && self.changed.elapsed().as_secs_f32() > CALM_SECONDS {
+            let chosen = &self.menu.settings;
+            (self.game.team, self.game.driver, self.game.tyre) = (chosen.team, chosen.driver, chosen.tyre);
+            self.light();
+        }
+    }
+
+    fn light(&mut self) {
+        if self.time.name == self.menu.settings.time {
+            return;
+        }
+        let Ok(time) = Time::named(&self.menu.settings.time) else { return };
+        self.time = time.clone();
+        let street = self.game.track.street;
+        let (send, receive) = channel();
+        thread::spawn(move || {
+            let _ = send.send(Sky::load(&time, street).map(|sky| (time, sky)));
+        });
+        self.dawn = Some(receive);
+    }
+
+    fn tune(&mut self) {
+        self.sound.set_volume(self.menu.settings.volume as f32 / 100.0);
+        if self.sound.is_muted() != self.menu.settings.muted {
+            self.sound.toggle_mute();
+        }
+    }
+
+    fn keep(&self) {
+        if let Err(error) = self.kept.save(&self.store) {
+            eprintln!("{error}");
+        }
+    }
+
+    fn pause(&mut self) {
+        self.menu.pause();
+        self.show_cursor();
+    }
+
+    fn show_cursor(&self) {
+        if let Some(window) = &self.window {
+            window.set_cursor_visible(self.menu.is_open());
+        }
+    }
+
+    fn under_cursor(&self) -> Option<(crate::menu::Item, Option<Press>)> {
+        let screen = self.screen.as_ref()?;
+        hit(Vec2::new(screen.config.width as f32, screen.config.height as f32), &self.menu, self.cursor)
     }
 
     fn poll(&mut self, dt: f32) {
@@ -417,24 +583,35 @@ impl App {
     }
 
     fn obey(&mut self, command: Command) {
-        match command {
-            Command::NextTime => {
-                let time = self.launch.time.next();
-                self.launch.time = time.clone();
-                let street = self.game.track.street;
-                let (send, receive) = channel();
-                thread::spawn(move || {
-                    let _ = send.send(Sky::load(&time, street).map(|sky| (time, sky)));
-                });
-                self.dawn = Some(receive);
+        if self.menu.is_open() {
+            match command {
+                Command::Press(press) => self.press(press),
+                Command::Pause if self.menu.is_paused() => {
+                    self.menu.pause();
+                    self.press(Press::Back);
+                }
+                _ => {}
             }
-            Command::NextTrack => match Track::named(Course::after(&self.launch.track.id)) {
+            return;
+        }
+        match command {
+            Command::Press(_) => {}
+            Command::Pause => {
+                if self.devices.prompt().is_none() {
+                    self.pause();
+                }
+            }
+            Command::NextTime => {
+                self.menu.settings.time = self.time.next().name;
+                self.light();
+            }
+            Command::NextTrack => match Track::named(Course::after(&self.game.track.id)) {
                 Ok(track) => {
                     self.launch.view = self.game.view;
                     self.launch.start = None;
-                    self.launch.track = track;
-                    self.game = self.launch.game();
-                    self.say(&self.launch.track.name.to_uppercase());
+                    self.menu.settings.circuit = track.id.clone();
+                    self.game = self.launch.game(track, &self.raced(), self.menu.mode());
+                    self.say(&self.game.track.name.to_uppercase());
                     self.load();
                 }
                 Err(reason) => eprintln!("{reason}"),
@@ -454,18 +631,22 @@ impl App {
                 self.devices.skip();
                 self.keep_binding();
             }
-            Command::Mute => self.say(SOUND[self.sound.toggle_mute() as usize]),
-            Command::Quit => self.devices.cancel_setup(),
+            Command::Mute => {
+                let muted = self.sound.toggle_mute();
+                (self.menu.settings.muted, self.kept.muted) = (muted, muted);
+                self.keep();
+                self.say(SOUND[muted as usize]);
+            }
+            Command::Quit if self.devices.prompt().is_some() => self.devices.cancel_setup(),
+            Command::Quit => self.pause(),
         }
     }
 
     fn change_level(&mut self, by: f32) {
         let level = (self.game.level + by).clamp(0.0, HARDEST);
         self.game.set_level(level);
-        self.launch.level = Some(level);
-        if let Err(error) = self.store.save(SETTINGS, &Settings { level }) {
-            eprintln!("{error}");
-        }
+        (self.menu.settings.level, self.kept.level) = (level, level);
+        self.keep();
         self.say(&format!("AI LEVEL {level:.0} / {HARDEST:.0}"));
     }
 
@@ -484,13 +665,20 @@ impl App {
             format!("phase={:?} place={place} level={:.0} leader={:.0}", race.phase(), game.level, race.racers[order[0]].distance)
         });
         println!(
-            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2} {race}",
+            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} page={} team={} cars={} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2} {race}",
             game.time, found.s, found.d, car.speed_kph(), pace * 3.6, game.timer.lap, game.timer.last.unwrap_or(0.0), game.view, game.track.id, renderer_time(&self.renderer),
             held.device, self.devices.prompt().map_or(0, |prompt| prompt.step),
             self.screen.as_ref().map_or(0, |s| s.config.width), self.screen.as_ref().map_or(0, |s| s.config.height),
+            self.menu.page().map_or("None".into(), |page| format!("{page:?}")), game.team, parade(game, self.launch.grid).len(),
             held.throttle, wanted.throttle, held.brake, wanted.brake, held.steer, wanted.steer,
         );
         let _ = std::io::stdout().flush();
+    }
+
+    fn leave(&self, events: &ActiveEventLoop) {
+        if self.over {
+            events.exit();
+        }
     }
 
     fn stop(&mut self, events: &ActiveEventLoop, result: Result<(), String>) {
@@ -524,6 +712,7 @@ impl ApplicationHandler for App {
                 self.focused = focused;
                 self.sound.focus(focused);
                 self.keyboard.release_all();
+                self.clicked = None;
             }
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 if let Some(screen) = &mut self.screen {
@@ -539,15 +728,40 @@ impl ApplicationHandler for App {
                     self.keyboard.release(code);
                     return;
                 }
-                match self.keyboard.press(code) {
-                    Some(Command::Quit) if self.devices.prompt().is_none() => events.exit(),
-                    Some(command) => self.obey(command),
-                    None => {}
+                let command = self.keyboard.press(code);
+                if event.repeat {
+                    return;
                 }
+                if self.menu.is_open() {
+                    if let Some(press) = menu_key(code) {
+                        self.press(press);
+                    }
+                } else if let Some(command) = command {
+                    self.obey(command);
+                }
+                self.leave(events);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = Vec2::new(position.x as f32, position.y as f32);
+                if let Some((item, _)) = self.under_cursor().filter(|_| self.clicked.is_none()) {
+                    self.menu.point(item);
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.clicked = None,
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                if let Some((item, press)) = self.under_cursor() {
+                    self.menu.point(item);
+                    if let Some(press) = press {
+                        self.press(press);
+                        self.clicked = Some(press);
+                    }
+                }
+                self.leave(events);
             }
             WindowEvent::RedrawRequested => {
                 let result = self.draw();
                 self.stop(events, result);
+                self.leave(events);
             }
             _ => {}
         }

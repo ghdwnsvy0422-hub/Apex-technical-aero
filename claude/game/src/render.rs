@@ -1447,6 +1447,10 @@ impl Renderer {
         })
     }
 
+    pub fn has_bodies(&self, cars: &[CarView]) -> bool {
+        self.quality.bare || cars.iter().all(|car| self.car_spans.contains_key(&(4 + car.team)))
+    }
+
     pub fn load_bodies(&mut self, cars: &[CarView]) {
         let folder = assets::folder().join("cache");
         for car in cars.iter().filter(|_| !self.quality.bare) {

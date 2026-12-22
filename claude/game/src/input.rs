@@ -1,3 +1,4 @@
+use crate::menu::Press;
 use crate::sim::Controls;
 use std::collections::HashSet;
 use winit::keyboard::KeyCode;
@@ -15,6 +16,20 @@ pub enum Command {
     Easier,
     Harder,
     Mute,
+    Pause,
+    Press(Press),
+}
+
+pub fn menu_key(code: KeyCode) -> Option<Press> {
+    match code {
+        KeyCode::ArrowUp | KeyCode::KeyW => Some(Press::Up),
+        KeyCode::ArrowDown | KeyCode::KeyS => Some(Press::Down),
+        KeyCode::ArrowLeft | KeyCode::KeyA => Some(Press::Left),
+        KeyCode::ArrowRight | KeyCode::KeyD => Some(Press::Right),
+        KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => Some(Press::Accept),
+        KeyCode::Escape | KeyCode::Backspace => Some(Press::Back),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -49,6 +64,11 @@ impl Keyboard {
 
     pub fn release_all(&mut self) {
         self.held.clear();
+    }
+
+    pub fn direction(&self) -> Option<Press> {
+        let wanted = |press: &Press| self.held.iter().any(|code| menu_key(*code) == Some(*press));
+        [Press::Up, Press::Down, Press::Left, Press::Right].into_iter().find(wanted)
     }
 
     pub fn controls(&self) -> Controls {

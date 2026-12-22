@@ -89,13 +89,25 @@ fn translate(device: usize, event: EventType) -> Option<Signal> {
         let part = match button {
             Button::North => Part::View,
             Button::Select => Part::Reset,
+            Button::South => Part::Accept,
+            Button::East => Part::Back,
+            Button::Start => Part::Pause,
+            Button::DPadUp => Part::Up,
+            Button::DPadDown => Part::Down,
+            Button::DPadLeft => Part::Left,
+            Button::DPadRight => Part::Right,
             _ => Part::Other,
         };
         Some(Signal::Button { device, code: code.into_u32(), down, part })
     };
     match event {
         EventType::AxisChanged(axis, value, code) => {
-            let part = if axis == Axis::LeftStickX { Part::Steer } else { Part::Other };
+            let part = match axis {
+                Axis::LeftStickX => Part::Steer,
+                Axis::DPadX => Part::Across,
+                Axis::LeftStickY | Axis::DPadY => Part::Along,
+                _ => Part::Other,
+            };
             Some(Signal::Axis { device, code: code.into_u32(), value, part })
         }
         EventType::ButtonChanged(button, value, code) => {

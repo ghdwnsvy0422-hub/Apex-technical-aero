@@ -1,5 +1,9 @@
+use crate::canvas::hex;
 use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
 use serde::Deserialize;
+
+const DIMMEST: f32 = 0.13;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, Pod, Zeroable)]
@@ -146,6 +150,24 @@ pub struct Team {
     #[serde(flatten)]
     pub paint: Paint,
     pub drivers: Vec<Driver>,
+}
+
+impl Team {
+    pub fn tint(&self) -> [f32; 3] {
+        let read = |code: &str| {
+            let [r, g, b, _] = hex(u32::from_str_radix(code.trim_start_matches('#'), 16).unwrap_or(0xffffff), 1.0);
+            Vec3::new(r, g, b)
+        };
+        let vivid = |c: Vec3| 1.0 - c.min_element() / c.max_element().max(1e-3) > 0.5;
+        let own = [&self.paint.base, &self.paint.accent].map(|code| read(code)).into_iter().find(|c| vivid(*c)).unwrap_or(read(&self.paint.base));
+        let light = own.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        if light >= DIMMEST {
+            return own.into();
+        }
+        let bright = own * (DIMMEST / light).min(1.0 / own.max_element());
+        let light = light * bright.max_element() / own.max_element();
+        bright.lerp(Vec3::ONE, (DIMMEST - light) / (1.0 - light)).into()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

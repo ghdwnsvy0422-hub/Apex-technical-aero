@@ -1,10 +1,15 @@
 use apex::assets::Sky;
+use apex::canvas::Canvas;
 use apex::game::{parade, Game, View};
 use apex::gpu::Gpu;
 use apex::hud::Status;
 use apex::light::{Effects, Time};
+use apex::menu::{Asked, Menu, Mode, Page, Settings};
+use apex::overlay::Overlay;
+use apex::pages::{stage, Standing, View as Pages};
 use apex::render::{Glass, Quality, Renderer, Scene};
 use apex::sim::Controls;
+use apex::teams::Season;
 use apex::track::Track;
 use apex::window::{run, Launch};
 use apex::world::World;
@@ -42,6 +47,11 @@ struct Options {
     cars: Option<usize>,
     laps: u32,
     level: Option<f32>,
+    asked: Asked,
+    drive: bool,
+    circuit: Option<String>,
+    menu: Option<String>,
+    pad: bool,
 }
 
 fn defaults() -> Options {
@@ -72,8 +82,16 @@ fn defaults() -> Options {
         cars: None,
         laps: 5,
         level: None,
+        asked: Asked::default(),
+        drive: false,
+        circuit: None,
+        menu: None,
+        pad: false,
     }
 }
+
+const DRIVING: [&str; 12] =
+    ["--start", "--view", "--grid", "--autopilot", "--team", "--driver", "--tyre", "--time", "--track", "--cars", "--laps", "--level"];
 
 fn step(text: &str) -> Option<(Option<Controls>, f32)> {
     let (pedals, seconds) = text.split_once('@')?;
@@ -88,6 +106,7 @@ fn step(text: &str) -> Option<(Option<Controls>, f32)> {
 fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Options {
     for argument in arguments {
         let (key, value) = argument.split_once('=').unwrap_or((&argument, ""));
+        options.drive |= DRIVING.contains(&key);
         match key {
             "--shot" => options.shot = Some(value.into()),
             "--tour" => options.tour = Some(value.into()),
@@ -102,14 +121,20 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--orbit" => options.orbit = Some(value.split(',').filter_map(|v| v.parse().ok()).collect()),
             "--grid" => options.grid = value.parse().unwrap_or(1),
             "--no-hud" => options.hud = false,
-            "--quality" => options.quality = value.into(),
+            "--quality" => {
+                options.quality = value.into();
+                options.asked.quality = Some(value.into());
+            }
             "--team" => options.teams = value.split(',').filter_map(|v| v.parse().ok()).collect(),
             "--driver" => options.driver = value.parse().unwrap_or(0),
             "--trace" => options.trace = true,
             "--drop-device" => options.drop_device = value.parse().ok(),
             "--pads" => options.pads = Some(value.into()),
             "--time" => options.time = value.into(),
-            "--track" => options.track = value.into(),
+            "--track" => {
+                options.track = value.into();
+                options.circuit = Some(value.into());
+            }
             "--check-track" => options.check = Some(value.into()),
             "--without" => options.without = value.into(),
             "--tyre" => match ["soft", "medium", "hard"].iter().position(|name| *name == value) {
@@ -122,7 +147,19 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--laps" => options.laps = value.parse().unwrap_or(5).max(1),
             "--level" => options.level = value.parse().ok(),
             "--autopilot" => options.autopilot = true,
+            "--menu" => options.menu = Some(value.into()),
+            "--pad-hints" => options.pad = true,
             _ => eprintln!("unknown option {key}"),
+        }
+        match key {
+            "--team" => options.asked.team = options.teams.first().copied(),
+            "--driver" => options.asked.driver = Some(options.driver),
+            "--tyre" => options.asked.tyre = Some(options.tyre),
+            "--time" => options.asked.time = Some(options.time.clone()),
+            "--cars" => options.asked.cars = options.cars,
+            "--laps" => options.asked.laps = Some(options.laps),
+            "--level" => options.asked.level = options.level,
+            _ => {}
         }
     }
     options
@@ -150,6 +187,23 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
     Ok(())
 }
 
+struct Shown {
+    menu: Menu,
+    canvas: Canvas,
+    overlay: Overlay,
+    season: Season,
+}
+
+fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option<Shown>, String> {
+    let Some(name) = &options.menu else { return Ok(None) };
+    let settings = options.asked.over(Settings { circuit: track.id.clone(), ..Default::default() });
+    let mut menu = Menu::driving(settings, if options.cars.is_some_and(|cars| cars < 2) { Mode::Free } else { Mode::Race });
+    menu.open(Page::Main);
+    menu.open(Page::named(name)?);
+    let overlay = Overlay::new(renderer.device(), renderer.queue(), FORMAT);
+    Ok(Some(Shown { menu, canvas: Canvas::new()?, overlay, season: Season::load()? }))
+}
+
 fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Instant) -> Result<(), String> {
     let path = options.shot.as_deref().ok_or("a shot needs --shot=path")?;
     let time = Time::named(&options.time)?;
@@ -169,8 +223,10 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     let (width, height) = options.size;
     renderer.resize(width, height);
     renderer.forget();
+    let mut shown = shown(options, track, renderer)?;
+    let staged = shown.as_ref().is_some_and(|shown| !shown.menu.is_paused());
     let frame = 1.0 / 60.0;
-    let steps = (options.run / frame) as usize;
+    let steps = if staged { 0 } else { (options.run / frame) as usize };
     for _ in 0..steps {
         game.advance(Controls::default(), frame);
     }
@@ -182,7 +238,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             game.advance(held, frame);
         }
     }
-    let moving = options.run > 0.0 || !options.inputs.is_empty();
+    let moving = steps > 0 || !options.inputs.is_empty();
     let target = renderer.device().create_texture(&TextureDescriptor {
         label: None,
         size: Extent3d { width, height, depth_or_array_layers: 1 },
@@ -203,7 +259,9 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             if pass > 0 && moving {
                 game.advance(held, frame);
             }
+            let room = Vec2::new(width as f32, height as f32);
             let camera = match &options.orbit {
+                _ if staged => stage(&game, room, options.run),
                 Some(v) if v.len() >= 3 => {
                     let focus = Vec3::new(*v.get(3).unwrap_or(&0.0), *v.get(4).unwrap_or(&0.45), *v.get(5).unwrap_or(&-0.3));
                     game.orbit(v[0], v[1], v[2], focus, *v.get(6).unwrap_or(&32.0))
@@ -213,10 +271,10 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             let cars = parade(&game, options.grid);
             renderer.hud.display(&game.car, &game.timer);
             renderer.hud.vertices.clear();
-            if options.hud {
+            if options.hud && shown.is_none() {
                 let board = game.board();
                 let status = Status { board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit };
-                renderer.hud.build(Vec2::new(width as f32, height as f32), &status);
+                renderer.hud.build(room, &status);
             }
             renderer.render(&view, options.size, &Scene {
                 camera,
@@ -226,11 +284,17 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 time: game.time,
                 shutter: 0.5,
                 start_lights: if moving { 0.0 } else { 1.0 },
-                own: game.view == View::Cockpit && options.orbit.is_none(),
-                mirrors: options.orbit.is_none() && matches!(game.view, View::Cockpit | View::Overhead),
+                own: game.view == View::Cockpit && !staged && options.orbit.is_none(),
+                mirrors: options.orbit.is_none() && !staged && matches!(game.view, View::Cockpit | View::Overhead),
                 refresh_reflections: pass == 0 && game.time == started,
-                glass: if options.orbit.is_some() { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
+                glass: if staged || options.orbit.is_some() { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
             });
+        }
+        if let Some(Shown { menu, canvas, overlay, season }) = &mut shown {
+            canvas.begin();
+            let standing = Standing::of(&game);
+            Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season }.draw(canvas, menu);
+            overlay.draw(&view, options.size, canvas, false);
         }
         let device = renderer.device();
         let row = (width * 4).next_multiple_of(256);
@@ -290,20 +354,17 @@ fn start(options: &Options) -> Result<(), String> {
             view: options.view,
             grid: options.grid,
             hud: options.hud,
-            quality: Quality::named(&options.quality),
             autopilot: options.autopilot,
-            team: options.teams.first().copied().unwrap_or(0).min(10),
-            driver: options.driver.min(1),
-            tyre: options.tyre,
             trace: options.trace,
             drop_device: options.drop_device,
             pads: options.pads.clone(),
-            time: Time::named(&options.time)?,
-            track: Track::named(&options.track)?,
             effects: Effects::without(&options.without)?,
-            cars: options.cars.unwrap_or(8),
-            laps: options.laps,
-            level: options.level,
+            track: options.circuit.as_deref().map(Track::named).transpose()?,
+            asked: options.asked.clone(),
+            menu: match &options.menu {
+                Some(name) => Some(Page::named(name)?),
+                None => (!options.drive).then_some(Page::Main),
+            },
         }),
     }
 }

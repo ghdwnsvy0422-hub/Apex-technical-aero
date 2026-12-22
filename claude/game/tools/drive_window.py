@@ -17,17 +17,18 @@ PACE = 0.7
 
 
 class Session:
-    def __init__(self, options, size):
+    def __init__(self, options, size, home=None):
         read, write = os.pipe()
         self.server = subprocess.Popen(
             ["Xvfb", "-displayfd", str(write), "-screen", "0", "1600x900x24", "-nolisten", "tcp"],
             pass_fds=[write], stderr=subprocess.DEVNULL)
         os.close(write)
-        display = os.read(read, 16).decode().strip()
-        os.close(read)
-        self.home = tempfile.TemporaryDirectory()
+        with open(read) as told:
+            display = told.readline().strip()
+        self.home = home or tempfile.TemporaryDirectory()
         self.env = {**os.environ, "DISPLAY": f":{display}", "APEX_HOME": self.home.name}
         self.script = Path(self.home.name) / "pads"
+        self.script.unlink(missing_ok=True)
         os.mkfifo(self.script)
         self.manager = subprocess.Popen(["openbox"], env=self.env, stderr=subprocess.DEVNULL)
         time.sleep(0.5)
@@ -282,23 +283,156 @@ def race(session):
     print("new race ok")
 
 
-def quit_key(session):
-    session.xdo("key", "Escape")
+def page(session, *keys, to):
+    for key in keys:
+        session.xdo("key", key)
+    session.wait(lambda: session.frame["page"] == to, 120, f"the {to} page after {keys}")
+
+
+def ended(session):
     if session.game.wait(20) != 0:
         raise SystemExit(f"bad exit code {session.game.returncode}: {session.output}")
+
+
+def quit_key(session):
+    page(session, "Escape", to="Pause")
+    clock = session.frame["time"]
+    session.frames(3)
+    if session.frame["time"] != clock:
+        raise SystemExit("time passed during the pause")
+    page(session, "Up", "Return", to="Main")
+    session.xdo("key", "Up")
+    session.xdo("key", "Return")
+    ended(session)
     print("quit ok")
+
+
+def saved(session):
+    path = Path(session.home.name) / "settings.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def middle(session, x, y):
+    width, height = map(int, session.frame["size"].split("x"))
+    unit = min(width / 1920, height / 1080)
+    session.xdo("mousemove", "--window", session.window, round(x * unit), round((height - 1080 * unit) / 2 + y * unit))
+
+
+def menu(session, pictures):
+    def picture(name):
+        if pictures:
+            session.frames(3)
+            session.picture(Path(pictures) / f"menu_{name}.png")
+
+    session.frames(2)
+    if session.frame["page"] != "Main" or session.frame["track"] != "aurora_speedway":
+        raise SystemExit(f"the game did not start in the menu: {session.frame}")
+    clock = session.frame["time"]
+    picture("main")
+    session.xdo("key", "Up")
+    session.xdo("key", "Down")
+    page(session, "Return", to="Race")
+    session.xdo("key", "Right")
+    for _ in range(3):
+        session.xdo("key", "s")
+    for key in ["Up", "Up", "Right", "Right", "Down", "Down", "Down", "d", "Down", "Left", "Down", "Left", "Down", "Right"]:
+        session.xdo("key", key)
+    wanted = {"circuit": "melbourne", "team": 2, "driver": 0, "tyre": 0, "level": 65.0, "cars": 7, "laps": 4, "time": "sunset"}
+    session.wait(lambda: {k: saved(session).get(k) for k in wanted} == wanted, 20, f"{wanted} to be saved")
+    session.wait(lambda: session.frame["team"] == "2" and session.frame["sky"] == "sunset", 60, "the scene to follow the choices")
+    if session.frame["time"] != clock or session.frame["track"] != "aurora_speedway":
+        raise SystemExit(f"the menu moved the race: {session.frame}")
+    picture("race")
+    print("choices ok")
+    session.xdo("key", "Down", "Return")
+    if pictures:
+        time.sleep(2.5)
+        session.picture(Path(pictures) / "menu_loading.png")
+    page(session, to="None")
+    if session.frame["track"] != "melbourne" or session.frame["cars"] != "7" or session.frame["level"] != "65":
+        raise SystemExit(f"the race does not match the choices: {session.frame}")
+    session.wait(lambda: session.frame["phase"] == "Green", 90, "the lights to go out")
+    session.hold({"w"})
+    session.wait(lambda: float(session.frame["kph"]) > 40, 60, "speed")
+    session.hold(set())
+    page(session, "Escape", to="Pause")
+    session.frames(2)
+    held = {k: session.frame[k] for k in ["time", "s", "kph", "leader"]}
+    picture("pause")
+    time.sleep(2)
+    session.frames(3)
+    if any(session.frame[k] != held[k] for k in held):
+        raise SystemExit(f"the race went on during the pause: {held} {session.frame}")
+    page(session, "Return", to="None")
+    session.wait(lambda: float(session.frame["time"]) > float(held["time"]) + 0.5, 30, "the race to go on")
+    page(session, "Escape", to="Pause")
+    page(session, "Escape", to="None")
+    page(session, "Escape", to="Pause")
+    page(session, "Down", "Return", to="None")
+    session.wait(lambda: session.frame["phase"] == "Grid", 20, "the race to start again")
+    print("pause ok")
+    page(session, "Escape", to="Pause")
+    page(session, "Up", "Return", to="Main")
+    session.send("Connected", device=1, key="", name="Some Pad", standard=True)
+    pad = {"Up": 11, "Down": 12, "Right": 14, "Accept": 0, "Back": 1, "Pause": 7}
+
+    def tap(*parts, to):
+        for part in parts:
+            for down in [True, False]:
+                session.send("Button", device=1, code=pad[part], down=down, part=part)
+        session.wait(lambda: session.frame["page"] == to, 120, f"the {to} page after {parts}")
+
+    tap("Down", "Down", "Accept", to="Settings")
+    tap("Down", "Right", "Back", to="Main")
+    session.wait(lambda: saved(session).get("volume") == 85, 20, "the volume to be saved")
+    tap("Up", "Accept", to="Free")
+    session.axis(1, 1, -1, "Along")
+    session.axis(1, 1, 0, "Along")
+    tap("Right", "Accept", "Accept", to="None")
+    session.wait(lambda: session.frame["team"] == "3" and session.frame["cars"] == "1", 20, "a free drive with the next team")
+    tap("Pause", to="Pause")
+    tap("Back", to="None")
+    tap("Pause", to="Pause")
+    tap("Up", "Accept", to="Main")
+    print("pad ok")
+    middle(session, 400, 450)
+    middle(session, 402, 452)
+    session.xdo("click", 1)
+    session.wait(lambda: session.frame["page"] == "Race", 20, "a click to open the race page")
+    middle(session, 718, 490)
+    session.xdo("click", 1)
+    session.wait(lambda: saved(session).get("level") == 70, 20, "a click on the arrow to raise the level")
+    page(session, "Escape", to="Main")
+    print("mouse ok")
+    session.xdo("key", "Escape")
+    session.xdo("key", "Return")
+    ended(session)
+    return {**wanted, "team": 3, "level": 70.0, "volume": 85}
+
+
+def kept(session, wanted):
+    session.frames(2)
+    now = saved(session)
+    if {k: now.get(k) for k in wanted} != wanted or session.frame["track"] != wanted["circuit"] or session.frame["team"] != str(wanted["team"]):
+        raise SystemExit(f"the choices were lost: {now} {session.frame}")
+    print("kept ok")
+    session.xdo("key", "Up")
+    session.xdo("key", "Return")
+    ended(session)
 
 
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race"])
+    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu"])
     parser.add_argument("--pictures")
     parser.add_argument("--size", default="320x180")
     parser.add_argument("--limit", type=float, default=560)
     found = parser.parse_args()
     options = ["--quality=" + ("low" if found.check == "views" else "draft")] + (["--drop-device=1.5"] if found.check == "device" else [])
     options += ["--cars=8", "--laps=1"] if found.check == "race" else ["--cars=1"]
+    if found.check == "menu":
+        options = options[:1]
     session = Session(options, found.size)
     try:
         session.open()
@@ -312,6 +446,13 @@ def main():
             sizes(session)
         elif found.check == "race":
             race(session)
+        elif found.check == "menu":
+            wanted = menu(session, found.pictures)
+            session.close()
+            session = Session(options, found.size, session.home)
+            session.open()
+            kept(session, wanted)
+            return
         elif found.check == "lap":
             time_taken, rate = lap(session, found.limit)
             print(f"lap ok {time_taken:.3f} s at {rate:.1f} fps")
