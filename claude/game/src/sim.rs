@@ -73,6 +73,11 @@ pub const MAX_STEER: f32 = 0.36;
 const HIGH_SPEED_STEER: f32 = 0.22;
 const STEER_REFERENCE: f32 = 75.0;
 const LOW_SPEED: f32 = 2.0;
+const TYRE_STIFFNESS: f32 = 300_000.0;
+const TYRE_SIDE_STIFFNESS: f32 = 420_000.0;
+const MOST_SQUASH: f32 = 0.024;
+const MOST_SHEAR: f32 = 0.022;
+const MOST_LEAN: f32 = 60.0;
 const REACH_UP: f32 = 1.1;
 const REACH_ALONG: f32 = 36.0;
 const BOUNCE: f32 = 0.15;
@@ -136,6 +141,14 @@ impl Default for Wheel {
 impl Wheel {
     pub fn brake_heat(&self) -> f32 {
         self.heat
+    }
+
+    pub fn squash(&self) -> f32 {
+        (self.load / TYRE_STIFFNESS).clamp(0.0, MOST_SQUASH)
+    }
+
+    pub fn shear(&self) -> f32 {
+        (self.side / TYRE_SIDE_STIFFNESS).clamp(-MOST_SHEAR, MOST_SHEAR)
     }
 
     pub fn trail(&self) -> f32 {
@@ -419,6 +432,10 @@ impl Car {
             *torque += arm.cross(push);
             self.scraped += load / (MASS * GRAVITY);
         }
+    }
+
+    pub fn lean(&self) -> Vec3 {
+        (self.rotation.inverse() * -self.acceleration).clamp_length_max(MOST_LEAN)
     }
 
     pub fn needs_rescue(&self) -> bool {

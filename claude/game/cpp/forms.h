@@ -270,6 +270,20 @@ void wing(Mesh& mesh, int spans, float thickness, float camber, uint32_t top, ui
       position);
 }
 
+struct Moving {
+  Mesh& mesh;
+  uint32_t first;
+  float mark;
+
+  Moving(Mesh& m, float name) : mesh(m), first(m.vertex_count), mark(name) {}
+  ~Moving() {
+    for (uint32_t i = first; i < mesh.vertex_count; i++) mesh.vertices[i].uv = {mark, 0};
+  }
+};
+
+constexpr float kRearFlaps = 10.0f;
+constexpr float kFrontFlaps = 11.0f;
+
 template <class Outline>
 void panel(Mesh& mesh, int rows, int columns, float thickness, uint32_t material, Outline outline) {
   Part part(mesh, 40.0f);

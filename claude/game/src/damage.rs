@@ -14,6 +14,7 @@ pub struct Damage {
     pub wing: u8,
     pub suspension: u8,
     pub side: f32,
+    pub corner: f32,
 }
 
 fn level(closing: f32, limits: [f32; 2]) -> u8 {
@@ -23,7 +24,11 @@ fn level(closing: f32, limits: [f32; 2]) -> u8 {
 impl Damage {
     pub fn hit(&mut self, x: f32, z: f32, closing: f32) {
         if z < NOSE {
-            self.wing = self.wing.max(level(closing, WING_HITS));
+            let broken = level(closing, WING_HITS);
+            if broken > self.wing {
+                self.wing = broken;
+                self.corner = if x < 0.0 { -1.0 } else { 1.0 };
+            }
         }
         let broken = level(closing, SUSPENSION_HITS);
         if broken > self.suspension {

@@ -125,6 +125,7 @@ void build_front_wing(Mesh& mesh) {
                              {-2.660f, 0.338f}, {-2.500f, 0.373f}, {-2.300f, 0.377f}, {-2.215f, 0.366f}};
   for (float side : {-1.0f, 1.0f}) {
     for (int element = 1; element < 3; element++) {
+      Moving flap(mesh, kFrontFlaps);
       wing(mesh, 70, 0.075f, 0.062f, kPaint, kCarbon, [&](float v, V3& lead, float& chord, float& pitch) {
         float x = mixf(element == 1 ? 0.086f : 0.108f, kSpan, v);
         WingLine line = front_wing_line(element, x / kSpan);
@@ -190,6 +191,7 @@ void build_rear_wing(Mesh& mesh) {
                               {0.850f, 2.030f, 0.170f, 0.300f, 0.080f, 0.070f, kPaint, kPaint},
                               {0.902f, 2.178f, 0.150f, 0.460f, 0.075f, 0.060f, kPaint, kPaint}};
   for (const Element& e : elements) {
+    Moving flap(mesh, &e == elements ? 0.0f : kRearFlaps);
     wing(mesh, 88, e.thickness, e.camber, e.top, e.bottom, [&](float v, V3& lead, float& chord, float& pitch) {
       float t = v * 2 - 1, tip = smooth(0.62f, 1.0f, std::fabs(t));
       lead = {t * kHalf, e.y + 0.012f * std::cos(t * kPi) - 0.004f * tip, e.z + 0.012f * tip};

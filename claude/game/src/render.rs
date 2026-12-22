@@ -44,6 +44,7 @@ const MAX_PANEL: u64 = 2000;
 const NEAR: f32 = 0.1;
 const MAX_NEAR_TREES: usize = 2048;
 const SHADED_CARS: usize = 4;
+const TOP_SPEED: f32 = 90.0;
 const INDOOR_EXPOSURE: f32 = 1.55;
 const TALLEST: f32 = 28.0;
 
@@ -107,6 +108,8 @@ struct ObjectData {
     previous: Mat4,
     params: Vec4,
     soil: Vec4,
+    pose: Vec4,
+    flex: Vec4,
 }
 
 #[repr(C)]
@@ -149,6 +152,13 @@ pub struct CarView {
     pub turn: f32,
     pub lights: f32,
     pub soil: Soil,
+    pub wing: f32,
+    pub broken: f32,
+    pub lean: Vec3,
+    pub speed: f32,
+    pub squash: [f32; 4],
+    pub shear: [f32; 4],
+    pub worn: f32,
 }
 
 pub struct Scene<'a> {
@@ -1232,7 +1242,7 @@ impl Renderer {
             thin_tree: thin("tree_vertex", "tree_thin", &plant_buffers),
             thin_near_tree: thin("near_tree_vertex", "near_tree_thin", &leaf_buffers),
             near_tree,
-            shadow_object: shadow_recipe("object_vertex", None, &object_buffers),
+            shadow_object: shadow_recipe("object_shadow_vertex", None, &object_buffers),
             shadow_tree: shadow_recipe("tree_shadow_vertex", Some("tree_shadow_fragment"), &plant_buffers),
             blended,
             grass,
@@ -1549,12 +1559,12 @@ impl Renderer {
         let mut data = vec![0u8; (OBJECT_STRIDE * MAX_OBJECTS) as usize];
         let mut matrices = vec![Mat4::IDENTITY];
         let mut draws = Vec::new();
-        let mut write = |slot: usize, model: Mat4, previous: Mat4, params: Vec4, soil: Vec4| {
+        let mut write = |slot: usize, model: Mat4, previous: Mat4, params: Vec4, soil: Vec4, pose: [Vec4; 2]| {
             let at = slot * OBJECT_STRIDE as usize;
-            let object = ObjectData { model, previous, params, soil };
+            let object = ObjectData { model, previous, params, soil, pose: pose[0], flex: pose[1] };
             data[at..at + std::mem::size_of::<ObjectData>()].copy_from_slice(bytemuck::bytes_of(&object));
         };
-        write(0, Mat4::IDENTITY, Mat4::IDENTITY, Vec4::ZERO, Vec4::ZERO);
+        write(0, Mat4::IDENTITY, Mat4::IDENTITY, Vec4::ZERO, Vec4::ZERO, [Vec4::ZERO; 2]);
         for (index, car) in cars.iter().take((MAX_OBJECTS as usize - 1) / PARTS_PER_CAR).enumerate() {
             let old_body = self.previous_objects.get(matrices.len()).copied().unwrap_or(car.body);
             let centre = car.body.transform_point3(Vec3::new(0.0, 0.5, 0.0));
@@ -1564,26 +1574,29 @@ impl Renderer {
             let own = first && scene.own;
             let live = if first && scene.mirrors { 1.0 } else { 0.0 };
             let soil = Vec4::new(car.soil.dust, car.soil.mud, (car.team * 2 + car.driver) as f32, 0.0);
+            let pose = [Vec4::new(car.wing, car.broken, car.lean.x, car.lean.z), Vec4::new((car.speed / TOP_SPEED).powi(2), car.lean.y, 1.0, 0.0)];
             let back = old_body * car.body.inverse();
             let level = if first { 0 } else { detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness, scene.camera.fov) * SIMPLER };
-            let mut place = |part: usize, model: Mat4, params: Vec4, shown: bool| {
+            let mut place = |part: usize, model: Mat4, params: Vec4, pose: [Vec4; 2], shown: bool| {
                 let slot = matrices.len();
-                write(slot, model, back * model, params, soil);
+                write(slot, model, back * model, params, soil, pose);
                 matrices.push(model);
                 if shown {
                     draws.push(Draw { part, offset: (slot as u64 * OBJECT_STRIDE) as u32, bounds, own });
                 }
             };
-            place(4 + car.team + level, car.body, Vec4::new(live, 0.0, car.braking, paint), true);
+            place(4 + car.team + level, car.body, Vec4::new(live, 0.0, car.braking, paint), pose, true);
             for (k, wheel) in car.wheels.iter().enumerate() {
                 let spin = if car.spin > 45.0 { 1.0 } else { 0.0 };
-                place(k + level, *wheel, Vec4::new(spin, car.heat, car.compound, paint), true);
+                let hand = wheel.x_axis.dot(car.body.x_axis).signum();
+                let pressed = [car.body.y_axis.truncate().extend(car.squash[k]), Vec4::new(car.shear[k] * hand, car.worn, 2.0, 0.0)];
+                place(k + level, *wheel, Vec4::new(spin, car.heat, car.compound, paint), pressed, true);
             }
             let near = centre.distance(scene.camera.eye) < COCKPIT_DISTANCE;
             let pose = cockpit::pose(car.turn);
-            place(COCKPIT, car.body * pose.wheel, Vec4::new(car.lights, if first { 1.0 } else { 0.0 }, 0.0, paint), near);
+            place(COCKPIT, car.body * pose.wheel, Vec4::new(car.lights, if first { 1.0 } else { 0.0 }, 0.0, paint), [Vec4::ZERO; 2], near);
             for (k, arm) in pose.arms.iter().enumerate() {
-                place(COCKPIT + 1 + k % 2, car.body * *arm, Vec4::new(0.0, 0.0, 0.0, paint), near);
+                place(COCKPIT + 1 + k % 2, car.body * *arm, Vec4::new(0.0, 0.0, 0.0, paint), [Vec4::ZERO; 2], near);
             }
         }
         self.queue.write_buffer(&self.object_buffer, 0, &data);

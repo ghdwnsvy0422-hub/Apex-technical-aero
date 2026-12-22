@@ -57,7 +57,7 @@ fn hard_hits_break_the_wing_or_the_suspension_and_light_ones_do_not() {
 #[test]
 fn a_damaged_car_is_slower_but_can_still_race() {
     let laps: Vec<(f32, f32)> = std::thread::scope(|scope| {
-        let jobs: Vec<_> = [Damage::default(), Damage { wing: 1, ..Default::default() }, Damage { wing: 2, ..Default::default() }, Damage { wing: 2, suspension: 2, side: 1.0 }]
+        let jobs: Vec<_> = [Damage::default(), Damage { wing: 1, ..Default::default() }, Damage { wing: 2, ..Default::default() }, Damage { wing: 2, suspension: 2, side: 1.0, corner: 1.0 }]
             .into_iter()
             .map(|damage| {
                 scope.spawn(move || {
@@ -104,7 +104,7 @@ fn repairs_in_the_pits_take_longer_than_tyres_alone() {
         assert_eq!(race.racers[0].car.damage, Damage::default());
         time
     };
-    let (tyres, wing, both) = (wait(Damage::default()), wait(Damage { wing: 1, ..Default::default() }), wait(Damage { wing: 2, suspension: 2, side: 1.0 }));
+    let (tyres, wing, both) = (wait(Damage::default()), wait(Damage { wing: 1, ..Default::default() }), wait(Damage { wing: 2, suspension: 2, side: 1.0, corner: 1.0 }));
     println!("{tyres} {wing} {both}");
     assert!((tyres - SERVICE).abs() < 0.3 && wing > tyres + 2.0 && both > wing + 2.0 && both < 16.0);
 }
@@ -259,7 +259,7 @@ fn the_board_shows_verdicts_and_penalties() {
 fn a_rescue_repairs_nothing() {
     let track = Track::aurora();
     let mut race = green(&track, 1, Some(0), 3);
-    let bent = Damage { wing: 1, suspension: 2, side: 1.0 };
+    let bent = Damage { wing: 1, suspension: 2, side: 1.0, corner: 1.0 };
     race.racers[0].car.damage = bent;
     race.racers[0].car.boost = 0.1;
     race.racers[0].car.charge = 0.4;

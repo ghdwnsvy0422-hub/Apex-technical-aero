@@ -139,7 +139,7 @@ impl Tyres {
                 let k = self.compound.index();
                 (law.fading[k] * used / (law.fading[1] * NEVER_STOPPING).max(1e-3)).min(1.0)
             }
-            None => 0.0,
+            None => (used / NEVER_STOPPING).min(1.0),
         }
     }
 

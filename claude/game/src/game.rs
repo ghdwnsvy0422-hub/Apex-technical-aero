@@ -14,7 +14,6 @@ use crate::shop::Dress;
 use crate::spray::Spray;
 use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
-use crate::soil::Soil;
 use crate::track::Track;
 use crate::tyres::Compound;
 use glam::{Mat4, Quat, Vec2, Vec3};
@@ -457,8 +456,8 @@ impl Game {
         self.lag = self.lag.lerp(self.car.acceleration * 0.011, 1.0 - (-dt * 5.0).exp());
     }
 
-    pub fn cover(&mut self, soil: Soil) {
-        (self.car.soil, self.before.soil, self.shown.soil) = (soil, soil, soil);
+    pub fn alter(&mut self, change: impl Fn(&mut Car)) {
+        [&mut self.car, &mut self.before, &mut self.shown].into_iter().for_each(change);
     }
 
     pub fn car_view(&self) -> CarView {
@@ -563,6 +562,13 @@ fn portrait(car: &Car, seat: (usize, usize), tyre: usize) -> CarView {
         turn: cockpit::turn(car.wheels[0].steer),
         lights: cockpit::lights(car.rpm),
         soil: car.soil,
+        wing: car.wing,
+        broken: car.damage.wing as f32 * if car.damage.corner < 0.0 { -1.0 } else { 1.0 },
+        lean: car.lean(),
+        speed: car.velocity.length(),
+        squash: std::array::from_fn(|k| car.wheels[k].squash()),
+        shear: std::array::from_fn(|k| car.wheels[k].shear()),
+        worn: car.tyres.wear(),
     }
 }
 
@@ -600,6 +606,13 @@ pub fn parade(game: &Game, count: usize) -> Vec<CarView> {
             turn: 0.0,
             lights: 0.0,
             soil: Default::default(),
+            wing: 0.0,
+            broken: 0.0,
+            lean: Vec3::ZERO,
+            speed: 0.0,
+            squash: [0.0; 4],
+            shear: [0.0; 4],
+            worn: 0.0,
         });
     }
     cars

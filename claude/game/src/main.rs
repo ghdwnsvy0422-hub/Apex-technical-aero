@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use apex::damage::Damage;
 use apex::soil::Soil;
 use apex::assets::{self, Sky};
 use apex::desktop;
@@ -46,6 +47,8 @@ struct Options {
     costs: bool,
     wear: Vec<String>,
     soil: Option<Vec<f32>>,
+    worn: Option<f32>,
+    pose: Option<Vec<f32>>,
     teams: Vec<usize>,
     driver: usize,
     trace: bool,
@@ -85,6 +88,8 @@ fn defaults() -> Options {
         costs: false,
         wear: Vec::new(),
         soil: None,
+        worn: None,
+        pose: None,
         teams: vec![0],
         driver: 0,
         trace: false,
@@ -165,6 +170,8 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--laps" => options.laps = value.parse().unwrap_or(5).max(1),
             "--level" => options.level = value.parse().ok(),
             "--autopilot" => options.autopilot = true,
+            "--pose" => options.pose = Some(value.split(',').filter_map(|v| v.parse().ok()).collect()),
+            "--worn" => options.worn = value.parse().ok(),
             "--soil" => options.soil = Some(value.split(',').filter_map(|v| v.parse().ok()).collect()),
             "--wear" => options.wear = value.split(',').map(String::from).collect(),
             "--costs" => options.costs = value == "1",
@@ -242,8 +249,14 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         game.team = options.teams.first().copied().unwrap_or(0);
         game.line_up(cars.min(22), options.level.unwrap_or(60.0), options.laps, 1);
     }
+    if let Some([wing, broken]) = options.pose.as_deref() {
+        game.alter(|car| (car.wing, car.damage) = (*wing, Damage { wing: broken.abs() as u8, corner: broken.signum(), ..Damage::default() }));
+    }
+    if let Some(worn) = options.worn {
+        game.alter(|car| car.tyres.used = [worn * 5.0; 4]);
+    }
     if let Some([dust, mud]) = options.soil.as_deref() {
-        game.cover(Soil { dust: *dust, mud: *mud });
+        game.alter(|car| car.soil = Soil { dust: *dust, mud: *mud });
     }
     options.wear.iter().filter_map(|id| catalogue().find(id)).for_each(|goods| game.dress.put(goods));
     game.set_aids(Aids { line: options.line, ..game.aids });

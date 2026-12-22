@@ -3,6 +3,8 @@ struct Object {
   previous: mat4x4f,
   params: vec4f,
   soil: vec4f,
+  pose: vec4f,
+  flex: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> object: Object;
@@ -27,11 +29,90 @@ struct ObjectOut {
   @location(8) @interpolate(perspective, centroid) cover: vec3f,
 }
 
+struct Posed {
+  pos: vec3f,
+  normal: vec3f,
+}
+
+fn hinged(part: Posed, pivot: vec2f, angle: f32) -> Posed {
+  let s = sin(angle);
+  let c = cos(angle);
+  let arm = part.pos.yz - pivot;
+  return Posed(vec3f(part.pos.x, pivot + vec2f(arm.x * c - arm.y * s, arm.x * s + arm.y * c)),
+    vec3f(part.normal.x, part.normal.y * c - part.normal.z * s, part.normal.y * s + part.normal.z * c));
+}
+
+fn posed(in: ObjectIn) -> Posed {
+  var part = Posed(in.pos, in.normal);
+  if (object.flex.z < 0.5 || object.flex.z > 1.5) { return part; }
+  let kind = in.material & 255u;
+  let side = abs(in.pos.x);
+  if (in.uv.x > 9.5 && in.uv.x < 10.5) { part = hinged(part, vec2f(0.962, 2.312), 0.42 * object.pose.x); }
+  if (in.uv.x > 10.5 && in.uv.x < 11.5) {
+    let out_there = side / 0.625;
+    part = hinged(part, vec2f(0.140, -2.815 + 0.112 * out_there * out_there), 0.19 * object.pose.x);
+  }
+  if (kind == 4u || kind == 7u) {
+    part.pos += clamp(vec3f(object.pose.z * 0.00085, object.flex.y * 0.0003, object.pose.w * 0.0007), vec3f(-0.035), vec3f(0.035)) * smoothstep(0.58, 0.70, in.pos.y);
+  }
+  let hum = sin(frame.options.z * 61.0 + object.soil.z) * object.flex.x;
+  if (in.pos.z > 1.6) {
+    let give = smoothstep(0.45, 0.85, in.pos.y) * smoothstep(1.62, 1.78, in.pos.z);
+    part.pos += vec3f(hum * 0.0012, -0.007 * object.flex.x + hum * 0.0008, 0.012 * object.flex.x) * give;
+  }
+  if (in.pos.z < -2.19) {
+    let far = smoothstep(0.15, 0.90, side);
+    part.pos.y -= (0.012 * object.flex.x + hum * 0.0012) * far;
+    let hurt = abs(object.pose.y);
+    if (hurt > 0.5) {
+      let bent = clamp((in.pos.x * sign(object.pose.y) - 0.14) / 0.55, 0.0, 1.0);
+      part.pos += vec3f(0.0, -0.030, 0.045) * hurt * bent * bent * vec3f(1.0, mix(0.6, 1.4, noise(vec2f(in.pos.x * 9.0, in.pos.z * 7.0))), 1.0);
+      part.pos.y = max(part.pos.y, 0.012);
+    }
+  }
+  return part;
+}
+
+@vertex fn object_shadow_vertex(in: ObjectIn) -> @builtin(position) vec4f {
+  var part = posed(in);
+  if (torn_off(in.pos)) { part.pos.x = 0.455 * sign(object.pose.y); }
+  return frame.view_proj * pressed((object.model * vec4f(part.pos, 1.0)).xyz, object.model, in.material & 255u);
+}
+
+fn torn_off(p: vec3f) -> bool {
+  if (object.flex.z < 0.5 || object.flex.z > 1.5 || abs(object.pose.y) < 1.5 || p.z > -2.19) { return false; }
+  let edge = 0.455 + 0.085 * (noise(vec2f(p.z * 21.0, 3.0)) - 0.5) + 0.05 * (noise(vec2f(p.z * 74.0, p.y * 30.0)) - 0.5) + 0.12 * (p.z + 2.6);
+  return p.x * sign(object.pose.y) > edge;
+}
+
+const TYRE_RADIUS: f32 = 0.355;
+
+fn pressed(at: vec3f, model: mat4x4f, kind: u32) -> vec4f {
+  if (object.flex.z < 1.5) { return vec4f(at, 1.0); }
+  let up = object.pose.xyz;
+  let squash = object.pose.w;
+  var place = at - up * squash;
+  if (kind == 2u) {
+    let arm = at - model[3].xyz;
+    let axle = model[0].xyz;
+    let aside = dot(arm, axle);
+    let height = dot(arm, up);
+    let soft = smoothstep(0.245, 0.335, length(arm - axle * aside));
+    let near = pow(clamp(-height / TYRE_RADIUS, 0.0, 1.0), 7.0);
+    let belly = smoothstep(0.240, 0.285, length(arm - axle * aside)) * smoothstep(0.06, 0.12, abs(aside));
+    place += up * max(squash - TYRE_RADIUS - height, 0.0);
+    place += axle * (sign(aside) * belly * squash * 0.85 + soft * object.flex.x) * near;
+  }
+  return vec4f(place, 1.0);
+}
+
 @vertex fn object_vertex(in: ObjectIn) -> ObjectOut {
   var out: ObjectOut;
-  let world = object.model * vec4f(in.pos, 1.0);
+  let part = posed(in);
+  let kind = in.material & 255u;
+  let world = pressed((object.model * vec4f(part.pos, 1.0)).xyz, object.model, kind);
   out.world = world.xyz;
-  out.normal = (object.model * vec4f(in.normal, 0.0)).xyz;
+  out.normal = (object.model * vec4f(part.normal, 0.0)).xyz;
   out.local = in.pos;
   out.local_normal = in.normal;
   out.uv = in.uv;
@@ -39,7 +120,7 @@ struct ObjectOut {
   out.cover = vec3f(f32((in.material >> 8u) & 255u), f32((in.material >> 16u) & 255u), f32(in.material >> 24u)) / 255.0;
   out.clip = frame.view_proj * world;
   out.now = out.clip;
-  out.before = frame.previous_view_proj * (object.previous * vec4f(in.pos, 1.0));
+  out.before = frame.previous_view_proj * pressed((object.previous * vec4f(part.pos, 1.0)).xyz, object.previous, kind);
   return out;
 }
 
@@ -111,6 +192,42 @@ const HEADER: u32 = 17u;
 const OWN: u32 = 22u;
 const COAT_SIZE: vec2f = vec2f(3392.0, 1008.0);
 
+var<private> lacquer: vec3f;
+var<private> sticker: f32;
+
+fn wobble(p: vec3f, size: f32) -> vec3f {
+  let q = p / size;
+  return vec3f(noise(q.yz + q.x * vec2f(0.61, -0.43)), noise(q.zx + q.y * vec2f(-0.57, 0.38) + 17.0), noise(q.xy + q.z * vec2f(0.47, 0.66) + 41.0)) - 0.5;
+}
+
+fn lacquered(s: ptr<function, Surface>, p: vec3f, n: vec3f, world: vec3f, pw: f32) {
+  if ((*s).coat <= 0.01) { return; }
+  let peel = 1.0 - smoothstep(0.0010, 0.0032, pw);
+  let slow = 1.0 - smoothstep(0.02, 0.06, pw);
+  var bend = wobble(p, 0.150) * 0.015 * slow;
+  if (peel > 0.0) { bend += (wobble(p, 0.0085) * 0.0065 + wobble(p, 0.0034) * 0.0040) * peel; }
+  lacquer = normalize(lacquer + (object.model * vec4f(bend, 0.0)).xyz);
+  let near = 1.0 - smoothstep(0.0006, 0.0022, pw);
+  if (near > 0.0) { lacquer = bump(lacquer, world, sticker * 0.00007 * near); }
+  let touched = smoothstep(-1.05, -0.65, p.z) * (1.0 - smoothstep(0.75, 1.35, p.z)) * smoothstep(0.42, 0.58, p.y);
+  let wiped = smoothstep(0.50, 0.78, noise(vec2f(p.z * 9.0 + p.y * 5.0, p.y * 13.0 - p.z * 4.0))) * (0.55 + 0.45 * noise(vec2f(p.z * 190.0, p.y * 60.0 + p.x * 40.0)));
+  (*s).coat *= 1.0 - 0.38 * touched * wiped;
+  let hair = 1.0 - smoothstep(0.0005, 0.0018, pw);
+  if (hair <= 0.0) { return; }
+  for (var k = 0; k < 2; k++) {
+    let turn = select(vec2f(0.985, 0.174), vec2f(0.905, -0.425), k == 1);
+    let flat_place = vec2f(p.z, p.y + p.x * 0.7);
+    let q = vec2f(dot(flat_place, turn), dot(flat_place, vec2f(-turn.y, turn.x))) / vec2f(0.21, 0.026) + f32(k) * 13.7 + object.soil.z;
+    let cell = floor(q);
+    let f = fract(q);
+    let line = abs(f.y - mix(0.3, 0.7, hash21(cell + 3.1)) - (noise(vec2f(q.x * 3.0, cell.y)) - 0.5) * 0.25) * 0.026;
+    let reach = smoothstep(0.05, 0.2, f.x) * (1.0 - smoothstep(0.35, 0.95, f.x + hash21(cell + 8.8) * 0.4));
+    let nick = (1.0 - smoothstep(0.0, max(0.00035, pw * 0.8), line)) * reach * step(hash21(cell), 0.10 + object.soil.x * 0.35) * hair;
+    (*s).albedo = mix((*s).albedo, (*s).albedo * 0.5 + vec3f(0.10), nick * 0.45);
+    (*s).coat *= 1.0 - nick * 0.7;
+  }
+}
+
 fn coat_at(p: vec3f) -> vec2f {
   let scale = 4268.0 / (7.3 - abs(p.x));
   return vec2f(1467.0 - (p.z - 0.067) * scale, clamp(371.0 - (p.y - 0.543) * scale, 1.0, 743.0));
@@ -125,6 +242,7 @@ fn coat_sample(px: vec2f, side: f32, inked: f32, dx: vec2f, dy: vec2f, limit: f3
   let layer = coat_layer(side);
   let full = textureSampleGrad(coats, clamped, px / COAT_SIZE, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE);
   let plain = textureSampleGrad(grounds, clamped, px / COAT_SIZE, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE);
+  sticker = smoothstep(0.02, 0.16, distance(full.rgb, plain.rgb)) * inked;
   let finish = paint_slot(12u);
   if (finish.w <= 0.0) { return mix(plain, full, inked); }
   let light = dot(plain.rgb, vec3f(0.3, 0.6, 0.1));
@@ -329,6 +447,7 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
     colour = mix(colour, clear, cover);
     metal *= 1.0 - cover;
     bare *= 1.0 - cover;
+    sticker = max(sticker, cover);
   }
   let flake = hash21(floor(planar(p, n) * 1700.0));
   let flake_near = 1.0 - smoothstep(0.0004, 0.0016, pw);
@@ -451,24 +570,31 @@ fn ring_noise(round: f32, x: f32, cells: f32, scale: f32) -> f32 {
   return mix(low, high, u.y);
 }
 
-fn tyre_wear(round: f32, x: f32, shoulder: f32, spin: f32, texel: f32) -> vec3f {
+fn crossed(round: f32, x: f32, cells: f32, scale: f32) -> f32 {
+  let one = ring_noise(round + x * 0.37, x + 0.31, cells, scale);
+  let two = ring_noise(round - x * 0.52, x + 0.77, floor(cells * 0.83), scale * 1.13);
+  return clamp(0.5 + (one + two - 1.0) * 0.72, 0.0, 1.0);
+}
+
+fn tyre_wear(round: f32, x: f32, shoulder: f32, spin: f32, texel: f32, age: f32) -> vec3f {
   let sharp = 1.0 - spin;
   let fine = (1.0 - smoothstep(0.0004, 0.0016, texel)) * sharp;
   let medium = (1.0 - smoothstep(0.0015, 0.0050, texel)) * sharp;
   let coarse = 1.0 - smoothstep(0.0025, 0.0080, texel);
-  let grit = ring_noise(round, x, 1600.0, 720.0);
-  let pebble = ring_noise(round, x, 520.0, 230.0);
+  let grit = crossed(round, x, 1600.0, 720.0);
+  let pebble = crossed(round, x, 560.0, 250.0);
   let patches = ring_noise(round, x, 9.0, 11.0) * 0.6 + ring_noise(round, x, 34.0, 26.0) * 0.4;
-  let ripple = ring_noise(round + x * 0.05 + (pebble - 0.5) * 0.0010, x, 380.0, 44.0) * 0.7 + ring_noise(round - x * 0.09, x, 610.0, 96.0) * 0.3;
-  let torn = smoothstep(0.42, 0.88, ripple) * smoothstep(0.34, 0.80, patches + shoulder * 0.26);
-  let crumb_noise = ring_noise(round, x, 230.0, 105.0);
-  let crumbs = smoothstep(0.80 - shoulder * 0.10, 0.90 - shoulder * 0.08, crumb_noise);
+  let sway = (ring_noise(round, x + 0.4, 120.0, 38.0) - 0.5) * 0.0040 + (pebble - 0.5) * 0.0016;
+  let ripple = ring_noise(round + x * 0.07 + sway, x, 420.0, 40.0) * 0.6 + ring_noise(round - x * 0.13 + sway * 1.4, x + 0.2, 690.0, 74.0) * 0.4;
+  let torn = smoothstep(0.42, 0.88, ripple) * smoothstep(0.34, 0.80, patches + shoulder * 0.26 + (age - 0.6) * 0.34) * mix(0.25, 1.35, age);
+  let crumb_noise = crossed(round + sway * 0.7, x + (grit - 0.5) * 0.0012, 330.0, 150.0);
+  let crumbs = smoothstep(0.93 - shoulder * 0.10 - age * 0.20, 1.12 - shoulder * 0.08 - age * 0.17, crumb_noise);
   let lines = noise(vec2f(x * 620.0 + 300.0, 7.0)) * 0.6 + noise(vec2f(x * 240.0 + 90.0, 3.0)) * 0.4;
   let bands = noise(vec2f(x * 46.0 + 40.0, 11.0));
   let smear = ring_noise(round, x, 7.0, 60.0);
   var height = (grit - 0.5) * 0.00035 * fine + (pebble - 0.5) * 0.0008 * medium;
-  height += (torn * 0.0010 + crumbs * 0.0011) * medium + (lines - 0.5) * 0.0005 * coarse * mix(0.35, 1.0, spin);
-  var pale = 0.26 + (bands - 0.5) * 0.42 + (lines - 0.5) * 0.50 * coarse + shoulder * 0.16;
+  height += (torn * 0.0010 + crumbs * 0.0009) * medium + (lines - 0.5) * 0.0005 * coarse * mix(0.35, 1.0, spin);
+  var pale = mix(0.10, 0.34, age) + (bands - 0.5) * 0.42 + (lines - 0.5) * 0.50 * coarse + shoulder * 0.16;
   pale += mix((patches - 0.5) * 0.55 + (pebble - 0.5) * 0.40 * medium + (grit - 0.5) * 0.35 * fine, (smear - 0.5) * 0.22, spin);
   pale += torn * 0.24 * sharp - crumbs * 0.45 * sharp;
   let polish = clamp(bands * 0.7 + (lines - 0.5) * 0.6 + crumbs * 0.6 * sharp - torn * 0.5 * sharp, 0.0, 1.0);
@@ -687,10 +813,14 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
   let hidden_width = max(fwidth(hidden) * 0.7, 0.0002);
   let concealed = smoothstep(-hidden_width, hidden_width, hidden) * step(0.002, in.cover.z);
   s.local_reflection = step(f32(in.material), 31.0);
+  lacquer = n;
+  sticker = 0.0;
+  let pixel = max(length(fwidth(p)), 0.0001);
   switch (in.material) {
     case 0u: {
       livery(&s, p, ln, in.cover.z > 0.002);
       if (concealed > 0.5) { carbon(&s, p, ln, 0.6); }
+      lacquered(&s, p, ln, in.world, pixel);
       soiled(&s, p, ln, 1.0);
     }
     case 1u: {
@@ -706,14 +836,15 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let round = atan2(p.z, p.y) / (2.0 * PI) + 0.5;
       let shoulder = smoothstep(0.20, 0.40, across);
       let texel = max(length(fwidth(p)), 1e-5);
-      let wear = tyre_wear(round, p.x, shoulder, spin, texel);
-      let right = tyre_wear(round, p.x + 0.0006, shoulder, spin, texel);
-      let ahead = tyre_wear(round + 0.0006 / 2.23, p.x, shoulder, spin, texel);
+      let age = clamp(object.flex.y * 0.85 + select(select(0.0, 0.10, object.params.z < 1.5), 0.20, object.params.z < 0.5), 0.0, 1.1);
+      let wear = tyre_wear(round, p.x, shoulder, spin, texel, age);
+      let right = tyre_wear(round, p.x + 0.0006, shoulder, spin, texel, age);
+      let ahead = tyre_wear(round + 0.0006 / 2.23, p.x, shoulder, spin, texel, age);
       let around = normalize(cross(vec3f(1.0, 0.0, 0.0), ln));
       let slope = vec2f(right.x - wear.x, ahead.x - wear.x) / 0.0006 * (1.0 - wall);
       let bent = normalize(ln - vec3f(1.0, 0.0, 0.0) * slope.x + around * slope.y);
       s.normal = normalize((object.model * vec4f(bent, 0.0)).xyz);
-      let unworn = band(across, 0.405, 0.50, 0.012);
+      let unworn = band(across, mix(0.375, 0.440, age), 0.50, 0.012);
       let rubber = mix(vec3f(0.017, 0.0165, 0.016), vec3f(0.060, 0.056, 0.051), wear.y);
       s.albedo = mix(mix(rubber, vec3f(0.013), unworn * 0.75), vec3f(0.016), wall);
       s.roughness = mix(mix(mix(0.98, 0.74, wear.z), 0.60, unworn * 0.8), 0.60, wall);
@@ -757,8 +888,8 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.coat = 0.35;
       alpha = cover.w;
     }
-    case 21u: { plate(&s, p, ln, select(vec2f(0.0), vec2f(-2502.0, 277.0), p.z < 0.0)); soiled(&s, p, ln, 1.0); }
-    case 22u: { plate(&s, p, ln, vec2f(-1870.0, 317.0)); soiled(&s, p, ln, 1.0); }
+    case 21u: { plate(&s, p, ln, select(vec2f(0.0), vec2f(-2502.0, 277.0), p.z < 0.0)); lacquered(&s, p, ln, in.world, pixel); soiled(&s, p, ln, 1.0); }
+    case 22u: { plate(&s, p, ln, vec2f(-1870.0, 317.0)); lacquered(&s, p, ln, in.world, pixel); soiled(&s, p, ln, 1.0); }
     case 23u: {
       s.albedo = paint_slot(3u).rgb;
       s.roughness = 0.38;
@@ -1313,7 +1444,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }
   }
-  s.coat_normal = n;
+  s.coat_normal = lacquer;
   return Shaded(s, alpha);
 }
 
@@ -1323,6 +1454,7 @@ struct Covered {
 }
 
 @fragment fn object_fragment(in: ObjectOut, @builtin(front_facing) front: bool) -> Covered {
+  if (torn_off(in.local)) { discard; }
   let shaded = object_surface(in, front);
   if (shaded.alpha <= 0.0) { discard; }
   let colour = haze(shade(shaded.surface, in.world, in.clip.xy), in.world);
