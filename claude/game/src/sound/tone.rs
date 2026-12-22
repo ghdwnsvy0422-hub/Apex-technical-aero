@@ -60,6 +60,10 @@ impl Ease {
         self.0[1].to(first)
     }
 
+    pub fn set(&mut self, value: f32) {
+        self.0.iter_mut().for_each(|glide| glide.value = value);
+    }
+
     pub fn value(&self) -> f32 {
         self.0[1].value
     }
@@ -139,6 +143,11 @@ impl Hiss {
     pub fn next(&mut self) -> f32 {
         self.filter.run(self.noise.next()).band * self.gain
     }
+
+    pub fn wide(&mut self) -> f32 {
+        let bands = self.filter.run(self.noise.next());
+        bands.band + bands.high
+    }
 }
 
 pub struct Decay {
@@ -154,6 +163,10 @@ impl Decay {
 
     pub fn strike(&mut self, strength: f32) {
         self.level = self.level.max(strength);
+    }
+
+    pub fn clear(&mut self) {
+        (self.level, self.rise.value) = (0.0, 0.0);
     }
 
     pub fn next(&mut self) -> f32 {

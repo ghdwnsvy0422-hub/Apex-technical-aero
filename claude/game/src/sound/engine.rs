@@ -10,6 +10,9 @@ const UNEVEN: f32 = 0.03;
 const JITTER: f32 = 0.006;
 const CUT_SECONDS: f32 = 0.045;
 const BLIP_SECONDS: f32 = 0.070;
+const STUTTER: f32 = 22.0;
+const STUTTER_CUT: f32 = 0.42;
+const STUTTER_LOAD: f32 = 0.7;
 const CRACK: f32 = 0.04;
 const LEVEL: f32 = 0.30;
 const RECORDED: f32 = 1.15;
@@ -44,6 +47,8 @@ pub struct Engine {
     cut: f32,
     blip: f32,
     bark: bool,
+    limited: bool,
+    beat: Wave,
     rumble: [Filter; 2],
     formants: [Filter; 3],
     muffler: Filter,
@@ -82,6 +87,8 @@ impl Engine {
             cut: 0.0,
             blip: 0.0,
             bark: false,
+            limited: false,
+            beat: Wave::new(0.0),
             rumble: std::array::from_fn(|_| Filter::new(rate, 45.0, 0.7)),
             formants: FORMANTS.map(|(hertz, sharpness, _)| Filter::new(rate, hertz, sharpness)),
             muffler: Filter::new(rate, 1500.0, 0.7),
@@ -123,6 +130,10 @@ impl Engine {
         }
     }
 
+    pub fn limit(&mut self, limited: bool) {
+        self.limited = limited;
+    }
+
     pub fn tune(&mut self) {
         let (load, revs) = (self.load.value(), self.revs.value() / LIMIT);
         self.muffler.tune(1100.0 + 900.0 * revs + load * (3200.0 + 4200.0 * revs), 0.75);
@@ -151,7 +162,9 @@ impl Engine {
         self.cut = (self.cut - 1.0).max(0.0);
         self.blip = (self.blip - 1.0).max(0.0);
         let wanted = if self.blip > 0.0 { state.throttle.max(0.75) } else { state.throttle };
-        let gate = self.gate.to(if self.cut > 0.0 { 0.0 } else { 1.0 });
+        let wanted = if self.limited { wanted.max(STUTTER_LOAD) } else { wanted };
+        let stuttering = self.limited && self.beat.turn(STUTTER / self.rate) < STUTTER_CUT;
+        let gate = self.gate.to(if self.cut > 0.0 || stuttering { 0.0 } else { 1.0 });
         let load = self.load.to(wanted) * gate;
         let rpm = self.revs.to(state.rpm);
         let revs = rpm / LIMIT;

@@ -325,7 +325,7 @@ impl App {
         if self.devices.prompt().is_none() {
             let controller = self.devices.controls().filter(|_| self.focused);
             self.game.advance(choose(self.keyboard.controls(), controller), dt);
-            self.sound.follow(&self.game.car);
+            self.sound.hear(&self.game);
         }
         self.rate.count();
         let (Some(screen), Some(renderer)) = (&mut self.screen, &mut self.renderer) else { return Ok(()) };
