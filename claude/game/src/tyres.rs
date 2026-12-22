@@ -100,13 +100,14 @@ pub struct Tyres {
     pub compound: Compound,
     pub used: [f32; 4],
     pub heat: [f32; 4],
+    pub care: f32,
     law: Option<Arc<Law>>,
     grip: [f32; 4],
 }
 
 impl Default for Tyres {
     fn default() -> Tyres {
-        Tyres { compound: Compound::Soft, used: [0.0; 4], heat: [BLANKET; 4], law: None, grip: [1.0; 4] }
+        Tyres { compound: Compound::Soft, used: [0.0; 4], heat: [BLANKET; 4], care: 1.0, law: None, grip: [1.0; 4] }
     }
 }
 
@@ -149,7 +150,7 @@ impl Tyres {
         let mut grip = warmth(self.heat[index]);
         if let Some(law) = &self.law {
             let effort = ROLLING_WEAR + WORK * rubbed / 60_000.0 + 1.5 * (strain - 1.05).max(0.0);
-            self.used[index] += speed * TICK / law.length * effort;
+            self.used[index] += speed * TICK / law.length * effort * self.care;
             grip *= law.grip(self.compound, self.used[index]);
         }
         self.grip[index] = grip;

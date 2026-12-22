@@ -145,7 +145,7 @@ fn leaving_the_track_warns_first_and_then_costs_time() {
     assert!(verdicts[..WARNINGS as usize].iter().all(|penalty| *penalty == 0.0));
     assert_eq!(verdicts[WARNINGS as usize], PENALTY);
     assert_eq!(verdicts[WARNINGS as usize + 1], PENALTY * 2.0);
-    assert!(matches!(race.racers[0].conduct.last, Some((Verdict::Penalised, _))));
+    assert!(matches!(race.racers[0].conduct.last, Some((Verdict::Penalised(5), _))));
 }
 
 #[test]

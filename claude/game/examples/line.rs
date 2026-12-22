@@ -13,7 +13,7 @@ fn main() {
         let (u, v) = (b - a, c - b);
         let k = 2.0 * (u.x * v.z - u.z * v.x) / (u.length() * v.length() * (c - a).length());
         let road = sample.curvature;
-        println!("s {s:.0} line {:5.1} line radius {:7.0} road radius {:7.0} speed {:.0} grip at 45 {:.1}", sample.line, 1.0 / k, 1.0 / road, sample.speed * 3.6, cornering(45.0));
+        println!("s {s:.0} line {:5.1} line radius {:7.0} road radius {:7.0} speed {:.0} grip at 45 {:.1}", sample.line, 1.0 / k, 1.0 / road, sample.speed * 3.6, cornering(45.0, &apex::setup::Tune::default()));
         s += 10.0;
     }
 }

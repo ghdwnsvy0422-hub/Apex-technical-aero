@@ -1,5 +1,6 @@
 use crate::course::{Pit, GARAGE};
 use crate::rival::Ladder;
+use crate::setup::Tune;
 use crate::sim::pull;
 use crate::track::{mix, smoothstep, Track};
 
@@ -147,7 +148,7 @@ impl Lane {
         for k in 0..count {
             let along = -HUG + k as f32 * step;
             let free = race(along);
-            speed = (speed * speed + 2.0 * pull(speed) * step).max(1.0).sqrt().min(free).min(self.speed(along, None));
+            speed = (speed * speed + 2.0 * pull(speed, &Tune::default()) * step).max(1.0).sqrt().min(free).min(self.speed(along, None));
             lost += step / speed - step / free;
         }
         lost + self.limit * 0.5 * (1.0 / STALL_BRAKING + 1.0 / 11.0) + SERVICE

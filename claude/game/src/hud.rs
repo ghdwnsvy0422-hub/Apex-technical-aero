@@ -190,7 +190,7 @@ impl Hud {
             self.rect(x, 262.0, 248.0 * value.clamp(0.0, 1.0), 34.0, colour);
             self.text(["THR", "BRK"][k], x, 334.0, 1, 30.0, 0.0, MUTED);
         }
-        self.text(&format!("BB {:.1}", BRAKE_BALANCE * 100.0), 808.0, 334.0, 1, 34.0, 1.0, AMBER);
+        self.text(&format!("BB {:.1}", (BRAKE_BALANCE + car.tune.balance) * 100.0), 808.0, 334.0, 1, 34.0, 1.0, AMBER);
         self.rect(0.0, 343.0, w, 3.0, line);
         for (k, (label, value, colour)) in [("LAST", &read.last, WHITE), ("BEST", &read.best, PURPLE)].into_iter().enumerate() {
             let x = k as f32 * w * 0.5;
@@ -277,7 +277,7 @@ impl Hud {
         let u = self.unit;
         let text = match board.verdict {
             Some(Verdict::Warned(count)) => format!("TRACK LIMITS  {count} / {WARNINGS}"),
-            Some(Verdict::Penalised) => "TRACK LIMITS  +5 SECONDS".to_string(),
+            Some(Verdict::Penalised(seconds)) => format!("TRACK LIMITS  +{seconds} SECONDS"),
             Some(Verdict::WrongWay) => "WRONG WAY".to_string(),
             Some(Verdict::CausedCollision) => "CAUSING A COLLISION  +5 SECONDS".to_string(),
             None => return,

@@ -1,6 +1,7 @@
 use crate::driver::{steer_along, steer_towards};
 use crate::pits::Lane;
-use crate::sim::{cornering, pull, stopping, Car, Controls, TICK};
+use crate::setup::Tune;
+use crate::sim::{cornering, pull_with, stopping, Car, Controls, TICK};
 use crate::track::{mix, smoothstep, Located, Track};
 use std::sync::Arc;
 
@@ -17,6 +18,9 @@ const APART: f32 = 2.35;
 const ROOM: f32 = 1.3;
 const DRIFT: f32 = 3.0;
 const BOOSTING: f32 = 80.0;
+const STRAIGHT: f32 = 0.0022;
+const FRESH_MOTOR: f32 = 0.6;
+const TIRED_MOTOR: f32 = 0.10;
 const FORESIGHT: f32 = 0.45;
 const OFF_LINE: f32 = 0.05;
 const EASY_BRAKING: f32 = 9.0;
@@ -38,11 +42,93 @@ pub struct Ladder {
     rungs: Vec<(Vec<f32>, f32)>,
 }
 
+pub struct Course {
+    pub length: f32,
+    step: f32,
+    bend: Vec<f32>,
+    climb: Vec<f32>,
+}
+
+impl Course {
+    pub fn new(track: &Track) -> Course {
+        let n = track.samples.len();
+        let climb = (0..n)
+            .map(|i| {
+                let (a, b) = (track.samples[(i + n - 3) % n].pos, track.samples[(i + 3) % n].pos);
+                9.81 * (b.y - a.y) / a.distance(b).max(0.1)
+            })
+            .collect();
+        Course { length: track.length, step: track.step, bend: bends(track), climb }
+    }
+
+    pub fn ladder(&self, tune: &Tune) -> Ladder {
+        let rungs = (0..RUNGS).map(|k| self.plan(mix(LOWEST, LIMIT, k as f32 / (RUNGS - 1) as f32), tune, FRESH_MOTOR)).collect();
+        Ladder { length: self.length, step: self.step, rungs }
+    }
+
+    pub fn lap(&self, tune: &Tune) -> f32 {
+        self.plan(LIMIT, tune, TIRED_MOTOR).1
+    }
+
+    pub fn straights(&self, longest: f32) -> usize {
+        let n = self.bend.len();
+        let Some(corner) = self.bend.iter().position(|k| *k > STRAIGHT) else { return 1 };
+        let (mut run, mut found) = (0, 0);
+        for i in 1..=n {
+            if self.bend[(corner + i) % n] > STRAIGHT {
+                found += (run as f32 * self.step > longest) as usize;
+                run = 0;
+            } else {
+                run += 1;
+            }
+        }
+        found
+    }
+
+    fn plan(&self, grip: f32, tune: &Tune, motor: f32) -> (Vec<f32>, f32) {
+        let (bend, climb, step) = (&self.bend, &self.climb, self.step);
+        let n = bend.len();
+        let mut speed: Vec<f32> = bend
+            .iter()
+            .map(|&k| {
+                let (mut low, mut high) = (4.0, TOP_SPEED);
+                for _ in 0..14 {
+                    let v = (low + high) * 0.5;
+                    if v * v * k > cornering(v, tune) * grip {
+                        high = v;
+                    } else {
+                        low = v;
+                    }
+                }
+                low
+            })
+            .collect();
+        let spare = |v: f32, k: f32| (1.0 - (v * v * k / (cornering(v, tune) * grip)).min(1.0).powi(2)).sqrt();
+        for _ in 0..2 {
+            for i in 0..n {
+                let (v, next) = (speed[i], (i + 1) % n);
+                let gain = pull_with(v, tune, motor).min(cornering(v, tune) * grip * 0.5 * spare(v, bend[i])) - climb[i];
+                speed[next] = speed[next].min((v * v + 2.0 * gain * step).max(1.0).sqrt());
+            }
+            for i in (0..n).rev() {
+                let next = (i + 1) % n;
+                let v = speed[next];
+                let loss = stopping(v, tune) * grip * spare(v, bend[next]).max(0.12) + climb[i];
+                speed[i] = speed[i].min((v * v + 2.0 * loss.max(0.5) * step).sqrt());
+            }
+        }
+        let lap = (0..n).map(|i| 2.0 * step / (speed[i] + speed[(i + 1) % n])).sum();
+        (speed, lap)
+    }
+}
+
 impl Ladder {
     pub fn new(track: &Track) -> Ladder {
-        let bend = bends(track);
-        let rungs = (0..RUNGS).map(|k| plan(track, &bend, mix(LOWEST, LIMIT, k as f32 / (RUNGS - 1) as f32))).collect();
-        Ladder { length: track.length, step: track.step, rungs }
+        Ladder::tuned(track, &Tune::default())
+    }
+
+    pub fn tuned(track: &Track, tune: &Tune) -> Ladder {
+        Course::new(track).ladder(tune)
     }
 
     fn between(&self, grip: f32) -> (&(Vec<f32>, f32), &(Vec<f32>, f32), f32) {
@@ -108,47 +194,6 @@ fn bends(track: &Track) -> Vec<f32> {
             2.0 * (u.x * v.z - u.z * v.x).abs() / (u.length() * v.length() * (c - a).length()).max(1e-3)
         })
         .collect()
-}
-
-fn plan(track: &Track, bend: &[f32], grip: f32) -> (Vec<f32>, f32) {
-    let n = bend.len();
-    let mut speed: Vec<f32> = bend
-        .iter()
-        .map(|&k| {
-            let (mut low, mut high) = (4.0, TOP_SPEED);
-            for _ in 0..14 {
-                let v = (low + high) * 0.5;
-                if v * v * k > cornering(v) * grip {
-                    high = v;
-                } else {
-                    low = v;
-                }
-            }
-            low
-        })
-        .collect();
-    let climb: Vec<f32> = (0..n)
-        .map(|i| {
-            let (a, b) = (track.samples[(i + n - 3) % n].pos, track.samples[(i + 3) % n].pos);
-            9.81 * (b.y - a.y) / a.distance(b).max(0.1)
-        })
-        .collect();
-    let spare = |v: f32, k: f32| (1.0 - (v * v * k / (cornering(v) * grip)).min(1.0).powi(2)).sqrt();
-    for _ in 0..2 {
-        for i in 0..n {
-            let (v, next) = (speed[i], (i + 1) % n);
-            let gain = pull(v).min(cornering(v) * grip * 0.5 * spare(v, bend[i])) - climb[i];
-            speed[next] = speed[next].min((v * v + 2.0 * gain * track.step).max(1.0).sqrt());
-        }
-        for i in (0..n).rev() {
-            let next = (i + 1) % n;
-            let v = speed[next];
-            let loss = stopping(v) * grip * spare(v, bend[next]).max(0.12) + climb[i];
-            speed[i] = speed[i].min((v * v + 2.0 * loss.max(0.5) * track.step).sqrt());
-        }
-    }
-    let lap = (0..n).map(|i| 2.0 * track.step / (speed[i] + speed[(i + 1) % n])).sum();
-    (speed, lap)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -273,7 +318,7 @@ impl Rival {
         let mut lane = wanted.clamp(-room.max(line.abs()), room.max(line.abs()));
         for (g, other) in others().filter(|(g, _)| g.abs() < LENGTH + 2.5) {
             if (other.d - d).abs() > WIDTH * 0.8 || g.abs() < LENGTH * 0.8 {
-                let soon = other.d + other.drift * FORESIGHT;
+                let soon = other.d + (other.drift - near.get(me).map_or(0.0, |own| own.drift)) * FORESIGHT;
                 if other.d > d {
                     lane = lane.min(other.d.min(soon) - APART);
                 } else {

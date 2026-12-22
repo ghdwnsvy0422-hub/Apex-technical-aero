@@ -1,7 +1,6 @@
 use apex::driver::steer_along;
 use apex::game::Game;
 use apex::race::{Race, Phase};
-use apex::rival::Pace;
 use apex::sim::{collide, overlap, Car, Controls, TICK};
 use apex::track::Track;
 use glam::{Quat, Vec3};
@@ -211,7 +210,8 @@ fn the_pace_can_be_shared_and_swapped_during_a_race() {
     let track = Track::aurora();
     let mut race = Race::new(&track, 4, Some(3), 20.0, 3, 1);
     race.set_difficulty(90.0);
-    let expected = Pace::new(&track, 90.0).lap;
+    let course = apex::rival::Course::new(&track);
+    let expected = std::sync::Arc::new(course.ladder(&apex::setup::best(&course).0.tune())).pace(90.0).lap;
     let fastest = race.racers.iter().filter_map(|r| r.rival.as_ref()).map(|r| r.pace.lap).fold(f32::MAX, f32::min);
     assert!((fastest / expected - 1.0).abs() < 0.01, "{fastest} {expected}");
     assert!(race.racers[3].rival.is_none());

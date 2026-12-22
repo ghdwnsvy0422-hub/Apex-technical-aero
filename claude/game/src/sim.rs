@@ -1,5 +1,6 @@
 use crate::track::{mix, smoothstep, Surface, Track};
 use crate::damage::Damage;
+use crate::setup::Tune;
 use crate::tyres::Tyres;
 use glam::{EulerRot, Mat3, Mat4, Quat, Vec3};
 use std::sync::LazyLock;
@@ -152,6 +153,8 @@ pub struct Car {
     pub damage: Damage,
     pub toughness: f32,
     pub boost: f32,
+    pub tune: Tune,
+    pub aided: bool,
     shift_timer: f32,
     cooldown: f32,
     hint: usize,
@@ -191,34 +194,38 @@ fn motor_torque(rpm: f32, speed: f32, boosted: bool) -> f32 {
     if rpm > MAX_RPM { 0.0 } else { taper.clamp(0.0, MOTOR_POWER) / (rpm.max(MOTOR_RPM) * TO_RADIANS) }
 }
 
-pub fn cornering(speed: f32) -> f32 {
-    let down = 0.5 * AIR * speed * speed * DOWNFORCE_AREA;
+pub fn cornering(speed: f32, tune: &Tune) -> f32 {
+    let down = 0.5 * AIR * speed * speed * DOWNFORCE_AREA * tune.downforce;
     let axle = |balance: f32, weight: f32| {
         let load = (MASS * GRAVITY * weight + down * balance) * 0.5;
         2.0 * TYRE_FRICTION * REFERENCE_LOAD * (load / REFERENCE_LOAD).powf(LOAD_SENSITIVITY)
     };
     let front = axle(AERO_BALANCE, 0.46) / 0.46;
     let rear = axle(1.0 - AERO_BALANCE, 0.54) / 0.54;
-    front.min(rear) / MASS
+    front.min(rear) / MASS * tune.hold(speed)
 }
 
-pub fn pull(speed: f32) -> f32 {
+pub fn pull(speed: f32, tune: &Tune) -> f32 {
+    pull_with(speed, tune, CRUISE_SHARE)
+}
+
+pub fn pull_with(speed: f32, tune: &Tune, motor: f32) -> f32 {
     let push = (0..GEARS)
         .map(|gear| {
-            let ratio = RATIOS[gear] * FINAL_DRIVE;
+            let ratio = RATIOS[gear] * FINAL_DRIVE * tune.gearing;
             let rpm = speed / WHEEL_RADIUS * ratio * 60.0 / std::f32::consts::TAU;
-            (engine_torque(rpm.max(IDLE_RPM)) + motor_torque(rpm.max(IDLE_RPM), speed, false) * CRUISE_SHARE) * ratio * EFFICIENCY / WHEEL_RADIUS
+            (engine_torque(rpm.max(IDLE_RPM)) + motor_torque(rpm.max(IDLE_RPM), speed, false) * motor) * ratio * EFFICIENCY / WHEEL_RADIUS
         })
         .fold(0.0, f32::max);
-    (push - air_drag(speed)) / MASS - ROLLING_RESISTANCE * GRAVITY
+    (push * tune.push(speed) - air_drag(speed, tune)) / MASS - ROLLING_RESISTANCE * GRAVITY
 }
 
-pub fn stopping(speed: f32) -> f32 {
-    ((MAX_BRAKE / WHEEL_RADIUS) / MASS).min(cornering(speed) * 0.92) + air_drag(speed) / MASS
+pub fn stopping(speed: f32, tune: &Tune) -> f32 {
+    ((MAX_BRAKE / WHEEL_RADIUS) / MASS).min(cornering(speed, tune) * 0.92) + air_drag(speed, tune) / MASS
 }
 
-fn air_drag(speed: f32) -> f32 {
-    0.5 * AIR * speed * speed * DRAG_AREA * mix(1.0, OPEN_DRAG, smoothstep(55.0, 75.0, speed))
+fn air_drag(speed: f32, tune: &Tune) -> f32 {
+    0.5 * AIR * speed * speed * DRAG_AREA * tune.drag * mix(1.0, OPEN_DRAG, smoothstep(55.0, 75.0, speed))
 }
 
 pub fn wheel_centre(index: usize) -> Vec3 {
@@ -259,15 +266,26 @@ impl Car {
             damage: Damage::default(),
             toughness: 1.0,
             boost: 0.5,
+            tune: Tune::default(),
+            aided: false,
             shift_timer: 0.0,
             cooldown: 0.0,
             hint: index,
         }
     }
 
+    pub fn roll(&mut self, speed: f32) {
+        self.velocity = self.forward() * speed;
+        for wheel in &mut self.wheels {
+            wheel.spin = speed / WHEEL_RADIUS;
+        }
+        let rpm = |gear: usize| speed / WHEEL_RADIUS * RATIOS[gear] * FINAL_DRIVE * self.tune.gearing / TO_RADIANS;
+        self.gear = (0..GEARS).find(|gear| rpm(*gear) < SHIFT_UP).unwrap_or(GEARS - 1);
+    }
+
     pub fn placed(&self, track: &Track, s: f32, d: f32) -> Car {
-        let Car { tyres, damage, boost, charge, .. } = self.clone();
-        Car { tyres, damage, boost, charge, ..Car::on_grid(track, s, d) }
+        let Car { tyres, damage, boost, charge, tune, aided, .. } = self.clone();
+        Car { tyres, damage, boost, charge, tune, aided, ..Car::on_grid(track, s, d) }
     }
 
     pub fn forward(&self) -> Vec3 {
@@ -331,8 +349,8 @@ impl Car {
 
         let pressure = 0.5 * AIR * speed;
         self.move_wings(track, speed);
-        force -= self.velocity * pressure * DRAG_AREA * mix(1.0, OPEN_DRAG, self.wing) * (1.0 - TOW_DRAG * self.tow);
-        let down = -self.up() * pressure * speed * DOWNFORCE_AREA * mix(1.0, OPEN_DOWNFORCE, self.wing) * (1.0 - TOW_DOWNFORCE * self.tow);
+        force -= self.velocity * pressure * DRAG_AREA * self.tune.drag * mix(1.0, OPEN_DRAG, self.wing) * (1.0 - TOW_DRAG * self.tow);
+        let down = -self.up() * pressure * speed * DOWNFORCE_AREA * self.tune.downforce * mix(1.0, OPEN_DOWNFORCE, self.wing) * (1.0 - TOW_DOWNFORCE * self.tow);
         let origin = self.mount_origin();
         for (z, share) in [(FRONT_AXLE_Z, AERO_BALANCE * self.damage.front()), (REAR_AXLE_Z, 1.0 - AERO_BALANCE)] {
             let arm = origin + self.rotation * Vec3::new(0.0, 0.0, z) - self.position;
@@ -380,7 +398,7 @@ impl Car {
 
     fn powertrain(&mut self) -> f32 {
         let to_rpm = 60.0 / std::f32::consts::TAU;
-        let ratio = RATIOS[self.gear] * FINAL_DRIVE;
+        let ratio = RATIOS[self.gear] * FINAL_DRIVE * self.tune.gearing;
         let driven = (self.wheels[2].spin + self.wheels[3].spin) * 0.5;
         self.rpm = (driven.abs() * ratio * to_rpm).max(IDLE_RPM);
         let road = self.velocity.dot(self.forward()).abs() / WHEEL_RADIUS * ratio * to_rpm;
@@ -403,17 +421,17 @@ impl Car {
         let speed = self.velocity.length();
         let share = smoothstep(0.0, RESERVE, self.charge);
         let usual = motor_torque(self.rpm, speed, false) * throttle * share;
-        let extra = if self.controls.boost && self.boost > 0.0 { motor_torque(self.rpm, speed, true) * throttle * share - usual } else { 0.0 };
+        let extra = if self.controls.boost && self.boost > 0.0 { (motor_torque(self.rpm, speed, true) * throttle * share - usual) * self.tune.surge } else { 0.0 };
         self.boost = (self.boost - extra * self.rpm * TO_RADIANS / BOOST * TICK).max(0.0);
         let motor = usual + extra;
         let spent = motor * self.rpm * TO_RADIANS;
-        let regained = self.wheels[2..].iter().map(|w| w.spin.abs()).sum::<f32>() * MAX_BRAKE * (1.0 - BRAKE_BALANCE) * 0.5 * self.controls.brake.clamp(0.0, 1.0);
+        let regained = self.wheels[2..].iter().map(|w| w.spin.abs()).sum::<f32>() * MAX_BRAKE * (1.0 - BRAKE_BALANCE - self.tune.balance) * 0.5 * self.controls.brake.clamp(0.0, 1.0);
         let coasting = if speed > 12.0 { HARVEST * (1.0 - smoothstep(0.55, 0.95, self.controls.throttle)) } else { 0.0 };
         let gained = regained.min(MOTOR_POWER).max(coasting);
         self.charge = (self.charge + (gained - spent) / BATTERY * TICK).clamp(0.0, 1.0);
         let slip = self.wheels[2].slip_ratio.max(self.wheels[3].slip_ratio);
-        let held = if self.controls.device == Device::Keys { 1.0 - smoothstep(HOLD_SLIP * 0.7, HOLD_SLIP * 1.6, slip) } else { 1.0 };
-        (engine_torque(self.rpm) * throttle + motor) * held * ratio * EFFICIENCY * 0.5
+        let held = if self.aided || self.controls.device == Device::Keys { 1.0 - smoothstep(HOLD_SLIP * 0.7, HOLD_SLIP * 1.6, slip) } else { 1.0 };
+        (engine_torque(self.rpm) * throttle + motor) * held * ratio * EFFICIENCY * self.tune.push(speed) * 0.5
     }
 
     fn move_wings(&mut self, track: &Track, speed: f32) {
@@ -434,13 +452,11 @@ impl Car {
         let mount = self.mount_origin() + self.rotation * wheel_mount(index);
         let (height, normal, surface, _) = track.ground(mount.x, mount.z, Some(self.hint));
         let distance = (mount.y - height) * normal.y / up.dot(normal).max(0.2);
-        let share = if front { BRAKE_BALANCE } else { 1.0 - BRAKE_BALANCE };
-        let eased = match self.controls.device {
-            Device::Keys => 1.0 - smoothstep(HOLD_SLIP * 0.7, HOLD_SLIP * 1.6, -self.wheels[index].slip_ratio),
-            _ => 1.0,
-        };
+        let bias = BRAKE_BALANCE + self.tune.balance;
+        let share = if front { bias } else { 1.0 - bias };
+        let eased = if self.aided || self.controls.device == Device::Keys { 1.0 - smoothstep(HOLD_SLIP * 0.7, HOLD_SLIP * 1.6, -self.wheels[index].slip_ratio) } else { 1.0 };
         let brake = MAX_BRAKE * share * 0.5 * self.controls.brake.clamp(0.0, 1.0) * eased;
-        let ratio = RATIOS[self.gear] * FINAL_DRIVE;
+        let ratio = RATIOS[self.gear] * FINAL_DRIVE * self.tune.gearing;
         let inertia = if front {
             WHEEL_INERTIA
         } else {
@@ -471,8 +487,9 @@ impl Car {
         let arm = contact - position;
         let at_contact = velocity + spin.cross(arm);
         let axis_speed = at_contact.dot(up);
-        let damping = if axis_speed < 0.0 { DAMPING_COMPRESSION } else { DAMPING_REBOUND };
+        let damping = if axis_speed < 0.0 { DAMPING_COMPRESSION } else { DAMPING_REBOUND } * self.tune.springs;
         let spring = STIFFNESS * squash + BUMP_STOP * (squash - TRAVEL).max(0.0);
+        let spring = spring + STIFFNESS * (self.tune.springs - 1.0) * (squash - STATIC_COMPRESSION);
         let load = (spring - damping * axis_speed).max(0.0);
         wheel.load = load;
 
@@ -489,7 +506,8 @@ impl Car {
         if demand.length() > 1.0 {
             demand = demand.normalize();
         }
-        let friction = TYRE_FRICTION * surface.grip() * self.tyres.grip(index) * self.damage.hold();
+        let feel = if surface == Surface::Kerb { self.tune.kerbs } else { 1.0 } * self.tune.hold(velocity.length());
+        let friction = TYRE_FRICTION * surface.grip() * feel * self.tyres.grip(index) * self.damage.hold();
         let limit = friction * REFERENCE_LOAD * (load / REFERENCE_LOAD).powf(LOAD_SENSITIVITY);
         let arrest = MASS * 0.25 * 0.5 * side_speed.abs() / TICK;
         let lateral = (demand.y * limit).clamp(-arrest, arrest);
@@ -507,6 +525,7 @@ impl Car {
         wheel.sliding = (settled * settled + side_speed * side_speed).sqrt() * (load / REFERENCE_LOAD).min(2.0);
         let rubbed = longitudinal.abs() * settled.abs() + lateral.abs() * side_speed.abs();
         let strain = wheel.strain();
+        self.tyres.care = self.tune.wear;
         self.tyres.work(index, load, forward_speed.abs(), rubbed, strain);
         let plough = -along * surface.drag() * load * (forward_speed / 5.0).clamp(-1.0, 1.0);
         let total = up * load + along * longitudinal + across * lateral + plough;

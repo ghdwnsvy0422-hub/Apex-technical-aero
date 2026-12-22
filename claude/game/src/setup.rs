@@ -1,0 +1,198 @@
+use crate::rival::Course;
+use crate::sim::{cornering, pull};
+use serde::{Deserialize, Serialize};
+
+pub const PARTS: [&str; 4] = ["AERO", "GEARBOX", "SUSPENSION", "ENERGY"];
+pub const CHOICES: [[&str; 3]; 4] = [
+    ["LOW DRAG", "BALANCED", "DOWNFORCE"],
+    ["ACCELERATION", "BALANCED", "TOP SPEED"],
+    ["AGILE", "BALANCED", "STABLE"],
+    ["POWER", "BALANCED", "RECOVERY"],
+];
+pub const STATS: [&str; 5] = ["TOP SPEED", "ACCELERATION", "CORNERING", "STABILITY", "TYRE CARE"];
+const DRIVING: f32 = 61.0;
+const TURNING: f32 = 42.0;
+const TRIMS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
+const LONG_STRAIGHT: f32 = 500.0;
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setup {
+    pub aero: usize,
+    pub gearbox: usize,
+    pub suspension: usize,
+    pub energy: usize,
+    pub wing: f32,
+    pub ratio: f32,
+    pub balance: f32,
+}
+
+impl Default for Setup {
+    fn default() -> Setup {
+        Setup { aero: 1, gearbox: 1, suspension: 1, energy: 1, wing: 0.0, ratio: 0.0, balance: 0.0 }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tune {
+    pub downforce: f32,
+    pub drag: f32,
+    pub gearing: f32,
+    pub thrust: f32,
+    pub mechanical: f32,
+    pub springs: f32,
+    pub kerbs: f32,
+    pub wear: f32,
+    pub surge: f32,
+    pub recovery: f32,
+    pub balance: f32,
+}
+
+impl Default for Tune {
+    fn default() -> Tune {
+        Tune { downforce: 1.0, drag: 1.0, gearing: 1.0, thrust: 0.0, mechanical: 0.0, springs: 1.0, kerbs: 1.0, wear: 1.0, surge: 1.0, recovery: 1.0, balance: 0.0 }
+    }
+}
+
+fn slow_side(speed: f32, even: f32) -> f32 {
+    (1.0 - speed / even).clamp(-1.0, 1.0)
+}
+
+impl Tune {
+    pub fn push(&self, speed: f32) -> f32 {
+        1.0 + self.thrust * slow_side(speed, DRIVING)
+    }
+
+    pub fn hold(&self, speed: f32) -> f32 {
+        1.0 + self.mechanical * slow_side(speed, TURNING)
+    }
+}
+
+impl Setup {
+    pub fn get(&self, part: usize) -> usize {
+        [self.aero, self.gearbox, self.suspension, self.energy][part]
+    }
+
+    pub fn set(&mut self, part: usize, choice: usize) {
+        let choice = choice.min(2);
+        match part {
+            0 => self.aero = choice,
+            1 => self.gearbox = choice,
+            2 => self.suspension = choice,
+            _ => self.energy = choice,
+        }
+    }
+
+    pub fn tune(&self) -> Tune {
+        let trim = |value: f32| if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
+        let of = |values: [f32; 3], choice: usize| values[choice.min(2)];
+        let ratio = trim(self.ratio);
+        Tune {
+            downforce: of([0.94, 1.0, 1.06], self.aero) * (1.0 + 0.015 * trim(self.wing)),
+            drag: of([0.89, 1.0, 1.11], self.aero) * (1.0 + 0.0275 * trim(self.wing)),
+            gearing: of([1.06, 1.0, 0.95], self.gearbox) * (1.0 - 0.02 * ratio),
+            thrust: of([0.11, 0.0, -0.11], self.gearbox) - 0.03 * ratio,
+            mechanical: of([0.02, 0.0, -0.02], self.suspension),
+            springs: of([1.15, 1.0, 0.88], self.suspension),
+            kerbs: of([0.93, 1.0, 1.05], self.suspension),
+            wear: of([1.07, 1.0, 0.92], self.suspension),
+            surge: of([1.35, 1.0, 0.80], self.energy),
+            recovery: of([0.82, 1.0, 1.25], self.energy),
+            balance: 0.03 * trim(self.balance),
+        }
+    }
+
+    pub fn stats(&self) -> [f32; 5] {
+        let tune = self.tune();
+        let plain = Tune::default();
+        let against = |value: f32, usual: f32, reach: f32| (0.5 + (value / usual - 1.0) / reach * 0.5).clamp(0.0, 1.0);
+        let slip = pull(82.0, &tune) - pull(82.0, &plain);
+        [
+            (0.5 + slip * 0.24).clamp(0.0, 1.0),
+            against(pull(38.0, &tune) * (1.0 + 0.06 * (tune.surge - 1.0)), pull(38.0, &plain), 0.14),
+            against(0.65 * cornering(18.0, &tune) / cornering(18.0, &plain) + 0.35 * cornering(58.0, &tune) / cornering(58.0, &plain), 1.0, 0.08),
+            against(tune.kerbs * tune.downforce, 1.0, 0.24),
+            against(1.0 / tune.wear + 0.12 * (tune.recovery - 1.0) + 0.3 * (tune.downforce - 1.0), 1.0, 0.18),
+        ]
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Kit {
+    pub setups: [Setup; 3],
+}
+
+impl Default for Kit {
+    fn default() -> Kit {
+        let fast = Setup { aero: 0, gearbox: 2, suspension: 2, energy: 0, ..Setup::default() };
+        let tight = Setup { aero: 2, gearbox: 0, suspension: 0, energy: 2, ..Setup::default() };
+        Kit { setups: [fast, Setup::default(), tight] }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Advice {
+    pub pick: usize,
+    pub setup: Setup,
+    pub lap: f32,
+    pub reason: String,
+}
+
+fn trimmed(course: &Course, setup: Setup) -> (Setup, f32) {
+    let mut found = (setup, f32::MAX);
+    for wing in TRIMS {
+        let tried = Setup { wing, ratio: 0.0, ..setup };
+        let lap = course.lap(&tried.tune());
+        if lap < found.1 {
+            found = (tried, lap);
+        }
+    }
+    for ratio in TRIMS {
+        let tried = Setup { ratio, ..found.0 };
+        let lap = course.lap(&tried.tune());
+        if lap < found.1 {
+            found = (tried, lap);
+        }
+    }
+    found
+}
+
+pub fn best(course: &Course) -> (Setup, f32) {
+    let energy = if course.straights(LONG_STRAIGHT) > 2 { 2 } else { 0 };
+    let mut setup = Setup { energy, ..Setup::default() };
+    for _ in 0..2 {
+        for part in 0..3 {
+            let lap = |choice: usize| {
+                let mut tried = setup;
+                tried.set(part, choice);
+                course.lap(&tried.tune())
+            };
+            let choice = (0..3).min_by(|a, b| lap(*a).total_cmp(&lap(*b))).expect("a choice");
+            setup.set(part, choice);
+        }
+    }
+    trimmed(course, setup)
+}
+
+pub fn advise(course: &Course, kit: &Kit) -> Advice {
+    let (pick, (setup, lap)) = kit
+        .setups
+        .iter()
+        .map(|setup| trimmed(course, *setup))
+        .enumerate()
+        .min_by(|a, b| a.1 .1.total_cmp(&b.1 .1))
+        .expect("three setups");
+    let straights = course.straights(LONG_STRAIGHT);
+    let mean = course.length / lap * 3.6;
+    let wing = match setup.wing {
+        w if w < 0.0 => "LESS WING HELPS OVERTAKING",
+        w if w > 0.0 => "MORE WING PAYS IN THE CORNERS",
+        _ => "THE WING STAYS IN THE MIDDLE",
+    };
+    let place = match straights {
+        0 => format!("NO LONG STRAIGHT, {mean:.0} KM/H ON AVERAGE"),
+        1 => format!("ONE LONG STRAIGHT, {mean:.0} KM/H ON AVERAGE"),
+        n => format!("{n} LONG STRAIGHTS, {mean:.0} KM/H ON AVERAGE"),
+    };
+    Advice { pick, setup, lap, reason: format!("{place}. {wing}.") }
+}

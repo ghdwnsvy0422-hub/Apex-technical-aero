@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod assist;
 pub mod bustle;
 pub mod cockpit;
 pub mod city;
@@ -20,9 +21,12 @@ pub mod pits;
 pub mod plugs;
 pub mod props;
 pub mod race;
+pub mod rating;
 pub mod render;
+pub mod report;
 pub mod rival;
 pub mod rules;
+pub mod setup;
 pub mod shore;
 pub mod sim;
 pub mod skids;

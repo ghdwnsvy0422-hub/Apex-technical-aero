@@ -3,6 +3,7 @@ use crate::driver::{autopilot, LapTimer, Smoother};
 use crate::hud::{Board, PitCall, Row};
 use crate::mesh::{update_particles, Particle};
 use crate::race::{Phase, Race};
+use crate::setup::Setup;
 use crate::skids::Skids;
 use crate::teams::Season;
 use crate::spray::Spray;
@@ -58,6 +59,7 @@ pub struct Game {
     pub time: f32,
     pub race: Option<Race>,
     pub level: f32,
+    pub setup: Setup,
     names: Vec<[(String, [f32; 3]); 2]>,
     others: Vec<Car>,
     before: Car,
@@ -85,6 +87,7 @@ impl Game {
             lag: Vec3::ZERO,
             race: None,
             level: 60.0,
+            setup: Setup::default(),
             names: Vec::new(),
             others: Vec::new(),
             before: car.clone(),
@@ -127,6 +130,14 @@ impl Game {
         }
     }
 
+    pub fn set_setup(&mut self, setup: Setup) {
+        self.setup = setup;
+        self.car.tune = setup.tune();
+        if let Some(race) = &mut self.race {
+            race.tune(race.player.unwrap_or(0), setup.tune());
+        }
+    }
+
     pub fn call_pit(&mut self) -> Option<Compound> {
         let race = self.race.as_mut()?;
         let next = match race.racers[race.player?].call {
@@ -146,6 +157,7 @@ impl Game {
     fn enter(&mut self, mut race: Race) {
         let player = race.player.unwrap_or(0);
         race.fit(player, Compound::nth(self.tyre));
+        race.tune(player, self.setup.tune());
         for k in 0..race.racers.len() {
             let (team, driver) = self.seat_from(k, player);
             race.racers[k].stall = team * 2 + driver;
@@ -216,6 +228,7 @@ impl Game {
     pub fn reset(&mut self) {
         let d = self.track.at(self.safe).line * 0.5;
         self.car = if self.race.is_some() { self.car.placed(&self.track, self.safe, d) } else { Car::on_grid(&self.track, self.safe, d) };
+        self.car.tune = self.setup.tune();
         if let Some(race) = &mut self.race {
             if race.phase() == Phase::Grid {
                 self.car = race.racers[race.player.unwrap_or(0)].car.clone();
