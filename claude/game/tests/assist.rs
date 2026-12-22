@@ -1,0 +1,114 @@
+use apex::assist::{help, Aids};
+use apex::driver::LapTimer;
+use apex::rival::Ladder;
+use apex::sim::{Car, Controls, Device, TICK};
+use apex::track::Track;
+
+struct Run {
+    lap: Option<f32>,
+    outside: f32,
+    hardest: f32,
+}
+
+fn beginner(name: &str, aids: Aids) -> Run {
+    let track = Track::named(name).unwrap();
+    let ladder = Ladder::new(&track);
+    let start = track.length - 200.0;
+    let mut car = Car::on_grid(&track, start, 0.0);
+    car.aided = aids.grip;
+    let mut timer = LapTimer::new(start);
+    let mut run = Run { lap: None, outside: 0.0, hardest: 0.0 };
+    let mut steer = 0.0f32;
+    let mut late = std::collections::VecDeque::from(vec![0.0f32; 48]);
+    for _ in 0..(320.0 / TICK) as usize {
+        let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+        let ahead = track.at(place.s + 8.0 + car.velocity.length() * 0.45);
+        let to = ahead.pos - car.position;
+        let side = to.dot(car.rotation * glam::Vec3::X) / to.length();
+        late.push_back(side);
+        let seen = late.pop_front().unwrap();
+        let key = if seen.abs() < 0.015 { 0.0 } else { seen.signum() };
+        steer += (key - steer).clamp(-3.0 * TICK, 3.0 * TICK);
+        let wanted = Controls { throttle: 1.0, steer, device: Device::Stick, ..Default::default() };
+        car.controls = help(&car, &track, &ladder, &aids, wanted);
+        car.step(&track);
+        run.hardest = run.hardest.max(car.impact);
+        run.outside += if track.is_outside(&place) { TICK } else { 0.0 };
+        timer.advance(track.locate(car.position.x, car.position.z, Some(car.track_index())).s, track.length, TICK);
+        if timer.lap == 2 {
+            run.lap = timer.last;
+            break;
+        }
+    }
+    run
+}
+
+#[test]
+fn a_beginner_gets_around_with_the_aids_and_not_without() {
+    std::thread::scope(|scope| {
+        for name in ["monza", "spielberg", "monaco"] {
+            scope.spawn(move || {
+                let helped = beginner(name, Aids::all());
+                let alone = beginner(name, Aids::none());
+                let quick = Ladder::new(&Track::named(name).unwrap()).lap(1.0);
+                println!("{name} helped {:?} outside {:.1} hardest {:.1} | alone {:?} outside {:.1} hardest {:.1} | quick {quick:.1}", helped.lap, helped.outside, helped.hardest, alone.lap, alone.outside, alone.hardest);
+                let lap = helped.lap.expect("a lap with the aids");
+                assert!(helped.hardest < 3.0 && helped.outside < 2.0);
+                assert!(lap > quick * 1.03 && lap < quick * 1.45, "{lap} {quick}");
+                assert!(alone.hardest > 8.0 || alone.outside > 5.0 || alone.lap.is_none());
+            });
+        }
+    });
+}
+
+#[test]
+fn without_aids_the_controls_pass_through() {
+    let track = Track::aurora();
+    let ladder = Ladder::new(&track);
+    let car = Car::on_grid(&track, 100.0, 0.0);
+    let wanted = Controls { throttle: 0.7, brake: 0.2, steer: -0.4, boost: true, ..Default::default() };
+    let given = help(&car, &track, &ladder, &Aids::none(), wanted);
+    assert_eq!((given.throttle, given.brake, given.steer, given.boost), (0.7, 0.2, -0.4, true));
+}
+
+#[test]
+fn the_brake_aid_never_brakes_less_than_the_driver() {
+    let track = Track::named("monza").unwrap();
+    let ladder = Ladder::new(&track);
+    let mut car = Car::on_grid(&track, 300.0, 0.0);
+    car.roll(40.0);
+    let given = help(&car, &track, &ladder, &Aids::all(), Controls { brake: 0.6, ..Default::default() });
+    assert!(given.brake >= 0.6);
+}
+
+#[test]
+fn the_grip_aid_stops_wheelspin_on_a_pad() {
+    let track = Track::named("monza").unwrap();
+    let spin = |aided: bool| {
+        let mut car = Car::on_grid(&track, 300.0, 0.0);
+        car.aided = aided;
+        let mut most = 0.0f32;
+        for _ in 0..480 {
+            car.controls = Controls { throttle: 1.0, device: Device::Stick, ..Default::default() };
+            car.step(&track);
+            most = most.max(car.wheels[2].slip_ratio);
+        }
+        most
+    };
+    let (without, with) = (spin(false), spin(true));
+    println!("{without} {with}");
+    assert!(with < without * 0.6);
+}
+
+#[test]
+fn the_game_brakes_for_a_driver_who_never_does() {
+    let mut game = apex::game::Game::on(Track::named("monza").unwrap(), Some(200.0));
+    game.set_aids(Aids::all());
+    let mut hardest = 0.0f32;
+    for _ in 0..(60 * 60) {
+        game.advance(Controls { throttle: 1.0, device: Device::Stick, ..Default::default() }, 1.0 / 60.0);
+        hardest = hardest.max(game.car.impact);
+    }
+    assert!(hardest < 1.0 && game.car.aided, "{hardest}");
+    assert!(game.track.locate(game.car.position.x, game.car.position.z, None).s > 2000.0);
+}

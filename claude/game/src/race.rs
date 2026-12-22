@@ -130,7 +130,7 @@ pub struct Race {
     pub corners: Vec<Corner>,
     difficulty: f32,
     prepared: f32,
-    ladder: Arc<Ladder>,
+    pub ladder: Arc<Ladder>,
     hold: f32,
     ended: Option<f32>,
     seed: u32,

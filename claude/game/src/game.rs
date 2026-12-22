@@ -1,9 +1,11 @@
+use crate::assist::{help, Aids};
 use crate::cockpit;
 use crate::driver::{autopilot, LapTimer, Smoother};
 use crate::hud::{Board, PitCall, Row};
 use crate::mesh::{update_particles, Particle};
 use crate::race::{Phase, Race};
 use crate::setup::Setup;
+use crate::rival::Ladder;
 use crate::skids::Skids;
 use crate::teams::Season;
 use crate::spray::Spray;
@@ -12,6 +14,7 @@ use crate::sim::{Car, Controls, TICK};
 use crate::track::Track;
 use crate::tyres::Compound;
 use glam::{Mat4, Quat, Vec2, Vec3};
+use std::sync::Arc;
 
 const START_BACK: f32 = 12.0;
 const HEAD_LEAN: f32 = 0.06;
@@ -60,6 +63,8 @@ pub struct Game {
     pub race: Option<Race>,
     pub level: f32,
     pub setup: Setup,
+    pub aids: Aids,
+    ladder: Option<Arc<Ladder>>,
     names: Vec<[(String, [f32; 3]); 2]>,
     others: Vec<Car>,
     before: Car,
@@ -88,6 +93,8 @@ impl Game {
             race: None,
             level: 60.0,
             setup: Setup::default(),
+            aids: Aids::default(),
+            ladder: None,
             names: Vec::new(),
             others: Vec::new(),
             before: car.clone(),
@@ -138,6 +145,17 @@ impl Game {
         }
     }
 
+    pub fn set_aids(&mut self, aids: Aids) {
+        self.aids = aids;
+        self.car.aided = aids.grip;
+        if (aids.brake || aids.steer) && self.ladder.is_none() {
+            self.ladder = Some(self.race.as_ref().map_or_else(|| Arc::new(Ladder::new(&self.track)), |race| race.ladder.clone()));
+        }
+        if let Some(race) = &mut self.race {
+            race.racers[race.player.unwrap_or(0)].car.aided = aids.grip;
+        }
+    }
+
     pub fn call_pit(&mut self) -> Option<Compound> {
         let race = self.race.as_mut()?;
         let next = match race.racers[race.player?].call {
@@ -158,6 +176,7 @@ impl Game {
         let player = race.player.unwrap_or(0);
         race.fit(player, Compound::nth(self.tyre));
         race.tune(player, self.setup.tune());
+        race.racers[player].car.aided = self.aids.grip;
         for k in 0..race.racers.len() {
             let (team, driver) = self.seat_from(k, player);
             race.racers[k].stall = team * 2 + driver;
@@ -229,6 +248,7 @@ impl Game {
         let d = self.track.at(self.safe).line * 0.5;
         self.car = if self.race.is_some() { self.car.placed(&self.track, self.safe, d) } else { Car::on_grid(&self.track, self.safe, d) };
         self.car.tune = self.setup.tune();
+        self.car.aided = self.aids.grip;
         if let Some(race) = &mut self.race {
             if race.phase() == Phase::Grid {
                 self.car = race.racers[race.player.unwrap_or(0)].car.clone();
@@ -261,7 +281,8 @@ impl Game {
             let controls = if self.autopilot {
                 autopilot(&self.car, &self.track)
             } else {
-                self.smoother.advance(wanted, TICK)
+                let wanted = self.smoother.advance(wanted, TICK);
+                self.ladder.as_ref().map_or(wanted, |ladder| help(&self.car, &self.track, ladder, &self.aids, wanted))
             };
             if let Some(race) = &mut self.race {
                 if self.leftover < TICK {
