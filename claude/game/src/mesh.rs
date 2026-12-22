@@ -164,7 +164,10 @@ impl Mesh {
         self.indices.iter_mut().for_each(|i| *i = places[*i as usize]);
     }
 
-    pub fn car_body(cell: f32) -> Mesh {
+    pub fn car_body(shape: &Shape, cell: f32) -> Mesh {
+        static FORMING: Mutex<()> = Mutex::new(());
+        let _held = FORMING.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe { apex_form(shape) };
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) as u32;
         let pieces = unsafe { apex_piece_count() };
         let slabs = threads * 3;
@@ -271,10 +274,7 @@ impl Mesh {
         let key = fingerprint(bytemuck::bytes_of(shape));
         let name = format!("body_{key:016x}_{:.1}", cell * 1000.0);
         let parts = Mesh::cached(folder, &name, || {
-            static FORMING: Mutex<()> = Mutex::new(());
-            let _held = FORMING.lock().unwrap_or_else(|e| e.into_inner());
-            unsafe { apex_form(shape) };
-            let mut body = Mesh::car_body(cell);
+            let mut body = Mesh::car_body(shape, cell);
             body.bake_occlusion(wheels, true);
             vec![body]
         });

@@ -1,14 +1,9 @@
 #include "forms.h"
 #include "shape.h"
+#include "fittings.h"
 #include "tail.h"
 
 namespace {
-
-float floor_half_width(float z) {
-  float w = mixf(0.330f, 0.700f, smooth(-1.10f, -0.62f, z));
-  w = mixf(w, 0.725f, smooth(-0.5f, 0.4f, z));
-  return mixf(w, 0.555f, smooth(1.02f, 1.20f, z));
-}
 
 void build_board(Mesh& mesh, float side) {
   static const V2 roof[] = {{-1.105f, 0.434f}, {-0.850f, 0.438f}, {-0.830f, 0.432f}, {-0.552f, 0.276f}};
@@ -506,7 +501,10 @@ extern "C" Mesh* apex_build_car(uint32_t part) {
     build_tail(*mesh);
   }
   if (part == 3) build_suspension(*mesh);
-  if (part == 4) build_details(*mesh);
+  if (part == 4) {
+    build_details(*mesh);
+    build_fittings(*mesh);
+  }
   if (part >= 5) build_wheel(*mesh, part <= 6 ? 0.280f : 0.375f, part % 2 == 1 ? -1.0f : 1.0f);
   return mesh;
 }

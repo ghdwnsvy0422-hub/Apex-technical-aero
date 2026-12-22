@@ -1,3 +1,4 @@
+use apex::teams::Season;
 use apex::mesh::Mesh;
 use apex::sim::{Car, Controls, TICK};
 use glam::Vec3;
@@ -47,7 +48,7 @@ fn the_head_moves_smoothly_over_kerbs() {
 
 #[test]
 fn only_the_flaps_are_marked_to_move() {
-    let body = Mesh::car_body(0.05);
+    let body = Mesh::car_body(&Season::load().unwrap().teams[0].shape, 0.05);
     let marked = |mark: f32| body.vertices.iter().filter(move |v| v.uv[0] == mark).map(|v| v.pos).collect::<Vec<_>>();
     let (rear, front) = (marked(REAR_FLAPS), marked(FRONT_FLAPS));
     assert!(rear.len() > 1000 && front.len() > 1000, "{} {}", rear.len(), front.len());

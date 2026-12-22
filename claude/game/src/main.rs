@@ -48,6 +48,7 @@ struct Options {
     wear: Vec<String>,
     soil: Option<Vec<f32>>,
     worn: Option<f32>,
+    heat: Option<f32>,
     pose: Option<Vec<f32>>,
     teams: Vec<usize>,
     driver: usize,
@@ -89,6 +90,7 @@ fn defaults() -> Options {
         wear: Vec::new(),
         soil: None,
         worn: None,
+        heat: None,
         pose: None,
         teams: vec![0],
         driver: 0,
@@ -171,6 +173,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--level" => options.level = value.parse().ok(),
             "--autopilot" => options.autopilot = true,
             "--pose" => options.pose = Some(value.split(',').filter_map(|v| v.parse().ok()).collect()),
+            "--heat" => options.heat = value.parse().ok(),
             "--worn" => options.worn = value.parse().ok(),
             "--soil" => options.soil = Some(value.split(',').filter_map(|v| v.parse().ok()).collect()),
             "--wear" => options.wear = value.split(',').map(String::from).collect(),
@@ -251,6 +254,9 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     }
     if let Some([wing, broken]) = options.pose.as_deref() {
         game.alter(|car| (car.wing, car.damage) = (*wing, Damage { wing: broken.abs() as u8, corner: broken.signum(), ..Damage::default() }));
+    }
+    if let Some(heat) = options.heat {
+        game.alter(|car| car.wheels.iter_mut().for_each(|wheel| wheel.heat = heat));
     }
     if let Some(worn) = options.worn {
         game.alter(|car| car.tyres.used = [worn * 5.0; 4]);

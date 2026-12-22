@@ -679,6 +679,11 @@ fn overall(s: ptr<function, Surface>, p: vec3f, n: vec3f, world: vec3f, pw: f32)
   (*s).normal = bump((*s).normal, world, height * (1.0 - smoothstep(0.002, 0.008, pw)));
 }
 
+fn glow(heat: f32) -> vec3f {
+  let h = clamp(heat, 0.0, 1.2);
+  return mix(vec3f(1.5, 0.07, 0.006), vec3f(5.2, 0.86, 0.055), smoothstep(0.35, 1.05, h)) * h * h * smoothstep(0.18, 0.45, h);
+}
+
 fn plate(s: ptr<function, Surface>, p: vec3f, n: vec3f, shift: vec2f) {
   let side = sign(p.x);
   let px = coat_at(p) + shift;
@@ -1146,15 +1151,24 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     }
     case 9u: {
       let radius = length(p.yz);
-      s.albedo = vec3f(0.035);
-      s.roughness = 0.55;
-      let heat = object.params.y * band(radius, 0.10, 0.17, 0.02);
-      s.emission = vec3f(9.0, 1.55, 0.14) * heat * heat;
+      let turn = atan2(p.y, p.z);
+      let near = 1.0 - smoothstep(0.0008, 0.0030, max(length(fwidth(p)), 0.0001));
+      let groove = noise(vec2f(radius * 900.0, 3.0)) * 0.6 + noise(vec2f(radius * 300.0, 9.0)) * 0.4;
+      s.albedo = vec3f(0.032) * mix(1.0, mix(0.6, 1.5, groove), near);
+      s.roughness = mix(0.50, mix(0.38, 0.68, groove), near);
+      let row = fract(p.x * 125.0) - 0.5;
+      let hole = fract(turn * 38.0 + floor(p.x * 125.0) * 0.5) - 0.5;
+      let drilled = (1.0 - smoothstep(0.24, 0.34, length(vec2f(row, hole)))) * step(0.5, abs(ln.y) + abs(ln.z)) * step(0.120, radius) * near;
+      s.albedo *= 1.0 - drilled * 0.9;
+      let warm = object.params.y * smoothstep(0.072, 0.158, radius) * mix(0.82, 1.06, noise(vec2f(turn * 5.0, radius * 40.0))) * mix(1.0, 0.86, groove * near);
+      s.emission = glow(warm) * mix(1.0, 1.35, drilled);
     }
     case 10u: {
-      s.albedo = vec3f(0.46, 0.43, 0.40);
+      let brushed = noise(vec2f(dot(p, vec3f(31.0, 57.0, 23.0)), dot(p, vec3f(900.0, 760.0, -840.0))));
+      let grime = layered_noise(vec2f(p.x * 60.0 + p.y * 41.0, p.z * 55.0 - p.y * 37.0));
+      s.albedo = vec3f(0.46, 0.43, 0.40) * mix(0.72, 1.08, grime);
       s.metallic = 1.0;
-      s.roughness = 0.28;
+      s.roughness = clamp(0.22 + 0.16 * grime + 0.10 * brushed * (1.0 - smoothstep(0.0008, 0.0025, pixel)), 0.1, 0.9);
       let hot = smoothstep(1.50, 2.0, p.z) * step(0.42, p.y) * step(p.y, 0.60) * step(abs(p.x), 0.10);
       let burn = clamp(hot + (noise(p.zy * vec2f(9.0, 30.0)) - 0.5) * 0.22 * step(0.01, hot), 0.0, 1.0);
       s.albedo = mix(s.albedo, vec3f(0.44, 0.29, 0.13), smoothstep(0.05, 0.40, burn));
