@@ -423,7 +423,7 @@ fn window_glass(s: ptr<function, Surface>, cell: vec2f, seed: f32, at: vec2f, n:
   let lean = (vec3f(hash21(cell + 1.0), hash21(cell + 2.0), hash21(cell + 3.0)) - 0.5) * 0.012;
   (*s).normal = normalize(n + lean);
   let warm = mix(vec3f(1.0, 0.62, 0.30), vec3f(0.95, 0.85, 0.70), hash21(cell + 6.0));
-  (*s).emission = warm * lit * frame.lens.w * mix(0.35, 1.4, hash21(cell + 8.0)) * mix(1.0, 0.55, curtain);
+  (*s).emission = warm * lit * frame.lens.w * mix(0.20, 0.95, hash21(cell + 8.0)) * mix(1.0, 0.55, curtain);
 }
 
 fn terraced(s: ptr<function, Surface>, cell: vec2f, at: vec2f, seed: f32, wall: vec3f, n: vec3f, pw: vec2f, slide: vec2f, detail: f32) {
@@ -544,7 +544,7 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   if (shop) {
     let goods = hash21(floor(vec2f(bay * 9.0, level * 7.0)) + seed);
     glass.albedo = mix(vec3f(0.03), vec3f(0.16, 0.12, 0.09), step(0.7, goods) * step(span.y, 0.5));
-    glass.emission = vec3f(1.0, 0.82, 0.58) * mix(0.05, 1.8, step(0.25, hash21(vec2f(cell.x * 0.5, seed)))) * frame.lens.w * mix(0.5, 1.0, span.y);
+    glass.emission = vec3f(1.0, 0.82, 0.58) * mix(0.04, 0.80, step(0.25, hash21(vec2f(cell.x * 0.5, seed)))) * frame.lens.w * mix(0.5, 1.0, span.y);
   }
   let frame_tone = select(select(vec3f(0.58, 0.57, 0.54), vec3f(0.045, 0.047, 0.05), style > 0.5), vec3f(0.05, 0.045, 0.04), shop);
   glass.albedo = mix(glass.albedo, frame_tone, bars);

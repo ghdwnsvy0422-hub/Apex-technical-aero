@@ -433,7 +433,14 @@ impl Props<'_> {
                 mesh.block(frame, b(5.0, 12.35, -1.4), b(8.4, 13.6, 1.4), m::CLADDING);
                 mesh.block(frame, b(5.3, 13.6, -1.0), b(8.1, 13.75, 1.0), m::DARK);
             }
-            mesh.panel([b(14.0, -0.5, -half), b(14.0, -0.5, half), b(14.0, 12.0, half), b(14.0, 12.0, -half)].map(|c| frame.at(c)), m::CLADDING);
+            let rear = [b(14.0, -0.5, -half), b(14.0, -0.5, half), b(14.0, 12.0, half), b(14.0, 12.0, -half)].map(|c| frame.at(c));
+            if track.street {
+                let (u, floors) = ((12.0 * 4.0 + 1.0) * 64.0 + (i % 16) as f32 * 2.0, 4.0);
+                let level = |y: f32| floors * 128.0 + 8.0 + y / 3.05;
+                mesh.quad(rear, [Vec2::new(u + 2.0, level(-0.5)), Vec2::new(u, level(-0.5)), Vec2::new(u, level(12.0)), Vec2::new(u + 2.0, level(12.0))], m::FACADE);
+            } else {
+                mesh.panel(rear, m::CLADDING);
+            }
             if i == 0 || i + 1 == bays {
                 let (z0, z1) = if i == 0 { (half, half + 0.1) } else { (-half - 0.1, -half) };
                 mesh.block(frame, b(0.0, -0.5, z0), b(14.0, 12.0, z1), m::CLADDING);
