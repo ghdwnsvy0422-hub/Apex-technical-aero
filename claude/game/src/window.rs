@@ -208,12 +208,12 @@ impl App {
         self.screen = None;
         let screen = Screen::open(window)?;
         let (device, queue, format) = (screen.device.clone(), screen.queue.clone(), screen.config.format);
-        let (quality, length, track) = (self.launch.quality, self.game.track.length, self.game.track.clone());
+        let (quality, track) = (self.launch.quality, self.game.track.clone());
         let cars = parade(&self.game, self.launch.grid);
         let (send, receive) = channel();
         thread::spawn(move || {
             let world = World::build(&track);
-            let made = Renderer::new(device, queue, format, &world, length, quality).map(|mut renderer| {
+            let made = Renderer::new(device, queue, format, &world, &track, quality).map(|mut renderer| {
                 renderer.load_bodies(&cars);
                 renderer
             });

@@ -1,8 +1,13 @@
 use glam::{Vec2, Vec3};
 use std::path::{Path, PathBuf};
 
-pub const SURFACES: [&str; 4] = ["asphalt_track", "leafy_grass", "gravel_floor_02", "concrete_wall_008"];
+pub const SURFACES: [&str; 16] = [
+    "asphalt_track", "leafy_grass", "gravel_floor_02", "concrete_wall_008", "asphalt_pit_lane", "asphalt_04", "aerial_asphalt_01",
+    "withered_grass", "park_dirt", "concrete_wall_006", "plastered_wall_04", "patterned_paving", "clay_roof_tiles_02",
+    "yellow_stone_wall", "concrete_floor_worn_001", "sparse_grass",
+];
 pub const SURFACE_SIZE: u32 = 2048;
+pub const SURFACE_LEVELS: u32 = 12;
 pub const SKY_TURN_TARGET: f32 = 3.95;
 
 pub struct Pixels {
@@ -100,6 +105,8 @@ pub fn chain(base: Vec<u8>, width: u32, height: u32, limit: usize) -> Pixels {
 }
 
 extern "C" {
+    fn apex_surface_size(size: u32, levels: u32, packed: u32) -> u64;
+    fn apex_surface(colour: *const u8, normal: *const u8, size: u32, levels: u32, packed: u32, colour_out: *mut u8, normal_out: *mut u8);
     fn apex_sheet_size(width: u32, height: u32, levels: u32, packed: u32) -> u64;
     fn apex_sheet(rgba: *const u8, width: u32, height: u32, levels: u32, packed: u32, out: *mut u8);
 }
@@ -120,24 +127,39 @@ pub fn sheet(name: &str, levels: u32, packed: bool) -> Result<Sheet, String> {
     Ok(Sheet { width, height, levels, data })
 }
 
-pub fn surface(name: &str) -> Result<(Pixels, Pixels), String> {
+pub struct Covering {
+    pub colour: Sheet,
+    pub normal: Sheet,
+}
+
+pub fn surface(name: &str, packed: bool) -> Result<Covering, String> {
+    let bytes = unsafe { apex_surface_size(SURFACE_SIZE, SURFACE_LEVELS, packed as u32) } as usize;
+    let whole = |data| Sheet { width: SURFACE_SIZE, height: SURFACE_SIZE, levels: SURFACE_LEVELS, data };
+    let kept = folder().join("cache").join(format!("surface_{name}_{}.bin", if packed { "packed" } else { "plain" }));
+    if let Some(mut colour) = std::fs::read(&kept).ok().filter(|data| data.len() == bytes * 2) {
+        let normal = colour.split_off(bytes);
+        return Ok(Covering { colour: whole(colour), normal: whole(normal) });
+    }
     let load = |suffix: &str| {
         open(&format!("{name}_{suffix}.jpg")).map(|image| {
-            image
-                .resize_exact(SURFACE_SIZE, SURFACE_SIZE, image::imageops::FilterType::Triangle)
-                .to_rgba8()
+            let same = image.width() == SURFACE_SIZE && image.height() == SURFACE_SIZE;
+            let image = if same { image } else { image.resize_exact(SURFACE_SIZE, SURFACE_SIZE, image::imageops::FilterType::Triangle) };
+            image.to_rgba8()
         })
     };
-    let mut colour = load("diff")?;
-    let rough = load("rough")?;
+    let (mut colour, rough, normal) = (load("diff")?, load("rough")?, load("nor")?);
     for (pixel, rough) in colour.pixels_mut().zip(rough.pixels()) {
         pixel[3] = rough[0];
     }
-    let normal = load("nor")?;
-    Ok((
-        mip_chain(colour.into_raw(), SURFACE_SIZE, SURFACE_SIZE, true, false, 12),
-        mip_chain(normal.into_raw(), SURFACE_SIZE, SURFACE_SIZE, false, false, 12),
-    ))
+    let mut made = vec![0u8; bytes * 2];
+    let (first, second) = made.split_at_mut(bytes);
+    unsafe { apex_surface(colour.as_ptr(), normal.as_ptr(), SURFACE_SIZE, SURFACE_LEVELS, packed as u32, first.as_mut_ptr(), second.as_mut_ptr()) };
+    let stored = std::fs::create_dir_all(kept.parent().unwrap()).and_then(|_| std::fs::write(&kept, &made));
+    if let Err(error) = stored {
+        eprintln!("{}: {error}", kept.display());
+    }
+    let normal = made.split_off(bytes);
+    Ok(Covering { colour: whole(made), normal: whole(normal) })
 }
 
 pub fn trees() -> Result<(Pixels, Pixels), String> {

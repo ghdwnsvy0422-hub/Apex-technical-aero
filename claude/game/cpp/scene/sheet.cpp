@@ -1,6 +1,7 @@
+#include <algorithm>
 #include <vector>
 
-#include "apex.h"
+#include "../apex.h"
 
 namespace {
 
@@ -130,7 +131,108 @@ uint8_t* encode(const std::vector<uint8_t>& image, uint32_t w, uint32_t h, uint8
   return out;
 }
 
+void encode_channel(const uint8_t values[16], uint8_t* out) {
+  uint8_t low = 255, high = 0;
+  for (int i = 0; i < 16; i++) low = std::min(low, values[i]), high = std::max(high, values[i]);
+  uint64_t bits = 0;
+  if (high > low) {
+    float scale = 7.0f / float(high - low);
+    for (int i = 0; i < 16; i++) {
+      int step = int(float(high - values[i]) * scale + 0.5f);
+      uint64_t code = step == 0 ? 0 : step == 7 ? 1 : uint64_t(step) + 1;
+      bits |= code << (i * 3);
+    }
+  }
+  out[0] = high;
+  out[1] = low;
+  for (int i = 0; i < 6; i++) out[2 + i] = uint8_t(bits >> (i * 8));
+}
+
+template <class Write>
+uint8_t* encode_wide(const std::vector<uint8_t>& image, uint32_t w, uint32_t h, uint8_t* out, Write write) {
+  for (uint32_t y = 0; y < h; y += 4) {
+    for (uint32_t x = 0; x < w; x += 4) {
+      uint8_t texels[16][4];
+      for (uint32_t k = 0; k < 16; k++) {
+        uint32_t sx = std::min(x + k % 4, w - 1), sy = std::min(y + k / 4, h - 1);
+        std::memcpy(texels[k], &image[(size_t(sy) * w + sx) * 4], 4);
+      }
+      write(texels, out);
+      out += 16;
+    }
+  }
+  return out;
+}
+
+void channel_of(const uint8_t texels[16][4], int channel, uint8_t values[16]) {
+  for (int i = 0; i < 16; i++) values[i] = texels[i][channel];
+}
+
+void halve_normals(const std::vector<uint8_t>& source, uint32_t w, uint32_t h, std::vector<uint8_t>& out, uint32_t nw, uint32_t nh) {
+  out.resize(size_t(nw) * nh * 4);
+  for (uint32_t y = 0; y < nh; y++) {
+    for (uint32_t x = 0; x < nw; x++) {
+      float total[4] = {0, 0, 0, 0};
+      for (uint32_t k = 0; k < 4; k++) {
+        const uint8_t* p = &source[(size_t(std::min(y * 2 + (k >> 1), h - 1)) * w + std::min(x * 2 + (k & 1), w - 1)) * 4];
+        for (int c = 0; c < 4; c++) total[c] += p[c];
+      }
+      for (int c = 0; c < 4; c++) out[(size_t(y) * nw + x) * 4 + size_t(c)] = uint8_t(total[c] * 0.25f + 0.5f);
+    }
+  }
+}
+
 }  // namespace
+
+extern "C" uint64_t apex_surface_size(uint32_t size, uint32_t levels, uint32_t packed) {
+  uint64_t total = 0;
+  for (uint32_t i = 0; i < levels; i++) {
+    uint64_t side = std::max(size >> i, 1u);
+    total += packed ? (side + 3) / 4 * ((side + 3) / 4) * 16 : side * side * 4;
+  }
+  return total;
+}
+
+extern "C" void apex_surface(const uint8_t* colour, const uint8_t* normal, uint32_t size, uint32_t levels, uint32_t packed, uint8_t* colour_out, uint8_t* normal_out) {
+  std::vector<uint8_t> paint(colour, colour + size_t(size) * size * 4), bumps(normal, normal + size_t(size) * size * 4), rough, next;
+  for (uint32_t i = 0; i < levels; i++) {
+    uint32_t side = std::max(size >> i, 1u);
+    rough = paint;
+    for (size_t k = 0; k < size_t(side) * side; k++) {
+      V3 n{float(bumps[k * 4]) / 127.5f - 1, float(bumps[k * 4 + 1]) / 127.5f - 1, float(bumps[k * 4 + 2]) / 127.5f - 1};
+      float lost = i ? clampf(1.0f - length(n), 0, 1) : 0.0f;
+      float r = float(paint[k * 4 + 3]) / 255.0f;
+      rough[k * 4 + 3] = uint8_t(clampf(std::sqrt(r * r + lost * 0.8f), 0, 1) * 255.0f + 0.5f);
+    }
+    if (packed) {
+      colour_out = encode_wide(rough, side, side, colour_out, [](const uint8_t texels[16][4], uint8_t* out) {
+        uint8_t values[16], solid[16][4];
+        channel_of(texels, 3, values);
+        encode_channel(values, out);
+        std::memcpy(solid, texels, sizeof(solid));
+        for (auto& texel : solid) texel[3] = 255;
+        encode_block(solid, out + 8);
+      });
+      normal_out = encode_wide(bumps, side, side, normal_out, [](const uint8_t texels[16][4], uint8_t* out) {
+        uint8_t values[16];
+        channel_of(texels, 0, values);
+        encode_channel(values, out);
+        channel_of(texels, 1, values);
+        encode_channel(values, out + 8);
+      });
+    } else {
+      std::memcpy(colour_out, rough.data(), rough.size());
+      std::memcpy(normal_out, bumps.data(), bumps.size());
+      colour_out += rough.size();
+      normal_out += bumps.size();
+    }
+    uint32_t half = std::max(side / 2, 1u);
+    halve(paint, side, side, next, half, half);
+    paint.swap(next);
+    halve_normals(bumps, side, side, next, half, half);
+    bumps.swap(next);
+  }
+}
 
 extern "C" uint64_t apex_sheet_size(uint32_t w, uint32_t h, uint32_t levels, uint32_t packed) {
   uint64_t total = 0;

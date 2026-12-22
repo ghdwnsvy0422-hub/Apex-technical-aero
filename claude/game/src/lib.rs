@@ -6,6 +6,7 @@ pub mod gpu;
 pub mod hud;
 pub mod input;
 pub mod livery;
+pub mod marks;
 pub mod mesh;
 pub mod pads;
 pub mod plugs;

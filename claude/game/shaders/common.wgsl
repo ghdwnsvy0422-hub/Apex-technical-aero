@@ -13,6 +13,7 @@ struct Frame {
   options: vec4f,
   blob: vec4f,
   forward: vec4f,
+  marks: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -37,6 +38,7 @@ struct Frame {
 @group(0) @binding(19) var legend: texture_2d<f32>;
 @group(0) @binding(20) var panel: texture_2d<f32>;
 @group(0) @binding(21) var mirrors: texture_2d<f32>;
+@group(0) @binding(22) var track_marks: texture_2d_array<f32>;
 
 const PI: f32 = 3.14159265;
 

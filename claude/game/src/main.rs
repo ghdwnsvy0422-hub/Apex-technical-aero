@@ -9,8 +9,12 @@ use glam::{Vec2, Vec3};
 use std::time::Instant;
 use wgpu::*;
 
+const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+
+#[derive(Clone)]
 struct Options {
     shot: Option<String>,
+    tour: Option<String>,
     size: (u32, u32),
     start: Option<f32>,
     run: f32,
@@ -27,9 +31,10 @@ struct Options {
     pads: Option<String>,
 }
 
-fn options() -> Options {
-    let mut options = Options {
+fn defaults() -> Options {
+    Options {
         shot: None,
+        tour: None,
         size: (1280, 720),
         start: None,
         run: 0.0,
@@ -44,11 +49,15 @@ fn options() -> Options {
         trace: false,
         drop_device: None,
         pads: None,
-    };
-    for argument in std::env::args().skip(1) {
+    }
+}
+
+fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Options {
+    for argument in arguments {
         let (key, value) = argument.split_once('=').unwrap_or((&argument, ""));
         match key {
             "--shot" => options.shot = Some(value.into()),
+            "--tour" => options.tour = Some(value.into()),
             "--size" => {
                 if let Some((w, h)) = value.split_once('x') {
                     options.size = (w.parse().unwrap_or(1280), h.parse().unwrap_or(720));
@@ -73,21 +82,37 @@ fn options() -> Options {
     options
 }
 
-fn shot(options: &Options, path: &str) -> Result<(), String> {
+fn tour(base: &Options, path: &str) -> Result<Vec<Options>, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+    let shots = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    Ok(shots.map(|line| read(base.clone(), line.split_whitespace().map(String::from))).collect())
+}
+
+fn shoot(shots: &[Options]) -> Result<(), String> {
     let clock = Instant::now();
+    let first = shots.first().ok_or("nothing to shoot")?;
     let Gpu { device, queue, .. } = Gpu::open(&Instance::default(), None)?;
+    let game = Game::new(first.start);
+    let world = World::build(&game.track);
+    println!("world {:?}", clock.elapsed());
+    let quality = Quality::named(&first.quality);
+    let mut renderer = Renderer::new(device, queue, FORMAT, &world, &game.track, quality)?;
+    println!("renderer {:?} {}", clock.elapsed(), renderer.describe_light());
+    for options in shots {
+        shot(&mut renderer, options, &clock)?;
+    }
+    Ok(())
+}
+
+fn shot(renderer: &mut Renderer, options: &Options, clock: &Instant) -> Result<(), String> {
+    let path = options.shot.as_deref().ok_or("a shot needs --shot=path")?;
     let mut game = Game::new(options.start);
     game.view = options.view;
     game.autopilot = true;
     game.driver = options.driver;
-    let world = World::build(&game.track);
-    println!("world {:?}", clock.elapsed());
-    let format = TextureFormat::Rgba8UnormSrgb;
-    let quality = Quality::named(&options.quality);
-    let mut renderer = Renderer::new(device, queue, format, &world, game.track.length, quality)?;
-    println!("renderer {:?} {}", clock.elapsed(), renderer.describe_light());
     let (width, height) = options.size;
     renderer.resize(width, height);
+    renderer.forget();
     let frame = 1.0 / 60.0;
     let steps = (options.run / frame) as usize;
     for _ in 0..steps {
@@ -99,7 +124,7 @@ fn shot(options: &Options, path: &str) -> Result<(), String> {
         mip_level_count: 1,
         sample_count: 1,
         dimension: TextureDimension::D2,
-        format,
+        format: FORMAT,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
         view_formats: &[],
     });
@@ -122,6 +147,7 @@ fn shot(options: &Options, path: &str) -> Result<(), String> {
             };
             let cars = parade(&game, options.grid);
             renderer.hud.display(&game.car, &game.timer);
+            renderer.hud.vertices.clear();
             if options.hud {
                 let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit };
                 renderer.hud.build(Vec2::new(width as f32, height as f32), &status);
@@ -171,10 +197,11 @@ fn shot(options: &Options, path: &str) -> Result<(), String> {
 }
 
 fn main() {
-    let options = options();
-    let result = match &options.shot {
-        Some(path) => shot(&options, path),
-        None => run(Launch {
+    let options = read(defaults(), std::env::args().skip(1));
+    let result = match (&options.tour, &options.shot) {
+        (Some(path), _) => tour(&options, path).and_then(|shots| shoot(&shots)),
+        (None, Some(_)) => shoot(std::slice::from_ref(&options)),
+        (None, None) => run(Launch {
             size: options.size,
             start: options.start,
             view: options.view,

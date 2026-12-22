@@ -15,8 +15,20 @@ AGENT = {"User-Agent": "asset-fetch"}
 TEXTURES = {
     "asphalt_track": "2k",
     "leafy_grass": "2k",
-    "gravel_floor_02": "1k",
-    "concrete_wall_008": "1k",
+    "gravel_floor_02": "2k",
+    "concrete_wall_008": "2k",
+    "asphalt_pit_lane": "2k",
+    "asphalt_04": "2k",
+    "aerial_asphalt_01": "2k",
+    "withered_grass": "2k",
+    "park_dirt": "2k",
+    "concrete_wall_006": "2k",
+    "plastered_wall_04": "2k",
+    "patterned_paving": "2k",
+    "clay_roof_tiles_02": "2k",
+    "yellow_stone_wall": "2k",
+    "concrete_floor_worn_001": "2k",
+    "sparse_grass": "2k",
 }
 MAPS = {"Diffuse": "diff", "nor_gl": "nor", "Rough": "rough"}
 SKY = ("kloofendal_48d_partly_cloudy_puresky", "4k")

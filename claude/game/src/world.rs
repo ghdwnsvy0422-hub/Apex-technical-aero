@@ -1,3 +1,4 @@
+use crate::marks::Marks;
 use crate::mesh::{material as m, Bounds, Frame, GroundVertex, Mesh};
 use crate::track::{mix, smoothstep, value_noise, Sample, Track, KERB_WIDTH, PIT_WALL};
 use bytemuck::{Pod, Zeroable};
@@ -29,6 +30,7 @@ pub struct PlantPatch {
 }
 
 pub struct World {
+    pub marks: Marks,
     pub ground: Vec<Chunk<GroundVertex>>,
     pub props: Vec<Chunk<crate::mesh::Vertex>>,
     pub trees: Vec<PlantPatch>,
@@ -60,6 +62,7 @@ impl World {
         let mut ground = road_strip(track);
         ground.extend(terrain(track));
         World {
+            marks: Marks::build(track),
             ground,
             props: props(track),
             trees: trees(track),

@@ -2,8 +2,10 @@ use crate::assets::{self, Ink, Pixels, Sky};
 use crate::cockpit::{self, Layout};
 use crate::livery::Paintwork;
 use crate::hud::{Hud, HudVertex, PANEL_SIZE};
+use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
 use crate::sim::wheel_centre;
+use crate::track::Track;
 use crate::world::{Chunk, Plant, PlantPatch, World};
 use bytemuck::{Pod, Zeroable};
 use crate::teams::Season;
@@ -73,6 +75,7 @@ struct FrameData {
     options: Vec4,
     blob: Vec4,
     forward: Vec4,
+    marks: Vec4,
 }
 
 #[repr(C)]
@@ -194,6 +197,7 @@ struct Shared {
     panel: TextureView,
     panel_levels: Vec<TextureView>,
     mirrors: TextureView,
+    marks: TextureView,
 }
 
 pub struct Renderer {
@@ -262,6 +266,8 @@ pub struct Renderer {
     previous_objects: Vec<Mat4>,
     exposure: f32,
     grid_line: f32,
+    half_width: f32,
+    marks: Vec4,
 }
 
 fn texture(device: &Device, width: u32, height: u32, layers: u32, levels: u32, samples: u32, format: TextureFormat, usage: TextureUsages) -> Texture {
@@ -291,21 +297,14 @@ fn write_level(queue: &Queue, target: &Texture, level: u32, layer: u32, width: u
     );
 }
 
-fn upload(device: &Device, queue: &Queue, layers: &[&Pixels], format: TextureFormat, array: bool) -> TextureView {
-    let first = layers[0];
-    let levels = first.levels.len() as u32;
+fn upload(device: &Device, queue: &Queue, pixels: &Pixels, format: TextureFormat) -> TextureView {
     let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
-    let target = texture(device, first.width, first.height, layers.len() as u32, levels, 1, format, usage);
-    for (layer, pixels) in layers.iter().enumerate() {
-        for (level, data) in pixels.levels.iter().enumerate() {
-            let (w, h) = ((first.width >> level).max(1), (first.height >> level).max(1));
-            write_level(queue, &target, level as u32, layer as u32, w, h, 4, data);
-        }
+    let target = texture(device, pixels.width, pixels.height, 1, pixels.levels.len() as u32, 1, format, usage);
+    for (level, data) in pixels.levels.iter().enumerate() {
+        let (w, h) = ((pixels.width >> level).max(1), (pixels.height >> level).max(1));
+        write_level(queue, &target, level as u32, 0, w, h, 4, data);
     }
-    target.create_view(&TextureViewDescriptor {
-        dimension: Some(if array { TextureViewDimension::D2Array } else { TextureViewDimension::D2 }),
-        ..Default::default()
-    })
+    target.create_view(&Default::default())
 }
 
 fn upload_ink(device: &Device, queue: &Queue, ink: &Ink) -> TextureView {
@@ -333,6 +332,21 @@ fn upload_ink(device: &Device, queue: &Queue, ink: &Ink) -> TextureView {
         write_level(queue, &target, level as u32, 0, ink.width >> level, ink.height >> level, 1, data);
     }
     target.create_view(&Default::default())
+}
+
+fn marks_texture(device: &Device, queue: &Queue, marks: &Marks) -> Texture {
+    let levels = 8;
+    let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    let target = texture(device, COLUMNS as u32, ROWS as u32, marks.layers as u32, levels, 1, TextureFormat::Rg8Unorm, usage);
+    for (layer, base) in marks.data.chunks(COLUMNS * ROWS * 2).enumerate() {
+        let mut data = base.to_vec();
+        for level in 0..levels {
+            let (w, h) = (COLUMNS >> level, ROWS >> level);
+            write_level(queue, &target, level, layer as u32, w as u32, h as u32, 2, &data);
+            data = crate::marks::halved(&data, w, h);
+        }
+    }
+    target
 }
 
 fn cube(device: &Device, size: u32, levels: u32) -> Cube {
@@ -535,6 +549,7 @@ fn shared_layout(device: &Device) -> BindGroupLayout {
         sampled(TextureViewDimension::D2, float),
         sampled(TextureViewDimension::D2, float),
         sampled(TextureViewDimension::D2, float),
+        sampled(TextureViewDimension::D2Array, float),
     ];
     let entries: Vec<BindGroupLayoutEntry> = kinds
         .into_iter()
@@ -584,6 +599,7 @@ fn shared_group(device: &Device, layout: &BindGroupLayout, shared: &Shared, v: V
         view(&shared.textures[7]),
         view(&shared.panel),
         view(v.mirrors),
+        view(&shared.marks),
     ];
     let entries: Vec<BindGroupEntry> = resources
         .into_iter()
@@ -635,32 +651,49 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
     let mut surfaces = Vec::new();
     let mut trees = Err(String::new());
     let mut sky = Err(String::new());
+    let packed = coat_packed(device);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let turn = || next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::iter::from_fn(|| assets::SURFACES.get(turn()).map(|name| (*name, assets::surface(name, packed)))).collect::<Vec<_>>()
+    };
     std::thread::scope(|scope| {
-        let jobs: Vec<_> = assets::SURFACES.iter().map(|name| scope.spawn(|| assets::surface(name))).collect();
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(&work)).collect();
         let tree_job = scope.spawn(assets::trees);
         let sky_job = scope.spawn(Sky::load);
-        surfaces = jobs.into_iter().map(|job| job.join().unwrap()).collect();
+        surfaces = jobs.into_iter().flat_map(|job| job.join().unwrap()).collect();
         trees = tree_job.join().unwrap();
         sky = sky_job.join().unwrap();
     });
-    let surfaces: Vec<(Pixels, Pixels)> = surfaces.into_iter().collect::<Result<_, _>>()?;
+    let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    let covering = |wide: TextureFormat, plain: TextureFormat| {
+        let format = if packed { wide } else { plain };
+        texture(device, assets::SURFACE_SIZE, assets::SURFACE_SIZE, assets::SURFACES.len() as u32, assets::SURFACE_LEVELS, 1, format, usage)
+    };
+    let colours = covering(TextureFormat::Bc3RgbaUnormSrgb, TextureFormat::Rgba8UnormSrgb);
+    let normals = covering(TextureFormat::Bc5RgUnorm, TextureFormat::Rgba8Unorm);
+    for (name, made) in surfaces {
+        let layer = assets::SURFACES.iter().position(|known| *known == name).unwrap() as u32;
+        let made = made?;
+        write_coat(queue, &colours, layer, &made.colour);
+        write_coat(queue, &normals, layer, &made.normal);
+    }
+    let layered = |whole: &Texture| whole.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
     let (tree_colour, tree_normal) = trees?;
     let sky = sky?;
-    let colours: Vec<&Pixels> = surfaces.iter().map(|s| &s.0).collect();
-    let normals: Vec<&Pixels> = surfaces.iter().map(|s| &s.1).collect();
-    let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
     let sky_map = texture(device, sky.width, sky.height, 1, 1, 1, TextureFormat::Rgb9e5Ufloat, usage);
     write_level(queue, &sky_map, 0, 0, sky.width, sky.height, 4, bytemuck::cast_slice(&sky.packed));
     Ok((
         vec![
-            upload(device, queue, &colours, TextureFormat::Rgba8UnormSrgb, true),
-            upload(device, queue, &normals, TextureFormat::Rgba8Unorm, true),
+            layered(&colours),
+            layered(&normals),
             upload_ink(device, queue, &assets::decals()?),
-            upload(device, queue, &[&tree_colour], TextureFormat::Rgba8UnormSrgb, false),
-            upload(device, queue, &[&tree_normal], TextureFormat::Rgba8Unorm, false),
+            upload(device, queue, &tree_colour, TextureFormat::Rgba8UnormSrgb),
+            upload(device, queue, &tree_normal, TextureFormat::Rgba8Unorm),
             sky_map.create_view(&Default::default()),
             upload_ink(device, queue, paint_ink),
-            upload(device, queue, &[&layout.legend()?], TextureFormat::Rgba8UnormSrgb, false),
+            upload(device, queue, &layout.legend()?, TextureFormat::Rgba8UnormSrgb),
         ],
         sky,
     ))
@@ -697,7 +730,7 @@ fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &assets::Sheet
 }
 
 impl Renderer {
-    pub fn new(device: Device, queue: Queue, output: TextureFormat, world: &World, track_length: f32, quality: Quality) -> Result<Renderer, String> {
+    pub fn new(device: Device, queue: Queue, output: TextureFormat, world: &World, track: &Track, quality: Quality) -> Result<Renderer, String> {
         let season = Season::load()?;
         let panel_layout = Layout::load()?;
         let paintwork = Paintwork::build(&season)?;
@@ -764,7 +797,9 @@ impl Renderer {
         let mirror_height = quality.mirror_size / 3;
         let mirrors = texture(&device, quality.mirror_size * 2, mirror_height, 1, 1, 1, HDR, bound | drawn);
         let mirror_depth = texture(&device, quality.mirror_size * 2, mirror_height, 1, 1, 1, DEPTH, drawn);
+        let marks = marks_texture(&device, &queue, &world.marks);
         let shared = Shared {
+            marks: marks.create_view(&array_view),
             panel: panel.create_view(&Default::default()),
             panel_levels,
             mirrors: mirrors.create_view(&Default::default()),
@@ -784,6 +819,7 @@ impl Renderer {
         let spans = spans.iter().map(|s| format!("{s:.3}")).collect::<Vec<_>>().join(", ");
         let source = [
             include_str!("../shaders/common.wgsl"),
+            include_str!("../shaders/road.wgsl"),
             include_str!("../shaders/ground.wgsl"),
             include_str!("../shaders/object.wgsl"),
             &include_str!("../shaders/plants.wgsl").replace("SPANS", &spans),
@@ -1051,7 +1087,9 @@ impl Renderer {
             previous_view_proj: Mat4::ZERO,
             previous_objects: Vec::new(),
             exposure: 6.8 / light,
-            grid_line: track_length,
+            grid_line: track.length,
+            half_width: track.half_width,
+            marks: Vec4::new(world.marks.layers as f32, track.length / world.marks.layers as f32, HALF_SPAN, 0.0),
             capture_depth: capture_depth.create_view(&Default::default()),
             near_ready: false,
             next_face: 0,
@@ -1088,6 +1126,13 @@ impl Renderer {
 
     pub fn describe_light(&self) -> String {
         format!("sun {:?} colour {:?} ground {:?}", self.sky.sun_direction, self.sky.sun_colour, self.sky.ground)
+    }
+
+    pub fn forget(&mut self) {
+        self.previous_view_proj = Mat4::ZERO;
+        self.previous_objects.clear();
+        self.near_ready = false;
+        self.next_face = 0;
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -1329,8 +1374,9 @@ impl Renderer {
             irradiance: self.sky.irradiance,
             viewport: Vec4::new(width as f32, height as f32, 0.0, 0.0),
             options: Vec4::new(1.0, 1.0, scene.time, scene.start_lights),
-            blob: Vec4::new(0.0, 0.0, 0.0, self.grid_line),
+            blob: Vec4::new(self.half_width, 0.0, 0.0, self.grid_line),
             forward: forward.extend(0.0),
+            marks: self.marks,
         };
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&data));
         for (buffer, matrix) in self.cascade_buffers.iter().zip(cascades) {
