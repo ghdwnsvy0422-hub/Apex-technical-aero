@@ -32,6 +32,10 @@ const CARELESS: f32 = 0.9;
 const ASTRAY: f32 = 1.9;
 const PATIENCE: f32 = 4.0;
 const SHORTEST_WITH_STOPS: u32 = 4;
+const FULL_RACE: u32 = 5;
+const USUAL_LEVEL: f32 = 50.0;
+const MATCH: f32 = 600.0;
+const AROUND: f32 = 120.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Kind {
@@ -161,6 +165,12 @@ fn tow(track: &Track, near: &[Near], me: usize) -> f32 {
             share * aligned * smoothstep(20.0, 55.0, other.speed)
         })
         .fold(0.0, f32::max)
+}
+
+pub fn ranked_laps(ladder: &Arc<Ladder>) -> u32 {
+    let lap = ladder.pace(USUAL_LEVEL).lap;
+    let longest = (MATCH - AROUND) / lap - 1.0;
+    (longest as u32).clamp(SHORTEST_WITH_STOPS, FULL_RACE)
 }
 
 fn paces(ladder: &Arc<Ladder>, difficulty: f32, count: usize) -> Vec<Arc<Pace>> {

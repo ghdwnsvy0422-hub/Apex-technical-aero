@@ -20,8 +20,8 @@ use crate::pads::{Devices, Signal};
 use crate::pages::{hit, scene, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::render::{Glass, Quality, Renderer, Scene};
-use crate::rival::HARDEST;
-use crate::race::{Kind, Phase};
+use crate::rival::{Ladder, HARDEST};
+use crate::race::{ranked_laps, Kind, Phase};
 use crate::sound::{Chime, Mix, Sound};
 use crate::shop::{catalogue, TestTill, Till};
 use crate::store::Store;
@@ -55,7 +55,6 @@ const NOTICE_SECONDS: f32 = 6.0;
 const CALM_SECONDS: f32 = 0.35;
 const HELP_SECONDS: f32 = 6.0;
 const RIVALS: usize = 7;
-const RANKED_LAPS: u32 = 5;
 const RESULT_SECONDS: f32 = 6.0;
 const STEADY_FRAMES: u32 = 60;
 const MOST_FAILURES: u32 = 3;
@@ -622,7 +621,7 @@ impl App {
     fn agreed(&self, mode: Mode) -> Settings {
         let chosen = Settings { circuit: self.menu.circuit().id.clone(), ..self.menu.settings.clone() };
         match mode {
-            Mode::Ranked => Settings { cars: RIVALS + 1, laps: RANKED_LAPS, level: self.profile.level(), qualifying: true, ..chosen },
+            Mode::Ranked => Settings { cars: RIVALS + 1, level: self.profile.level(), qualifying: true, ..chosen },
             Mode::School(number) => {
                 let plan = Lesson::new(number).plan();
                 Settings { cars: plan.cars, laps: plan.laps, level: plan.level, qualifying: plan.qualifying, aids: plan.aids, ..chosen }
@@ -633,11 +632,14 @@ impl App {
 
     fn go_to(&mut self, mode: Mode) {
         self.forget();
-        let agreed = self.agreed(mode);
+        let mut agreed = self.agreed(mode);
         let same = self.game.track.id == agreed.circuit;
         let track = if same { Ok(self.game.track.clone()) } else { Track::named(&agreed.circuit) };
         match track {
             Ok(track) => {
+                if mode == Mode::Ranked {
+                    agreed.laps = ranked_laps(&Arc::new(Ladder::new(&track)));
+                }
                 self.launch.view = self.game.view;
                 self.launch.start = None;
                 self.game = self.launch.game(track, &agreed, mode);

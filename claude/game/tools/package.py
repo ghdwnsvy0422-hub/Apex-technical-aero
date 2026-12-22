@@ -1,4 +1,5 @@
 import argparse
+import json
 import re
 import shutil
 import subprocess
@@ -51,6 +52,28 @@ def credits():
     return "쓴 자료의 출처\n\n" + "\n".join(LINK.sub(r"\1 (\2)", entry) for entry in entries).replace("`", "")
 
 
+def notices():
+    packages = {package["id"]: package for package in json.loads(output("cargo", "metadata", "--format-version", "1", "--filter-platform", TARGET))["packages"]}
+    linked = set(output("cargo", "tree", "--target", TARGET, "-e", "normal", "--prefix", "none", "-f", "{p}").replace(" (*)", "").replace(" (proc-macro)", "").split("\n"))
+    linked = {tuple(line.split()[:2]) for line in linked if line}
+    texts, missing = {}, []
+    for package in sorted(packages.values(), key=lambda p: p["name"]):
+        if (package["name"], f"v{package['version']}") not in linked or package["source"] is None:
+            continue
+        label = f"{package['name']} {package['version']} ({package['license']})"
+        folder = Path(package["manifest_path"]).parent
+        files = sorted(path for path in folder.iterdir() if path.is_file() and path.name.lower().startswith(("license", "licence", "copying", "notice", "unlicense")))
+        if not files:
+            missing.append(label)
+        for path in files:
+            texts.setdefault(path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").strip(), []).append(label)
+    print(f"라이브러리 {sum(map(len, texts.values()))}건, 글 {len(texts)}개, 파일이 없는 것 {len(missing)}개")
+    parts = ["Apex에 들어간 라이브러리와 사용 조건", *(", ".join(dict.fromkeys(names)) + "\n\n" + text for text, names in texts.items())]
+    if missing:
+        parts.append("사용 조건 파일이 함께 오지 않은 라이브러리\n\n" + "\n".join(missing))
+    return ("\n\n" + "-" * 78 + "\n\n").join(parts) + "\n"
+
+
 def windows_text(text, target):
     target.write_bytes(text.replace("\n", "\r\n").encode("utf-8-sig"))
 
@@ -62,6 +85,7 @@ def stage(folder, program, names):
     shutil.copyfile(program, folder / f"{NAME}.exe")
     windows_text((GAME / "data/windows/readme.txt").read_text(encoding="utf-8"), folder / "읽어보기.txt")
     windows_text(credits(), folder / "자료 출처.txt")
+    windows_text(notices(), folder / "라이브러리 사용 조건.txt")
     for name in names:
         target = folder / "assets" / name
         target.parent.mkdir(parents=True, exist_ok=True)

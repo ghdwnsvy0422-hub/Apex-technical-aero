@@ -132,8 +132,9 @@ pub struct Kit {
 impl Default for Kit {
     fn default() -> Kit {
         let fast = Setup { aero: 0, gearbox: 2, suspension: 2, energy: 0, ..Setup::default() };
-        let tight = Setup { aero: 2, gearbox: 0, suspension: 0, energy: 2, ..Setup::default() };
-        Kit { setups: [fast, Setup::default(), tight] }
+        let agile = Setup { gearbox: 0, suspension: 0, ..Setup::default() };
+        let planted = Setup { aero: 2, suspension: 2, energy: 2, ..Setup::default() };
+        Kit { setups: [fast, agile, planted] }
     }
 }
 

@@ -72,7 +72,7 @@ fn no_setup_is_the_fastest_everywhere() {
 
 #[test]
 fn the_engineer_is_close_to_the_best_setup() {
-    for name in ["monza", "monaco", "spielberg", "budapest", "silverstone"] {
+    for (name, _) in apex::course::BUNDLED {
         let track = Track::named(name).unwrap();
         let course = apex::rival::Course::new(&track);
         let advice = advise(&course, &Kit::default());
@@ -80,7 +80,7 @@ fn the_engineer_is_close_to_the_best_setup() {
         let loss = per_seventy(course.lap(&advice.setup.tune()) - fastest, fastest);
         println!("{name} {advice:?} {loss}");
         assert!(loss < 0.3);
-        assert!((100.0..300.0).contains(&advice.mean));
+        assert!((100.0..360.0).contains(&advice.mean));
         assert!(advice.pick < 3);
     }
 }

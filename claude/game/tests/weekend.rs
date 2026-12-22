@@ -218,3 +218,33 @@ fn the_opponent_closest_in_skill_is_the_nemesis_and_beating_one_pays() {
     assert!(paid(Some(true)) > paid(Some(false)));
     assert_eq!(paid(Some(false)), paid(None));
 }
+
+#[test]
+fn a_ranked_match_lasts_ten_minutes_on_average() {
+    let times: Vec<(f32, u32)> = apex::course::BUNDLED
+        .iter()
+        .map(|(id, _)| {
+            let ladder = std::sync::Arc::new(apex::rival::Ladder::new(&Track::named(id).unwrap()));
+            let laps = apex::race::ranked_laps(&ladder);
+            assert!((4..=5).contains(&laps), "{id} {laps}");
+            let lap = ladder.pace(50.0).lap;
+            let time = 10.0 + 45.0 + lap * 1.05 + 15.0 + 30.0 + lap * laps as f32;
+            println!("{id} {laps} laps {time:.0} s");
+            (time, laps)
+        })
+        .collect();
+    let average = times.iter().map(|t| t.0).sum::<f32>() / times.len() as f32;
+    assert!(average <= 600.0, "{average}");
+    assert!(times.iter().any(|t| t.1 == 5) && times.iter().any(|t| t.1 == 4));
+}
+
+#[test]
+fn a_four_lap_race_still_leaves_a_choice_about_stopping() {
+    let track = Track::named("bahrain").unwrap();
+    let plans: Vec<bool> = (0..8)
+        .flat_map(|seed| apex::race::Race::new(&track, 8, None, 60.0, 4, seed).racers.iter().map(|r| r.plan.is_empty()).collect::<Vec<_>>())
+        .collect();
+    let never = plans.iter().filter(|p| **p).count();
+    println!("{never} of {}", plans.len());
+    assert!(never * 5 > plans.len() && never * 5 < plans.len() * 4);
+}

@@ -495,7 +495,7 @@ fn the_engineer_picks_a_setup_for_the_circuit() {
         assert_eq!((menu.settings.slot, *menu.settings.setup()), (advice.pick, advice.setup));
         advice.pick
     };
-    assert_eq!((picked("monza"), picked("monaco")), (0, 2));
+    assert_eq!((picked("monza"), picked("monaco"), picked("lusail")), (0, 1, 2));
 }
 
 #[test]

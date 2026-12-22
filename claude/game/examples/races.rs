@@ -26,7 +26,7 @@ fn main() {
                     race.step(&track, Controls::default());
                 }
                 let timed = race.racers.iter().filter(|r| r.finish.is_some()).count();
-                let mut race = race.grid(&track, 5);
+                let mut race = race.grid(&track, apex::race::ranked_laps(&std::sync::Arc::new(apex::rival::Ladder::new(&track))));
                 let pole = race.order()[0];
                 let mut hardest = 0.0f32;
                 while race.phase() != Phase::Over && race.clock < 2000.0 {
