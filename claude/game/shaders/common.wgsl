@@ -91,12 +91,14 @@ fn sky_irradiance(n: vec3f) -> vec3f {
 fn sun_visibility(world: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
   let depth = dot(world - frame.eye.xyz, frame.forward.xyz);
   var cascade = 3;
-  for (var i = 0; i < 4; i++) {
+  for (var i = 1; i < 4; i++) {
     if (depth < frame.cascade_ends[i]) {
       cascade = i;
       break;
     }
   }
+  let near_clip = (frame.cascades[0] * vec4f(world, 1.0)).xyz;
+  if (all(abs(near_clip.xy) < vec2f(0.98)) && near_clip.z < 0.999) { cascade = 0; }
   let texel = frame.cascade_texels[cascade];
   let slope = 1.0 - clamp(dot(normal, frame.sun_direction.xyz), 0.0, 1.0);
   let offset = world + normal * texel * (1.2 + 2.2 * slope);
@@ -107,13 +109,15 @@ fn sun_visibility(world: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
   }
   let angle = hash21(floor(pixel)) * 2.0 * PI;
   let turn = mat2x2f(cos(angle), sin(angle), -sin(angle), cos(angle));
-  let radius = clamp(0.028 / texel, 1.1, 3.6) / f32(textureDimensions(shadow_maps).x);
+  let size = f32(textureDimensions(shadow_maps).x);
+  let radius = clamp(0.014 / texel, 1.1, 4.5) / size;
+  let bias = texel * 1.2 / (160.0 + texel * size);
   var total = 0.0;
   for (var i = 0; i < 12; i++) {
     let r = sqrt((f32(i) + 0.5) / 12.0);
     let a = f32(i) * 2.399963;
     let tap = turn * vec2f(cos(a), sin(a)) * r * radius;
-    total += textureSampleCompareLevel(shadow_maps, shadow_sampler, uv + tap, cascade, clip.z - 0.0002);
+    total += textureSampleCompareLevel(shadow_maps, shadow_sampler, uv + tap, cascade, clip.z - bias);
   }
   let fade = smoothstep(frame.cascade_ends.w * 0.85, frame.cascade_ends.w, depth);
   return mix(total / 12.0, 1.0, fade);

@@ -2,6 +2,8 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Mutex;
+use crate::teams::Shape;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[repr(C)]
@@ -59,6 +61,7 @@ extern "C" {
     fn apex_occlusion_bake(tree: *const OcclusionTree, vertices: *mut Vertex, count: u32, grounded: bool);
     fn apex_occlusion_free(tree: *mut OcclusionTree);
     fn apex_build_car(part: u32) -> *mut NativeMesh;
+    fn apex_form(shape: *const Shape);
     fn apex_piece_count() -> u32;
     fn apex_sculpt(piece: u32, cell: f32, slab: u32, slabs: u32) -> *mut NativeMesh;
     fn apex_free_mesh(mesh: *mut NativeMesh);
@@ -127,7 +130,7 @@ impl Mesh {
             .vertices
             .iter()
             .map(|vertex| {
-                *names.entry((vertex.pos.map(f32::to_bits), vertex.material)).or_insert_with(|| {
+                *names.entry((vertex.pos.map(f32::to_bits), vertex.normal.map(f32::to_bits), vertex.material)).or_insert_with(|| {
                     kept.push(*vertex);
                     kept.len() as u32 - 1
                 })
@@ -196,23 +199,40 @@ impl Mesh {
         unsafe { apex_occlusion_free(tree.0) }
     }
 
-    pub fn car_parts(cell: f32, centres: [Vec3; 4], folder: &Path) -> Vec<Mesh> {
-        let path = folder.join(format!("car_{}_{:.1}.bin", env!("SHAPE_KEY"), cell * 1000.0));
+    pub fn cached(folder: &Path, name: &str, make: impl FnOnce() -> Vec<Mesh>) -> Vec<Mesh> {
+        let path = folder.join(format!("{name}_{}.bin", env!("SHAPE_KEY")));
         if let Some(parts) = std::fs::read(&path).ok().and_then(|bytes| Mesh::unpack(&bytes)) {
             return parts;
         }
-        let mut body = Mesh::car_body(cell);
-        let mut wheels: Vec<Mesh> = (0..4).map(Mesh::car_wheel).collect();
-        let placed: Vec<Mesh> = wheels.iter().zip(centres).map(|(wheel, centre)| wheel.moved(centre)).collect();
-        body.bake_occlusion(&placed, true);
-        wheels.iter_mut().for_each(|wheel| wheel.bake_occlusion(&[], false));
-        let parts: Vec<Mesh> = std::iter::once(body).chain(wheels).collect();
+        let parts = make();
         if std::fs::create_dir_all(folder).is_ok() {
             if let Err(error) = std::fs::write(&path, Mesh::pack(&parts)) {
                 eprintln!("{}: {error}", path.display());
             }
         }
         parts
+    }
+
+    pub fn wheels(folder: &Path) -> Vec<Mesh> {
+        Mesh::cached(folder, "wheels", || {
+            let mut wheels: Vec<Mesh> = (0..4).map(Mesh::car_wheel).collect();
+            wheels.iter_mut().for_each(|wheel| wheel.bake_occlusion(&[], false));
+            wheels
+        })
+    }
+
+    pub fn body(folder: &Path, shape: &Shape, cell: f32, wheels: &[Mesh]) -> Mesh {
+        let key = bytemuck::bytes_of(shape).iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3));
+        let name = format!("body_{key:016x}_{:.1}", cell * 1000.0);
+        let parts = Mesh::cached(folder, &name, || {
+            static FORMING: Mutex<()> = Mutex::new(());
+            let _held = FORMING.lock().unwrap_or_else(|e| e.into_inner());
+            unsafe { apex_form(shape) };
+            let mut body = Mesh::car_body(cell);
+            body.bake_occlusion(wheels, true);
+            vec![body]
+        });
+        parts.into_iter().next().unwrap_or_default()
     }
 
     fn pack(parts: &[Mesh]) -> Vec<u8> {
@@ -240,7 +260,7 @@ impl Mesh {
             });
             bytes = rest;
         }
-        (parts.len() == 5).then_some(parts)
+        (!parts.is_empty()).then_some(parts)
     }
 
     pub fn moved(&self, offset: Vec3) -> Mesh {

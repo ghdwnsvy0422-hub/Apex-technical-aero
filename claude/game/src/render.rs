@@ -4,7 +4,9 @@ use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
 use crate::sim::wheel_centre;
 use crate::world::{Chunk, Plant, PlantPatch, World};
 use bytemuck::{Pod, Zeroable};
+use crate::teams::Season;
 use glam::{Mat4, Vec3, Vec4};
+use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 use wgpu::*;
 
@@ -13,9 +15,10 @@ const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 const SKY_SIZE: u32 = 256;
 const CUBE_LEVELS: u32 = 7;
 const BLOOM_LEVELS: usize = 6;
-const CASCADE_ENDS: [f32; 4] = [11.0, 42.0, 150.0, 520.0];
+const CASCADE_ENDS: [f32; 4] = [0.0, 26.0, 130.0, 520.0];
+const CAR_RADIUS: f32 = 3.1;
 const OBJECT_STRIDE: u64 = 256;
-const MAX_OBJECTS: u64 = 64;
+const MAX_OBJECTS: u64 = 128;
 const MAX_PARTICLES: u64 = 4096;
 const MAX_HUD: u64 = 24_000;
 const NEAR: f32 = 0.1;
@@ -93,7 +96,8 @@ pub struct CarView {
     pub spin: f32,
     pub heat: f32,
     pub braking: f32,
-    pub livery: f32,
+    pub team: usize,
+    pub driver: usize,
 }
 
 pub struct Scene<'a> {
@@ -207,7 +211,9 @@ pub struct Renderer {
     next_face: usize,
     ground_spans: Vec<Span>,
     prop_spans: Vec<Span>,
-    car_spans: Vec<Span>,
+    car_spans: HashMap<usize, Span>,
+    wheels: Vec<Mesh>,
+    season: Season,
     trees: Plants,
     grass_plants: Plants,
     particle_buffer: Buffer,
@@ -359,6 +365,10 @@ fn span(device: &Device, vertices: &[u8], indices: &[u32], solid: u32, bounds: B
 
 fn ground_span(device: &Device, chunk: &Chunk<GroundVertex>) -> Span {
     span(device, bytemuck::cast_slice(&chunk.vertices), &chunk.indices, chunk.indices.len() as u32, chunk.bounds)
+}
+
+fn mesh_span(device: &Device, mesh: &Mesh) -> Span {
+    object_span(device, &mesh.vertices, &mesh.indices, Bounds::around(mesh.vertices.iter().map(|v| &v.pos)))
 }
 
 fn object_span(device: &Device, vertices: &[Vertex], indices: &[u32], bounds: Bounds) -> Span {
@@ -816,15 +826,10 @@ impl Renderer {
             (1, BindingResource::TextureView(&glyph_view)),
             (2, BindingResource::Sampler(&shared.clamped)),
         ]);
-        let cell = std::env::var("APEX_CELL").ok().and_then(|c| c.parse().ok()).unwrap_or(quality.body_cell);
-        let parts = Mesh::car_parts(cell, std::array::from_fn(wheel_centre), &assets::folder().join("cache"));
-        let car_spans = parts
-            .into_iter()
-            .map(|mesh| {
-                let bounds = Bounds::around(mesh.vertices.iter().map(|v| &v.pos));
-                object_span(&device, &mesh.vertices, &mesh.indices, bounds)
-            })
-            .collect();
+        let season = Season::load()?;
+        let wheels = Mesh::wheels(&assets::folder().join("cache"));
+        let car_spans = wheels.iter().enumerate().map(|(k, wheel)| (k, mesh_span(&device, wheel))).collect();
+        let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
         let capture_depth = texture(&device, quality.capture_size, quality.capture_size, 1, 1, 1, DEPTH, drawn);
         let light = sky.sun_colour.dot(Vec3::new(0.2126, 0.7152, 0.0722)) * sky.sun_direction.y;
 
@@ -877,6 +882,8 @@ impl Renderer {
             ground_spans: world.ground.iter().map(|chunk| ground_span(&device, chunk)).collect(),
             prop_spans: world.props.iter().map(|c| object_span(&device, &c.vertices, &c.indices, c.bounds)).collect(),
             car_spans,
+            wheels,
+            season,
             trees: plants(&device, &world.trees),
             grass_plants: plants(&device, &world.grass),
             particle_buffer: vertex_buffer(MAX_PARTICLES * std::mem::size_of::<Particle>() as u64),
@@ -985,7 +992,7 @@ impl Renderer {
         });
     }
 
-    fn cascades(&self, camera: &Camera, aspect: f32) -> ([Mat4; 4], [f32; 4]) {
+    fn cascades(&self, camera: &Camera, aspect: f32, car: Vec3) -> ([Mat4; 4], [f32; 4]) {
         let forward = (camera.target - camera.eye).normalize();
         let half = (camera.fov * 0.5).tan();
         let corner = Vec3::new(half * aspect, half, 1.0).length();
@@ -997,8 +1004,11 @@ impl Renderer {
             let end = CASCADE_ENDS[k];
             let middle = (start + end) * 0.5;
             let wide = (corner * corner - 1.0).sqrt() * end;
-            let radius = (wide * wide + (end - middle).powi(2)).sqrt().min(end * 1.25).ceil();
-            let centre = camera.eye + forward * middle;
+            let (radius, centre) = if k == 0 {
+                (CAR_RADIUS, car)
+            } else {
+                ((wide * wide + (end - middle).powi(2)).sqrt().min(end * 1.25).ceil(), camera.eye + forward * middle)
+            };
             let texel = radius * 2.0 / self.quality.shadow_size as f32;
             let view = Mat4::look_to_rh(Vec3::ZERO, -sun, Vec3::Y);
             let mut place = view.transform_point3(centre);
@@ -1012,6 +1022,18 @@ impl Renderer {
             start = end;
         }
         (matrices, texels)
+    }
+
+    fn load_bodies(&mut self, cars: &[CarView]) {
+        let folder = assets::folder().join("cache");
+        for car in cars {
+            let slot = 4 + car.team;
+            if !self.car_spans.contains_key(&slot) {
+                let shape = self.season.teams[car.team].shape;
+                let body = Mesh::body(&folder, &shape, self.quality.body_cell, &self.wheels);
+                self.car_spans.insert(slot, mesh_span(&self.device, &body));
+            }
+        }
     }
 
     fn upload_objects(&mut self, cars: &[CarView]) -> Vec<(usize, u32, Bounds)> {
@@ -1029,16 +1051,16 @@ impl Renderer {
             let old_body = self.previous_objects.get(body_slot).copied().unwrap_or(car.body);
             let centre = car.body.transform_point3(Vec3::new(0.0, 0.5, 0.0));
             let bounds = Bounds { low: centre - Vec3::splat(3.6), high: centre + Vec3::splat(3.6) };
-            write(body_slot, car.body, old_body, Vec4::new(0.0, 0.0, car.braking, car.livery));
+            write(body_slot, car.body, old_body, Vec4::new(0.0, 0.0, car.braking, (car.team * 2 + car.driver) as f32));
             matrices.push(car.body);
-            draws.push((0, (body_slot as u64 * OBJECT_STRIDE) as u32, bounds));
+            draws.push((4 + car.team, (body_slot as u64 * OBJECT_STRIDE) as u32, bounds));
             for (k, wheel) in car.wheels.iter().enumerate() {
                 let slot = matrices.len();
                 let previous = old_body * car.body.inverse() * *wheel;
                 let spin = if car.spin > 45.0 { 1.0 } else { 0.0 };
-                write(slot, *wheel, previous, Vec4::new(spin, car.heat, 0.0, car.livery));
+                write(slot, *wheel, previous, Vec4::new(spin, car.heat, 0.0, (car.team * 2 + car.driver) as f32));
                 matrices.push(*wheel);
-                draws.push((k + 1, (slot as u64 * OBJECT_STRIDE) as u32, bounds));
+                draws.push((k, (slot as u64 * OBJECT_STRIDE) as u32, bounds));
             }
         }
         self.queue.write_buffer(&self.object_buffer, 0, &data);
@@ -1063,7 +1085,7 @@ impl Renderer {
             if !bounds.touches(matrix) {
                 continue;
             }
-            let span = &self.car_spans[*part];
+            let span = &self.car_spans[part];
             pass.set_bind_group(1, &self.object_group, &[*offset]);
             pass.set_vertex_buffer(0, span.vertices.slice(..));
             pass.set_index_buffer(span.indices.slice(..), IndexFormat::Uint32);
@@ -1095,7 +1117,8 @@ impl Renderer {
         if self.previous_view_proj == Mat4::ZERO {
             self.previous_view_proj = view_proj;
         }
-        let (cascades, texels) = self.cascades(&camera, aspect);
+        let car = scene.cars.first().map_or(camera.target, |car| car.body.transform_point3(Vec3::new(0.0, 0.45, -0.3)));
+        let (cascades, texels) = self.cascades(&camera, aspect, car);
         let data = FrameData {
             view_proj,
             previous_view_proj: self.previous_view_proj,
@@ -1130,6 +1153,7 @@ impl Renderer {
         self.queue.write_buffer(&self.overlay_buffer, 0, bytemuck::cast_slice(&self.hud.vertices[..hud_count]));
         let canvas = [size.0 as f32, size.1 as f32, 0.0, 0.0];
         self.queue.write_buffer(&self.overlay_uniform, 0, bytemuck::cast_slice(&canvas));
+        self.load_bodies(scene.cars);
         let draws = self.upload_objects(scene.cars);
 
         let mut encoder = self.device.create_command_encoder(&Default::default());

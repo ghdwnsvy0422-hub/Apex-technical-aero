@@ -42,6 +42,8 @@ pub struct Game {
     pub timer: LapTimer,
     pub particles: Vec<Particle>,
     pub autopilot: bool,
+    pub team: usize,
+    pub driver: usize,
     pub view: View,
     pub time: f32,
     smoother: Smoother,
@@ -65,6 +67,8 @@ impl Game {
             car,
             particles: Vec::new(),
             autopilot: false,
+            team: 0,
+            driver: 0,
             view: View::Chase,
             time: 0.0,
             smoother: Smoother::default(),
@@ -168,7 +172,8 @@ impl Game {
             spin,
             heat: self.car.wheels[0].brake_heat(),
             braking: if self.car.controls.brake > 0.05 { 1.0 } else { 0.0 },
-            livery: 0.0,
+            team: self.team,
+            driver: self.driver,
         }
     }
 
@@ -239,7 +244,8 @@ pub fn parade(game: &Game, count: usize) -> Vec<CarView> {
             spin: 0.0,
             heat: 0.0,
             braking: 0.0,
-            livery: k as f32,
+            team: (game.team + k / 2 + k % 2) % 11,
+            driver: k % 2,
         });
     }
     cars

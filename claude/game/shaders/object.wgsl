@@ -215,6 +215,13 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = 0.34;
       s.coat = 0.25;
     }
+    case 20u: {
+      s.albedo = vec3f(0.040, 0.041, 0.044);
+      s.metallic = 0.75;
+      s.roughness = 0.36;
+      s.coat = 0.35;
+      alpha = 1.0 - step(0.5, object.params.x);
+    }
     case 14u: {
       let radius = length(p.yz);
       s.albedo = vec3f(0.024, 0.025, 0.027);

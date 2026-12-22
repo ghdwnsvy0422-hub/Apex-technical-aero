@@ -25,6 +25,7 @@ void sculpt(Mesh& mesh, Field field, Field mask, V3 low, V3 high, float cell, ui
 
 float body_field(V3 p);
 float body_mask(V3 p);
+float pod_middle(float z, float across);
 float driver_field(V3 p);
 float helmet_field(V3 p);
 float helmet_mask(V3 p);

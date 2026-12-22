@@ -18,6 +18,8 @@ struct Options {
     hud: bool,
     quality: String,
     autopilot: bool,
+    team: usize,
+    driver: usize,
 }
 
 fn options() -> Options {
@@ -32,6 +34,8 @@ fn options() -> Options {
         hud: true,
         quality: "high".into(),
         autopilot: false,
+        team: 0,
+        driver: 0,
     };
     for argument in std::env::args().skip(1) {
         let (key, value) = argument.split_once('=').unwrap_or((&argument, ""));
@@ -49,6 +53,8 @@ fn options() -> Options {
             "--grid" => options.grid = value.parse().unwrap_or(1),
             "--no-hud" => options.hud = false,
             "--quality" => options.quality = value.into(),
+            "--team" => options.team = value.parse().unwrap_or(0),
+            "--driver" => options.driver = value.parse().unwrap_or(0),
             "--autopilot" => options.autopilot = true,
             _ => eprintln!("unknown option {key}"),
         }
@@ -64,6 +70,8 @@ fn shot(options: &Options, path: &str) -> Result<(), String> {
     let mut game = Game::new(options.start);
     game.view = options.view;
     game.autopilot = true;
+    game.team = options.team;
+    game.driver = options.driver;
     let world = World::build(&game.track);
     println!("world {:?}", clock.elapsed());
     let format = TextureFormat::Rgba8UnormSrgb;

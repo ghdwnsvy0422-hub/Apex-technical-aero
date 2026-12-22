@@ -5,5 +5,6 @@ pub mod hud;
 pub mod mesh;
 pub mod render;
 pub mod sim;
+pub mod teams;
 pub mod track;
 pub mod world;
