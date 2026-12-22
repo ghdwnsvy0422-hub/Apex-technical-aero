@@ -36,5 +36,5 @@
     ],
     "gantries_m": [2080.0]
   },
-  "pit": {"from_m": -170.0, "to_m": 580.0, "building_at_m": -54.0, "garages": 52, "lane_speed_kph": 80.0}
+  "pit": {"from_m": -170.0, "to_m": 580.0, "building_at_m": -54.0, "garages": 52, "lane_speed_kph": 80.0, "house": {"floors": 2, "roof": "flat", "trim": "red", "gate": "truss"}}
 }

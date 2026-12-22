@@ -3,6 +3,7 @@ use crate::city::City;
 use crate::course::{Course, Pit, Surroundings};
 use crate::pits::Lane;
 use crate::overpass::{self, Crossing};
+use crate::scene::Scene;
 use std::sync::Arc;
 pub use crate::course::KERB_WIDTH;
 
@@ -96,6 +97,7 @@ pub struct Track {
     pub street: bool,
     pub surroundings: Surroundings,
     pub city: Option<Arc<City>>,
+    pub scene: Option<Arc<Scene>>,
     pub pit: Option<Pit>,
     pub pit_wall: f32,
     pub pit_side: usize,
@@ -193,6 +195,7 @@ impl Track {
         let crossings = if surveyed && !street { overpass::find(&samples, step) } else { Vec::new() };
         let mut track = Track {
             city: City::named(&course.id).map(Arc::new),
+            scene: None,
             id: course.id,
             name: course.name,
             street,
@@ -214,6 +217,7 @@ impl Track {
         track.plan_line();
         track.plan_speed();
         track.plan_edges();
+        Scene::settle(&mut track);
         track
     }
 
@@ -550,6 +554,10 @@ impl Track {
         mix(base, raw, smoothstep(edge + 1.0, edge + OPEN_REACH, signed.abs()))
     }
 
+    pub fn sand(&self) -> f32 {
+        smoothstep(0.5, 0.85, self.surroundings.dry)
+    }
+
     pub fn grid_offset(&self) -> f32 {
         if self.street { 2.4 } else { 3.2 }
     }
@@ -750,6 +758,12 @@ impl Track {
             return (self.city_height(city, &sample, located.s, signed, x, z), nearest);
         }
         let (base, _) = self.profile(&sample, signed);
+        if let Some(scene) = &self.scene {
+            let p = Vec2::new(x, z);
+            let uneven = (value_noise(x * 0.021, z * 0.021) - 0.5) * 1.6 * smoothstep(60.0, 160.0, nearest);
+            let land = self.shaped_ground(x, z, scene.land(p, base, nearest) + uneven);
+            return (scene.shaped(p, land, nearest), nearest);
+        }
         let rise = smoothstep(60.0, 420.0, nearest);
         let far = smoothstep(350.0, 1500.0, nearest);
         let rolling = value_noise(x * 0.0042, z * 0.0042) * 9.0 + value_noise(x * 0.013, z * 0.013) * 2.2;

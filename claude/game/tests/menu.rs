@@ -682,3 +682,32 @@ fn lessons_start_on_their_own_circuit_and_lead_back_to_the_list() {
     assert_eq!(choose(&mut menu, Item::Lesson(LESSONS)), None);
     assert_eq!(menu.page(), Some(Page::Garage));
 }
+
+#[test]
+fn choosing_a_circuit_brings_the_hour_of_its_real_race() {
+    let mut menu = menu();
+    choose(&mut menu, Item::Race);
+    to(&mut menu, Item::Circuit);
+    let mut seen = std::collections::BTreeMap::new();
+    for _ in 0..apex::course::BUNDLED.len() {
+        menu.press(Press::Right);
+        seen.insert(menu.settings.circuit.clone(), menu.settings.time.clone());
+    }
+    for night in ["bahrain", "jeddah", "singapore", "las_vegas", "lusail"] {
+        assert_eq!(seen[night], "night", "{night}");
+    }
+    assert_eq!(seen["yas_marina"], "sunset");
+    assert_eq!((seen["monaco"].as_str(), seen["suzuka"].as_str()), ("day", "day"));
+}
+
+#[test]
+fn a_ranked_match_runs_at_the_hour_of_its_circuit() {
+    let mut menu = menu();
+    choose(&mut menu, Item::Ranked);
+    menu.reveal("singapore");
+    assert_eq!((menu.hour(), menu.settings.time.as_str()), ("night", "day"));
+    menu.press(Press::Back);
+    let mut menu = matched();
+    assert_eq!(menu.hour(), "day");
+    choose(&mut menu, Item::Ready);
+}

@@ -154,6 +154,7 @@
   ],
   "surroundings": {
     "kind": "countryside",
+    "dry": 0.1,
     "stands": [
       {"at_m": 89, "length_m": 90, "gap_m": 6.0, "rows": 21, "side": "left"},
       {"at_m": 533, "length_m": 66, "gap_m": 6.0, "rows": 12, "side": "left"},
@@ -161,17 +162,13 @@
       {"at_m": 977, "length_m": 36, "gap_m": 6.0, "rows": 26, "side": "left"},
       {"at_m": 1030, "length_m": 54, "gap_m": 6.0, "rows": 26, "side": "left"},
       {"at_m": 1097, "length_m": 54, "gap_m": 6.0, "rows": 26, "side": "left"},
-      {"at_m": 1171, "length_m": 30, "gap_m": 6.0, "rows": 26, "side": "right"},
-      {"at_m": 1190, "length_m": 30, "gap_m": 6.0, "rows": 26, "side": "left"},
       {"at_m": 1237, "length_m": 48, "gap_m": 6.0, "rows": 26, "side": "left"},
       {"at_m": 1243, "length_m": 66, "gap_m": 6.0, "rows": 26, "side": "right"},
       {"at_m": 1298, "length_m": 36, "gap_m": 6.0, "rows": 17, "side": "left"},
       {"at_m": 3100, "length_m": 138, "gap_m": 6.0, "rows": 26, "side": "left"},
       {"at_m": 3469, "length_m": 48, "gap_m": 6.0, "rows": 26, "side": "left"},
-      {"at_m": 3571, "length_m": 108, "gap_m": 6.0, "rows": 26, "side": "left"},
-      {"at_m": 3707, "length_m": 36, "gap_m": 6.0, "rows": 26, "side": "right"},
-      {"at_m": 3738, "length_m": 60, "gap_m": 6.0, "rows": 26, "side": "left"},
-      {"at_m": 3790, "length_m": 78, "gap_m": 6.0, "rows": 26, "side": "right"},
+      {"at_m": 3571, "length_m": 84, "gap_m": 6.0, "rows": 10, "side": "left"},
+      {"at_m": 3790, "length_m": 66, "gap_m": 6.0, "rows": 10, "side": "right"},
       {"at_m": 4132, "length_m": 54, "gap_m": 6.0, "rows": 14, "side": "left"},
       {"at_m": 4201, "length_m": 174, "gap_m": 6.0, "rows": 20, "side": "left"}
     ],
@@ -184,6 +181,7 @@
     "to_m": 467,
     "building_at_m": -113,
     "garages": 44,
-    "lane_speed_kph": 80
+    "lane_speed_kph": 80,
+    "house": {"floors": 2, "roof": "wave", "trim": "green", "gate": "truss"}
   }
 }

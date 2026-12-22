@@ -195,3 +195,63 @@ fn a_lap_survives_a_twitch_but_not_driving_backwards() {
     assert!(run(0.4).is_some());
     assert!(run(6.0).is_none());
 }
+
+#[test]
+fn every_circuit_has_seats_at_the_start_and_around_the_lap() {
+    for (id, _) in apex::course::BUNDLED {
+        let track = Track::named(id).unwrap();
+        if !track.surveyed {
+            continue;
+        }
+        let stands = &track.surroundings.stands;
+        let seats: f32 = stands.iter().map(|stand| stand.length_m).sum();
+        assert!(stands.len() >= 4 && seats >= 450.0, "{id}: {} stands, {seats} m", stands.len());
+        let at_start = |stand: &apex::course::Stand| {
+            let first = if stand.at_m > track.length * 0.5 { stand.at_m - track.length } else { stand.at_m };
+            first < 330.0 && first + stand.length_m > -330.0
+        };
+        assert!(stands.iter().any(at_start), "{id} has nobody at the start");
+        let places = stands.iter().map(|stand| (stand.at_m.rem_euclid(track.length) / track.length * 6.0) as usize).collect::<std::collections::BTreeSet<_>>();
+        assert!(places.len() >= 2, "{id} has its seats in one place");
+    }
+}
+
+fn seats(track: &Track, stand: &apex::course::Stand) -> Vec<glam::Vec2> {
+    let side = stand.side.index();
+    let sign = if side == 0 { -1.0 } else { 1.0 };
+    let wall = (0..=40).map(|k| track.at(stand.at_m + stand.length_m * k as f32 / 40.0).barrier[side]).fold(0.0, f32::max);
+    let deep = stand.rows as f32 * 0.82;
+    (0..=(stand.length_m / 3.0) as usize)
+        .flat_map(|k| (0..=(deep / 3.0) as usize).map(move |r| (stand.at_m + k as f32 * 3.0, wall + stand.gap_m + r as f32 * 3.0)))
+        .map(|(s, d)| {
+            let sample = track.at(s);
+            let p = sample.pos + sample.right * sign * d;
+            glam::Vec2::new(p.x, p.z)
+        })
+        .collect()
+}
+
+#[test]
+fn no_grandstand_cuts_into_another_or_into_the_road() {
+    let mut wrong = Vec::new();
+    for (id, _) in BUNDLED {
+        let track = Track::named(id).unwrap();
+        let stands: Vec<_> = track.surroundings.stands.iter().map(|stand| (stand, seats(&track, stand))).collect();
+        for (i, (stand, places)) in stands.iter().enumerate() {
+            for (other, theirs) in &stands[..i] {
+                let clash = places.iter().filter(|p| theirs.iter().any(|q| q.distance_squared(**p) < 4.0)).count();
+                if clash > 0 {
+                    wrong.push(format!("{id} {} {} {} {} {clash}", other.at_m, other.side.index(), stand.at_m, stand.side.index()));
+                }
+            }
+            let blocked = places.iter().filter(|p| {
+                let found = track.locate(p.x, p.y, None);
+                found.d.abs() < track.at(found.s).barrier[(found.d > 0.0) as usize]
+            });
+            if blocked.count() > 0 {
+                wrong.push(format!("{id} {} {} road", stand.at_m, stand.side.index()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

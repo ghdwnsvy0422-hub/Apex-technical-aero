@@ -2,9 +2,9 @@
 
 | 자료 | 쓰는 곳 | 출처 | 조건 |
 |---|---|---|---|
-| 도로 중심선, 건물 윤곽, 해안선, 부두 | `tracks/`의 `path`, `cities/` | © OpenStreetMap contributors | [ODbL 1.0](https://www.openstreetmap.org/copyright). 이 자료로 만든 파일을 나눠 줄 때도 같은 조건이 붙는다 |
+| 도로 중심선, 건물 윤곽, 해안선, 부두, 호수, 숲 | `tracks/`의 `path`, `cities/`, `scenes/` | © OpenStreetMap contributors | [ODbL 1.0](https://www.openstreetmap.org/copyright). 이 자료로 만든 파일을 나눠 줄 때도 같은 조건이 붙는다 |
 | 모나코 땅 높이 | `tracks/monaco.json`, `cities/monaco.json` | IGN RGE ALTI | [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) |
-| 나머지 서킷 땅 높이 | `tracks/`의 `path` | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen 등) | [출처 표시](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
+| 나머지 서킷 땅 높이 | `tracks/`의 `path`, 모나코를 뺀 `cities/`, `scenes/` | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen 등) | [출처 표시](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | 엔진 소리 | `sound/engine_*.pcm` | [Monza track side](https://freesound.org/people/wandererscapes/sounds/410894/) (wandererscapes, Freesound) | CC0. 녹음 설명에 차종은 없고, 기본음과 통과 속도로 보아 V6 터보 F1로 판단했다 |
 | 바닥과 벽 표면, 하늘, 나무 | `assets/cache/surface_*`, `assets/sky*.hdr`, `assets/trees*`, `assets/leaves*` | [Poly Haven](https://polyhaven.com/) | CC0 |
 | 글꼴 | `assets/font_*.ttf` | Rajdhani (© 2014 Indian Type Foundry), Barlow Condensed (© 2017 The Barlow Project Authors), Poppins (© 2020 The Poppins Project Authors), Exo 2 (© 2013 The Exo 2 Project Authors), Montserrat (© 2011 The Montserrat Project Authors) | [SIL Open Font License 1.1](https://openfontlicense.org) |
@@ -17,4 +17,4 @@
 
 메뉴 글꼴은 `python3 tools/fonts.py`로 다시 만든다.
 
-모나코는 `python3 tools/survey.py monaco`, 나머지는 `python3 tools/circuits.py 이름`으로 다시 만든다. `assets_raw/osm/이름/`에 받아 둔 지도가 있어야 한다.
+모나코는 `python3 tools/survey.py monaco`, 나머지는 `python3 tools/circuits.py 이름`으로 다시 만든다. 시가지는 `python3 tools/city.py 이름`, 전원 서킷의 주변은 `python3 tools/scene.py 이름`, 관중석은 `python3 tools/stands.py 이름`으로 만든다. `assets_raw/osm/이름/`에 받아 둔 지도가 있어야 한다.

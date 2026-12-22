@@ -115,6 +115,7 @@ pub mod material {
     pub const TUNNEL: u32 = 65;
     pub const TUBE: u32 = 66;
     pub const RAIL: u32 = 67;
+    pub const GLOBE: u32 = 68;
 }
 
 #[derive(Default, Clone)]

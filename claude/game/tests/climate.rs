@@ -1,0 +1,48 @@
+use apex::course::Course;
+use apex::mesh::material as m;
+use apex::track::Track;
+use apex::world::World;
+
+fn dry(id: &str) -> f32 {
+    Course::named(id).unwrap().surroundings.dry
+}
+
+#[test]
+fn desert_circuits_are_dry_and_the_northern_ones_are_not() {
+    for id in ["bahrain", "lusail", "jeddah", "las_vegas", "yas_marina"] {
+        assert!((0.75..=1.0).contains(&dry(id)), "{id}");
+    }
+    for id in ["silverstone", "spa", "spielberg", "singapore", "montreal"] {
+        assert!((-0.5..0.0).contains(&dry(id)), "{id}");
+    }
+}
+
+fn trees(world: &World) -> usize {
+    world.trees.iter().flat_map(|p| &p.plants).filter(|p| p.kind < 6.0).count()
+}
+
+fn fronds(world: &World) -> usize {
+    world.props.iter().flat_map(|c| &c.vertices).filter(|v| v.material == m::FROND).count()
+}
+
+#[test]
+fn a_desert_has_palms_and_scrub_instead_of_a_forest() {
+    let (lusail, bahrain, spa) = (Track::named("lusail").unwrap(), Track::named("bahrain").unwrap(), Track::named("spa").unwrap());
+    let [green, sand, forest] = [&lusail, &bahrain, &spa].map(World::build);
+    assert!(trees(&forest) > 5_000 && trees(&green) < 150 && trees(&sand) < 150, "{} {} {}", trees(&forest), trees(&green), trees(&sand));
+    assert!(fronds(&green) > 50_000 && fronds(&sand) > 50_000 && fronds(&forest) == 0);
+    let blades = |world: &World| world.grass.iter().map(|p| p.plants.len()).sum::<usize>();
+    assert!(blades(&sand) < 100 && blades(&green) > 10_000, "{} {}", blades(&sand), blades(&green));
+    for (track, world) in [(&lusail, &green), (&bahrain, &sand)] {
+        for vertex in world.props.iter().flat_map(|c| &c.vertices).filter(|v| v.material == m::FROND) {
+            let found = track.locate(vertex.pos[0], vertex.pos[2], None);
+            let side = (found.d > 0.0) as usize;
+            assert!(found.d.abs() > track.at(found.s).barrier[side], "{} palm over the track at {}", track.id, found.s);
+        }
+    }
+    for plant in green.grass.iter().flat_map(|p| &p.plants) {
+        let found = lusail.locate(plant.pos[0], plant.pos[2], None);
+        let side = (found.d > 0.0) as usize;
+        assert!(found.d.abs() < lusail.at(found.s).barrier[side] + 0.5);
+    }
+}

@@ -1269,7 +1269,7 @@ impl Renderer {
             guide_count: 0,
             paintwork,
             dressed: None,
-            hall: hall::frame(track).origin.extend(1.0),
+            hall: hall::frame(track).origin.extend(track.surroundings.dry + if track.surroundings.watered { 4.0 } else { 0.0 }),
             share: 1.0,
             probing: false,
             probe: Probe::new(&device, &queue),
@@ -1819,10 +1819,8 @@ impl Renderer {
             pass.set_pipeline(&self.shadow_object);
             self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, false);
             self.draw_cars(&mut pass, draws, matrix, false);
-            if k > 0 {
-                pass.set_pipeline(&self.shadow_tree);
-                self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 700.0);
-            }
+            pass.set_pipeline(&self.shadow_tree);
+            self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 700.0);
         }
     }
 

@@ -193,9 +193,14 @@
   ],
   "surroundings": {
     "kind": "countryside",
+    "dry": 0.3,
     "stands": [
+      {"at_m": 287, "length_m": 132, "gap_m": 6.0, "rows": 18, "side": "right"},
+      {"at_m": 1682, "length_m": 132, "gap_m": 6.0, "rows": 18, "side": "right", "open": true},
+      {"at_m": 2210, "length_m": 132, "gap_m": 6.0, "rows": 18, "side": "right"},
       {"at_m": 3322, "length_m": 126, "gap_m": 6.0, "rows": 26, "side": "right"},
       {"at_m": 3991, "length_m": 162, "gap_m": 6.0, "rows": 26, "side": "right"},
+      {"at_m": 4959, "length_m": 132, "gap_m": 6.0, "rows": 18, "side": "right"},
       {"at_m": 5175, "length_m": 306, "gap_m": 6.0, "rows": 19, "side": "right"}
     ],
     "screens": [],
@@ -207,6 +212,7 @@
     "to_m": 327,
     "building_at_m": -274,
     "garages": 44,
-    "lane_speed_kph": 80
+    "lane_speed_kph": 80,
+    "house": {"floors": 2, "roof": "wave", "trim": "navy", "gate": "arch"}
   }
 }

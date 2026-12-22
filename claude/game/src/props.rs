@@ -1,10 +1,15 @@
+use crate::course::{Gate, House, Roof, Trim};
 use crate::light::Lamp;
 use crate::mesh::{material as m, Bounds, Frame, Mesh};
 use crate::track::{mix, value_noise, Sample, Track};
 use crate::world::{Chunk, Random};
 use glam::{Vec2, Vec3};
 
+const GROUND_FLOOR: f32 = 4.6;
+const STOREY: f32 = 3.7;
 pub const CROWD_REACH: f32 = 320.0;
+const OASIS: f32 = 140.0;
+const PALMS: usize = 240;
 const BOARD_COUNT: u32 = 16;
 const POST_GAP: f32 = 34.0;
 const MAST: f32 = 17.0;
@@ -302,6 +307,7 @@ impl Props<'_> {
         let bays = (length / 6.0).round() as usize;
         let bay = length / bays as f32;
         let reach = sign * stand_reach(track, s0, length, side, gap);
+        let trim = track.pit.as_ref().map_or(Trim::Red, |pit| pit.house.trim);
         let place = |s: f32, x: f32, y: f32| {
             let sample = track.at(s);
             let (height, _) = track.profile(&sample, reach);
@@ -381,7 +387,9 @@ impl Props<'_> {
             let sheet = |low: f32| [place(e, back + 0.8, roof + low), place(s, back + 0.8, roof + low), place(s, -1.2, roof + low + 1.65), place(e, -1.2, roof + low + 1.65)];
             mesh.panel(sheet(0.05), m::ROOF);
             mesh.panel(sheet(-0.04), m::WHITE);
-            slab(mesh, [-1.30, -1.20], [roof + 1.35, roof + 2.0], [s, e], m::RED);
+            let first = mesh.vertices.len();
+            slab(mesh, [-1.30, -1.20], [roof + 1.35, roof + 2.0], [s, e], m::STUCCO);
+            toned(mesh, first, tone(trim));
             if i % 2 == 0 {
                 slab(mesh, [0.6, 0.9], [roof + 1.05, roof + 1.15], [s + 2.0, s + 4.0], m::LAMP);
             }
@@ -466,6 +474,8 @@ impl Props<'_> {
         let teams = crate::teams::Season::load().map(|season| season.teams.len()).unwrap_or(11);
         let bay = crate::course::GARAGE;
         let bays = pit.garages;
+        let house = pit.house;
+        let top = GROUND_FLOOR + house.floors as f32 * STOREY;
         for i in 0..bays {
             let s = pit.building_at_m + if track.pit_side == 1 { i } else { bays - 1 - i } as f32 * bay;
             let frame = self.pit_frame(s + bay * 0.5, self.track.pit_wall + 17.0);
@@ -489,8 +499,8 @@ impl Props<'_> {
                 [Vec2::new(u1, row), Vec2::new(u0, row), Vec2::new(u0, row + 0.999), Vec2::new(u1, row + 0.999)],
                 material,
             );
-            for level in 0..2 {
-                let y = 4.6 + level as f32 * 3.7;
+            for level in 0..house.floors {
+                let y = GROUND_FLOOR + level as f32 * STOREY;
                 mesh.block(frame, b(-2.4, y - 0.25, -half), b(13.9, y, half), m::CONCRETE);
                 mesh.panel([b(0.4, y, half), b(0.4, y, -half), b(0.4, y + 3.45, -half), b(0.4, y + 3.45, half)].map(|c| frame.at(c)), m::GLASS);
                 mesh.panel([b(5.0, y, half), b(5.0, y, -half), b(5.0, y + 3.45, -half), b(5.0, y + 3.45, half)].map(|c| frame.at(c)), m::INTERIOR);
@@ -504,28 +514,27 @@ impl Props<'_> {
                 mesh.rod(frame.at(b(-2.35, y, -half)), frame.at(b(-2.35, y + 1.05, -half)), 0.025, 6, m::STEEL);
             }
             for [x, z, tone, turn] in guests {
-                let (level, z) = ((tone * 7.0).fract() * 2.0, (z - 0.5) * bay * 0.9);
-                let y = 4.6 + level.floor() * 3.7;
+                let (level, z) = ((tone * 7.0).fract() * house.floors as f32, (z - 0.5) * bay * 0.9);
+                let y = GROUND_FLOOR + level.floor() * STOREY;
                 let at = if turn < 0.6 { b(-1.9 + x * 0.5, y, z) } else { b(1.0 + x * 3.4, y, z) };
                 person(mesh, turned(frame, at, (turn - 0.3) * 1.5), Vec2::new(tone, x), turn);
             }
-            mesh.block(frame, b(-3.6, 12.0, -half), b(14.0, 12.35, half), m::WHITE);
-            mesh.block(frame, b(-3.70, 11.9, -half), b(-3.60, 12.45, half), m::RED);
-            if i % 5 == 2 {
-                mesh.block(frame, b(5.0, 12.35, -1.4), b(8.4, 13.6, 1.4), m::CLADDING);
-                mesh.block(frame, b(5.3, 13.6, -1.0), b(8.1, 13.75, 1.0), m::DARK);
+            pit_roof(mesh, frame, house, top, half, [i as f32 / bays as f32, (i + 1) as f32 / bays as f32]);
+            if i % 5 == 2 && house.roof == Roof::Flat {
+                mesh.block(frame, b(5.0, top + 0.35, -1.4), b(8.4, top + 1.6, 1.4), m::CLADDING);
+                mesh.block(frame, b(5.3, top + 1.6, -1.0), b(8.1, top + 1.75, 1.0), m::DARK);
             }
-            let rear = [b(14.0, -0.5, -half), b(14.0, -0.5, half), b(14.0, 12.0, half), b(14.0, 12.0, -half)].map(|c| frame.at(c));
+            let rear = [b(14.0, -0.5, -half), b(14.0, -0.5, half), b(14.0, top, half), b(14.0, top, -half)].map(|c| frame.at(c));
             if track.street {
-                let (u, floors) = ((12.0 * 4.0 + 1.0) * 64.0 + (i % 16) as f32 * 2.0, 4.0);
+                let (u, floors) = ((12.0 * 4.0 + 1.0) * 64.0 + (i % 16) as f32 * 2.0, (house.floors + 2) as f32);
                 let level = |y: f32| floors * 128.0 + 8.0 + y / 3.05;
-                mesh.quad(rear, [Vec2::new(u + 2.0, level(-0.5)), Vec2::new(u, level(-0.5)), Vec2::new(u, level(12.0)), Vec2::new(u + 2.0, level(12.0))], m::FACADE);
+                mesh.quad(rear, [Vec2::new(u + 2.0, level(-0.5)), Vec2::new(u, level(-0.5)), Vec2::new(u, level(top)), Vec2::new(u + 2.0, level(top))], m::FACADE);
             } else {
                 mesh.panel(rear, m::CLADDING);
             }
             if i == 0 || i + 1 == bays {
                 let (z0, z1) = if i == 0 { (half, half + 0.1) } else { (-half - 0.1, -half) };
-                mesh.block(frame, b(0.0, -0.5, z0), b(14.0, 12.0, z1), m::CLADDING);
+                mesh.block(frame, b(0.0, -0.5, z0), b(14.0, top, z1), m::CLADDING);
             }
             let deck = |x: f32, z: f32| frame.at(b(x, 0.06, z));
             let yard = if track.street { 14.6 } else { 62.0 };
@@ -729,9 +738,48 @@ impl Props<'_> {
         }
     }
 
+    fn oasis(&mut self) {
+        if self.track.street || self.track.sand() < 0.5 {
+            return;
+        }
+        let track = self.track;
+        let mut random = Random::new(29);
+        let mut stood: Vec<Vec2> = Vec::new();
+        for i in 0..(track.length / 11.0) as usize {
+            let s = i as f32 * 11.0;
+            let sample = track.at(s);
+            for (side, sign) in [(0, -1.0), (1, 1.0)] {
+                let row = value_noise(s * 0.004, 7.0 + side as f32 * 31.0) > 0.56;
+                let stray = random.next() < 0.10;
+                let away = if row { 9.0 } else { random.range(12.0, 60.0) };
+                let p = sample.pos + sample.right * sign * (sample.barrier[side] + away);
+                let foot = Vec2::new(p.x, p.z);
+                if !(row || stray) || stood.iter().any(|other| other.distance(foot) < 8.0) {
+                    continue;
+                }
+                let Some((height, _)) = crate::world::open_ground(track, p.x, p.z, 5.0) else { continue };
+                stood.push(foot);
+                crate::street::palm(self.bucket(s), &mut random, foot, height);
+            }
+        }
+        let planted = track.scene.iter().flat_map(|scene| &scene.trees);
+        let near = planted.filter_map(|foot| {
+            let (height, beyond) = crate::world::open_ground(track, foot.x, foot.y, 4.0)?;
+            (beyond < OASIS).then(|| (*foot, height))
+        });
+        for (foot, height) in near.collect::<Vec<_>>().into_iter().step_by(2).take(PALMS) {
+            if stood.iter().all(|other| other.distance(foot) > 5.0) {
+                stood.push(foot);
+                let s = track.locate(foot.x, foot.y, None).s;
+                crate::street::palm(self.bucket(s), &mut random, foot, height);
+            }
+        }
+    }
+
     fn gantry(&mut self, s: f32, start: bool) {
         let half = self.track.half_width;
         let frame = self.frame(s, 0.0);
+        let (gate, trim) = self.track.pit.as_ref().map_or((Gate::Truss, Trim::White), |pit| (pit.house.gate, pit.house.trim));
         let pit_side = self.track.pit_side;
         let beside = self.track.lane.filter(|lane| (-20.0..lane.end + 20.0).contains(&lane.along(s))).map(|lane| lane.outer - half + 1.0);
         let mesh = self.bucket(s);
@@ -743,26 +791,37 @@ impl Props<'_> {
         };
         let left = -half - close(0);
         let right = half + close(1);
-        for x in [left, right] {
-            for z in [-0.45, 0.45] {
-                mesh.rod(frame.at(b(x, -0.5, z)), frame.at(b(x, 7.6, z)), 0.11, 10, m::WHITE);
+        let first = mesh.vertices.len();
+        match gate {
+            Gate::Truss => truss(mesh, frame, left, right),
+            Gate::Beam => {
+                for x in [left, right] {
+                    mesh.block(frame, b(x - 0.5, -0.5, -0.75), b(x + 0.5, 8.6, 0.75), m::STUCCO);
+                }
+                mesh.block(frame, b(left, 5.7, -0.55), b(right, 8.2, 0.55), m::STUCCO);
+                mesh.block(frame, b(left - 0.5, 8.6, -0.95), b(right + 0.5, 8.85, 0.95), m::STUCCO);
             }
-            for k in 0..7 {
-                let y = k as f32;
-                mesh.rod(frame.at(b(x, y, -0.45)), frame.at(b(x, y + 1.0, 0.45)), 0.04, 6, m::WHITE);
+            Gate::Arch => {
+                let rise = |t: f32, low: f32, high: f32| low + (high - low) * (1.0 - (t * 2.0 - 1.0).powi(2));
+                let steps = 28;
+                for k in 0..steps {
+                    let [t0, t1] = [k, k + 1].map(|k| k as f32 / steps as f32);
+                    let at = |t: f32, z: f32, high: f32| frame.at(b(mix(left, right, t), rise(t, 7.6, high), z));
+                    for z in [-0.7, 0.7] {
+                        mesh.rod(at(t0, z, 11.4), at(t1, z, 11.4), 0.16, 10, m::STUCCO);
+                        mesh.rod(at(t0, z, 11.4), frame.at(b(mix(left, right, t0), 7.7, z * 0.6)), 0.03, 5, m::STUCCO);
+                    }
+                    mesh.rod(at(t0, -0.7, 11.4), at(t0, 0.7, 11.4), 0.06, 6, m::STUCCO);
+                }
+                for x in [left, right] {
+                    for z in [-0.7, 0.7] {
+                        mesh.rod(frame.at(b(x, -0.5, z)), frame.at(b(x, 7.6, z)), 0.18, 12, m::STUCCO);
+                    }
+                }
+                mesh.block(frame, b(left, 5.75, -0.4), b(right, 5.95, 0.4), m::STUCCO);
             }
         }
-        for (y, z) in [(5.9, -0.45), (5.9, 0.45), (7.5, -0.45), (7.5, 0.45)] {
-            mesh.rod(frame.at(b(left, y, z)), frame.at(b(right, y, z)), 0.08, 8, m::WHITE);
-        }
-        let bays = 18;
-        for k in 0..bays {
-            let x0 = mix(left, right, k as f32 / bays as f32);
-            let x1 = mix(left, right, (k + 1) as f32 / bays as f32);
-            for z in [-0.45, 0.45] {
-                mesh.rod(frame.at(b(x0, 5.9, z)), frame.at(b(x1, 7.5, z)), 0.035, 6, m::WHITE);
-            }
-        }
+        toned(mesh, first, tone(trim));
         for (z, flip) in [(0.62, false), (-0.62, true)] {
             let (x0, x1) = if flip { (right - 1.0, left + 1.0) } else { (left + 1.0, right - 1.0) };
             mesh.quad(
@@ -840,6 +899,98 @@ impl Props<'_> {
     }
 }
 
+fn tone(trim: Trim) -> [f32; 2] {
+    [trim as u32 as f32 + 0.5, 8.0]
+}
+
+fn truss(mesh: &mut Mesh, frame: Frame, left: f32, right: f32) {
+    let b = Vec3::new;
+    for x in [left, right] {
+        for z in [-0.45, 0.45] {
+            mesh.rod(frame.at(b(x, -0.5, z)), frame.at(b(x, 7.6, z)), 0.11, 10, m::WHITE);
+        }
+        for k in 0..7 {
+            let y = k as f32;
+            mesh.rod(frame.at(b(x, y, -0.45)), frame.at(b(x, y + 1.0, 0.45)), 0.04, 6, m::WHITE);
+        }
+    }
+    for (y, z) in [(5.9, -0.45), (5.9, 0.45), (7.5, -0.45), (7.5, 0.45)] {
+        mesh.rod(frame.at(b(left, y, z)), frame.at(b(right, y, z)), 0.08, 8, m::WHITE);
+    }
+    let bays = 18;
+    for k in 0..bays {
+        let x0 = mix(left, right, k as f32 / bays as f32);
+        let x1 = mix(left, right, (k + 1) as f32 / bays as f32);
+        for z in [-0.45, 0.45] {
+            mesh.rod(frame.at(b(x0, 5.9, z)), frame.at(b(x1, 7.5, z)), 0.035, 6, m::WHITE);
+        }
+    }
+}
+
+fn roof_height(roof: Roof, x: f32, z: f32, t: f32) -> f32 {
+    match roof {
+        Roof::Flat => 0.35,
+        Roof::Wave => 1.9 + 1.25 * (t * 5.0 * std::f32::consts::TAU).sin() + (5.0 - x) * 0.05,
+        Roof::Sail => 0.5 + 6.2 * (-Vec2::new((x - 5.0) * 0.62, z).length() * 0.42).exp(),
+        Roof::Pitched => 0.5 + 3.4 * (1.0 - (x - 5.0).abs() / 11.0),
+        Roof::Blade => 0.6 + ((9.0 - x) / 14.5).max(0.0).powi(2) * 3.6,
+    }
+}
+
+fn pit_roof(mesh: &mut Mesh, frame: Frame, house: House, top: f32, half: f32, share: [f32; 2]) {
+    let b = Vec3::new;
+    mesh.block(frame, b(-3.6, top, -half), b(14.0, top + 0.35, half), m::WHITE);
+    let first = mesh.vertices.len();
+    if house.roof == Roof::Flat {
+        mesh.block(frame, b(-3.70, top - 0.1, -half), b(-3.60, top + 0.45, half), m::STUCCO);
+        toned(mesh, first, tone(house.trim));
+        return;
+    }
+    const DEPTH: f32 = 0.32;
+    let (front, back) = (-5.5, 15.0);
+    let (across, along) = (12, 4);
+    let height = |x: f32, z: f32| top + roof_height(house.roof, x, z, mix(share[1], share[0], (z + half) / (half * 2.0)));
+    let normal = |x: f32, z: f32| {
+        let e = 0.05;
+        let slope = |dx: f32, dz: f32| (height(x + dx, z + dz) - height(x - dx, z - dz)) / (e * 2.0);
+        frame.turn(b(-slope(e, 0.0), 1.0, -slope(0.0, e)).normalize())
+    };
+    let xs: Vec<f32> = (0..=across).map(|k| mix(front, back, k as f32 / across as f32)).collect();
+    let zs: Vec<f32> = (0..=along).map(|k| mix(-half, half, k as f32 / along as f32)).collect();
+    for x in xs.windows(2) {
+        for z in zs.windows(2) {
+            let ring = [(x[0], z[1]), (x[1], z[1]), (x[1], z[0]), (x[0], z[0])];
+            for (under, order) in [(false, [0, 1, 2, 3]), (true, [3, 2, 1, 0])] {
+                let from = mesh.vertices.len();
+                let drop = if under { DEPTH } else { 0.0 };
+                mesh.panel(order.map(|k: usize| frame.at(b(ring[k].0, height(ring[k].0, ring[k].1) - drop, ring[k].1))), m::WHITE);
+                for (vertex, k) in mesh.vertices[from..].iter_mut().zip(order) {
+                    let up = normal(ring[k].0, ring[k].1);
+                    vertex.normal = if under { -up } else { up }.into();
+                }
+            }
+        }
+    }
+    for z in zs.windows(2) {
+        for (x, [a, c]) in [(front, [z[1], z[0]]), (back, [z[0], z[1]])] {
+            let from = mesh.vertices.len();
+            let out = if x == front { -0.04 } else { 0.04 };
+            mesh.panel([b(x + out, height(x, a) - DEPTH - 0.1, a), b(x + out, height(x, c) - DEPTH - 0.1, c), b(x + out, height(x, c) + 0.06, c), b(x + out, height(x, a) + 0.06, a)].map(|c| frame.at(c)), m::STUCCO);
+            toned(mesh, from, tone(house.trim));
+        }
+    }
+    let from = mesh.vertices.len();
+    for (x, thick) in [(-3.2, 0.09), (13.4, 0.12)] {
+        for z in [-half, 0.0] {
+            mesh.rod(frame.at(b(x, top, z)), frame.at(b(x, height(x, z) - 0.1, z)), thick, 8, m::STUCCO);
+        }
+    }
+    toned(mesh, from, tone(house.trim));
+    if house.roof == Roof::Sail {
+        mesh.rod(frame.at(b(5.0, top, 0.0)), frame.at(b(5.0, height(5.0, 0.0) + 2.2, 0.0)), 0.14, 10, m::WHITE);
+    }
+}
+
 fn stand_reach(track: &Track, start: f32, length: f32, side: usize, gap: f32) -> f32 {
     let probes = 40;
     let wall = (0..=probes).map(|k| track.at(start + length * k as f32 / probes as f32).barrier[side]).fold(0.0, f32::max);
@@ -873,6 +1024,10 @@ pub(crate) fn spectator(mesh: &mut Mesh, frame: Frame, colour: f32, tone: f32, p
             mesh.rod(frame.at(b(lean, 0.52, z)), frame.at(b(lean - 0.18, 1.02, z * 1.5)), 0.045, 5, m::SKIN);
         }
     }
+}
+
+pub(crate) fn toned(mesh: &mut Mesh, first: usize, uv: [f32; 2]) {
+    mesh.vertices[first..].iter_mut().for_each(|v| v.uv = uv);
 }
 
 pub(crate) fn person(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
@@ -934,6 +1089,7 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
         props.big_screen(screen.at_m, screen.side.index(), screen.back_m);
     }
     props.onlookers();
+    props.oasis();
     let lamps = props.floodlights();
     props.meshes.extend(crate::overpass::build(track));
     let chunks = props

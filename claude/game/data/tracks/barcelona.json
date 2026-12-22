@@ -165,6 +165,7 @@
   ],
   "surroundings": {
     "kind": "countryside",
+    "dry": 0.3,
     "stands": [
       {"at_m": 275, "length_m": 126, "gap_m": 6.0, "rows": 21, "side": "left"},
       {"at_m": 434, "length_m": 72, "gap_m": 6.0, "rows": 21, "side": "left"},
@@ -187,6 +188,7 @@
     "to_m": 462,
     "building_at_m": -204,
     "garages": 44,
-    "lane_speed_kph": 80
+    "lane_speed_kph": 80,
+    "house": {"floors": 2, "roof": "blade", "trim": "sand", "gate": "truss"}
   }
 }

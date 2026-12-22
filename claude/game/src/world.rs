@@ -3,7 +3,7 @@ use crate::marks::Marks;
 use crate::mesh::{Bounds, GroundVertex};
 use crate::track::{mix, smoothstep, value_noise, Track, KERB_WIDTH, STRIP};
 use bytemuck::{Pod, Zeroable};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 const CHUNK_ROWS: usize = 50;
 
@@ -70,8 +70,13 @@ impl World {
         if let Some(city) = &track.city {
             let street = crate::street::build(track, city);
             props.extend(street.props);
+            props.extend(crate::landmarks::build(track, city));
             lamps.extend(street.lamps);
             berths = street.berths;
+        }
+        if let Some(scene) = &track.scene {
+            ground.extend(scene.water());
+            props.extend(crate::street::settlement(track, &scene.town));
         }
         World {
             marks: Marks::build(track),
@@ -236,7 +241,7 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
                         }
                     }
                     let sink = if distance < 36.0 { 0.6 } else { 0.0 };
-                    let shaded = smoothstep(0.44, 0.60, woodland(x, z)) * smoothstep(26.0, 60.0, distance);
+                    let shaded = smoothstep(0.44, 0.60, woodland(track, x, z)) * smoothstep(26.0, 60.0, distance);
                     *cell = (Vec3::new(x, height - sink, z), shaded);
                 }
             });
@@ -294,7 +299,7 @@ pub fn patches(plants: Vec<Plant>, size: f32, margin: f32) -> Vec<PlantPatch> {
         .collect()
 }
 
-fn open_ground(track: &Track, x: f32, z: f32, room: f32) -> Option<(f32, f32)> {
+pub(crate) fn open_ground(track: &Track, x: f32, z: f32, room: f32) -> Option<(f32, f32)> {
     let located = track.locate(x, z, None);
     let sample = track.interpolated(located.index, located.blend);
     let (height, distance) = track.terrain_height(x, z);
@@ -306,26 +311,33 @@ fn open_ground(track: &Track, x: f32, z: f32, room: f32) -> Option<(f32, f32)> {
     if crate::props::in_front_of_stand(track, located.s, side) {
         clear += 26.0;
     }
-    (distance >= clear && !track.roads_block(x, z, room)).then_some((height, distance - clear))
+    let free = || track.scene.as_ref().is_none_or(|scene| scene.free(Vec2::new(x, z), room * 0.5));
+    (distance >= clear && !track.roads_block(x, z, room) && free()).then_some((height, distance - clear))
 }
 
-fn woodland(x: f32, z: f32) -> f32 {
-    value_noise(x * 0.008 + 9.0, z * 0.008) * 0.7 + value_noise(x * 0.03, z * 0.03) * 0.3
+fn woodland(track: &Track, x: f32, z: f32) -> f32 {
+    let patchy = value_noise(x * 0.008 + 9.0, z * 0.008) * 0.7 + value_noise(x * 0.03, z * 0.03) * 0.3;
+    match &track.scene {
+        Some(scene) if scene.wooded(Vec2::new(x, z)) => 0.46 + patchy * 0.5,
+        Some(_) => patchy * 0.62,
+        None => patchy,
+    }
 }
 
 fn trees(track: &Track) -> Vec<PlantPatch> {
     let mut random = Random::new(3);
     let mut plants = Vec::new();
     let area = Bounds::around(track.samples.iter().map(|s| s.pos.as_ref()));
+    let woods = 13_000 - (12_950.0 * track.sand()) as usize;
     let mut attempts = 0;
-    while plants.len() < 13_000 && attempts < 90_000 {
+    while plants.len() < woods && attempts < 90_000 {
         attempts += 1;
         let spread = 900.0 * random.next().powf(1.4) + 20.0;
         let x = random.range(area.low.x - spread, area.high.x + spread);
         let z = random.range(area.low.z - spread, area.high.z + spread);
         let Some((height, beyond)) = open_ground(track, x, z, 11.0) else { continue };
         let edge = 1.0 - smoothstep(0.0, 60.0, beyond);
-        if woodland(x, z) + edge * 0.16 < 0.50 {
+        if woodland(track, x, z) + edge * 0.16 < 0.50 {
             continue;
         }
         let conifer = value_noise(x * 0.005 + 50.0, z * 0.005) > 0.5;
@@ -341,6 +353,13 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
         };
         plants.push(planted([x, height - 0.15, z], kind, size, &mut random));
     }
+    let sparse = if track.sand() > 0.5 { 20 } else { 1 };
+    for p in track.scene.iter().flat_map(|scene| &scene.trees).step_by(sparse) {
+        if let Some((height, _)) = open_ground(track, p.x, p.y, 5.0) {
+            let (kind, size) = if random.next() < 0.6 { (3.0, random.range(0.45, 0.8)) } else { (5.0, random.range(1.1, 2.0)) };
+            plants.push(planted([p.x, height - 0.15, p.y], kind, size, &mut random));
+        }
+    }
     let mut attempts = 0;
     let mut bushes = 0;
     while bushes < 5_000 && attempts < 60_000 {
@@ -353,10 +372,12 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
         let p = sample.pos + sample.right * sign * away;
         let Some((height, beyond)) = open_ground(track, p.x, p.z, 5.0) else { continue };
         let thicket = value_noise(p.x * 0.06, p.z * 0.06 + 20.0);
-        if woodland(p.x, p.z) * 0.6 + thicket * 0.5 < 0.52 {
+        if woodland(track, p.x, p.z) * 0.6 + thicket * 0.5 < 0.52 {
             continue;
         }
-        let (kind, size) = if random.next() < 0.45 {
+        let (kind, size) = if track.sand() > 0.5 {
+            (7.0, random.range(0.25, 0.70))
+        } else if random.next() < 0.45 {
             (6.0, random.range(0.40, 0.85) * mix(0.7, 1.1, smoothstep(0.0, 15.0, beyond)))
         } else {
             (7.0, random.range(0.55, 1.25))
@@ -397,6 +418,9 @@ fn grass(track: &Track) -> Vec<PlantPatch> {
             continue;
         }
         if track.near_crossing(p.x, p.z, BANKED) && track.creased(p.x, p.z) {
+            continue;
+        }
+        if track.sand() > 0.5 && (!track.surroundings.watered || a > sample.barrier[side]) {
             continue;
         }
         let trimmed = if a < sample.barrier[side] - 0.35 { 1.0 } else { 2.4 };

@@ -203,6 +203,7 @@
   ],
   "surroundings": {
     "kind": "countryside",
+    "dry": -0.1,
     "stands": [
       {"at_m": 47, "length_m": 72, "gap_m": 6.0, "rows": 26, "side": "left"},
       {"at_m": 158, "length_m": 78, "gap_m": 6.0, "rows": 13, "side": "left"},
@@ -210,7 +211,6 @@
       {"at_m": 366, "length_m": 48, "gap_m": 6.0, "rows": 12, "side": "left"},
       {"at_m": 441, "length_m": 78, "gap_m": 6.0, "rows": 26, "side": "right"},
       {"at_m": 533, "length_m": 66, "gap_m": 6.0, "rows": 20, "side": "right"},
-      {"at_m": 613, "length_m": 24, "gap_m": 6.0, "rows": 26, "side": "left"},
       {"at_m": 684, "length_m": 132, "gap_m": 6.0, "rows": 26, "side": "left"},
       {"at_m": 1532, "length_m": 42, "gap_m": 6.0, "rows": 26, "side": "left"},
       {"at_m": 1960, "length_m": 24, "gap_m": 6.0, "rows": 14, "side": "right"},
@@ -237,6 +237,7 @@
     "to_m": 186,
     "building_at_m": -342,
     "garages": 44,
-    "lane_speed_kph": 80
+    "lane_speed_kph": 80,
+    "house": {"floors": 2, "roof": "flat", "trim": "green", "gate": "truss"}
   }
 }

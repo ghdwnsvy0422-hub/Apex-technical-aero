@@ -666,10 +666,10 @@ impl App {
     }
 
     fn light(&mut self) {
-        if self.time.name == self.menu.settings.time {
+        if self.time.name == self.menu.hour() {
             return;
         }
-        let Ok(time) = Time::named(&self.menu.settings.time) else { return };
+        let Ok(time) = Time::named(self.menu.hour()) else { return };
         self.time = time.clone();
         let street = self.game.track.street;
         let (send, receive) = channel();

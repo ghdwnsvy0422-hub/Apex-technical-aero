@@ -1,13 +1,22 @@
+use crate::course::Side;
 use crate::track::mix;
 use glam::Vec2;
 use serde::Deserialize;
 
-const BUNDLED: [(&str, &str); 1] = [("monaco", include_str!("../data/cities/monaco.json"))];
+const BUNDLED: [(&str, &str); 7] = [
+    ("monaco", include_str!("../data/cities/monaco.json")),
+    ("baku", include_str!("../data/cities/baku.json")),
+    ("las_vegas", include_str!("../data/cities/las_vegas.json")),
+    ("singapore", include_str!("../data/cities/singapore.json")),
+    ("jeddah", include_str!("../data/cities/jeddah.json")),
+    ("madrid", include_str!("../data/cities/madrid.json")),
+    ("miami", include_str!("../data/cities/miami.json")),
+];
 const CELL: f32 = 24.0;
 const FAR_SEA: f32 = 60.0;
 
 #[derive(Deserialize)]
-struct RawGrid {
+pub struct RawGrid {
     west: f32,
     south: f32,
     step: f32,
@@ -35,6 +44,32 @@ struct RawBlock {
     tall: f32,
     kind: String,
     over: bool,
+    look: Option<Look>,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(try_from = "u8")]
+pub enum Look {
+    Old,
+    Balconies,
+    Glass,
+    Hall,
+}
+
+impl TryFrom<u8> for Look {
+    type Error = String;
+
+    fn try_from(code: u8) -> Result<Look, String> {
+        [Look::Old, Look::Balconies, Look::Glass, Look::Hall].get(code as usize).copied().ok_or(format!("{code}번 건물 양식은 없습니다."))
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Avenue {
+    #[default]
+    Palm,
+    Tree,
 }
 
 #[derive(Deserialize)]
@@ -48,9 +83,76 @@ struct Raw {
     parks: Vec<Vec<[f32; 2]>>,
     roads: Vec<RawRoad>,
     trees: Vec<[f32; 3]>,
+    #[serde(default)]
+    avenue: Avenue,
+    #[serde(default)]
+    flag: Flag,
+    #[serde(default)]
+    green: f32,
+    #[serde(default)]
+    landmarks: Vec<RawLandmark>,
     buildings: Vec<RawBlock>,
 }
 
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Flag {
+    #[default]
+    Monaco,
+    Azerbaijan,
+    UnitedStates,
+    Singapore,
+    SaudiArabia,
+    Spain,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    Sphere,
+    Wheel,
+    Lattice,
+    Deck,
+    Leaning,
+    Flame,
+    Stadium,
+    Keep,
+    Rampart,
+}
+
+#[derive(Deserialize)]
+struct RawLandmark {
+    kind: Shape,
+    #[serde(default)]
+    at: [f32; 2],
+    #[serde(default)]
+    ring: Vec<[f32; 2]>,
+    #[serde(default)]
+    size: f32,
+    tall: f32,
+    #[serde(default)]
+    turn: f32,
+    #[serde(default)]
+    from_m: f32,
+    #[serde(default)]
+    to_m: f32,
+    #[serde(default = "Side::right")]
+    side: Side,
+}
+
+pub struct Landmark {
+    pub kind: Shape,
+    pub at: Vec2,
+    pub ring: Vec<Vec2>,
+    pub size: f32,
+    pub tall: f32,
+    pub turn: f32,
+    pub from_m: f32,
+    pub to_m: f32,
+    pub side: usize,
+}
+
+#[derive(Clone)]
 pub struct Grid {
     pub low: Vec2,
     pub step: f32,
@@ -60,7 +162,7 @@ pub struct Grid {
 }
 
 impl Grid {
-    fn new(raw: RawGrid) -> Grid {
+    pub fn new(raw: RawGrid) -> Grid {
         let rows = raw.heights.len() / raw.columns;
         let heights = raw.heights.chunks(raw.columns).rev().flatten().copied().collect();
         Grid { low: Vec2::new(raw.west, -raw.south - (rows - 1) as f32 * raw.step), step: raw.step, columns: raw.columns, rows, heights }
@@ -93,11 +195,21 @@ pub struct Block {
     pub office: bool,
     pub grand: bool,
     pub over: bool,
+    pub look: Option<Look>,
     pub centre: Vec2,
     pub reach: f32,
 }
 
 impl Block {
+    pub fn new(ring: Vec<Vec2>, [low, high, tall]: [f32; 3], look: Look) -> Option<Block> {
+        if ring.len() < 3 {
+            return None;
+        }
+        let centre = ring.iter().sum::<Vec2>() / ring.len() as f32;
+        let reach = ring.iter().map(|p| p.distance(centre)).fold(0.0, f32::max);
+        Some(Block { ring, low, high, tall, office: false, grand: false, over: false, look: Some(look), centre, reach })
+    }
+
     pub fn holds(&self, p: Vec2) -> bool {
         p.distance_squared(self.centre) <= self.reach * self.reach && inside(&self.ring, p)
     }
@@ -125,6 +237,10 @@ pub struct City {
     pub parks: Vec<Vec<Vec2>>,
     pub roads: Vec<Road>,
     pub trees: Vec<(Vec2, bool)>,
+    pub avenue: Avenue,
+    pub flag: Flag,
+    pub green: f32,
+    pub landmarks: Vec<Landmark>,
     pub blocks: Vec<Block>,
     sea: Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)>,
     shore: Lookup,
@@ -144,6 +260,14 @@ impl Lookup {
         let size = ((high - low) / CELL).ceil();
         let (columns, rows) = (size.x as usize + 1, size.y as usize + 1);
         Lookup { low, columns, rows, cells: vec![Vec::new(); columns * rows], edges: Vec::new() }
+    }
+
+    fn of(blocks: &[Block], low: Vec2, high: Vec2) -> Lookup {
+        let mut found = Lookup::new(low, high);
+        for (item, block) in blocks.iter().enumerate() {
+            found.put(block.centre - block.reach, block.centre + block.reach, item as u32);
+        }
+        found
     }
 
     fn cell(&self, p: Vec2) -> (isize, isize) {
@@ -190,7 +314,7 @@ pub fn segment_distance(a: Vec2, b: Vec2, p: Vec2) -> f32 {
     p.distance(a + along * t)
 }
 
-fn edge_distance(ring: &[Vec2], p: Vec2) -> f32 {
+pub fn edge_distance(ring: &[Vec2], p: Vec2) -> f32 {
     (0..ring.len()).map(|i| segment_distance(ring[i], ring[(i + 1) % ring.len()], p)).fold(f32::MAX, f32::min)
 }
 
@@ -220,7 +344,7 @@ fn line(points: Vec<[f32; 2]>) -> Vec<Vec2> {
     points.into_iter().map(|[east, north]| Vec2::new(east, -north)).collect()
 }
 
-fn ring(points: Vec<[f32; 2]>) -> Vec<Vec2> {
+pub fn ring(points: Vec<[f32; 2]>) -> Vec<Vec2> {
     let mut ring = line(points);
     ring.dedup_by(|a, b| a.distance(*b) < 0.02);
     if ring.len() > 1 && ring[0].distance(ring[ring.len() - 1]) < 0.02 {
@@ -250,7 +374,7 @@ impl City {
                 let reach = ring.iter().map(|p| p.distance(centre)).fold(0.0, f32::max);
                 let office = matches!(b.kind.as_str(), "commercial" | "office");
                 let grand = b.kind == "palace";
-                Some(Block { ring, low: b.low, high: b.high, tall: b.tall, office, grand, over: b.over, centre, reach })
+                Some(Block { ring, low: b.low, high: b.high, tall: b.tall, office, grand, over: b.over, look: b.look, centre, reach })
             })
             .collect();
         let quays: Vec<Vec<Vec2>> = raw.quays.into_iter().map(line).collect();
@@ -262,10 +386,7 @@ impl City {
                 shore.put(pair[0], pair[1], item);
             }
         }
-        let mut footprints = Lookup::new(low, high);
-        for (item, block) in blocks.iter().enumerate() {
-            footprints.put(block.centre - block.reach, block.centre + block.reach, item as u32);
-        }
+        let footprints = Lookup::of(&blocks, low, high);
         Some(City {
             ground,
             far: Grid::new(raw.far),
@@ -275,11 +396,43 @@ impl City {
             parks: raw.parks.into_iter().map(ring).collect(),
             roads: raw.roads.into_iter().map(|r| Road { line: line(r.line), wide: r.wide }).collect(),
             trees: raw.trees.into_iter().map(|[x, y, palm]| (Vec2::new(x, -y), palm > 0.5)).collect(),
+            avenue: raw.avenue,
+            flag: raw.flag,
+            green: raw.green,
+            landmarks: raw
+                .landmarks
+                .into_iter()
+                .map(|l| Landmark { kind: l.kind, at: Vec2::new(l.at[0], -l.at[1]), ring: ring(l.ring), size: l.size, tall: l.tall, turn: l.turn.to_radians(), from_m: l.from_m, to_m: l.to_m, side: l.side.index() })
+                .collect(),
             sea: raw.sea.into_iter().map(|s| (ring(s.outer), s.holes.into_iter().map(ring).collect())).collect(),
             blocks,
             shore,
             footprints,
         })
+    }
+
+    pub fn settlement(blocks: Vec<Block>) -> City {
+        let around = |pick: fn(Vec2, Vec2) -> Vec2, start: Vec2, out: f32| blocks.iter().fold(start, |far, b| pick(far, b.centre + b.reach * out));
+        let (low, high) = (around(Vec2::min, Vec2::ZERO, -1.0), around(Vec2::max, Vec2::ONE, 1.0));
+        let plain = || Grid { low, step: (high - low).max_element(), columns: 2, rows: 2, heights: vec![0.0; 4] };
+        City {
+            ground: plain(),
+            far: plain(),
+            quays: Vec::new(),
+            piers: Vec::new(),
+            pools: Vec::new(),
+            parks: Vec::new(),
+            roads: Vec::new(),
+            trees: Vec::new(),
+            avenue: Avenue::Tree,
+            flag: Flag::Monaco,
+            green: 1.0,
+            landmarks: Vec::new(),
+            sea: Vec::new(),
+            shore: Lookup::new(low, low),
+            footprints: Lookup::of(&blocks, low, high),
+            blocks,
+        }
     }
 
     pub fn height(&self, x: f32, z: f32) -> f32 {

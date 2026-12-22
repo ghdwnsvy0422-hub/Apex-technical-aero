@@ -191,7 +191,18 @@
   ],
   "surroundings": {
     "kind": "street",
-    "stands": [],
+    "dry": 0.45,
+    "stands": [
+      {"at_m": 123, "length_m": 192, "gap_m": 4.0, "rows": 16, "side": "left"},
+      {"at_m": 400, "length_m": 132, "gap_m": 2.9, "rows": 12, "side": "left", "open": true},
+      {"at_m": 1491, "length_m": 132, "gap_m": 2.9, "rows": 12, "side": "right", "open": true},
+      {"at_m": 1776, "length_m": 48, "gap_m": 2.9, "rows": 12, "side": "left", "open": true},
+      {"at_m": 3120, "length_m": 132, "gap_m": 2.9, "rows": 12, "side": "right", "open": true},
+      {"at_m": 3837, "length_m": 84, "gap_m": 2.9, "rows": 12, "side": "left", "open": true},
+      {"at_m": 4517, "length_m": 132, "gap_m": 2.9, "rows": 12, "side": "right", "open": true},
+      {"at_m": 5055, "length_m": 132, "gap_m": 2.9, "rows": 12, "side": "left", "open": true},
+      {"at_m": 5303, "length_m": 210, "gap_m": 4.0, "rows": 20, "side": "left"}
+    ],
     "screens": [],
     "gantries_m": []
   },
@@ -201,6 +212,7 @@
     "to_m": 325,
     "building_at_m": -67,
     "garages": 44,
-    "lane_speed_kph": 80
+    "lane_speed_kph": 80,
+    "house": {"floors": 3, "roof": "wave", "trim": "orange", "gate": "beam"}
   }
 }

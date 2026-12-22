@@ -1,4 +1,4 @@
-use crate::city::{area, segment_distance, triangulate, Block, City};
+use crate::city::{area, segment_distance, triangulate, Avenue, Block, City, Flag, Look};
 use crate::light::Lamp;
 use crate::mesh::{material as m, Bounds, Frame, Mesh, Vertex};
 use crate::props::{person, turned};
@@ -13,6 +13,8 @@ const FINE_CELL: f32 = 60.0;
 const FINE_REACH: f32 = 170.0;
 const STOREY: f32 = 3.1;
 const BAY: f32 = 3.3;
+const AVENUE_GAP: f32 = 24.0;
+const HALLS: f32 = 64.0;
 const DETAILED: f32 = 95.0;
 const DRESSED: f32 = 52.0;
 const TUNNEL_HEIGHT: f32 = 5.6;
@@ -82,7 +84,7 @@ fn grown(ring: &[Vec2], out: f32) -> Vec<Vec2> {
 }
 
 pub fn build(track: &Track, city: &City) -> Street {
-    let mut builder = Builder { track, city, cells: BTreeMap::new(), random: Random::new(29), taken: Vec::new(), fronts: Vec::new() };
+    let mut builder = Builder::new(track, city);
     for (i, block) in city.blocks.iter().enumerate() {
         builder.building(i, block);
     }
@@ -93,16 +95,30 @@ pub fn build(track: &Track, city: &City) -> Street {
     builder.palms();
     builder.bustle();
     let lamps = builder.tunnel();
-    let props = builder
-        .cells
-        .into_iter()
-        .filter(|(_, mesh)| !mesh.indices.is_empty())
-        .map(|((_, _, fine), mesh)| Chunk { reach: if fine { FINE_REACH } else { f32::MAX }, bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)), vertices: mesh.vertices, indices: mesh.indices })
-        .collect();
-    Street { props, lamps, berths }
+    Street { props: builder.chunks(), lamps, berths }
+}
+
+pub fn settlement(track: &Track, city: &City) -> Vec<Chunk<Vertex>> {
+    let mut builder = Builder::new(track, city);
+    for (i, block) in city.blocks.iter().enumerate() {
+        builder.building(i, block);
+    }
+    builder.chunks()
 }
 
 impl Builder<'_> {
+    fn new<'a>(track: &'a Track, city: &'a City) -> Builder<'a> {
+        Builder { track, city, cells: BTreeMap::new(), random: Random::new(29), taken: Vec::new(), fronts: Vec::new() }
+    }
+
+    fn chunks(self) -> Vec<Chunk<Vertex>> {
+        self.cells
+            .into_iter()
+            .filter(|(_, mesh)| !mesh.indices.is_empty())
+            .map(|((_, _, fine), mesh)| Chunk { reach: if fine { FINE_REACH } else { f32::MAX }, bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)), vertices: mesh.vertices, indices: mesh.indices })
+            .collect()
+    }
+
     pub(crate) fn mesh(&mut self, p: Vec2) -> &mut Mesh {
         let key = (p / CELL).floor();
         self.cells.entry((key.x as i32, key.y as i32, false)).or_default()
@@ -130,8 +146,14 @@ impl Builder<'_> {
         let edges: Vec<(Vec2, Vec2)> = (0..n).map(|i| (ring[i], ring[(i + 1) % n])).collect();
         let near = edges.iter().map(|(a, b)| self.away((*a + *b) * 0.5)).fold(f32::MAX, f32::min);
         let mut pick = Random::new(index as u64 * 7919 + 13);
-        let style = if block.grand { 0 } else if block.office || (block.tall > 52.0 && pick.next() < 0.3) { 2 } else if pick.next() < if block.tall > 26.0 { 0.75 } else { 0.30 } { 1 } else { 0 };
-        let seed = if block.grand { 9.0 } else { (pick.next() * 60.0).floor() };
+        let chosen = block.look.map(|look| match look {
+            Look::Old => 0,
+            Look::Balconies => 1,
+            Look::Glass | Look::Hall => 2,
+        });
+        let style = if let Some(style) = chosen { style } else if block.grand { 0 } else if block.office || (block.tall > 52.0 && pick.next() < 0.3) { 2 } else if pick.next() < if block.tall > 26.0 { 0.75 } else { 0.30 } { 1 } else { 0 };
+        let hall = block.look == Some(Look::Hall);
+        let seed = if block.grand { 9.0 } else { (pick.next() * 60.0).floor() + if hall { HALLS } else { 0.0 } };
         let street = if near < DETAILED && !block.over {
             let (a, b) = *edges.iter().min_by(|a, b| self.away((a.0 + a.1) * 0.5).total_cmp(&self.away((b.0 + b.1) * 0.5))).unwrap();
             let p = (a + b) * 0.5;
@@ -139,7 +161,7 @@ impl Builder<'_> {
         } else {
             block.low
         };
-        let floors = (((mix(block.low, block.high, if block.over { 1.0 } else { 0.4 }) + block.tall - street) / STOREY).round()).clamp(2.0, 60.0);
+        let floors = (((mix(block.low, block.high, if block.over { 1.0 } else { 0.4 }) + block.tall - street) / STOREY).round()).clamp(if block.look.is_some() { 1.0 } else { 2.0 }, 120.0);
         let top = street + floors * STOREY + 0.4;
         let centre = block.centre;
         let rise = |y: f32| floors * 128.0 + 8.0 + (y - street) / STOREY;
@@ -642,7 +664,9 @@ impl Builder<'_> {
         let city = self.city;
         let mut berths: Vec<Berth> = Vec::new();
         let mut lines: Vec<(&Vec<Vec2>, bool)> = city.piers.iter().filter(|p| p.len() < 4 || p[0].distance(p[p.len() - 1]) > 0.1).map(|p| (p, true)).collect();
-        lines.extend(city.quays.iter().map(|q| (q, false)));
+        if city.flag == Flag::Monaco {
+            lines.extend(city.quays.iter().map(|q| (q, false)));
+        }
         for (line, pier) in lines {
             let points = pieces(line, 1.0);
             for side in if pier { vec![-1.0, 1.0] } else { vec![0.0] } {
@@ -797,8 +821,30 @@ impl Builder<'_> {
         !pit && !self.in_pits(p) && !self.track.in_tunnel(located.s, 8.0) && away > sample.barrier[side] + room && !crate::props::in_front_of_stand(self.track, located.s, side) && self.city.sea(p.x, p.y) < -room - 0.4 && self.city.clear(p, room)
     }
 
+    fn avenue(&self) -> Vec<Vec2> {
+        let track = self.track;
+        let mut places: Vec<Vec2> = Vec::new();
+        for i in 0..(track.length / AVENUE_GAP) as usize {
+            for (side, sign) in [(0, -1.0), (1, 1.0)] {
+                let sample = track.at((i as f32 + side as f32 * 0.5) * AVENUE_GAP);
+                let p = flat(sample.pos + sample.right * sign * (sample.barrier[side] + 4.2));
+                if self.free(p, 2.2) && self.city.trees.iter().all(|(other, _)| other.distance(p) > 11.0) && places.iter().all(|other| other.distance(p) > 11.0) {
+                    places.push(p);
+                }
+            }
+        }
+        places
+    }
+
     fn palms(&mut self) {
         let (track, city) = (self.track, self.city);
+        if city.avenue != Avenue::Palm {
+            for (p, _) in city.trees.iter().filter(|(p, palm)| *palm && self.free(*p, 1.0)).collect::<Vec<_>>() {
+                self.palm(*p, track.terrain_height(p.x, p.y).0);
+                self.taken.push((*p, 0.6));
+            }
+            return;
+        }
         let mut places: Vec<Vec2> = city.trees.iter().filter(|(p, palm)| *palm && self.free(*p, 1.0)).map(|(p, _)| *p).collect();
         let steps = (track.length / 13.0) as usize;
         for i in 0..steps {
@@ -827,33 +873,9 @@ impl Builder<'_> {
     }
 
     fn palm(&mut self, foot: Vec2, ground: f32) {
-        let tall = self.random.range(6.0, 11.5);
-        let lean = Vec2::from_angle(self.random.next() * std::f32::consts::TAU) * self.random.range(0.0, 0.7);
-        let turns: Vec<[f32; 3]> = (0..34).map(|_| [self.random.next(), self.random.next(), self.random.next()]).collect();
-        let mesh = self.mesh(foot);
-        let trunk = |t: f32| up(foot + lean * t * t, ground - 0.3 + (tall + 0.3) * t);
-        for k in 0..4 {
-            let first = mesh.vertices.len();
-            mesh.rod(trunk(k as f32 / 4.0), trunk((k + 1) as f32 / 4.0), 0.27 - 0.022 * k as f32, 9, m::FROND);
-            mesh.vertices[first..].iter_mut().for_each(|v| v.uv[1] += 10.0 + k as f32 * tall / 4.0);
-        }
-        let head = trunk(1.0);
-        for (i, [a, b, c]) in turns.iter().enumerate() {
-            let angle = i as f32 * 2.39996 + a * 0.5;
-            let lift = mix(1.15, -0.55, i as f32 / 33.0) + b * 0.2;
-            let long = mix(2.3, 3.3, *c);
-            let ahead = Vec3::new(angle.cos(), 0.0, angle.sin());
-            let across = Vec3::new(-angle.sin(), 0.0, angle.cos());
-            let point = |t: f32| head + ahead * long * t * (lift.cos() * 0.35 + 0.65) + Vec3::Y * (lift.sin() * long * t * 0.9 - 1.35 * t * t * long * 0.42);
-            for k in 0..5 {
-                let (t0, t1) = (k as f32 / 5.0, (k + 1) as f32 / 5.0);
-                let wide = |t: f32| 0.42 * (t * 3.14 * 0.86 + 0.32).sin().max(0.05);
-                for s in [-1.0, 1.0] {
-                    let edge = |t: f32| point(t) + across * s * wide(t) - Vec3::Y * wide(t) * 0.45;
-                    mesh.quad([point(t0), point(t1), edge(t1), edge(t0)], [Vec2::new(t0, 0.0), Vec2::new(t1, 0.0), Vec2::new(t1, 1.0), Vec2::new(t0, 1.0)], m::FROND);
-                }
-            }
-        }
+        let mut random = std::mem::replace(&mut self.random, Random::new(1));
+        palm(self.mesh(foot), &mut random, foot, ground);
+        self.random = random;
     }
 
     fn tunnel(&mut self) -> Vec<Lamp> {
@@ -914,23 +936,58 @@ impl Builder<'_> {
 pub fn trees(track: &Track, city: &City) -> Vec<PlantPatch> {
     let mut random = Random::new(3);
     let probe = Builder { track, city, cells: BTreeMap::new(), random: Random::new(1), taken: Vec::new(), fronts: Vec::new() };
+    let young = if city.flag == Flag::Monaco { 1.0 } else { 0.62 };
     let mut plants = Vec::new();
-    let mut plant = |p: Vec2, random: &mut Random| {
+    let mut plant = |p: Vec2, share: f32, random: &mut Random| {
         let pine = random.next() < 0.35;
-        let (kind, size) = if pine { ((random.next() * 3.0).floor(), random.range(0.5, 0.85)) } else { (3.0 + (random.next() * 3.0).floor(), random.range(0.6, 1.2)) };
+        let (kind, size) = if pine { ((random.next() * 3.0).floor(), random.range(0.5, 0.85)) } else { (3.0 + (random.next() * 3.0).floor(), random.range(0.6, 1.2) * share) };
         plants.push(planted([p.x, track.terrain_height(p.x, p.y).0 - 0.1, p.y], kind, size, random));
     };
     for (p, _) in city.trees.iter().filter(|(p, palm)| !palm && probe.free(*p, 2.2)) {
-        plant(*p, &mut random);
+        plant(*p, young, &mut random);
+    }
+    if city.avenue == Avenue::Tree {
+        for p in probe.avenue() {
+            plant(p, young, &mut random);
+        }
     }
     for park in &city.parks {
         let (low, high) = park.iter().fold((Vec2::MAX, Vec2::MIN), |(low, high), p| (low.min(*p), high.max(*p)));
         for _ in 0..((high - low).element_product() / 75.0).min(900.0) as usize {
             let p = Vec2::new(random.range(low.x, high.x), random.range(low.y, high.y));
             if crate::city::inside(park, p) && probe.free(p, 2.4) {
-                plant(p, &mut random);
+                plant(p, young, &mut random);
             }
         }
     }
     patches(plants, 160.0, 14.0)
+}
+
+pub(crate) fn palm(mesh: &mut Mesh, random: &mut Random, foot: Vec2, ground: f32) {
+    let tall = random.range(6.0, 11.5);
+    let lean = Vec2::from_angle(random.next() * std::f32::consts::TAU) * random.range(0.0, 0.7);
+    let turns: Vec<[f32; 3]> = (0..34).map(|_| [random.next(), random.next(), random.next()]).collect();
+    let trunk = |t: f32| up(foot + lean * t * t, ground - 0.3 + (tall + 0.3) * t);
+    for k in 0..4 {
+        let first = mesh.vertices.len();
+        mesh.rod(trunk(k as f32 / 4.0), trunk((k + 1) as f32 / 4.0), 0.27 - 0.022 * k as f32, 9, m::FROND);
+        mesh.vertices[first..].iter_mut().for_each(|v| v.uv[1] += 10.0 + k as f32 * tall / 4.0);
+    }
+    let head = trunk(1.0);
+    for (i, [a, b, c]) in turns.iter().enumerate() {
+        let angle = i as f32 * 2.39996 + a * 0.5;
+        let lift = mix(1.15, -0.55, i as f32 / 33.0) + b * 0.2;
+        let long = mix(2.3, 3.3, *c);
+        let ahead = Vec3::new(angle.cos(), 0.0, angle.sin());
+        let across = Vec3::new(-angle.sin(), 0.0, angle.cos());
+        let point = |t: f32| head + ahead * long * t * (lift.cos() * 0.35 + 0.65) + Vec3::Y * (lift.sin() * long * t * 0.9 - 1.35 * t * t * long * 0.42);
+        for k in 0..5 {
+            let (t0, t1) = (k as f32 / 5.0, (k + 1) as f32 / 5.0);
+            let wide = |t: f32| 0.42 * (t * 3.14 * 0.86 + 0.32).sin().max(0.05);
+            for s in [-1.0, 1.0] {
+                let edge = |t: f32| point(t) + across * s * wide(t) - Vec3::Y * wide(t) * 0.45;
+                mesh.quad([point(t0), point(t1), edge(t1), edge(t0)], [Vec2::new(t0, 0.0), Vec2::new(t1, 0.0), Vec2::new(t1, 1.0), Vec2::new(t0, 1.0)], m::FROND);
+            }
+        }
+    }
 }

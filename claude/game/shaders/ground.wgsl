@@ -30,7 +30,12 @@ struct GroundOut {
 fn turf_dryness(xz: vec2f) -> f32 {
   let broad = noise(xz * 0.011 + 40.0) * 0.6 + noise(xz * 0.043 + 9.0) * 0.4;
   let close = noise(xz * 0.31 + 3.0) * 0.6 + noise(xz * 1.13) * 0.4;
-  return clamp(smoothstep(0.30, 0.86, broad) * 0.78 + (close - 0.5) * 0.55, 0.0, 1.0);
+  let watered = f32(frame.hall.w > 2.0);
+  return clamp(smoothstep(0.30, 0.86, broad) * 0.78 + (close - 0.5) * 0.55 + climate() * mix(0.62, -0.15, watered), 0.0, 1.0);
+}
+
+fn climate() -> f32 {
+  return select(frame.hall.w, frame.hall.w - 4.0, frame.hall.w > 2.0);
 }
 
 fn turf_tone(dry: f32) -> vec3f {
@@ -90,6 +95,55 @@ fn grass_surface(world: vec3f, normal: vec3f, near: f32, mown: f32, path: vec2f,
     litter.albedo *= vec3f(0.62, 0.58, 0.50) * mix(0.7, 1.2, noise(xz * 0.4));
     s = lay(s, litter, smoothstep(0.25, 0.75, floor_share + (noise(xz * 0.35) - 0.5) * 0.5) * 0.85);
   }
+  return s;
+}
+
+fn sand_surface(world: vec3f, normal: vec3f, near: f32) -> Surface {
+  let xz = world.xz;
+  let grain = untiled(xz * 0.55, 8, 0.23);
+  let bend = layered_noise(xz * 0.05) * 9.0;
+  let crest = sin(xz.x * 5.2 + xz.y * 2.1 + bend + noise(xz * 0.9) * 2.4);
+  let drift = smoothstep(0.42, 0.62, layered_noise(xz * 0.021 + 14.0));
+  let close = near * near;
+  var s = plain_surface(perturb(normal, vec3f(1.0, 0.0, 0.0), normalize(grain.normal + vec3f(crest * 0.10 * drift, crest * 0.04 * drift, 0.0)), 1.0 * near));
+  let speck = clamp(grey(grain.colour.rgb) / max(grey(mean_colour(8)), 1e-3), 0.4, 1.7);
+  let pale = mix(vec3f(0.315, 0.232, 0.146), vec3f(0.395, 0.318, 0.222), layered_noise(xz * 0.013 + 3.0));
+  s.albedo = pale * mix(vec3f(0.86, 0.80, 0.74), vec3f(1.05), drift) * mix(1.0, speck, mix(0.55, 0.18, drift) * mix(0.4, 1.0, near));
+  s.albedo *= mix(1.0, 0.94 + crest * 0.06, drift * close);
+  let pebble = smoothstep(0.80, 0.86, noise(xz * 6.3)) * (1.0 - drift) * close;
+  s.albedo = mix(s.albedo, vec3f(0.17, 0.14, 0.11), pebble * 0.7);
+  s.roughness = 0.95;
+  return s;
+}
+
+fn desert(under: Surface, world: vec3f, n: vec3f, near: f32, mown: f32) -> Surface {
+  let kept = mown * f32(frame.hall.w > 2.0);
+  let share = smoothstep(0.5, 0.85, climate() + (layered_noise(world.xz * 0.12) - 0.5) * 0.12) * (1.0 - kept);
+  if (share <= 0.0) { return under; }
+  return lay(under, sand_surface(world, n, near), share);
+}
+
+fn farmland(under: Surface, world: vec3f, wood: f32) -> Surface {
+  let share = smoothstep(160.0, 420.0, length(frame.eye.xyz - world)) * (1.0 - smoothstep(0.45, 0.7, climate())) * (1.0 - wood);
+  if (share <= 0.0) { return under; }
+  let bent = world.xz + (vec2f(noise(world.xz * 0.004), noise(world.zx * 0.004 + 9.0)) - 0.5) * 130.0;
+  let turned = vec2f(bent.x * 0.94 + bent.y * 0.34, bent.y * 0.94 - bent.x * 0.34);
+  let row = floor(turned.y / 170.0);
+  let cell = vec2f(turned.x / 230.0 + hash21(vec2f(row, 3.0)), turned.y / 170.0);
+  let id = floor(cell);
+  let at = fract(cell);
+  let kind = hash21(id + 17.0);
+  let shade = hash21(id + 41.0);
+  var crop = mix(vec3f(0.045, 0.068, 0.020), vec3f(0.080, 0.095, 0.032), shade);
+  crop = mix(crop, mix(vec3f(0.20, 0.165, 0.075), vec3f(0.25, 0.21, 0.11), shade), step(0.62, kind));
+  crop = mix(crop, mix(vec3f(0.105, 0.078, 0.052), vec3f(0.135, 0.105, 0.072), shade), step(0.86, kind));
+  let along = select(turned.x, turned.y, shade > 0.5);
+  crop *= mix(0.93, 1.07, layered_noise(vec2f(along * 0.35, id.x)));
+  let wide = vec2f(3.2 / 230.0, 3.2 / 170.0);
+  let rim = min(min(at.x, 1.0 - at.x) / wide.x, min(at.y, 1.0 - at.y) / wide.y);
+  crop = mix(vec3f(0.020, 0.034, 0.012), crop, smoothstep(0.7, 1.4, rim));
+  var s = under;
+  s.albedo = mix(under.albedo, crop * mix(0.8, 1.15, layered_noise(world.xz * 0.02)), share * 0.85);
   return s;
 }
 
@@ -210,7 +264,8 @@ fn city_ground(in: GroundOut, n: vec3f, near: f32) -> Surface {
   let distant = smoothstep(500.0, 1400.0, length(frame.eye.xyz - in.world));
   if (distant > 0.0) {
     let trees = layered_noise(in.world.xz * 0.035);
-    let hill = mix(vec3f(0.030, 0.046, 0.020), vec3f(0.17, 0.155, 0.115), smoothstep(0.48, 0.72, trees + (0.8 - n.y) * 0.5));
+    let bare = max(smoothstep(0.48, 0.72, trees + (0.8 - n.y) * 0.5), smoothstep(0.3, 0.9, climate()));
+    let hill = mix(vec3f(0.030, 0.046, 0.020), mix(vec3f(0.17, 0.155, 0.115), vec3f(0.24, 0.185, 0.125), clamp(climate(), 0.0, 1.0)), bare);
     s.albedo = mix(s.albedo, hill, distant * in.edge.x);
   }
   return s;
@@ -256,11 +311,16 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
     c.coat_normal = n;
     return vec4f(haze(shade(c, in.world, in.clip.xy), in.world), 1.0);
   }
+  if (a > 2500.0) {
+    let water = water_surface(in.world, 0.0);
+    return vec4f(haze(shade(water, in.world, in.clip.xy), in.world), 1.0);
+  }
   let mown = (1.0 - smoothstep(barrier - 0.5, barrier + 0.5, a)) * step(a, 100.0);
   let wild = !street && a > 60.0;
   var s = grass_surface(in.world, n, near, mown, vec2f(d, s_along), select(0.0, in.edge.x, wild));
-  if (street) { s = footway(in.world, n, near); }
+  if (street) { s = footway(in.world, n, near); } else { s = desert(s, in.world, n, near, mown); }
   if (wild) {
+    s = farmland(s, in.world, in.edge.x);
     return vec4f(haze(shade(s, in.world, in.clip.xy), in.world), 1.0);
   }
   let travel = along_track(in.world, s_along);

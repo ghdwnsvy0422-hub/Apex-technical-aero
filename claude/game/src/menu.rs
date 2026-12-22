@@ -57,6 +57,12 @@ const PLACES: [(&str, &str); 25] = [
     ("yas_marina", "아랍에미리트 아부다비"),
 ];
 
+const HOURS: [(&str, &str); 6] = [("bahrain", "night"), ("jeddah", "night"), ("singapore", "night"), ("las_vegas", "night"), ("lusail", "night"), ("yas_marina", "sunset")];
+
+fn race_hour(circuit: &str) -> &'static str {
+    HOURS.iter().find(|(id, _)| *id == circuit).map_or("day", |(_, hour)| hour)
+}
+
 pub struct Circuit {
     pub id: String,
     pub name: String,
@@ -588,6 +594,13 @@ impl Menu {
         circuits().iter().find(|c| c.id == *chosen).unwrap_or(&circuits()[0])
     }
 
+    pub fn hour(&self) -> &str {
+        match &self.matched {
+            Some(found) => race_hour(&found.circuit),
+            None => &self.settings.time,
+        }
+    }
+
     pub fn advice(&self) -> Option<&Advice> {
         self.advice.as_ref()
     }
@@ -753,6 +766,7 @@ impl Menu {
                 let next = &circuits()[turned(at, circuits().len(), by)];
                 chosen.circuit = next.id.clone();
                 chosen.laps = chosen.laps.min(next.laps);
+                chosen.time = race_hour(&next.id).into();
             }
             Item::Team => chosen.team = turned(chosen.team, TEAMS, by),
             Item::Driver => chosen.driver = turned(chosen.driver, 2, by),

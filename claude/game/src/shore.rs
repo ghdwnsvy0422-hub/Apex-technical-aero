@@ -9,6 +9,7 @@ pub const TARMAC: f32 = 2000.0;
 pub const WATER: f32 = 3000.0;
 const NODE: f32 = 4.0;
 const BLOCK: usize = 40;
+const FAR_FROM_ROAD: f32 = 90.0;
 const DECK: f32 = 9.0;
 const SUNK: f32 = -5.0;
 const ROAD_LIFT: f32 = 0.10;
@@ -85,7 +86,7 @@ fn land(track: &Track, city: &City) -> Vec<Chunk<GroundVertex>> {
                     let p = low + Vec2::new((i % columns) as f32, (k * band + i / columns) as f32) * NODE;
                     let sea = city.sea(p.x, p.y);
                     let y = if sea > -(NODE * 1.5) { SUNK } else { sunk(track, p) };
-                    *cell = (Vec3::new(p.x, y, p.y), city.park(p) as u32 as f32);
+                    *cell = (Vec3::new(p.x, y, p.y), if city.park(p) { 1.0 } else { city.green });
                 }
             });
         }
@@ -124,9 +125,12 @@ fn land(track: &Track, city: &City) -> Vec<Chunk<GroundVertex>> {
 }
 
 fn sunk(track: &Track, p: Vec2) -> f32 {
+    let (height, nearest) = track.terrain_height(p.x, p.y);
+    if nearest > FAR_FROM_ROAD {
+        return height;
+    }
     let located = track.locate(p.x, p.y, None);
     let sample = track.interpolated(located.index, located.blend);
-    let (height, nearest) = track.terrain_height(p.x, p.y);
     let side = (located.d >= 0.0) as usize;
     let covered = (sample.reach[side] - NODE * 1.5).max(sample.barrier[side] + 0.4);
     let roads = track.samples.iter().filter(|s| Vec2::new(s.pos.x - p.x, s.pos.z - p.y).length() < track.half_width + NODE * 1.5);

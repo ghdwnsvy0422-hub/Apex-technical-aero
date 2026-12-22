@@ -65,7 +65,7 @@ pub enum Side {
 }
 
 impl Side {
-    fn right() -> Side {
+    pub fn right() -> Side {
         Side::Right
     }
 
@@ -144,6 +144,10 @@ pub struct Shore {
 pub struct Surroundings {
     pub kind: Kind,
     #[serde(default)]
+    pub dry: f32,
+    #[serde(default)]
+    pub watered: bool,
+    #[serde(default)]
     pub stands: Vec<Stand>,
     #[serde(default)]
     pub screens: Vec<BigScreen>,
@@ -151,6 +155,54 @@ pub struct Surroundings {
     pub gantries_m: Vec<f32>,
     pub tunnel: Option<Tunnel>,
     pub shore: Option<Shore>,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Roof {
+    Flat,
+    Wave,
+    Sail,
+    Pitched,
+    Blade,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Gate {
+    Truss,
+    Beam,
+    Arch,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Trim {
+    Silver = 0,
+    Black = 1,
+    Navy = 4,
+    Red = 5,
+    Green = 6,
+    Sand = 7,
+    Teal = 8,
+    Orange = 9,
+    White = 10,
+    Blue = 11,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct House {
+    pub floors: u32,
+    pub roof: Roof,
+    pub trim: Trim,
+    pub gate: Gate,
+}
+
+impl Default for House {
+    fn default() -> House {
+        House { floors: 2, roof: Roof::Flat, trim: Trim::Red, gate: Gate::Truss }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -163,6 +215,8 @@ pub struct Pit {
     pub building_at_m: f32,
     pub garages: usize,
     pub lane_speed_kph: f32,
+    #[serde(default)]
+    pub house: House,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug)]
@@ -532,6 +586,9 @@ impl Course {
                 found.push(format!("pit의 from_m {}, to_m {}가 맞지 않습니다. from_m이 더 작고 트랙 안이어야 합니다.", pit.from_m, pit.to_m));
             } else if self.is_street() && !self.is_surveyed() && self.bend(length, pit.from_m, pit.to_m) > 6.0 {
                 found.push(format!("pit이 코너에 걸쳐 있습니다. {}~{} m 구간이 직선이어야 합니다.", pit.from_m, pit.to_m));
+            }
+            if !within(pit.house.floors, (1, 4)) {
+                found.push(format!("pit 건물이 {}층입니다. 1~4층이어야 합니다.", pit.house.floors));
             }
             let building = (pit.building_at_m, pit.building_at_m + pit.garages as f32 * GARAGE);
             if building.0 < pit.from_m || building.1 > pit.to_m {

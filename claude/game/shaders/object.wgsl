@@ -882,6 +882,128 @@ fn terraced(s: ptr<function, Surface>, cell: vec2f, at: vec2f, seed: f32, wall: 
   (*s).occlusion = mix((*s).occlusion, 1.0, slab_edge);
 }
 
+fn crescent(at: vec2f, centre: vec2f, size: f32) -> f32 {
+  let whole = step(length(at - centre), size);
+  return whole * step(size * 0.80, length(at - centre - vec2f(size * 0.36, 0.0)));
+}
+
+fn cloth(nation: u32, at: vec2f) -> vec3f {
+  let red = vec3f(0.46, 0.012, 0.022);
+  let white = vec3f(0.68);
+  let p = vec2f(at.x * 1.5, at.y);
+  switch nation {
+    case 1u: {
+      let band_colour = select(select(vec3f(0.02, 0.23, 0.08), red, at.y > 0.333), vec3f(0.0, 0.20, 0.42), at.y > 0.667);
+      let star = step(length(p - vec2f(0.86, 0.5)), 0.05);
+      return mix(band_colour, white, max(crescent(p, vec2f(0.72, 0.5), 0.13), star));
+    }
+    case 2u: {
+      let stripe = step(0.5, fract(at.y * 6.5));
+      if (at.x < 0.42 && at.y > 0.46) {
+        let grid = fract(vec2f(at.x / 0.42 * 6.0, (at.y - 0.46) / 0.54 * 5.0)) - 0.5;
+        return mix(vec3f(0.012, 0.022, 0.11), white, step(length(grid), 0.26));
+      }
+      return mix(white, red, 1.0 - stripe);
+    }
+    case 3u: {
+      if (at.y < 0.5) { return white; }
+      let q = p - vec2f(0.44, 0.75);
+      let turn = atan2(q.y, q.x);
+      let stars = step(abs(length(q) - 0.075), 0.022) * step(0.55, cos(turn * 5.0));
+      return mix(red, white, max(crescent(p, vec2f(0.28, 0.75), 0.15), stars));
+    }
+    case 4u: {
+      let script = step(abs(at.y - 0.62), 0.13) * step(abs(at.x - 0.5), 0.33) * step(0.45, noise(vec2f(at.x * 38.0, at.y * 11.0)));
+      let sword = step(abs(at.y - 0.32), 0.018) * step(abs(at.x - 0.5), 0.26);
+      return mix(vec3f(0.0, 0.115, 0.045), white, max(script, sword));
+    }
+    case 5u: {
+      let crest = step(length((p - vec2f(0.52, 0.5)) * vec2f(1.2, 1.0)), 0.13);
+      let gold = mix(vec3f(0.72, 0.42, 0.01), vec3f(0.36, 0.09, 0.04), crest * 0.8);
+      return select(red, gold, abs(at.y - 0.5) < 0.25);
+    }
+    default: { return select(white, red, at.y > 0.5); }
+  }
+}
+
+fn lit_globe(s: ptr<function, Surface>, uv: vec2f, n: vec3f) {
+  let time = frame.options.z;
+  let pw = max(fwidth(uv.x) * 480.0, fwidth(uv.y) * 160.0);
+  let puck = length(fract(uv * vec2f(480.0, 160.0)) - 0.5);
+  let dot_mask = mix(1.0 - smoothstep(0.26, 0.34, puck), 0.30, smoothstep(0.25, 0.8, pw));
+  let round_trip = vec2f(cos(uv.x * 6.2832), sin(uv.x * 6.2832)) * 1.9;
+  let swirl = mix(layered_noise(round_trip + vec2f(uv.y * 3.1 + 7.0, time * 0.05)), layered_noise(round_trip.yx * 1.3 + vec2f(time * 0.04, uv.y * 4.3 + 19.0)), 0.5);
+  let wave = 0.5 + 0.5 * sin(uv.x * 25.13 + swirl * 8.0 + time * 0.35);
+  var glow = mix(vec3f(0.90, 0.02, 0.05), vec3f(0.95, 0.55, 0.05), wave);
+  glow = mix(glow, vec3f(0.08, 0.18, 0.95), smoothstep(0.45, 0.75, swirl));
+  glow = mix(glow, vec3f(0.95, 0.95, 1.0), smoothstep(0.92, 1.0, wave) * 0.8);
+  let night = clamp(frame.lens.w / 3.0, 0.0, 1.0);
+  (*s).albedo = mix(vec3f(0.030, 0.032, 0.036), vec3f(0.075, 0.078, 0.085), dot_mask);
+  (*s).roughness = 0.35;
+  (*s).normal = n;
+  (*s).emission = glow * dot_mask * mix(0.55, 2.6, night);
+}
+
+fn flame_wall(s: ptr<function, Surface>, uv: vec2f, world: vec3f, n: vec3f) {
+  let time = frame.options.z;
+  let grid = vec2f(uv.x * 72.0, uv.y * 46.0);
+  let cell = floor(grid);
+  let at = fract(grid);
+  let pw = max(vec2f(fwidth(grid.x), fwidth(grid.y)), vec2f(0.002));
+  let pane = band(at.x, 0.05, 0.95, pw.x) * band(at.y, 0.14, 0.97, pw.y);
+  let tint = mix(vec3f(0.020, 0.040, 0.060), vec3f(0.050, 0.075, 0.095), hash21(cell));
+  (*s).albedo = mix(vec3f(0.34, 0.36, 0.37), tint, pane);
+  (*s).roughness = mix(0.5, 0.06, pane);
+  (*s).coat = pane;
+  (*s).normal = normalize(n + (vec3f(hash21(cell + 1.0), hash21(cell + 2.0), hash21(cell + 3.0)) - 0.5) * 0.014 * pane);
+  let sway = layered_noise(vec2f(uv.x * 9.0 + 3.0, uv.y * 2.0 - time * 0.30));
+  let lick = layered_noise(vec2f(uv.x * 26.0 + sway * 2.0, uv.y * 7.0 - time * 0.85));
+  let heat = clamp(1.25 - uv.y * 1.25 + (lick - 0.5) * 1.5, 0.0, 1.0);
+  let fire = mix(vec3f(0.55, 0.012, 0.004), mix(vec3f(0.95, 0.16, 0.01), vec3f(1.0, 0.55, 0.07), smoothstep(0.62, 1.0, heat)), smoothstep(0.15, 0.62, heat));
+  (*s).emission = fire * smoothstep(0.02, 0.45, heat) * pane * frame.lens.w * 0.16;
+}
+
+fn hall_wall(s: ptr<function, Surface>, bay: f32, level: f32, floors: f32, seed: f32, world: vec3f, n: vec3f, pw: vec2f) {
+  let tones = array<vec3f, 6>(vec3f(0.60, 0.61, 0.61), vec3f(0.36, 0.37, 0.38), vec3f(0.56, 0.52, 0.44), vec3f(0.66, 0.66, 0.64), vec3f(0.20, 0.21, 0.23), vec3f(0.50, 0.42, 0.33));
+  let along = normalize(cross(n, vec3f(0.0, 1.0, 0.0)));
+  let x = bay * 3.3;
+  let y = level * 3.1;
+  let near = exp(-pw.x * 3.3 * 14.0);
+  let rib = sin(x * 6.2832 / 0.30);
+  let seam = 1.0 - smoothstep(0.012, 0.03 + pw.y * 3.1, abs(fract(y / 4.2) - 0.5) * 4.2 * step(0.1, fract(y / 4.2 + 0.5)));
+  var wall = tones[u32(seed) % 6u] * mix(0.93, 1.05, hash21(floor(vec2f(x / 6.6, y / 4.2)) + seed));
+  wall *= mix(1.0, 0.90 + 0.10 * rib, near) * (1.0 - seam * 0.35);
+  wall = mix(wall, vec3f(0.19, 0.175, 0.15), stains(world, max(y, 0.0) + 0.05) * 0.35);
+  (*s).albedo = wall;
+  (*s).roughness = 0.48;
+  (*s).metallic = 0.15;
+  (*s).normal = normalize(n + along * cos(x * 6.2832 / 0.30) * 0.30 * near);
+  if (level < -0.02 || level > floors - 0.05) { return; }
+  let cell = vec2f(floor(bay / 4.0), floor(level));
+  let at = vec2f(fract(bay / 4.0), fract(level));
+  let wide = vec2f(pw.x / 4.0, pw.y);
+  let use_of = hash21(vec2f(cell.x, seed + 5.0));
+  let ground = 1.0 - step(0.5, cell.y);
+  let glazed = ground * step(0.45, use_of) + step(0.5, cell.y) * step(0.74, hash21(vec2f(cell.y, seed + 9.0)));
+  if (glazed > 0.5) {
+    let opening = band(at.x, 0.02, 0.98, wide.x) * band(at.y, 0.06, 0.88, wide.y);
+    var glass = plain_surface(n);
+    window_glass(&glass, floor(vec2f(bay, level)), seed, vec2f(fract(bay), at.y), n);
+    let mullion = 1.0 - smoothstep(0.015, 0.015 + pw.x * 1.5, abs(fract(bay + 0.5) - 0.5));
+    (*s).albedo = mix((*s).albedo, mix(glass.albedo, vec3f(0.10), mullion), opening);
+    (*s).roughness = mix((*s).roughness, mix(0.05, 0.5, mullion), opening);
+    (*s).metallic *= 1.0 - opening;
+    (*s).coat = opening * (1.0 - mullion);
+    (*s).normal = normalize(mix((*s).normal, glass.normal, opening));
+    (*s).emission = glass.emission * opening * (1.0 - mullion);
+  } else if (ground > 0.5 && use_of < 0.22) {
+    let door = band(at.x, 0.20, 0.62, wide.x) * band(at.y, 0.0, 0.93, wide.y);
+    let slat = mix(0.75, 1.0, smoothstep(0.1, 0.4, abs(fract(level * 12.0) - 0.5) * 2.0));
+    (*s).albedo = mix((*s).albedo, vec3f(0.42, 0.44, 0.46) * mix(1.0, slat, near), door);
+    (*s).normal = normalize(mix((*s).normal, n, door));
+  }
+}
+
 fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   let code = floor(in.uv.x / 64.0);
   let bay = in.uv.x - code * 64.0;
@@ -892,6 +1014,7 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   let pw = max(vec2f(fwidth(in.uv.x), fwidth(in.uv.y)), vec2f(0.0015));
   let cell = vec2f(floor(bay), floor(level));
   let at = vec2f(fract(bay), fract(level));
+  if (seed > 63.5) { hall_wall(s, bay, level, floors, seed, in.world, n, pw); return; }
   let v = normalize(frame.eye.xyz - in.world);
   let along = normalize(cross(n, vec3f(0.0, 1.0, 0.0)));
   let facing = max(dot(v, n), 0.12);
@@ -903,6 +1026,10 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   let grain = clamp(grey(rough_cast.colour.rgb) / max(grey(mean_colour(10)), 1e-3), 0.6, 1.35);
   let pale = select(vec3f(0.68, 0.67, 0.64), mix(tone, vec3f(0.66, 0.62, 0.55), 0.5), hash21(vec2f(seed, 11.0)) > 0.55);
   var wall = mix(tone, pale, select(0.0, 1.0, style > 0.5)) * mix(1.0, grain, 0.7);
+  if (style > 1.5 && style < 2.5) {
+    let coating = array<vec3f, 5>(wall, vec3f(0.115, 0.135, 0.155), vec3f(0.175, 0.135, 0.095), vec3f(0.36, 0.38, 0.39), vec3f(0.060, 0.090, 0.110));
+    wall = coating[u32(seed) % 5u] * mix(1.0, grain, 0.3);
+  }
   let streak = smoothstep(0.52, 0.80, noise(vec2f(bay * 13.0, seed))) * (0.35 + 0.65 * noise(vec2f(bay * 3.0, level * 1.3)));
   wall *= 1.0 - streak * 0.30 * detail;
   wall = mix(wall, vec3f(0.19, 0.175, 0.15), dirt * 0.40);
@@ -1526,8 +1653,8 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
         s.albedo = vec3f(0.62, 0.60, 0.55);
         s.emission = vec3f(3.4, 2.7, 1.8) * frame.lens.w;
       } else if (kind > 7.5 && kind < 8.5) {
-        let paint = array<vec3f, 8>(vec3f(0.62, 0.63, 0.64), vec3f(0.016, 0.017, 0.019), vec3f(0.17, 0.175, 0.18), vec3f(0.34, 0.35, 0.36), vec3f(0.030, 0.055, 0.14), vec3f(0.30, 0.022, 0.018), vec3f(0.05, 0.085, 0.06), vec3f(0.44, 0.40, 0.31));
-        s.albedo = paint[u32(in.uv.x) % 8u];
+        let paint = array<vec3f, 12>(vec3f(0.62, 0.63, 0.64), vec3f(0.016, 0.017, 0.019), vec3f(0.17, 0.175, 0.18), vec3f(0.34, 0.35, 0.36), vec3f(0.030, 0.055, 0.14), vec3f(0.30, 0.022, 0.018), vec3f(0.05, 0.085, 0.06), vec3f(0.44, 0.40, 0.31), vec3f(0.012, 0.30, 0.32), vec3f(0.62, 0.17, 0.012), vec3f(0.70, 0.71, 0.72), vec3f(0.014, 0.10, 0.42));
+        s.albedo = paint[u32(in.uv.x) % 12u];
         s.coat = 1.0;
       } else if (kind > 6.5) {
         let leaf = noise(in.world.xz * 23.0 + in.world.y * 17.0);
@@ -1565,6 +1692,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let stripe = step(0.5, fract(along / 0.36));
       let dye = array<vec3f, 4>(vec3f(0.03, 0.11, 0.07), vec3f(0.33, 0.03, 0.025), vec3f(0.03, 0.07, 0.20), vec3f(0.38, 0.24, 0.07))[u32(shade_index) % 4u];
       s.albedo = mix(dye, select(vec3f(0.60, 0.58, 0.52), dye, shade_index > 3.5), mix(stripe, 0.5, smoothstep(0.1, 0.4, fwidth(along))));
+      if (shade_index > 15.5) { s.albedo = cloth(u32(shade_index) - 16u, vec2f((along - 0.6) / 3.84, in.uv.y)); }
       s.roughness = 0.9;
       s.translucency = 0.35;
     }
@@ -1636,6 +1764,9 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
         s.albedo = vec3f(0.018, 0.020, 0.021);
         s.roughness = 0.5;
       }
+    }
+    case 68u: {
+      if (in.uv.x > 1.5) { flame_wall(&s, vec2f(in.uv.x - 2.0, in.uv.y), in.world, n); } else { lit_globe(&s, in.uv, n); }
     }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }
   }

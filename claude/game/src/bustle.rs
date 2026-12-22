@@ -1,5 +1,5 @@
 use crate::mesh::{material as m, Frame, Mesh};
-use crate::props::{person, turned};
+use crate::props::{person, toned, turned};
 use crate::street::{flat, up, Builder};
 use crate::track::{value_noise, Sample};
 use crate::world::Random;
@@ -8,11 +8,9 @@ use glam::{Vec2, Vec3};
 const TREAD: f32 = 0.80;
 const RISE: f32 = 0.42;
 const LOWEST: f32 = 1.15;
+const CROWDED: f32 = 3400.0;
+const FIRST_FLAG: f32 = 16.0;
 const SEAT_GAP: f32 = 0.52;
-
-fn toned(mesh: &mut Mesh, first: usize, uv: [f32; 2]) {
-    mesh.vertices[first..].iter_mut().for_each(|v| v.uv = uv);
-}
 
 fn fan(mesh: &mut Mesh, frame: Frame, tone: f32, shade: f32) {
     let uv = Vec2::new(tone, shade);
@@ -259,6 +257,7 @@ impl Builder<'_> {
     }
 
     fn flags(&mut self, p: Vec2, along: Vec2, turn: f32) {
+        let cloth = (FIRST_FLAG + self.city.flag as usize as f32) * 8.0;
         for k in 0..3 {
             let foot = p + along * (k as f32 - 1.0) * 2.4;
             let frame = self.standing(foot, along);
@@ -268,9 +267,8 @@ impl Builder<'_> {
             for i in 0..6 {
                 let (x0, x1) = (0.05 + i as f32 * 0.32, 0.05 + (i + 1) as f32 * 0.32);
                 let sag = |x: f32| x * x * 0.05;
-                for (y, material) in [(7.4, m::RED), (6.7, m::WHITE)] {
-                    mesh.panel([at(x0, y - sag(x0)), at(x1, y - sag(x1)), at(x1, y + 0.7 - sag(x1)), at(x0, y + 0.7 - sag(x0))], material);
-                }
+                let uv = [(x0, 0.0), (x1, 0.0), (x1, 1.0), (x0, 1.0)].map(|(x, v)| Vec2::new(cloth + 0.5 + x * 2.0, v));
+                mesh.quad([at(x0, 6.8 - sag(x0)), at(x1, 6.8 - sag(x1)), at(x1, 8.1 - sag(x1)), at(x0, 8.1 - sag(x0))], uv, m::AWNING);
             }
         }
     }
@@ -301,10 +299,11 @@ impl Builder<'_> {
 
     fn crowds(&mut self) {
         let count = (self.track.length / 4.0) as usize;
+        let share = (CROWDED / self.track.length).min(1.0);
         for i in 0..count {
             for side in 0..2 {
                 let s = i as f32 * 4.0;
-                let dense = (value_noise(s * 0.024, side as f32 * 9.0 + 2.0) - 0.30).max(0.0) * 11.0;
+                let dense = (value_noise(s * 0.024, side as f32 * 9.0 + 2.0) - 0.30).max(0.0) * 11.0 * share;
                 for _ in 0..dense as usize {
                     let [along, extra, turn, tone, shade] = [0; 5].map(|_| self.random.next());
                     let (p, _, out) = self.beside_road(s + along * 4.0, side, 2.7 + extra * extra * 6.0);
