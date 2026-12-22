@@ -150,7 +150,9 @@ fn road_strip(track: &Track) -> Vec<Chunk<GroundVertex>> {
                 let side = (d > 0.0) as usize;
                 let along = ahead[c] - behind[c];
                 let outermost = if track.street { 1 } else { 0 };
-                let across = here[(c + 1).min(columns - 1 - outermost)] - here[c.saturating_sub(1).max(outermost)];
+                let inner = c.clamp(outermost, columns - 1 - outermost);
+                let along = if inner == c { along } else { ahead[inner] - behind[inner] };
+                let across = here[(inner + 1).min(columns - 1 - outermost)] - here[inner.saturating_sub(1).max(outermost)];
                 let normal = across.cross(along).normalize();
                 vertices.push(GroundVertex {
                     pos: here[c].into(),

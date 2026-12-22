@@ -4,7 +4,8 @@ use crate::track::{mix, value_noise, Sample, Track};
 use crate::world::{Chunk, Random};
 use glam::{Vec2, Vec3};
 
-pub const BOARD_COUNT: u32 = 16;
+pub const CROWD_REACH: f32 = 320.0;
+const BOARD_COUNT: u32 = 16;
 const POST_GAP: f32 = 34.0;
 const MAST: f32 = 17.0;
 
@@ -554,7 +555,7 @@ impl Props<'_> {
         for i in 0..count {
             let s = (i as f32 + 0.5) * gap;
             let sample = track.at(s);
-            let stand = track.surroundings.stands.iter().find(|stand| (s - stand.at_m).rem_euclid(track.length) < stand.length_m);
+            let stand = track.surroundings.stands.iter().filter(|stand| !stand.open).find(|stand| (s - stand.at_m).rem_euclid(track.length) < stand.length_m);
             let side = match stand {
                 Some(stand) => stand.side.index(),
                 None if track.pit_share(&sample, 1) > 0.0 => 0,
@@ -780,6 +781,21 @@ fn tyre_stack(mesh: &mut Mesh, frame: Frame, at: Vec3, count: usize, compound: f
     }
 }
 
+fn part(mesh: &Mesh, reach: f32, wanted: impl Fn(u32) -> bool) -> Chunk<crate::mesh::Vertex> {
+    let mut places = vec![u32::MAX; mesh.vertices.len()];
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for index in mesh.indices.chunks(3).filter(|t| wanted(mesh.vertices[t[0] as usize].material)).flatten() {
+        let place = &mut places[*index as usize];
+        if *place == u32::MAX {
+            *place = vertices.len() as u32;
+            vertices.push(mesh.vertices[*index as usize]);
+        }
+        indices.push(*place);
+    }
+    Chunk { bounds: Bounds::around(vertices.iter().map(|v| &v.pos)), vertices, indices, reach }
+}
+
 pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
     let mut props = Props {
         track,
@@ -788,7 +804,7 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
     };
     props.barriers();
     props.boards();
-    for stand in &track.surroundings.stands {
+    for stand in track.surroundings.stands.iter().filter(|stand| !stand.open) {
         props.grandstand(stand.at_m, stand.length_m, stand.side.index(), stand.gap_m, stand.rows);
     }
     props.pit_building();
@@ -806,12 +822,11 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
         .meshes
         .into_iter()
         .filter(|mesh| !mesh.indices.is_empty())
-        .map(|mesh| Chunk {
-            bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)),
-            vertices: mesh.vertices,
-            indices: mesh.indices,
-            reach: f32::MAX,
+        .flat_map(|mesh| {
+            let crowd = |kind: u32| matches!(kind, m::PERSON | m::SKIN);
+            [(true, CROWD_REACH), (false, f32::MAX)].map(|(wanted, reach)| part(&mesh, reach, |kind| crowd(kind) == wanted))
         })
+        .filter(|chunk| !chunk.indices.is_empty())
         .collect();
     (chunks, lamps)
 }

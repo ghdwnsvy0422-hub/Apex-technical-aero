@@ -234,3 +234,59 @@ fn houses_by_the_road_have_real_depth() {
     assert!(shutters > 1500, "{shutters}");
     assert!(roofs > 100, "{roofs}");
 }
+
+#[test]
+fn piers_face_the_sky() {
+    let (_, world) = monaco();
+    let tops: Vec<f32> = world
+        .props
+        .iter()
+        .flat_map(|c| &c.vertices)
+        .filter(|v| v.material == material::QUAY && v.normal[1].abs() > 0.9 && (v.pos[1] - 0.85).abs() < 0.01)
+        .map(|v| v.normal[1])
+        .collect();
+    assert!(tops.len() > 100 && tops.iter().all(|y| *y > 0.0), "{} of {}", tops.iter().filter(|y| **y < 0.0).count(), tops.len());
+}
+
+#[test]
+fn race_day_fills_the_streets() {
+    let (track, world) = monaco();
+    let count = |kind: u32, seat: f32| {
+        let vertices = world.props.iter().flat_map(|c| &c.vertices);
+        vertices.filter(|v| v.material == kind && (seat < 0.0 || v.uv[1] == seat)).count()
+    };
+    assert!(count(material::STUCCO, 8.0) > 5000, "no parked cars");
+    assert!(count(material::PERSON, -1.0) > 150_000, "{}", count(material::PERSON, -1.0));
+    let open: Vec<_> = track.surroundings.stands.iter().filter(|s| s.open).collect();
+    assert!(open.len() >= 4);
+    for stand in open {
+        let at = track.at(stand.at_m + stand.length_m * 0.5);
+        let seats = world.props.iter().flat_map(|c| &c.vertices).filter(|v| v.material == material::SEAT);
+        let near = seats.filter(|v| Vec3::from(v.pos).distance(at.pos) < stand.length_m * 0.5 + 20.0).count();
+        assert!(near > 400, "{near} at {}", stand.at_m);
+    }
+}
+
+#[test]
+fn street_furniture_keeps_out_of_houses() {
+    let (_, world) = monaco();
+    let mut buried = 0;
+    let mut seen = 0;
+    for chunk in world.props.iter().filter(|c| c.reach < 1000.0) {
+        for v in chunk.vertices.iter().step_by(7).filter(|v| v.material == material::PERSON || v.uv[1] == 8.0) {
+            let p = Vec2::new(v.pos[0], v.pos[2]);
+            seen += 1;
+            buried += city().blocks_near(p).any(|b| b.holds(p) && !b.over && b.away(p) > 0.35 && v.pos[1] < b.low + b.tall) as usize;
+        }
+    }
+    assert!(seen > 10_000 && buried * 500 < seen, "{buried} of {seen}");
+}
+
+#[test]
+fn every_surface_has_a_direction() {
+    let (_, world) = monaco();
+    let bad = world.ground.iter().flat_map(|c| &c.vertices).filter(|v| !v.normal.iter().all(|n| n.is_finite())).count();
+    assert_eq!(bad, 0);
+    let bad = world.props.iter().flat_map(|c| &c.vertices).filter(|v| !v.normal.iter().all(|n| n.is_finite())).count();
+    assert_eq!(bad, 0);
+}

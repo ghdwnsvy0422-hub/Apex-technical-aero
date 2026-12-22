@@ -1,4 +1,4 @@
-use crate::city::{segment_distance, triangulate, Block, City};
+use crate::city::{area, segment_distance, triangulate, Block, City};
 use crate::light::Lamp;
 use crate::mesh::{material as m, Bounds, Frame, Mesh, Vertex};
 use crate::props::{person, turned};
@@ -49,18 +49,20 @@ pub struct Street {
     pub berths: Vec<Berth>,
 }
 
-struct Builder<'a> {
-    track: &'a Track,
-    city: &'a City,
+pub(crate) struct Builder<'a> {
+    pub(crate) track: &'a Track,
+    pub(crate) city: &'a City,
     cells: BTreeMap<(i32, i32, bool), Mesh>,
-    random: Random,
+    pub(crate) random: Random,
+    pub(crate) taken: Vec<(Vec2, f32)>,
+    pub(crate) fronts: Vec<(Vec2, Vec2, Vec2, f32)>,
 }
 
-fn up(p: Vec2, y: f32) -> Vec3 {
+pub(crate) fn up(p: Vec2, y: f32) -> Vec3 {
     Vec3::new(p.x, y, p.y)
 }
 
-fn flat(p: Vec3) -> Vec2 {
+pub(crate) fn flat(p: Vec3) -> Vec2 {
     Vec2::new(p.x, p.z)
 }
 
@@ -80,7 +82,7 @@ fn grown(ring: &[Vec2], out: f32) -> Vec<Vec2> {
 }
 
 pub fn build(track: &Track, city: &City) -> Street {
-    let mut builder = Builder { track, city, cells: BTreeMap::new(), random: Random::new(29) };
+    let mut builder = Builder { track, city, cells: BTreeMap::new(), random: Random::new(29), taken: Vec::new(), fronts: Vec::new() };
     for (i, block) in city.blocks.iter().enumerate() {
         builder.building(i, block);
     }
@@ -89,6 +91,7 @@ pub fn build(track: &Track, city: &City) -> Street {
     builder.piers();
     let berths = builder.harbour();
     builder.palms();
+    builder.bustle();
     let lamps = builder.tunnel();
     let props = builder
         .cells
@@ -100,17 +103,17 @@ pub fn build(track: &Track, city: &City) -> Street {
 }
 
 impl Builder<'_> {
-    fn mesh(&mut self, p: Vec2) -> &mut Mesh {
+    pub(crate) fn mesh(&mut self, p: Vec2) -> &mut Mesh {
         let key = (p / CELL).floor();
         self.cells.entry((key.x as i32, key.y as i32, false)).or_default()
     }
 
-    fn fine(&mut self, p: Vec2) -> &mut Mesh {
+    pub(crate) fn fine(&mut self, p: Vec2) -> &mut Mesh {
         let key = (p / FINE_CELL).floor();
         self.cells.entry((key.x as i32, key.y as i32, true)).or_default()
     }
 
-    fn away(&self, p: Vec2) -> f32 {
+    pub(crate) fn away(&self, p: Vec2) -> f32 {
         self.track.samples.iter().step_by(2).map(|s| flat(s.pos).distance_squared(p)).fold(f32::MAX, f32::min).sqrt()
     }
 
@@ -193,7 +196,7 @@ impl Builder<'_> {
                 self.mesh(centre).quad([up(inner[i], deck), up(inner[k], deck), up(inner[k], top), up(inner[i], top)], [tone(0.0); 4], m::STUCCO);
                 self.mesh(centre).quad([up(inner[i], top), up(inner[k], top), up(ring[k], top), up(ring[i], top)], [tone(2.0); 4], m::STUCCO);
             }
-            for _ in 0..(block.area() / 160.0).clamp(1.0, 5.0) as usize {
+            for _ in 0..(block.area() / 130.0).clamp(1.0, 16.0) as usize {
                 let p = centre + Vec2::new(pick.range(-0.55, 0.55), pick.range(-0.55, 0.55)) * block.reach;
                 let half = Vec2::new(pick.range(0.8, 2.6), pick.range(0.8, 2.0));
                 let ahead = (edges[0].1 - edges[0].0).normalize_or(Vec2::X);
@@ -253,6 +256,7 @@ impl Builder<'_> {
             }
             if self.away(middle) < 45.0 && !block.over {
                 let shade = (pick.next() * 8.0).floor();
+                self.fronts.push((*a, e, out, length));
                 for k in (0..bays as usize).filter(|k| (k / 2) % 2 == 0) {
                     let ends = [(k as f32 + 0.06) * bay, (k as f32 + 0.94) * bay];
                     let wall = |t: f32, y: f32, d: f32| up(*a + e * t + out * d, street + y);
@@ -570,6 +574,7 @@ impl Builder<'_> {
             if closed {
                 let ring = &pier[..pier.len() - 1];
                 for t in triangulate(ring) {
+                    let t = if area(ring) > 0.0 { [t[0], t[2], t[1]] } else { t };
                     let c = t.map(|i| up(ring[i], PIER_TOP));
                     let uv = t.map(|i| ring[i]);
                     self.mesh(ring[0]).quad([c[0], c[1], c[2], c[2]], [uv[0], uv[1], uv[2], uv[2]], m::QUAY);
@@ -704,13 +709,21 @@ impl Builder<'_> {
         }
     }
 
-    fn free(&self, p: Vec2, room: f32) -> bool {
+    pub(crate) fn in_pits(&self, p: Vec2) -> bool {
+        self.track.samples.iter().filter(|s| s.pit > 0.02).any(|s| {
+            let away = p - flat(s.pos);
+            let d = away.dot(flat(s.right));
+            d > 0.0 && d < self.track.pit_wall + 33.0 && away.dot(flat(s.tangent)).abs() < self.track.step * 2.0
+        })
+    }
+
+    pub(crate) fn free(&self, p: Vec2, room: f32) -> bool {
         let located = self.track.locate(p.x, p.y, None);
         let sample = self.track.interpolated(located.index, located.blend);
         let side = (located.d > 0.0) as usize;
         let away = flat(sample.pos).distance(p);
         let pit = side == 1 && sample.pit > 0.02 && away < 46.0;
-        !pit && !self.track.in_tunnel(located.s, 8.0) && away > sample.barrier[side] + room && !crate::props::in_front_of_stand(self.track, located.s, side) && self.city.sea(p.x, p.y) < -room - 0.4 && self.city.clear(p, room)
+        !pit && !self.in_pits(p) && !self.track.in_tunnel(located.s, 8.0) && away > sample.barrier[side] + room && !crate::props::in_front_of_stand(self.track, located.s, side) && self.city.sea(p.x, p.y) < -room - 0.4 && self.city.clear(p, room)
     }
 
     fn palms(&mut self) {
@@ -738,6 +751,7 @@ impl Builder<'_> {
         for p in places {
             let height = track.terrain_height(p.x, p.y).0;
             self.palm(p, height);
+            self.taken.push((p, 0.6));
         }
     }
 
@@ -828,7 +842,7 @@ impl Builder<'_> {
 
 pub fn trees(track: &Track, city: &City) -> Vec<PlantPatch> {
     let mut random = Random::new(3);
-    let probe = Builder { track, city, cells: BTreeMap::new(), random: Random::new(1) };
+    let probe = Builder { track, city, cells: BTreeMap::new(), random: Random::new(1), taken: Vec::new(), fronts: Vec::new() };
     let mut plants = Vec::new();
     let mut plant = |p: Vec2, random: &mut Random| {
         let pine = random.next() < 0.35;

@@ -120,9 +120,15 @@
   ],
   "surroundings": {
     "kind": "street",
-    "stands": [
-      { "at_m": 2110, "length_m": 78, "gap_m": 1.0, "rows": 12, "side": "right" }
-    ],
+    "stands": [{"at_m": 2110, "length_m": 78, "gap_m": 1.0, "rows": 12, "side": "right"},
+      {"at_m": 186, "length_m": 84, "gap_m": 2.9, "rows": 8, "side": "left", "open": true},
+      {"at_m": 840, "length_m": 84, "gap_m": 2.9, "rows": 8, "side": "right", "open": true},
+      {"at_m": 888, "length_m": 60, "gap_m": 2.9, "rows": 8, "side": "left", "open": true},
+      {"at_m": 1020, "length_m": 150, "gap_m": 2.9, "rows": 7, "side": "right", "open": true},
+      {"at_m": 2376, "length_m": 144, "gap_m": 2.9, "rows": 9, "side": "right", "open": true},
+      {"at_m": 2568, "length_m": 186, "gap_m": 2.9, "rows": 9, "side": "right", "open": true},
+      {"at_m": 2688, "length_m": 150, "gap_m": 2.9, "rows": 7, "side": "left", "open": true},
+      {"at_m": 2960, "length_m": 150, "gap_m": 2.9, "rows": 6, "side": "left", "open": true}],
     "screens": [],
     "gantries_m": [2230],
     "tunnel": { "from_m": 1504, "to_m": 1865 }

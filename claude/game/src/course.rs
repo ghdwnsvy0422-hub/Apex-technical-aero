@@ -83,6 +83,8 @@ pub struct Stand {
     pub gap_m: f32,
     pub rows: usize,
     pub side: Side,
+    #[serde(default)]
+    pub open: bool,
 }
 
 #[derive(Deserialize, Clone, Debug)]

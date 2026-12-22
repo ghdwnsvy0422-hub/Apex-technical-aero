@@ -1050,7 +1050,23 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 59u: {
       let kind = in.uv.y;
       let dirt = stains(in.world, 0.9);
-      if (kind > 6.5) {
+      if (kind > 10.5 && kind < 11.5) {
+        let petal = array<vec3f, 4>(vec3f(0.36, 0.03, 0.12), vec3f(0.55, 0.50, 0.46), vec3f(0.42, 0.03, 0.02), vec3f(0.48, 0.30, 0.05))[u32(hash21(floor(in.world.xz * 0.4)) * 3.99)];
+        let spot = noise(in.world.xz * 27.0 + in.world.y * 23.0);
+        s.albedo = mix(vec3f(0.028, 0.050, 0.016), petal, smoothstep(0.50, 0.62, spot)) * mix(0.6, 1.1, noise(in.world.zy * 40.0));
+        s.normal = normalize(n + (vec3f(spot, noise(in.world.zy * 21.0), noise(in.world.yx * 25.0)) - 0.5) * 1.3);
+        s.translucency = 0.2;
+      } else if (kind > 11.5) {
+        s.albedo = vec3f(0.010, 0.012, 0.013);
+        s.coat = 1.0;
+      } else if (kind > 8.5 && kind < 9.5) {
+        s.albedo = vec3f(0.62, 0.60, 0.55);
+        s.emission = vec3f(3.4, 2.7, 1.8) * frame.lens.w;
+      } else if (kind > 7.5 && kind < 8.5) {
+        let paint = array<vec3f, 8>(vec3f(0.62, 0.63, 0.64), vec3f(0.016, 0.017, 0.019), vec3f(0.17, 0.175, 0.18), vec3f(0.34, 0.35, 0.36), vec3f(0.030, 0.055, 0.14), vec3f(0.30, 0.022, 0.018), vec3f(0.05, 0.085, 0.06), vec3f(0.44, 0.40, 0.31));
+        s.albedo = paint[u32(in.uv.x) % 8u];
+        s.coat = 1.0;
+      } else if (kind > 6.5) {
         let leaf = noise(in.world.xz * 23.0 + in.world.y * 17.0);
         s.albedo = mix(vec3f(0.018, 0.034, 0.012), vec3f(0.075, 0.105, 0.034), leaf);
         s.normal = normalize(n + (vec3f(leaf, noise(in.world.zy * 21.0), noise(in.world.yx * 25.0)) - 0.5) * 1.3);
@@ -1071,10 +1087,12 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       } else { s.albedo = mix(plaster_tone(floor(in.uv.x)), vec3f(0.20, 0.185, 0.16), dirt * 0.45); }
       s.roughness = select(0.85, 0.50, kind > 2.5 && kind < 4.8);
       if (kind > 4.5 && kind < 6.0) { s.roughness = 0.05; }
+      if (kind > 7.5 && kind < 8.5) { s.roughness = 0.35; }
+      if (kind > 11.5) { s.roughness = 0.05; }
     }
     case 60u: {
       let tile = untiled(in.uv * 0.42, 12, 0.10);
-      s.albedo = tile.colour.rgb * mix(0.75, 1.25, layered_noise(in.world.xz * 0.4)) * vec3f(1.10, 0.98, 0.90);
+      s.albedo = mix(tile.colour.rgb, vec3f(grey(tile.colour.rgb)), 0.42) * mix(0.55, 0.95, layered_noise(in.world.xz * 0.4));
       s.normal = perturb(n, vec3f(1.0, 0.0, 0.0), tile.normal, 1.0);
       s.roughness = 0.80;
     }
