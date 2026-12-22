@@ -1,4 +1,5 @@
 use apex::city::City;
+use apex::mesh::material;
 use apex::{track::Track, world::World};
 use glam::{Vec2, Vec3};
 use std::sync::OnceLock;
@@ -101,4 +102,59 @@ fn the_road_and_its_walls_stay_dry() {
         }
     }
     assert!(closest.0 < 0.0, "{closest:?}");
+}
+
+#[test]
+fn boats_float_clear_of_each_other() {
+    let (_, world) = monaco();
+    assert!(world.berths.len() > 60, "{}", world.berths.len());
+    for berth in &world.berths {
+        for p in berth.outline() {
+            assert!(city().sea(p.x, p.y) > 0.0, "{p}");
+        }
+    }
+    for (i, a) in world.berths.iter().enumerate() {
+        assert!(world.berths[i + 1..].iter().all(|b| !a.touches(b)), "{}", a.centre);
+    }
+}
+
+#[test]
+fn the_tunnel_covers_the_road_and_leaves_room_to_drive() {
+    let (track, world) = monaco();
+    let tunnel = track.surroundings.tunnel.unwrap();
+    let above = |s: f32| {
+        let sample = track.at(s);
+        let mut lowest = f32::MAX;
+        for chunk in &world.props {
+            for t in chunk.indices.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(chunk.vertices[t[k] as usize].pos));
+                let flat = |p: Vec3| Vec2::new(p.x - sample.pos.x, p.z - sample.pos.z);
+                let (u, v, w) = (flat(a), flat(b), flat(c));
+                let turns = [u.perp_dot(v), v.perp_dot(w), w.perp_dot(u)];
+                if turns.iter().all(|k| *k > 0.0) || turns.iter().all(|k| *k < 0.0) {
+                    let area: f32 = turns.iter().sum();
+                    let height = (a.y * turns[1] + b.y * turns[2] + c.y * turns[0]) / area - sample.pos.y;
+                    lowest = lowest.min(height);
+                }
+            }
+        }
+        lowest
+    };
+    for t in [0.113, 0.517, 0.923] {
+        let clear = above(tunnel.from_m + (tunnel.to_m - tunnel.from_m) * t);
+        assert!((4.0..7.0).contains(&clear), "{clear}");
+    }
+    assert!(above(tunnel.to_m + 60.0) > 100.0);
+}
+
+#[test]
+fn every_kind_of_street_scenery_is_there() {
+    let (_, world) = monaco();
+    let mut seen = std::collections::BTreeSet::new();
+    for chunk in &world.props {
+        seen.extend(chunk.vertices.iter().map(|v| v.material));
+    }
+    for wanted in [material::STUCCO, material::FACADE, material::TILES, material::AWNING, material::FROND, material::HULL, material::QUAY, material::TUNNEL, material::TUBE, material::RAIL] {
+        assert!(seen.contains(&wanted), "material {wanted} is missing");
+    }
 }

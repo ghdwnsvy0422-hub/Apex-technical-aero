@@ -16,6 +16,7 @@ struct Frame {
   marks: vec4f,
   lens: vec4f,
   shades: array<mat4x4f, 4>,
+  cover: array<vec4f, 12>,
 }
 
 struct Lamp {
@@ -183,7 +184,7 @@ fn reflected(direction: vec3f, roughness: f32, local: f32) -> vec3f {
 }
 
 fn lamp_cell(world: vec3f) -> u32 {
-  if (frame.lens.w <= 0.0) { return 0u; }
+  if (frame.lens.w <= 0.0 && frame.cover[0].w <= 0.0) { return 0u; }
   let origin = vec2f(bitcast<f32>(lamp_cells[0]), bitcast<f32>(lamp_cells[1]));
   let at = floor((world.xz - origin) / LAMP_CELL);
   let size = vec2f(f32(lamp_cells[2]), f32(lamp_cells[3]));
@@ -196,7 +197,7 @@ fn lamp_strength(lamp: Lamp, toward: vec3f, distance: f32) -> vec3f {
   let near = distance / lamp.place.w;
   let window = max(1.0 - near * near * near * near, 0.0);
   let far = distance / 22.0;
-  return lamp.colour.rgb * frame.lens.w * beam * window * window / (1.0 + far * far);
+  return lamp.colour.rgb * max(frame.lens.w, lamp.aim.w) * beam * window * window / (1.0 + far * far);
 }
 
 fn box_shade(p: vec3f, ray: vec3f, centre: vec3f, half_size: vec3f) -> f32 {
@@ -278,6 +279,24 @@ fn lamp_glow(world: vec3f) -> vec3f {
   return light;
 }
 
+fn sheltered(world: vec3f) -> f32 {
+  if (frame.cover[0].w <= 0.0) { return 1.0; }
+  var inside = 0.0;
+  for (var i = 0; i < 11; i++) {
+    let a = frame.cover[i].xyz;
+    let along = frame.cover[i + 1].xyz - a;
+    let t = clamp(dot(world.xz - a.xz, along.xz) / dot(along.xz, along.xz), 0.0, 1.0);
+    let at = a + along * t;
+    let aside = distance(world.xz, at.xz);
+    if (aside < frame.cover[0].w && world.y < at.y + 5.75 && world.y > at.y - 2.0) {
+      let along_all = (f32(i) + t) / 11.0 * frame.cover[1].w;
+      let portal = min(along_all, frame.cover[1].w - along_all);
+      inside = max(inside, 1.0 - exp(-max(portal, 0.0) / 11.0));
+    }
+  }
+  return mix(1.0, 0.13, inside);
+}
+
 fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
   return shade_from(s, world, world, pixel);
 }
@@ -295,7 +314,7 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
   let f0 = mix(vec3f(0.04) * (1.0 - s.translucency * 0.7), s.albedo, s.metallic);
   let diffuse_colour = s.albedo * (1.0 - s.metallic);
   let around = textureLoad(occlusion, clamp(vec2i(pixel * frame.options.y), vec2i(0), vec2i(textureDimensions(occlusion)) - 1), 0);
-  let ao = min(s.occlusion, mix(1.0, around.a, frame.options.x));
+  let ao = min(s.occlusion, mix(1.0, around.a, frame.options.x)) * sheltered(world);
 
   var light = vec3f(0.0);
   var sun = 0.0;

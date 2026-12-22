@@ -439,14 +439,14 @@ impl Track {
         let sample = &self.samples[index];
         let Some(city) = &self.city else { return self.profile(sample, d).0 };
         let p = sample.pos + sample.right * d;
-        self.city_height(city, sample, index as f32 * self.step, d, p.x, p.z)
+        self.city_height(city, sample, d, p.x, p.z)
     }
 
     pub fn in_tunnel(&self, s: f32, margin: f32) -> bool {
         self.surroundings.tunnel.is_some_and(|t| s > t.from_m - margin && s < t.to_m + margin)
     }
 
-    fn city_height(&self, city: &City, sample: &Sample, s: f32, signed: f32, x: f32, z: f32) -> f32 {
+    fn city_height(&self, city: &City, sample: &Sample, signed: f32, x: f32, z: f32) -> f32 {
         let side = (signed >= 0.0) as usize;
         let (base, _) = self.profile(sample, signed);
         let edge = sample.barrier[side];
@@ -454,8 +454,6 @@ impl Track {
         if side == 1 && sample.pit > 0.5 {
             return mix(base, raw, smoothstep(PIT_REACH, PIT_REACH + 6.0, signed));
         }
-        let covered = self.in_tunnel(s, 14.0);
-        let raw = if covered { raw.min(base + 1.0) } else { raw };
         mix(base, raw, smoothstep(edge + 1.0, edge + OPEN_REACH, signed.abs()))
     }
 
@@ -644,7 +642,7 @@ impl Track {
         let nearest = Vec2::new(x - sample.pos.x, z - sample.pos.z).length();
         let signed = if located.d >= 0.0 { nearest } else { -nearest };
         if let Some(city) = &self.city {
-            return (self.city_height(city, &sample, located.s, signed, x, z), nearest);
+            return (self.city_height(city, &sample, signed, x, z), nearest);
         }
         let (base, _) = self.profile(&sample, signed);
         let rise = smoothstep(60.0, 420.0, nearest);

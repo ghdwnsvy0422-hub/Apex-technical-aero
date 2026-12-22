@@ -63,6 +63,11 @@ impl Lamp {
         lamp
     }
 
+    pub fn always(mut self) -> Lamp {
+        self.spare = 1.0;
+        self
+    }
+
     pub fn light(&self, p: Vec3, normal: Vec3) -> Vec3 {
         let to = Vec3::from(self.pos) - p;
         let distance = to.length();

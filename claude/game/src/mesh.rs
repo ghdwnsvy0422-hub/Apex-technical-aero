@@ -105,6 +105,16 @@ pub mod material {
     pub const BIG_SCREEN: u32 = 55;
     pub const SKIN: u32 = 56;
     pub const FLOODLIGHT: u32 = 57;
+    pub const FACADE: u32 = 58;
+    pub const STUCCO: u32 = 59;
+    pub const TILES: u32 = 60;
+    pub const AWNING: u32 = 61;
+    pub const FROND: u32 = 62;
+    pub const HULL: u32 = 63;
+    pub const QUAY: u32 = 64;
+    pub const TUNNEL: u32 = 65;
+    pub const TUBE: u32 = 66;
+    pub const RAIL: u32 = 67;
 }
 
 #[derive(Default, Clone)]

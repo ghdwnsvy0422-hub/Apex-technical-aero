@@ -401,6 +401,146 @@ struct Shaded {
   alpha: f32,
 }
 
+fn plaster_tone(seed: f32) -> vec3f {
+  let tones = array<vec3f, 8>(
+    vec3f(0.62, 0.55, 0.42), vec3f(0.66, 0.60, 0.50), vec3f(0.60, 0.45, 0.32), vec3f(0.68, 0.65, 0.60),
+    vec3f(0.64, 0.50, 0.40), vec3f(0.62, 0.53, 0.33), vec3f(0.70, 0.68, 0.64), vec3f(0.55, 0.42, 0.34));
+  return tones[u32(seed) % 8u] * mix(0.88, 1.06, hash21(vec2f(seed, 3.0)));
+}
+
+fn window_glass(s: ptr<function, Surface>, cell: vec2f, seed: f32, at: vec2f, n: vec3f) {
+  let pick = hash21(cell + seed * 7.0);
+  let curtain = step(0.45, pick) * smoothstep(0.10 + pick * 0.25, 0.13 + pick * 0.25, abs(at.x - 0.5) * 2.0);
+  let lit = step(0.60, hash21(cell * 1.7 + seed + 4.0));
+  let room = mix(vec3f(0.012, 0.013, 0.014), vec3f(0.20, 0.185, 0.16), curtain * 0.7);
+  (*s).albedo = room;
+  (*s).roughness = 0.05;
+  (*s).coat = 1.0;
+  let lean = (vec3f(hash21(cell + 1.0), hash21(cell + 2.0), hash21(cell + 3.0)) - 0.5) * 0.012;
+  (*s).normal = normalize(n + lean);
+  let warm = mix(vec3f(1.0, 0.62, 0.30), vec3f(0.95, 0.85, 0.70), hash21(cell + 6.0));
+  (*s).emission = warm * lit * frame.lens.w * mix(0.35, 1.4, hash21(cell + 8.0)) * mix(1.0, 0.55, curtain);
+}
+
+fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
+  let code = floor(in.uv.x / 64.0);
+  let bay = in.uv.x - code * 64.0;
+  let seed = floor(code / 4.0);
+  let style = code - seed * 4.0;
+  let floors = floor(in.uv.y / 128.0);
+  let level = in.uv.y - floors * 128.0 - 8.0;
+  let pw = max(vec2f(fwidth(in.uv.x), fwidth(in.uv.y)), vec2f(0.0015));
+  let cell = vec2f(floor(bay), floor(level));
+  let at = vec2f(fract(bay), fract(level));
+  let v = normalize(frame.eye.xyz - in.world);
+  let along = normalize(cross(n, vec3f(0.0, 1.0, 0.0)));
+  let facing = max(dot(v, n), 0.12);
+  let slide = vec2f(dot(v, along) / 3.3, v.y / 3.1) / facing;
+  let detail = 1.0 - smoothstep(0.18, 0.55, max(pw.x, pw.y));
+  let tone = plaster_tone(seed);
+  let dirt = stains(in.world, max(level, 0.0) + 0.05);
+  let rough_cast = untiled(vec2f(bay * 3.3, level * 3.1) * 0.35, 10, 0.12);
+  let grain = clamp(grey(rough_cast.colour.rgb) / max(grey(mean_colour(10)), 1e-3), 0.6, 1.35);
+  var wall = mix(tone, select(tone, vec3f(0.68, 0.67, 0.64), style > 0.5), 0.75) * mix(1.0, grain, 0.7);
+  wall = mix(wall, vec3f(0.19, 0.175, 0.15), dirt * 0.40);
+  (*s).albedo = wall;
+  (*s).roughness = 0.86;
+  (*s).normal = perturb(n, along, rough_cast.normal, 0.35);
+  if (level < -0.02 || level > floors - 0.06) { return; }
+  var low = vec2f(0.32, 0.03);
+  var high = vec2f(0.68, 0.76);
+  var recess = 0.24;
+  if (style > 1.5) {
+    low = vec2f(0.03, 0.10);
+    high = vec2f(0.97, 0.95);
+    recess = 0.10;
+  } else if (style > 0.5) {
+    low = vec2f(0.06, 0.02);
+    high = vec2f(0.94, 0.80);
+    recess = 0.35;
+  }
+  let shop = cell.y < 0.5 && style < 1.5;
+  if (shop) {
+    low = vec2f(0.10, 0.10);
+    high = vec2f(0.90, 0.80);
+    recess = 0.30;
+  }
+  if (bay < 0.2 && fwidth(bay) < 0.02 && pw.x < 0.01 && style < 1.5 && !shop) { low.x = max(low.x, 0.2); }
+  let opening = band(at.x, low.x, high.x, pw.x * 0.6) * band(at.y, low.y, high.y, pw.y * 0.6);
+  let deep = at - slide * recess * detail;
+  let seen = band(deep.x, low.x, high.x, pw.x * 0.6) * band(deep.y, low.y, high.y, pw.y * 0.6);
+  if (style < 0.5 && !shop) {
+    let trim = band(at.x, low.x - 0.05, high.x + 0.05, pw.x) * band(at.y, low.y - 0.01, high.y + 0.07, pw.y) * (1.0 - opening);
+    (*s).albedo = mix((*s).albedo, vec3f(0.62, 0.60, 0.55), trim * 0.8);
+    let leaf = max(band(at.x, 0.09, 0.265, pw.x), band(at.x, 0.735, 0.91, pw.x)) * band(at.y, 0.03, 0.75, pw.y);
+    let dye = array<vec3f, 5>(vec3f(0.045, 0.13, 0.085), vec3f(0.10, 0.17, 0.20), vec3f(0.22, 0.12, 0.065), vec3f(0.36, 0.35, 0.32), vec3f(0.06, 0.10, 0.065))[u32(seed) % 5u];
+    let slat = mix(mix(0.55, 1.15, smoothstep(0.2, 0.8, fract(at.y * 42.0))), 0.9, smoothstep(0.004, 0.014, pw.y));
+    let kept = step(0.06, hash21(cell + seed + 20.0));
+    (*s).albedo = mix((*s).albedo, dye * slat, leaf * kept);
+    (*s).roughness = mix((*s).roughness, 0.6, leaf * kept);
+    let string_course = band(at.y, 0.965, 1.0, pw.y);
+    (*s).albedo = mix((*s).albedo, vec3f(0.60, 0.58, 0.53), string_course * 0.6);
+  }
+  if (opening <= 0.0) { return; }
+  let span = (deep - low) / (high - low);
+  var panes = vec2f(2.0, select(3.0, 1.0, style > 0.5 || shop));
+  if (style > 0.5) { panes.x = 3.0; }
+  let grid = abs(fract(span * panes - 0.5) - 0.5) / panes * (high - low);
+  let edge = min(deep - low, high - deep);
+  let gap = min(min(grid.x * 3.3, grid.y * 3.1), min(edge.x * 3.3, edge.y * 3.1));
+  let bars = (1.0 - smoothstep(0.035, 0.035 + max(pw.x, pw.y) * 3.0, gap)) * mix(0.35, 1.0, detail);
+  let base_normal = (*s).normal;
+  var glass = plain_surface(n);
+  window_glass(&glass, cell, seed + style * 50.0, span, n);
+  if (shop) {
+    let goods = hash21(floor(vec2f(bay * 9.0, level * 7.0)) + seed);
+    glass.albedo = mix(vec3f(0.03), vec3f(0.16, 0.12, 0.09), step(0.7, goods) * step(span.y, 0.5));
+    glass.emission = vec3f(1.0, 0.82, 0.58) * mix(0.05, 1.8, step(0.25, hash21(vec2f(cell.x * 0.5, seed)))) * frame.lens.w * mix(0.5, 1.0, span.y);
+  }
+  let frame_tone = select(select(vec3f(0.58, 0.57, 0.54), vec3f(0.045, 0.047, 0.05), style > 0.5), vec3f(0.05, 0.045, 0.04), shop);
+  glass.albedo = mix(glass.albedo, frame_tone, bars);
+  glass.roughness = mix(glass.roughness, 0.5, bars);
+  glass.coat *= 1.0 - bars;
+  glass.emission *= 1.0 - bars;
+  let reveal = opening * (1.0 - seen);
+  let shade_top = mix(1.0, smoothstep(0.0, 0.30, high.y - deep.y) * 0.6 + 0.4, detail);
+  (*s).albedo = mix((*s).albedo, glass.albedo, opening);
+  (*s).albedo = mix((*s).albedo, wall * 0.42, reveal * detail);
+  (*s).roughness = mix((*s).roughness, glass.roughness, seen * opening);
+  (*s).coat = glass.coat * seen * opening * mix(0.7, 1.0, detail);
+  (*s).normal = normalize(mix(base_normal, glass.normal, opening));
+  (*s).emission = glass.emission * seen * opening;
+  (*s).occlusion = min((*s).occlusion, mix(1.0, shade_top, opening));
+}
+
+fn hull(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
+  let tone = in.uv.x;
+  let kind = in.uv.y;
+  let white = vec3f(0.70, 0.71, 0.715);
+  if (kind > 50.0) {
+    let plank = fract(in.uv.x / 0.09);
+    let line = 1.0 - smoothstep(0.04, 0.10 + fwidth(in.uv.x) * 8.0, min(plank, 1.0 - plank));
+    (*s).albedo = vec3f(0.33, 0.20, 0.105) * mix(0.8, 1.15, noise(in.uv * vec2f(11.0, 0.7))) * (1.0 - line * 0.55 * exp(-fwidth(in.uv.x) * 20.0));
+    (*s).roughness = 0.7;
+    return;
+  }
+  (*s).albedo = white;
+  (*s).roughness = 0.22;
+  (*s).coat = 0.8;
+  if (kind > 2.5) {
+    (*s).albedo = vec3f(0.008, 0.010, 0.012);
+    (*s).roughness = 0.04;
+    (*s).emission = vec3f(1.0, 0.76, 0.48) * frame.lens.w * 0.55 * step(0.35, hash21(floor(in.world.xz * 0.35) + tone * 31.0));
+    return;
+  }
+  if (kind < 0.9) {
+    if (tone > 0.93) { (*s).albedo = vec3f(0.10, 0.115, 0.125); }
+    else if (tone > 0.78) { (*s).albedo = vec3f(0.010, 0.019, 0.050); }
+    let boot = 1.0 - smoothstep(0.14, 0.17, in.world.y);
+    (*s).albedo = mix((*s).albedo, vec3f(0.018, 0.020, 0.026), boot);
+  }
+}
+
 fn object_surface(in: ObjectOut, front: bool) -> Shaded {
   let face = select(-1.0, 1.0, front);
   let n = normalize(in.normal) * face;
@@ -856,6 +996,96 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo = mix(vec3f(0.05), vec3f(0.42, 0.42, 0.38), bead * 0.3);
       s.roughness = 0.15;
       s.emission = vec3f(1.0, 0.97, 0.91) * bead * frame.lens.w * 34.0;
+    }
+    case 58u: { facade(&s, in, n); }
+    case 59u: {
+      let kind = in.uv.y;
+      let dirt = stains(in.world, 0.9);
+      if (kind > 1.5) { s.albedo = mix(vec3f(0.58, 0.565, 0.53), vec3f(0.30, 0.285, 0.25), dirt * 0.65); }
+      else if (kind > 0.5) {
+        s.albedo = mix(vec3f(0.30, 0.285, 0.26), vec3f(0.17, 0.165, 0.16), layered_noise(in.world.xz * 0.5));
+      } else { s.albedo = mix(plaster_tone(floor(in.uv.x)), vec3f(0.20, 0.185, 0.16), dirt * 0.45); }
+      s.roughness = 0.85;
+    }
+    case 60u: {
+      let tile = untiled(in.uv * 0.42, 12, 0.10);
+      s.albedo = tile.colour.rgb * mix(0.75, 1.25, layered_noise(in.world.xz * 0.4)) * vec3f(1.10, 0.98, 0.90);
+      s.normal = perturb(n, vec3f(1.0, 0.0, 0.0), tile.normal, 1.0);
+      s.roughness = 0.80;
+    }
+    case 61u: {
+      let shade_index = floor(in.uv.x / 8.0 + 0.001);
+      let along = in.uv.x - shade_index * 8.0;
+      let stripe = step(0.5, fract(along / 0.36));
+      let dye = array<vec3f, 4>(vec3f(0.03, 0.11, 0.07), vec3f(0.33, 0.03, 0.025), vec3f(0.03, 0.07, 0.20), vec3f(0.38, 0.24, 0.07))[u32(shade_index) % 4u];
+      s.albedo = mix(dye, select(vec3f(0.60, 0.58, 0.52), dye, shade_index > 3.5), mix(stripe, 0.5, smoothstep(0.1, 0.4, fwidth(along))));
+      s.roughness = 0.9;
+      s.translucency = 0.35;
+    }
+    case 62u: {
+      if (in.uv.y > 5.0) {
+        let up_trunk = in.uv.y - 10.0;
+        let ring = abs(fract(up_trunk * 7.0 + noise(vec2f(in.uv.x * 9.0, up_trunk * 3.0)) * 0.6) - 0.5) * 2.0;
+        s.albedo = mix(vec3f(0.095, 0.070, 0.048), vec3f(0.21, 0.165, 0.12), ring) * mix(0.7, 1.1, noise(vec2f(in.uv.x * 20.0, up_trunk * 5.0)));
+        s.roughness = 0.95;
+      } else {
+        let leaflet = abs(fract(in.uv.x * 21.0 - in.uv.y * 1.6) - 0.5) * 2.0;
+        let soft = clamp(fwidth(in.uv.x * 21.0), 0.02, 1.0);
+        alpha = mix(1.0 - smoothstep(0.68 - soft * 0.3, 0.72 + soft * 0.3, leaflet), 0.62, smoothstep(0.35, 0.9, soft));
+        alpha = max(alpha, 1.0 - smoothstep(0.03, 0.06, in.uv.y));
+        if (alpha < 0.25) { alpha = 0.0; }
+        s.albedo = mix(vec3f(0.040, 0.075, 0.020), vec3f(0.115, 0.125, 0.040), hash21(floor(in.world.xz * 3.0)) * 0.6 + in.uv.x * 0.3);
+        s.roughness = 0.55;
+        s.translucency = 0.35;
+      }
+    }
+    case 63u: { hull(&s, in, n); }
+    case 64u: {
+      if (in.uv.y > 19.0) {
+        s.albedo = vec3f(0.42, 0.405, 0.375) * mix(0.75, 1.08, layered_noise(in.uv * vec2f(1.1, 3.0)));
+        s.albedo *= mix(0.55, 1.0, smoothstep(0.006, 0.014 + fwidth(in.uv.x), abs(fract(in.uv.x / 1.6) - 0.5) * 1.6));
+        s.roughness = 0.78;
+      } else {
+        let stone = untiled(in.uv * 0.45, 13, 0.12);
+        let wet = 1.0 - smoothstep(0.25, 0.75, in.world.y + (noise(in.uv * vec2f(1.3, 0.2)) - 0.5) * 0.5);
+        s.albedo = vec3f(0.33, 0.305, 0.26) * clamp(grey(stone.colour.rgb) / max(grey(mean_colour(13)), 1e-3), 0.4, 1.5);
+        s.albedo = mix(s.albedo, vec3f(0.028, 0.040, 0.022), wet * 0.85);
+        s.normal = perturb(n, vec3f(0.0, 1.0, 0.0), stone.normal, 0.9);
+        s.roughness = mix(0.85, 0.30, wet);
+      }
+    }
+    case 65u: {
+      let pour = untiled(in.uv * 0.3, 9, 0.12);
+      let grain = clamp(grey(pour.colour.rgb) / max(grey(mean_colour(9)), 1e-3), 0.5, 1.4);
+      s.albedo = mix(vec3f(0.30, 0.295, 0.28), vec3f(0.11, 0.105, 0.10), stains(in.world, 0.8) * 0.5) * grain;
+      if (in.uv.y < 6.5) {
+        let paint = band(in.uv.y, 1.1, 3.1, 0.02);
+        s.albedo = mix(s.albedo, vec3f(0.56, 0.55, 0.52) * mix(0.8, 1.05, grain - 0.4), paint * 0.8);
+        s.albedo = mix(s.albedo, vec3f(0.42, 0.025, 0.018), band(in.uv.y, 3.1, 3.35, 0.02) * 0.9);
+      }
+      let joint = abs(fract(in.uv.x / 6.0) - 0.5) * 6.0;
+      s.albedo *= mix(0.45, 1.0, smoothstep(0.02, 0.05 + fwidth(in.uv.x), joint));
+      s.roughness = 0.72;
+    }
+    case 66u: { s.albedo = vec3f(0.6); s.emission = vec3f(4.6, 4.2, 3.6) * step(n.y, -0.5) + vec3f(0.8, 0.74, 0.62); }
+    case 67u: {
+      let glazed = in.uv.y > 3.5;
+      let y = in.uv.y - select(0.0, 4.0, glazed);
+      let pw = max(fwidth(in.uv.x), fwidth(in.uv.y));
+      let hand = smoothstep(0.93 - pw, 0.93 + pw, y);
+      if (glazed) {
+        alpha = max(0.42, hand);
+        s.albedo = mix(vec3f(0.10, 0.14, 0.145), vec3f(0.55), hand);
+        s.roughness = 0.08;
+      } else {
+        let bar = abs(fract(in.uv.x / 0.125) - 0.5) * 2.0;
+        let ring = abs(length(vec2f(fract(in.uv.x / 0.25) - 0.5, (y - 0.78) / 0.25)) - 0.36);
+        let thin = max(1.0 - smoothstep(0.18, 0.18 + pw * 16.0, bar), 1.0 - smoothstep(0.05, 0.05 + pw * 6.0, ring));
+        alpha = max(mix(thin, 0.30, smoothstep(0.03, 0.09, pw)), max(hand, 1.0 - smoothstep(0.05, 0.05 + pw, y)));
+        if (alpha < 0.2) { alpha = 0.0; }
+        s.albedo = vec3f(0.018, 0.020, 0.021);
+        s.roughness = 0.5;
+      }
     }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }
   }

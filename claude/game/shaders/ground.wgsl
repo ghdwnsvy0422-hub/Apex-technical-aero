@@ -93,6 +93,83 @@ fn grass_surface(world: vec3f, normal: vec3f, near: f32, mown: f32, path: vec2f,
   return s;
 }
 
+fn ripples(p: vec2f, distance: f32) -> vec3f {
+  let time = frame.options.z;
+  var slope = vec2f(0.0);
+  var scale = 0.16;
+  var height = 0.085;
+  var drift = vec2f(0.6, 0.35);
+  for (var i = 0; i < 5; i++) {
+    let q = p * scale + drift * time * sqrt(scale) * 0.9;
+    let e = 0.08;
+    let here = noise(q);
+    let fade = exp(-distance * scale * 0.0045);
+    slope += vec2f(noise(q + vec2f(e, 0.0)) - here, noise(q + vec2f(0.0, e)) - here) / e * scale * height * fade;
+    scale *= 2.13;
+    height *= 0.50;
+    drift = vec2f(-drift.y, drift.x) * 1.12;
+  }
+  return normalize(vec3f(-slope.x, 1.0, -slope.y));
+}
+
+fn water_surface(world: vec3f, pool: f32) -> Surface {
+  let distance = length(frame.eye.xyz - world);
+  var s = plain_surface(ripples(world.xz * mix(1.0, 2.2, pool), distance));
+  let deep = mix(vec3f(0.004, 0.022, 0.030), vec3f(0.003, 0.034, 0.040), noise(world.xz * 0.02));
+  s.albedo = mix(deep, vec3f(0.05, 0.30, 0.36), pool);
+  s.roughness = mix(0.07, 0.22, smoothstep(80.0, 1500.0, distance));
+  return s;
+}
+
+fn paving_surface(world: vec3f, normal: vec3f, near: f32) -> Surface {
+  let slab = untiled(world.xz * 0.42, 11, 0.06);
+  var s = plain_surface(perturb(normal, vec3f(1.0, 0.0, 0.0), slab.normal, 0.8 * near));
+  let grain = grey(slab.colour.rgb) / max(grey(mean_colour(11)), 1e-3);
+  let wide = layered_noise(world.xz * 0.13);
+  s.albedo = mix(vec3f(0.245, 0.225, 0.195), vec3f(0.29, 0.275, 0.25), wide) * clamp(grain, 0.45, 1.5);
+  let gum = smoothstep(0.80, 0.86, noise(world.xz * 5.3)) * 0.35 + smoothstep(0.60, 0.80, noise(world.xz * 0.6)) * 0.22;
+  s.albedo *= 1.0 - gum * near;
+  s.roughness = 0.80;
+  return s;
+}
+
+fn tarmac_surface(world: vec3f, normal: vec3f, near: f32) -> Surface {
+  let stone = untiled(world.xz * 0.5, 4, 0.21);
+  var s = plain_surface(perturb(normal, vec3f(1.0, 0.0, 0.0), stone.normal, 0.8 * near));
+  let grain = grey(stone.colour.rgb) / max(grey(mean_colour(4)), 1e-3);
+  s.albedo = vec3f(0.088, 0.087, 0.086) * clamp(grain, 0.5, 1.6) * mix(0.75, 1.2, layered_noise(world.xz * 0.09));
+  s.roughness = 0.86;
+  return s;
+}
+
+fn city_ground(in: GroundOut, n: vec3f, near: f32) -> Surface {
+  if (in.path.x > 2500.0) { return water_surface(in.world, in.edge.x); }
+  if (in.path.x > 1500.0) {
+    if (in.edge.x > 0.5) { return paving_surface(in.world, n, near); }
+    return tarmac_surface(in.world, n, near);
+  }
+  var s = paving_surface(in.world, n, near);
+  let steep = 1.0 - smoothstep(0.72, 0.86, n.y);
+  let green = grass_surface(in.world, n, near, 0.0, vec2f(1000.0, 0.0), 0.25);
+  let wooded = smoothstep(0.35, 0.65, in.edge.x + (noise(in.world.xz * 0.5) - 0.5) * 0.3);
+  s = lay(s, green, wooded);
+  if (steep > 0.0) {
+    let rock = untiled(vec2f(in.world.x + in.world.z, in.world.y * 1.6) * 0.16, 13, 0.2);
+    var cliff = plain_surface(n);
+    cliff.albedo = vec3f(0.30, 0.27, 0.22) * clamp(grey(rock.colour.rgb) / max(grey(mean_colour(13)), 1e-3), 0.4, 1.6);
+    cliff.albedo = mix(cliff.albedo, vec3f(0.045, 0.065, 0.025), smoothstep(0.45, 0.65, layered_noise(in.world.xz * 0.11 + in.world.y * 0.07)) * 0.85);
+    cliff.roughness = 0.92;
+    s = lay(s, cliff, steep);
+  }
+  let distant = smoothstep(500.0, 1400.0, length(frame.eye.xyz - in.world));
+  if (distant > 0.0) {
+    let trees = layered_noise(in.world.xz * 0.035);
+    let hill = mix(vec3f(0.030, 0.046, 0.020), vec3f(0.17, 0.155, 0.115), smoothstep(0.48, 0.72, trees + (0.8 - n.y) * 0.5));
+    s.albedo = mix(s.albedo, hill, distant * in.edge.x);
+  }
+  return s;
+}
+
 fn fallen_leaves(xz: vec2f, share: f32) -> vec4f {
   let q = xz / 0.16;
   let id = floor(q);
@@ -127,9 +204,16 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   let pw = max(fwidth(a), 0.0005);
   let length_width = max(fwidth(s_along), 0.0005);
 
+  let street = frame.marks.w > 0.5;
+  if (street && a > 900.0) {
+    var c = city_ground(in, n, near);
+    c.coat_normal = n;
+    return vec4f(haze(shade(c, in.world, in.clip.xy), in.world), 1.0);
+  }
   let mown = (1.0 - smoothstep(barrier - 0.5, barrier + 0.5, a)) * step(a, 100.0);
-  let wild = a > 60.0;
+  let wild = !street && a > 60.0;
   var s = grass_surface(in.world, n, near, mown, vec2f(d, s_along), select(0.0, in.edge.x, wild));
+  if (street) { s = paving_surface(in.world, n, near); }
   if (wild) {
     return vec4f(haze(shade(s, in.world, in.clip.xy), in.world), 1.0);
   }
@@ -142,9 +226,10 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   let is_road = 1.0 - smoothstep(half_width - pw, half_width + pw, a);
   let paved_runoff = smoothstep(0.30, 0.40, runoff + (noise(in.world.xz * 0.8) - 0.5) * 0.06);
   let runoff_limit = 14.0 + (noise(vec2f(s_along * 0.05, 2.0)) - 0.5) * 0.4;
-  let in_asphalt = max(paved_runoff * (1.0 - smoothstep(runoff_limit - pw, runoff_limit + pw, a)), step(0.5, pit) * step(0.0, d));
+  let street_side = select(0.0, 1.0 - smoothstep(barrier + 0.3 - pw, barrier + 0.3 + pw, a), street);
+  let in_asphalt = max(max(paved_runoff * (1.0 - smoothstep(runoff_limit - pw, runoff_limit + pw, a)), step(0.5, pit) * step(0.0, d)), street_side);
   let ragged = (layered_noise(in.world.xz * 1.6) - 0.5) * 1.1;
-  let in_gravel = paved_runoff * smoothstep(runoff_limit - pw, runoff_limit + pw, a) * (1.0 - smoothstep(barrier - 1.4, barrier - 1.1, a + ragged));
+  let in_gravel = select(1.0, 0.0, street) * paved_runoff * smoothstep(runoff_limit - pw, runoff_limit + pw, a) * (1.0 - smoothstep(barrier - 1.4, barrier - 1.1, a + ragged));
   let in_kerb = smoothstep(half_width - pw, half_width + pw, a) * (1.0 - smoothstep(kerb_edge - pw, kerb_edge + pw, a)) * smoothstep(0.02, 0.06, kerb);
 
   let beyond = a - barrier;
@@ -153,7 +238,7 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   let foot = exp(-abs(beyond) * 3.2) * 0.55;
   let service = band(beyond + frayed * 2.4, 1.3, 4.1, 0.35) * (1.0 - step(0.5, pit));
   let ridden = max(verge * 0.92, clamp(worn.x * 1.6 + worn.y * 0.8, 0.0, 1.0) * step(a, barrier));
-  if (max(max(ridden, foot), service) > 0.01) {
+  if (!street && max(max(ridden, foot), service) > 0.01) {
     let dirt = soil(in.world.xz, n, near, 8);
     s = lay(s, dirt, clamp(max(ridden, foot), 0.0, 1.0));
     var track = soil(in.world.xz, n, near, 17);
@@ -180,19 +265,19 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   let paved = max(is_road, in_asphalt);
   if (paved > 0.0) {
     var r = road_surface(in.world, n, uv, worn, is_road, pit, near, vec2f(pw, length_width));
-    let painted = band(a, kerb_edge + 0.35, kerb_edge + 1.75, pw) * in_asphalt * step(0.05, kerb) * (1.0 - step(0.5, pit));
+    let painted = band(a, kerb_edge + 0.35, kerb_edge + 1.75, pw) * in_asphalt * step(0.05, kerb) * (1.0 - step(0.5, pit)) * select(1.0, 0.0, street);
     let chipped = smoothstep(0.28, 0.60, layered_noise(uv * vec2f(3.1, 1.3)) + 0.12 - worn.x * 0.6);
     let slant = segment_mask(s_along + a * 1.0, 3.2, 0.5, max(length_width + pw, 0.004));
     let tint = mix(vec3f(0.035, 0.085, 0.27), vec3f(0.52, 0.52, 0.50), slant);
     r.albedo = mix(r.albedo, tint * mix(0.75, 1.05, layered_noise(uv * 1.7)), painted * chipped * 0.92);
     r.roughness = mix(r.roughness, 0.55, painted * chipped);
     s = lay(s, r, paved);
-    let grit = (1.0 - is_road) * smoothstep(runoff_limit - 1.6, runoff_limit, a) * step(pit, 0.5);
+    let grit = select(1.0, 0.0, street) * (1.0 - is_road) * smoothstep(runoff_limit - 1.6, runoff_limit, a) * step(pit, 0.5);
     let scatter = smoothstep(0.62, 0.70, noise(in.world.xz * 21.0)) * grit * near;
     s.albedo = mix(s.albedo, vec3f(0.27, 0.225, 0.165), scatter);
   }
 
-  let apron = band(a, kerb_edge, kerb_edge + 1.35 + frayed * 0.25, pw) * step(0.05, kerb) * (1.0 - in_asphalt) * (1.0 - in_gravel);
+  let apron = select(1.0, 0.0, street) * band(a, kerb_edge, kerb_edge + 1.35 + frayed * 0.25, pw) * step(0.05, kerb) * (1.0 - in_asphalt) * (1.0 - in_gravel);
   if (apron > 0.0) {
     let slab = untiled(uv * 0.55, 14, 0.2);
     let grain = grey(slab.colour.rgb) / max(grey(mean_colour(14)), 1e-3);
@@ -240,7 +325,7 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
     k.occlusion = mix(1.0, 0.45 + 0.55 * ramp, ridge_near);
     s = lay(s, k, in_kerb);
   }
-  if (distance < 45.0) {
+  if (!street && distance < 45.0) {
     let drift = smoothstep(0.45, 0.80, noise(in.world.xz * 0.045 + 13.0)) * mix(0.02, 0.16, smoothstep(half_width - 0.9, half_width + 1.5, a)) * step(half_width - 1.3, a);
     let leaf = fallen_leaves(in.world.xz, drift * (1.0 + foot * 3.0));
     let shown = leaf.a * smoothstep(45.0, 25.0, distance);

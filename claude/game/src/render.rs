@@ -64,6 +64,8 @@ impl Quality {
     }
 }
 
+const COVER: usize = 12;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct FrameData {
@@ -84,6 +86,7 @@ struct FrameData {
     marks: Vec4,
     lens: Vec4,
     shades: [Mat4; SHADED_CARS],
+    cover: [Vec4; COVER],
 }
 
 #[repr(C)]
@@ -320,6 +323,7 @@ pub struct Renderer {
     previous_objects: Vec<Mat4>,
     grid_line: f32,
     half_width: f32,
+    cover: [Vec4; COVER],
     marks: Vec4,
 }
 
@@ -385,6 +389,19 @@ fn upload_ink(device: &Device, queue: &Queue, ink: &Ink) -> TextureView {
         write_level(queue, &target, level as u32, 0, ink.width >> level, ink.height >> level, 1, data);
     }
     target.create_view(&Default::default())
+}
+
+fn cover(track: &Track) -> [Vec4; COVER] {
+    let mut points = [Vec4::ZERO; COVER];
+    if let Some(tunnel) = track.surroundings.tunnel {
+        let long = tunnel.to_m - tunnel.from_m;
+        for (i, point) in points.iter_mut().enumerate() {
+            *point = track.at(tunnel.from_m + long * i as f32 / (COVER - 1) as f32).pos.extend(0.0);
+        }
+        points[0].w = track.half_width + 6.0;
+        points[1].w = long;
+    }
+    points
 }
 
 fn marks_texture(device: &Device, queue: &Queue, marks: &Marks) -> Texture {
@@ -1213,7 +1230,8 @@ impl Renderer {
             clock: 0.0,
             grid_line: track.length,
             half_width: track.half_width,
-            marks: Vec4::new(world.marks.layers as f32, track.length / world.marks.layers as f32, HALF_SPAN, 0.0),
+            cover: cover(track),
+            marks: Vec4::new(world.marks.layers as f32, track.length / world.marks.layers as f32, HALF_SPAN, track.street as u32 as f32),
             capture_depth: capture_depth.create_view(&Default::default()),
             near_ready: false,
             next_face: 0,
@@ -1557,6 +1575,9 @@ impl Renderer {
     }
 
     fn draw_plants<'a>(&'a self, pass: &mut RenderPass<'a>, plants: &'a Plants, vertices: u32, matrix: &Mat4, eye: Vec3, reach: f32) {
+        if plants.patches.is_empty() {
+            return;
+        }
         pass.set_vertex_buffer(0, plants.buffer.slice(..));
         for (range, bounds) in plants.patches.iter().filter(|_| !self.quality.bare) {
             let nearest = eye.clamp(bounds.low, bounds.high);
@@ -1610,6 +1631,7 @@ impl Renderer {
             marks: self.marks,
             lens: Vec4::new(nudge.x, nudge.y, self.shadow_depth(), self.time.lamps),
             shades,
+            cover: self.cover,
         };
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&data));
         for (buffer, matrix) in self.cascade_buffers.iter().zip(cascades) {
