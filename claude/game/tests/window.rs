@@ -1,0 +1,177 @@
+use apex::driver::autopilot;
+use apex::game::Game;
+use apex::input::{Command, Keyboard};
+use apex::sim::{Controls, TICK};
+use glam::Vec3;
+use winit::keyboard::KeyCode;
+
+const WANTED: [(KeyCode, [f32; 3]); 8] = [
+    (KeyCode::KeyW, [1.0, 0.0, 0.0]),
+    (KeyCode::ArrowUp, [1.0, 0.0, 0.0]),
+    (KeyCode::KeyS, [0.0, 1.0, 0.0]),
+    (KeyCode::ArrowDown, [0.0, 1.0, 0.0]),
+    (KeyCode::KeyA, [0.0, 0.0, -1.0]),
+    (KeyCode::ArrowLeft, [0.0, 0.0, -1.0]),
+    (KeyCode::KeyD, [0.0, 0.0, 1.0]),
+    (KeyCode::ArrowRight, [0.0, 0.0, 1.0]),
+];
+
+fn values(controls: Controls) -> [f32; 3] {
+    [controls.throttle, controls.brake, controls.steer]
+}
+
+#[test]
+fn each_driving_key_moves_its_own_control() {
+    for (code, wanted) in WANTED {
+        let mut keyboard = Keyboard::default();
+        keyboard.press(code);
+        assert_eq!(values(keyboard.controls()), wanted, "{code:?}");
+        keyboard.release(code);
+        assert_eq!(values(keyboard.controls()), [0.0; 3], "{code:?}");
+    }
+}
+
+#[test]
+fn releasing_one_of_two_keys_for_the_same_control_keeps_it_held() {
+    let mut keyboard = Keyboard::default();
+    keyboard.press(KeyCode::KeyW);
+    keyboard.press(KeyCode::ArrowUp);
+    keyboard.release(KeyCode::KeyW);
+    assert_eq!(keyboard.controls().throttle, 1.0);
+}
+
+#[test]
+fn opposite_steering_keys_cancel() {
+    let mut keyboard = Keyboard::default();
+    keyboard.press(KeyCode::KeyA);
+    keyboard.press(KeyCode::KeyD);
+    assert_eq!(keyboard.controls().steer, 0.0);
+}
+
+#[test]
+fn losing_the_window_releases_every_key() {
+    let mut keyboard = Keyboard::default();
+    for (code, _) in WANTED {
+        keyboard.press(code);
+    }
+    keyboard.release_all();
+    assert_eq!(values(keyboard.controls()), [0.0; 3]);
+}
+
+#[test]
+fn command_keys_fire_once_until_released() {
+    let mut keyboard = Keyboard::default();
+    for (code, command) in [
+        (KeyCode::KeyC, Command::NextView),
+        (KeyCode::KeyR, Command::Reset),
+        (KeyCode::Escape, Command::Quit),
+    ] {
+        assert_eq!(keyboard.press(code), Some(command));
+        assert_eq!(keyboard.press(code), None);
+        keyboard.release(code);
+        assert_eq!(keyboard.press(code), Some(command));
+    }
+    assert_eq!(keyboard.press(KeyCode::KeyW), None);
+}
+
+#[test]
+fn keys_alone_can_drive_a_clean_lap() {
+    let mut game = Game::new(None);
+    let mut keyboard = Keyboard::default();
+    for _ in 0..60 * 180 {
+        let wanted = autopilot(&game.car, &game.track);
+        let held = game.car.controls;
+        for (code, down) in [
+            (KeyCode::KeyW, wanted.throttle > held.throttle + 0.05),
+            (KeyCode::KeyS, wanted.brake > held.brake + 0.05),
+            (KeyCode::KeyA, wanted.steer < held.steer - 0.05),
+            (KeyCode::KeyD, wanted.steer > held.steer + 0.05),
+        ] {
+            if down {
+                keyboard.press(code);
+            } else {
+                keyboard.release(code);
+            }
+        }
+        game.advance(keyboard.controls(), 1.0 / 60.0);
+        if game.timer.last.is_some() {
+            break;
+        }
+    }
+    let lap = game.timer.last.expect("no clean lap");
+    println!("keyboard lap {lap:.3}");
+    assert!((57.0..80.0).contains(&lap), "{lap}");
+}
+
+#[test]
+fn frame_rate_does_not_change_where_the_car_goes() {
+    let drive = |rate: usize| {
+        let mut game = Game::new(None);
+        for _ in 0..rate * 6 {
+            game.advance(Controls { throttle: 0.7, brake: 0.0, steer: 0.02 }, 1.0 / rate as f32);
+        }
+        game.car.position
+    };
+    let reference = drive(60);
+    for rate in [15, 30, 144] {
+        let apart = drive(rate).distance(reference);
+        assert!(apart < 0.4, "{rate} fps ends {apart} m away");
+    }
+}
+
+#[test]
+fn the_shown_car_moves_evenly_between_physics_ticks() {
+    let mut game = Game::new(Some(200.0));
+    let full = Controls { throttle: 1.0, ..Default::default() };
+    for _ in 0..300 {
+        game.advance(full, 1.0 / 60.0);
+    }
+    let frame = TICK * 1.6;
+    let mut before = game.car_view().body.transform_point3(Vec3::ZERO);
+    let mut steps = Vec::new();
+    for _ in 0..40 {
+        game.advance(full, frame);
+        let now = game.car_view().body.transform_point3(Vec3::ZERO);
+        steps.push(now.distance(before));
+        before = now;
+    }
+    for pair in steps.windows(2) {
+        let ratio = pair[1] / pair[0];
+        assert!(pair[0] > 0.1 && (0.97..1.03).contains(&ratio), "{steps:?}");
+    }
+}
+
+#[test]
+fn a_broken_car_state_is_recovered_on_the_track() {
+    let mut game = Game::new(Some(900.0));
+    game.advance(Controls::default(), 0.1);
+    game.car.velocity = Vec3::splat(f32::NAN);
+    for _ in 0..30 {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    assert!(game.car.position.is_finite());
+    let found = game.track.locate(game.car.position.x, game.car.position.z, None);
+    assert!((found.s - 900.0).abs() < 30.0, "{found:?}");
+    let camera = game.camera();
+    assert!(camera.eye.is_finite() && camera.target.is_finite());
+    assert!(game.timer.current.is_finite());
+}
+
+#[test]
+fn resetting_puts_a_lost_car_back_on_the_road_at_rest() {
+    let mut game = Game::new(Some(900.0));
+    game.car.position += game.track.at(900.0).right * 25.0;
+    game.car.velocity = Vec3::X * 20.0;
+    game.reset();
+    let found = game.track.locate(game.car.position.x, game.car.position.z, None);
+    assert!(found.d.abs() < 6.0 && game.car.speed_kph() == 0.0, "{found:?}");
+    let shown = game.car_view().body.transform_point3(Vec3::ZERO);
+    assert!(shown.distance(game.car.position) < 1.0);
+}
+
+#[test]
+fn a_long_stall_only_costs_a_tenth_of_a_second() {
+    let mut game = Game::new(Some(200.0));
+    game.advance(Controls { throttle: 1.0, ..Default::default() }, 30.0);
+    assert!(game.time <= 0.1 && game.timer.current <= 0.1, "{} {}", game.time, game.timer.current);
+}

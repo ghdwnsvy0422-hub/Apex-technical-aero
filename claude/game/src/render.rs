@@ -32,16 +32,19 @@ pub struct Quality {
     pub capture_size: u32,
     pub capture_faces: u32,
     pub grass_distance: f32,
+    pub view_distance: f32,
+    pub bare: bool,
     pub body_cell: f32,
 }
 
 impl Quality {
     pub fn named(name: &str) -> Quality {
         match name {
-            "low" => Quality { shadow_size: 1024, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, body_cell: 0.016 },
-            "medium" => Quality { shadow_size: 2048, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, body_cell: 0.011 },
-            "ultra" => Quality { shadow_size: 4096, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, body_cell: 0.0075 },
-            _ => Quality { shadow_size: 2048, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, body_cell: 0.0075 },
+            "draft" => Quality { shadow_size: 256, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, bare: true, body_cell: 0.05 },
+            "low" => Quality { shadow_size: 1024, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, bare: false, body_cell: 0.016 },
+            "medium" => Quality { shadow_size: 2048, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, bare: false, body_cell: 0.011 },
+            "ultra" => Quality { shadow_size: 4096, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, bare: false, body_cell: 0.0075 },
+            _ => Quality { shadow_size: 2048, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, bare: false, body_cell: 0.0075 },
         }
     }
 }
@@ -932,7 +935,7 @@ impl Renderer {
             soften_cube,
             post_buffer: uniform(&device, std::mem::size_of::<PostData>() as u64),
             ground_spans: world.ground.iter().map(|chunk| ground_span(&device, chunk)).collect(),
-            prop_spans: world.props.iter().map(|c| object_span(&device, &c.vertices, &c.indices, c.bounds)).collect(),
+            prop_spans: world.props.iter().filter(|_| !quality.bare).map(|c| object_span(&device, &c.vertices, &c.indices, c.bounds)).collect(),
             car_spans,
             wheels,
             season,
@@ -1100,9 +1103,9 @@ impl Renderer {
         })
     }
 
-    fn load_bodies(&mut self, cars: &[CarView]) {
+    pub fn load_bodies(&mut self, cars: &[CarView]) {
         let folder = assets::folder().join("cache");
-        for car in cars {
+        for car in cars.iter().filter(|_| !self.quality.bare) {
             let slot = 4 + car.team;
             if !self.car_spans.contains_key(&slot) {
                 let shape = self.season.teams[car.team].shape;
@@ -1147,8 +1150,9 @@ impl Renderer {
         draws
     }
 
-    fn draw_spans<'a>(&'a self, pass: &mut RenderPass<'a>, spans: &'a [Span], matrix: &Mat4, blended: bool) {
-        for span in spans.iter().filter(|span| span.bounds.touches(matrix)) {
+    fn draw_spans<'a>(&'a self, pass: &mut RenderPass<'a>, spans: &'a [Span], matrix: &Mat4, eye: Vec3, blended: bool) {
+        let near = |bounds: &Bounds| eye.clamp(bounds.low, bounds.high).distance(eye) < self.quality.view_distance;
+        for span in spans.iter().filter(|span| near(&span.bounds) && span.bounds.touches(matrix)) {
             let range = if blended { span.solid..span.count } else { 0..span.solid };
             if range.is_empty() {
                 continue;
@@ -1175,7 +1179,7 @@ impl Renderer {
 
     fn draw_plants<'a>(&'a self, pass: &mut RenderPass<'a>, plants: &'a Plants, vertices: u32, matrix: &Mat4, eye: Vec3, reach: f32) {
         pass.set_vertex_buffer(0, plants.buffer.slice(..));
-        for (range, bounds) in &plants.patches {
+        for (range, bounds) in plants.patches.iter().filter(|_| !self.quality.bare) {
             let nearest = eye.clamp(bounds.low, bounds.high);
             if nearest.distance(eye) < reach && bounds.touches(matrix) {
                 pass.draw(0..vertices, range.clone());
@@ -1233,11 +1237,12 @@ impl Renderer {
         let canvas = [size.0 as f32, size.1 as f32, 0.0, 0.0];
         self.queue.write_buffer(&self.overlay_uniform, 0, bytemuck::cast_slice(&canvas));
         self.load_bodies(scene.cars);
-        let draws = self.upload_objects(scene.cars);
+        let cars = if self.quality.bare { &[] } else { scene.cars };
+        let draws = self.upload_objects(cars);
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.shadow_passes(&mut encoder, &cascades, &draws, camera.eye);
-        if scene.refresh_reflections && !scene.cars.is_empty() {
+        if scene.refresh_reflections && !scene.cars.is_empty() && !(self.quality.bare && self.near_ready) {
             self.reflection_passes(&mut encoder, &data, scene.cars[0].body);
         }
         self.scene_passes(&mut encoder, &view_proj, &draws, camera.eye, particles.len() as u32);
@@ -1255,7 +1260,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.cascade_groups[k], &[]);
             pass.set_bind_group(1, &self.object_group, &[0]);
             pass.set_pipeline(&self.shadow_object);
-            self.draw_spans(&mut pass, &self.prop_spans, matrix, false);
+            self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, false);
             self.draw_cars(&mut pass, draws, matrix);
             if k > 0 {
                 pass.set_pipeline(&self.shadow_tree);
@@ -1302,9 +1307,9 @@ impl Renderer {
 
     fn draw_world<'a>(&'a self, pass: &mut RenderPass<'a>, pipelines: &'a Pipelines, matrix: &Mat4, eye: Vec3) {
         pass.set_pipeline(&pipelines.object);
-        self.draw_spans(pass, &self.prop_spans, matrix, false);
+        self.draw_spans(pass, &self.prop_spans, matrix, eye, false);
         pass.set_pipeline(&pipelines.ground);
-        self.draw_spans(pass, &self.ground_spans, matrix, false);
+        self.draw_spans(pass, &self.ground_spans, matrix, eye, false);
         pass.set_pipeline(&pipelines.tree);
         self.draw_plants(pass, &self.trees, 6, matrix, eye, 4000.0);
     }
@@ -1326,9 +1331,11 @@ impl Renderer {
             pass.set_bind_group(1, &self.object_group, &[0]);
             pass.set_pipeline(&self.thin_object);
             self.draw_cars(&mut pass, draws, matrix);
-            self.draw_spans(&mut pass, &self.prop_spans, matrix, false);
-            pass.set_pipeline(&self.thin_ground);
-            self.draw_spans(&mut pass, &self.ground_spans, matrix, false);
+            self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, false);
+            if !self.quality.bare {
+                pass.set_pipeline(&self.thin_ground);
+                self.draw_spans(&mut pass, &self.ground_spans, matrix, eye, false);
+            }
             pass.set_pipeline(&self.thin_tree);
             self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 4000.0);
         }
@@ -1354,7 +1361,7 @@ impl Renderer {
         pass.set_pipeline(&self.main.sky);
         pass.draw(0..3, 0..1);
         pass.set_pipeline(&self.blended);
-        self.draw_spans(&mut pass, &self.prop_spans, matrix, true);
+        self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, true);
         if particles > 0 {
             pass.set_pipeline(&self.puff);
             pass.set_vertex_buffer(0, self.particle_buffer.slice(..));

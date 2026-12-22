@@ -1,7 +1,9 @@
 use apex::game::{parade, Game, View};
+use apex::gpu::Gpu;
 use apex::hud::Status;
 use apex::render::{Quality, Renderer, Scene};
 use apex::sim::Controls;
+use apex::window::{run, Launch};
 use apex::world::World;
 use glam::{Vec2, Vec3};
 use std::time::Instant;
@@ -20,6 +22,8 @@ struct Options {
     autopilot: bool,
     teams: Vec<usize>,
     driver: usize,
+    trace: bool,
+    drop_device: Option<f32>,
 }
 
 fn options() -> Options {
@@ -36,6 +40,8 @@ fn options() -> Options {
         autopilot: false,
         teams: vec![0],
         driver: 0,
+        trace: false,
+        drop_device: None,
     };
     for argument in std::env::args().skip(1) {
         let (key, value) = argument.split_once('=').unwrap_or((&argument, ""));
@@ -55,6 +61,8 @@ fn options() -> Options {
             "--quality" => options.quality = value.into(),
             "--team" => options.teams = value.split(',').filter_map(|v| v.parse().ok()).collect(),
             "--driver" => options.driver = value.parse().unwrap_or(0),
+            "--trace" => options.trace = true,
+            "--drop-device" => options.drop_device = value.parse().ok(),
             "--autopilot" => options.autopilot = true,
             _ => eprintln!("unknown option {key}"),
         }
@@ -64,12 +72,7 @@ fn options() -> Options {
 
 fn shot(options: &Options, path: &str) -> Result<(), String> {
     let clock = Instant::now();
-    let instance = Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).map_err(|e| e.to_string())?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
-        required_features: adapter.features() & Features::TEXTURE_COMPRESSION_BC,
-        ..Default::default()
-    })).map_err(|e| e.to_string())?;
+    let Gpu { device, queue, .. } = Gpu::open(&Instance::default(), None)?;
     let mut game = Game::new(options.start);
     game.view = options.view;
     game.autopilot = true;
@@ -165,7 +168,19 @@ fn main() {
     let options = options();
     let result = match &options.shot {
         Some(path) => shot(&options, path),
-        None => Err("windowed mode is not ready".into()),
+        None => run(Launch {
+            size: options.size,
+            start: options.start,
+            view: options.view,
+            grid: options.grid,
+            hud: options.hud,
+            quality: Quality::named(&options.quality),
+            autopilot: options.autopilot,
+            team: options.teams.first().copied().unwrap_or(0).min(10),
+            driver: options.driver.min(1),
+            trace: options.trace,
+            drop_device: options.drop_device,
+        }),
     };
     if let Err(error) = result {
         eprintln!("{error}");

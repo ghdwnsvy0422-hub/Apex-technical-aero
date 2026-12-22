@@ -87,6 +87,7 @@ pub struct Located {
     pub d: f32,
 }
 
+#[derive(Clone)]
 pub struct Track {
     pub name: String,
     pub half_width: f32,

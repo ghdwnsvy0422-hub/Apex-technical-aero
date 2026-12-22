@@ -1,11 +1,14 @@
 pub mod assets;
 pub mod driver;
 pub mod game;
+pub mod gpu;
 pub mod hud;
+pub mod input;
 pub mod livery;
 pub mod mesh;
 pub mod render;
 pub mod sim;
 pub mod teams;
 pub mod track;
+pub mod window;
 pub mod world;

@@ -7,6 +7,7 @@ use crate::world::Random;
 use glam::{Mat4, Quat, Vec3};
 
 const START_BACK: f32 = 12.0;
+const LONGEST_FRAME: f32 = 0.1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
@@ -46,6 +47,9 @@ pub struct Game {
     pub driver: usize,
     pub view: View,
     pub time: f32,
+    before: Car,
+    shown: Car,
+    safe: f32,
     smoother: Smoother,
     random: Random,
     leftover: f32,
@@ -63,6 +67,9 @@ impl Game {
             timer: LapTimer::new(s.rem_euclid(track.length)),
             heading: car.forward(),
             lag: Vec3::ZERO,
+            before: car.clone(),
+            shown: car.clone(),
+            safe: s.rem_euclid(track.length),
             track,
             car,
             particles: Vec::new(),
@@ -79,18 +86,26 @@ impl Game {
     }
 
     pub fn reset(&mut self) {
-        let located = self.track.locate(self.car.position.x, self.car.position.z, None);
-        self.car = Car::on_grid(&self.track, located.s, self.track.at(located.s).line * 0.5);
+        self.car = Car::on_grid(&self.track, self.safe, self.track.at(self.safe).line * 0.5);
+        self.before = self.car.clone();
+        self.shown = self.car.clone();
         self.heading = self.car.forward();
+        self.lag = Vec3::ZERO;
         self.timer.valid = false;
         self.particles.clear();
     }
 
     pub fn advance(&mut self, wanted: Controls, dt: f32) {
+        let dt = dt.min(LONGEST_FRAME);
         self.time += dt;
-        self.leftover = (self.leftover + dt).min(0.1);
+        self.leftover += dt;
+        let mut before = None;
         while self.leftover >= TICK {
             self.leftover -= TICK;
+            if self.car.needs_rescue() {
+                self.reset();
+            }
+            before = Some(self.car.clone());
             self.car.controls = if self.autopilot {
                 autopilot(&self.car, &self.track)
             } else {
@@ -98,11 +113,17 @@ impl Game {
             };
             self.car.step(&self.track);
             let located = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
+            self.safe = located.s;
             self.timer.advance(located.s, self.track.length, TICK);
         }
         if self.car.needs_rescue() {
             self.reset();
+            before = None;
         }
+        if let Some(before) = before {
+            self.before = before;
+        }
+        self.shown = self.before.towards(&self.car, self.leftover / TICK);
         self.emit(dt);
         update_particles(&mut self.particles, Vec3::new(1.4, 0.0, 0.6), dt);
         let speed = self.car.velocity.length();
@@ -164,14 +185,14 @@ impl Game {
     }
 
     pub fn car_view(&self) -> CarView {
-        let wheels = std::array::from_fn(|k| self.car.wheel_transform(k));
-        let spin = self.car.wheels.iter().map(|w| w.spin.abs()).fold(0.0, f32::max);
+        let wheels = std::array::from_fn(|k| self.shown.wheel_transform(k));
+        let spin = self.shown.wheels.iter().map(|w| w.spin.abs()).fold(0.0, f32::max);
         CarView {
-            body: self.car.body_transform(),
+            body: self.shown.body_transform(),
             wheels,
             spin,
-            heat: self.car.wheels[0].brake_heat(),
-            braking: if self.car.controls.brake > 0.05 { 1.0 } else { 0.0 },
+            heat: self.shown.wheels[0].brake_heat(),
+            braking: if self.shown.controls.brake > 0.05 { 1.0 } else { 0.0 },
             team: self.team,
             driver: self.driver,
             compound: 0.0,
@@ -179,13 +200,13 @@ impl Game {
     }
 
     pub fn camera(&self) -> Camera {
-        let body = self.car.body_transform();
+        let body = self.shown.body_transform();
         let origin = body.transform_point3(Vec3::ZERO);
-        let speed = self.car.velocity.length();
+        let speed = self.shown.velocity.length();
         let attached = |eye: Vec3, look: Vec3, fov: f32| Camera {
             eye: body.transform_point3(eye),
             target: body.transform_point3(look),
-            up: self.car.up(),
+            up: self.shown.up(),
             fov: fov.to_radians(),
         };
         match self.view {
@@ -199,10 +220,10 @@ impl Game {
                     fov: (50.0 + speed * 0.13).to_radians(),
                 }
             }
-            View::Overhead => attached(Vec3::new(0.0, 1.09, 0.30), Vec3::new(0.0, 0.62, -4.0), 58.0),
-            View::Cockpit => attached(Vec3::new(0.0, 0.775, -0.30), Vec3::new(0.0, 0.68, -3.0), 66.0),
+            View::Overhead => attached(Vec3::new(0.0, 1.04, -0.02), Vec3::new(0.0, 0.50, -4.0), 58.0),
+            View::Cockpit => attached(Vec3::new(0.0, 0.79, -0.52), Vec3::new(0.0, 0.66, -3.0), 66.0),
             View::Trackside => {
-                let located = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
+                let located = self.track.locate(self.shown.position.x, self.shown.position.z, Some(self.shown.track_index()));
                 let post = ((located.s + 40.0) / 170.0).floor() * 170.0 + 60.0;
                 let sample = self.track.at(post);
                 let side = if sample.curvature > 0.0 { 0 } else { 1 };
@@ -219,7 +240,7 @@ impl Game {
     }
 
     pub fn orbit(&self, yaw: f32, pitch: f32, distance: f32, focus: Vec3, fov: f32) -> Camera {
-        let body = self.car.body_transform();
+        let body = self.shown.body_transform();
         let (sy, cy) = yaw.to_radians().sin_cos();
         let (sp, cp) = pitch.to_radians().sin_cos();
         let offset = Vec3::new(sy * cp, sp, cy * cp) * distance;

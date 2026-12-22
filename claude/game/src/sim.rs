@@ -257,7 +257,21 @@ impl Car {
     }
 
     pub fn needs_rescue(&self) -> bool {
-        self.up().y < 0.35 || !self.position.is_finite()
+        let finite = self.position.is_finite() && self.velocity.is_finite() && self.spin.is_finite() && self.rotation.is_finite();
+        !finite || self.up().y < 0.35
+    }
+
+    pub fn towards(&self, next: &Car, share: f32) -> Car {
+        let mut blend = next.clone();
+        blend.position = self.position.lerp(next.position, share);
+        blend.rotation = self.rotation.slerp(next.rotation, share);
+        blend.velocity = self.velocity.lerp(next.velocity, share);
+        for (wheel, (old, new)) in blend.wheels.iter_mut().zip(self.wheels.iter().zip(&next.wheels)) {
+            wheel.angle = new.angle - new.spin * TICK * (1.0 - share);
+            wheel.compression = old.compression + (new.compression - old.compression) * share;
+            wheel.steer = old.steer + (new.steer - old.steer) * share;
+        }
+        blend
     }
 
     fn powertrain(&mut self) -> f32 {
