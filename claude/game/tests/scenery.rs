@@ -87,14 +87,15 @@ struct Face {
     material: u32,
 }
 
-fn faces(world: &World, smallest: f32) -> Vec<Face> {
+fn faces(world: &World, smallest: f32, thinnest: f32) -> Vec<Face> {
     let mut faces = Vec::new();
     for chunk in &world.props {
         for t in chunk.indices.chunks(3) {
             let corner = [0, 1, 2].map(|k| &chunk.vertices[t[k] as usize]);
             let points = corner.map(|v| glam::Vec3::from(v.pos));
             let cross = (points[1] - points[0]).cross(points[2] - points[0]);
-            if cross.length() * 0.5 > smallest {
+            let longest = (0..3).map(|k| points[k].distance(points[(k + 1) % 3])).fold(0.0, f32::max);
+            if cross.length() * 0.5 > smallest && cross.length() > longest * thinnest {
                 faces.push(Face { points, normal: cross.normalize(), material: corner[0].material });
             }
         }
@@ -109,11 +110,24 @@ fn inside(face: &Face, p: glam::Vec3) -> bool {
     })
 }
 
+fn city() -> &'static World {
+    static WORLD: OnceLock<World> = OnceLock::new();
+    WORLD.get_or_init(|| World::build(&Track::named("monaco").unwrap()))
+}
+
 #[test]
 fn no_two_surfaces_flicker_against_each_other() {
+    steady(&world().1, 0.0, 0);
+}
+
+#[test]
+fn no_two_surfaces_flicker_in_the_city() {
+    steady(city(), 0.11, 4);
+}
+
+fn steady(world: &World, thinnest: f32, spared: usize) {
     use std::collections::HashMap;
-    let (_, world) = world();
-    let faces = faces(world, 0.04);
+    let faces = faces(world, 0.04, thinnest);
     assert!(faces.len() > 10_000);
     let cell = |p: glam::Vec3| (p / 3.0).floor().as_ivec3().to_array();
     let mut grid: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
@@ -149,6 +163,7 @@ fn no_two_surfaces_flicker_against_each_other() {
     for (a, b, p) in &found {
         pairs.entry((*a, *b)).or_insert((0, *p)).0 += 1;
     }
+    pairs.retain(|_, (count, _)| *count > spared);
     assert!(pairs.is_empty(), "{pairs:?}");
 }
 
@@ -166,9 +181,10 @@ fn every_team_has_its_own_garage() {
 
 #[test]
 fn the_scenery_fits_the_triangle_budget() {
-    let (_, world) = world();
-    let total: usize = world.props.iter().map(|c| c.indices.len() / 3).sum();
-    let largest = world.props.iter().map(|c| c.indices.len() / 3).max().unwrap();
-    println!("{total} triangles, {largest} in one stretch");
-    assert!(total < 2_500_000 && largest < 260_000);
+    for world in [&world().1, city()] {
+        let total: usize = world.props.iter().map(|c| c.indices.len() / 3).sum();
+        let largest = world.props.iter().map(|c| c.indices.len() / 3).max().unwrap();
+        println!("{total} triangles, {largest} in one stretch");
+        assert!(total < 2_500_000 && largest < 260_000);
+    }
 }

@@ -22,10 +22,9 @@ const PATH_STEEPEST: f32 = 0.20;
 const PATH_ROOM: f32 = 0.6;
 const OVERPASS: f32 = 4.0;
 
-pub const BUNDLED: [(&str, &str); 3] = [
+pub const BUNDLED: [(&str, &str); 2] = [
     ("aurora_speedway", include_str!("../data/tracks/aurora_speedway.json")),
     ("monaco", include_str!("../data/tracks/monaco.json")),
-    ("harbor_circuit", include_str!("../data/tracks/harbor_circuit.json")),
 ];
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]

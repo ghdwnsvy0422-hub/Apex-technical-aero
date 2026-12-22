@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "monaco",
-  "name": "MONACO",
+  "name": "Circuit de Monaco",
   "type": "street",
   "width_m": 10.0,
   "race_laps": 78,

@@ -81,6 +81,7 @@ pub fn build(track: &Track, city: &City) -> Street {
         builder.building(i, block);
     }
     builder.walls();
+    builder.terraces();
     builder.piers();
     let berths = builder.harbour();
     builder.palms();
@@ -107,7 +108,8 @@ impl Builder<'_> {
     fn covered_floor(&self, p: Vec2) -> Option<f32> {
         let located = self.track.locate(p.x, p.y, None);
         let sample = self.track.interpolated(located.index, located.blend);
-        (self.track.in_tunnel(located.s, 0.0) && flat(sample.pos).distance(p) < 12.0).then_some(sample.pos.y + TUNNEL_HEIGHT + TUNNEL_LID - 0.1)
+        let raised = located.d.abs() < 12.0 || (located.d > 0.0) as usize == self.track.seaward;
+        (self.track.in_tunnel(located.s, 16.0) && raised && flat(sample.pos).distance(p) < 90.0).then_some(sample.pos.y + TUNNEL_HEIGHT + TUNNEL_LID - 0.1)
     }
 
     fn building(&mut self, index: usize, block: &Block) {
@@ -138,13 +140,16 @@ impl Builder<'_> {
             for k in 0..cuts {
                 let (t0, t1) = (k as f32 / cuts as f32, (k + 1) as f32 / cuts as f32);
                 let (p, q) = (a.lerp(*b, t0), a.lerp(*b, t1));
-                let floor = |p: Vec2| if block.over { self.covered_floor(p).unwrap_or(self.city.height(p.x, p.y) - 2.0) } else { block.low - 1.5 };
+                let floor = |p: Vec2| if block.over { self.covered_floor(p).unwrap_or(self.track.terrain_height(p.x, p.y).0 - 2.0) } else { block.low - 1.5 };
                 let (yp, yq) = (floor(p), floor(q));
                 let uv = [Vec2::new(code + bays * t1, rise(yq)), Vec2::new(code + bays * t0, rise(yp)), Vec2::new(code + bays * t0, rise(top)), Vec2::new(code + bays * t1, rise(top))];
                 self.mesh(centre).quad([up(q, yq), up(p, yp), up(p, top), up(q, top)], uv, m::FACADE);
             }
         }
         let tone = |kind: f32| Vec2::new(seed + 0.5, kind);
+        if block.over {
+            self.undercroft(block, tone(2.0));
+        }
         let hipped = n == 4 && block.area() < 420.0 && floors <= 7.0 && style == 0 && pick.next() < 0.75;
         if hipped {
             self.hip_roof(ring, top);
@@ -179,7 +184,7 @@ impl Builder<'_> {
         if near > DETAILED {
             return;
         }
-        if style == 0 {
+        if style == 0 && !block.over {
             self.ledge(ring, centre, street + STOREY * 1.32, 0.22, 0.16, tone(2.0));
         }
         let pattern = pick.next();
@@ -197,7 +202,7 @@ impl Builder<'_> {
             }
             let bays = (length / BAY).round().max(1.0);
             let bay = length / bays;
-            let base = if block.over { self.covered_floor(middle).unwrap_or(street) } else { street };
+            let base = if block.over { (0..=8).filter_map(|k| self.covered_floor(a.lerp(*b, k as f32 / 8.0) + out)).fold(street, f32::max) } else { street };
             for floor in 1..floors as usize {
                 let y = street + floor as f32 * STOREY;
                 if y < base + 0.3 {
@@ -225,6 +230,25 @@ impl Builder<'_> {
                     let mesh = self.mesh(middle);
                     mesh.quad([wall(ends[1], 2.35, 1.25), wall(ends[0], 2.35, 1.25), wall(ends[0], 2.95, 0.02), wall(ends[1], 2.95, 0.02)], uv(0.5), m::AWNING);
                     mesh.quad([wall(ends[1], 2.12, 1.26), wall(ends[0], 2.12, 1.26), wall(ends[0], 2.35, 1.25), wall(ends[1], 2.35, 1.25)], uv(0.0), m::AWNING);
+                }
+            }
+        }
+    }
+
+    fn undercroft(&mut self, block: &Block, uv: Vec2) {
+        let (low, high) = block.ring.iter().fold((Vec2::MAX, Vec2::MIN), |(low, high), p| (low.min(*p), high.max(*p)));
+        let step = 6.0;
+        let size = ((high - low) / step).ceil();
+        for z in 0..size.y as usize {
+            for x in 0..size.x as usize {
+                let corner = low + Vec2::new(x as f32, z as f32) * step;
+                let corners = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y].map(|k| corner + k * step);
+                let floors = corners.map(|p| if block.holds(p) { self.covered_floor(p) } else { None });
+                let [Some(a), Some(b), Some(c), Some(d)] = floors else { continue };
+                self.mesh(block.centre).quad([up(corners[0], a), up(corners[1], b), up(corners[2], c), up(corners[3], d)], [uv; 4], m::STUCCO);
+                let p = corner + step * 0.5;
+                if x % 2 == 0 && z % 2 == 0 && self.away(p) > 12.5 {
+                    self.mesh(block.centre).rod(up(p, -2.0), up(p, a), 0.45, 10, m::CONCRETE);
                 }
             }
         }
@@ -307,6 +331,39 @@ impl Builder<'_> {
                 mesh.quad([step(a, -0.08, ta), step(b, -0.08, tb), step(b, 0.55, tb), step(a, 0.55, ta)], uv(20.4, 21.0), m::QUAY);
                 mesh.quad([step(a, 0.55, ta), step(b, 0.55, tb), step(b, 0.55, yb), step(a, 0.55, ya)], uv(20.0, 20.16), m::QUAY);
                 u += length;
+            }
+        }
+    }
+
+    fn terraces(&mut self) {
+        let track = self.track;
+        let rows = track.samples.len();
+        for (side, sign) in [(0, -1.0), (1, 1.0)] {
+            let edge = |i: usize| {
+                let sample = &track.samples[i % rows];
+                let d = sign * sample.reach[side];
+                let beyond = sample.pos + sample.right * (d + sign * 0.4);
+                let foot = track.terrain_height(beyond.x, beyond.z).0;
+                ((sample.pos + sample.right * (d + sign * 0.14)).with_y(track.beside(i % rows, d)), foot, sample.right * sign)
+            };
+            let edges: Vec<_> = (0..=rows).map(edge).collect();
+            for (i, pair) in edges.windows(2).enumerate() {
+                let [(a, foot_a, out_a), (b, foot_b, out_b)] = [pair[0], pair[1]];
+                if (a.y - foot_a).max(b.y - foot_b) < 0.5 || a.distance(b) < 0.02 {
+                    continue;
+                }
+                let (a, b, out_a, out_b) = if side == 1 { (a, b, out_a, out_b) } else { (b, a, out_b, out_a) };
+                let foot = foot_a.min(foot_b) - 0.8;
+                let u = i as f32 * track.step;
+                let long = a.distance(b);
+                let mesh = self.mesh(flat(a));
+                let high = Vec3::Y * 0.3;
+                let low = |p: Vec3| p.with_y(foot.min(p.y));
+                mesh.quad([low(b), low(a), a + high, b + high], [Vec2::new(u + long, foot), Vec2::new(u, foot), Vec2::new(u, a.y), Vec2::new(u + long, b.y)], m::QUAY);
+                let cap = [b + high + out_b * 0.08, a + high + out_a * 0.08, a + high - out_a * 0.35, b + high - out_b * 0.35];
+                let uv = [Vec2::new(u + long, 20.0), Vec2::new(u, 20.0), Vec2::new(u, 20.4), Vec2::new(u + long, 20.4)];
+                mesh.quad(cap, uv, m::QUAY);
+                mesh.quad([cap[3], cap[2], cap[2] - high * 1.2, cap[3] - high * 1.2], uv, m::QUAY);
             }
         }
     }
@@ -524,12 +581,7 @@ impl Builder<'_> {
         let Some(tunnel) = track.surroundings.tunnel else { return Vec::new() };
         let count = ((tunnel.to_m - tunnel.from_m) / 3.0).round() as usize;
         let gap = (tunnel.to_m - tunnel.from_m) / count as f32;
-        let middle = track.at((tunnel.from_m + tunnel.to_m) * 0.5);
-        let probe = |sign: f32| {
-            let p = middle.pos + middle.right * sign * 30.0;
-            self.city.sea(p.x, p.z)
-        };
-        let seaward = (probe(1.0) > probe(-1.0)) as usize;
+        let seaward = track.seaward;
         let place = |s: f32, side: f32, extra: f32, y: f32| {
             let sample = track.at(s);
             let wall = sample.barrier[(side > 0.0) as usize] + extra;
@@ -566,7 +618,7 @@ impl Builder<'_> {
             if i % 4 == 2 {
                 let sample = track.at(s);
                 let head = sample.pos + Vec3::Y * (TUNNEL_HEIGHT - 0.25);
-                lamps.push(Lamp::new(head, sample.pos, 24.0, Vec3::new(1.0, 0.95, 0.86), 0.34).always());
+                lamps.push(Lamp::new(head, sample.pos, 24.0, Vec3::new(1.0, 0.95, 0.86), 1.5).always());
             }
         }
         for (s, ahead) in [(tunnel.from_m, -1.0), (tunnel.to_m, 1.0)] {

@@ -158,3 +158,63 @@ fn every_kind_of_street_scenery_is_there() {
         assert!(seen.contains(&wanted), "material {wanted} is missing");
     }
 }
+
+#[test]
+fn nothing_blocks_the_road() {
+    use std::collections::HashMap;
+    let (track, world) = monaco();
+    let mut spots: HashMap<(i32, i32), Vec<(Vec3, f32)>> = HashMap::new();
+    for (i, sample) in track.samples.iter().enumerate() {
+        for d in [-4.6, -2.3, 0.1, 2.3, 4.6] {
+            let p = sample.pos + sample.right * d;
+            let height = track.profile(sample, d).0;
+            spots.entry(((p.x / 4.0).floor() as i32, (p.z / 4.0).floor() as i32)).or_default().push((p.with_y(height), i as f32 * track.step));
+        }
+    }
+    for chunk in &world.props {
+        for t in chunk.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(chunk.vertices[t[k] as usize].pos));
+            let (low, high) = (a.min(b).min(c), a.max(b).max(c));
+            for x in (low.x / 4.0).floor() as i32..=(high.x / 4.0).floor() as i32 {
+                for z in (low.z / 4.0).floor() as i32..=(high.z / 4.0).floor() as i32 {
+                    for (p, s) in spots.get(&(x, z)).into_iter().flatten() {
+                        let flat = |q: Vec3| Vec2::new(q.x - p.x, q.z - p.z);
+                        let (u, v, w) = (flat(a), flat(b), flat(c));
+                        let turns = [v.perp_dot(w), w.perp_dot(u), u.perp_dot(v)];
+                        if turns.iter().all(|k| *k > 0.0) || turns.iter().all(|k| *k < 0.0) {
+                            let height = (a.y * turns[0] + b.y * turns[1] + c.y * turns[2]) / turns.iter().sum::<f32>() - p.y;
+                            let material = chunk.vertices[t[0] as usize].material;
+                            assert!(!(0.0..4.3).contains(&height), "material {material} hangs {height} m above the road at {s} m");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stone_walls_hold_up_the_higher_road() {
+    let (track, world) = monaco();
+    let walls: Vec<Vec3> = world
+        .props
+        .iter()
+        .flat_map(|c| &c.vertices)
+        .filter(|v| v.material == material::QUAY && v.normal[1].abs() < 0.2)
+        .map(|v| Vec3::from(v.pos))
+        .collect();
+    let mut drops = 0;
+    for (i, sample) in track.samples.iter().enumerate().step_by(5) {
+        for (side, sign) in [(0, -1.0), (1, 1.0)] {
+            let d = sign * sample.reach[side];
+            let edge = (sample.pos + sample.right * d).with_y(track.beside(i, d));
+            let below = sample.pos + sample.right * (d + sign * 0.4);
+            if edge.y - track.terrain_height(below.x, below.z).0 < 1.0 {
+                continue;
+            }
+            drops += 1;
+            assert!(walls.iter().any(|w| w.distance(edge) < 1.5), "bare drop at {} m, {edge}", i as f32 * track.step);
+        }
+    }
+    assert!(drops > 5, "{drops}");
+}

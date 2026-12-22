@@ -378,14 +378,14 @@ pub fn signs() -> Result<Vec<Sign>, String> {
     serde_json::from_str(include_str!("../data/signs.json")).map_err(|e| format!("signs.json: {e}"))
 }
 
-pub fn decals() -> Result<Ink, String> {
+pub fn decals(title: &str) -> Result<Ink, String> {
     let bold = font("font_bold.ttf")?;
     let wide = font("font_wide.ttf")?;
     let mut ink = Ink::new(2048, 4096);
     for (row, sign) in signs()?.iter().enumerate() {
-        fit_text(&mut ink, &font(&format!("font_{}.ttf", sign.font))?, &sign.text, [0, row as u32 * 128, 2048, 128], 0.66);
+        fit_text(&mut ink, &font(&format!("font_{}.ttf", sign.font))?, &sign.text.replace("{TRACK}", &title.to_uppercase()), [0, row as u32 * 128, 2048, 128], 0.66);
     }
-    fit_text(&mut ink, &wide, "AURORA SPEEDWAY", [0, 16 * 128, 2048, 128], 0.62);
+    fit_text(&mut ink, &wide, &title.to_uppercase(), [0, 16 * 128, 2048, 128], 0.62);
     for (k, text) in ["50", "100", "150", "200"].iter().enumerate() {
         fit_text(&mut ink, &bold, text, [k as u32 * 512, 17 * 128, 512, 128], 0.80);
     }

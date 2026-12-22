@@ -85,6 +85,7 @@ pub struct Track {
     pub city: Option<Arc<City>>,
     pub pit: Option<Pit>,
     pub pit_wall: f32,
+    pub seaward: usize,
     pub half_width: f32,
     pub samples: Vec<Sample>,
     pub length: f32,
@@ -178,11 +179,13 @@ impl Track {
             surroundings: course.surroundings,
             pit: course.pit,
             pit_wall: course.width_m * 0.5 + if street { STREET_PIT_GAP } else { PIT_GAP },
+            seaward: 0,
             half_width: course.width_m * 0.5,
             samples,
             length,
             step,
         };
+        track.seaward = track.sea_side();
         track.plan_line();
         track.plan_speed();
         track.plan_edges();
@@ -439,18 +442,31 @@ impl Track {
         let sample = &self.samples[index];
         let Some(city) = &self.city else { return self.profile(sample, d).0 };
         let p = sample.pos + sample.right * d;
-        self.city_height(city, sample, d, p.x, p.z)
+        self.city_height(city, sample, index as f32 * self.step, d, p.x, p.z)
+    }
+
+    fn sea_side(&self) -> usize {
+        let (Some(city), Some(tunnel)) = (&self.city, self.surroundings.tunnel) else { return 0 };
+        let middle = self.at((tunnel.from_m + tunnel.to_m) * 0.5);
+        let probe = |sign: f32| {
+            let p = middle.pos + middle.right * sign * 30.0;
+            city.sea(p.x, p.z)
+        };
+        (probe(1.0) > probe(-1.0)) as usize
     }
 
     pub fn in_tunnel(&self, s: f32, margin: f32) -> bool {
         self.surroundings.tunnel.is_some_and(|t| s > t.from_m - margin && s < t.to_m + margin)
     }
 
-    fn city_height(&self, city: &City, sample: &Sample, signed: f32, x: f32, z: f32) -> f32 {
+    fn city_height(&self, city: &City, sample: &Sample, s: f32, signed: f32, x: f32, z: f32) -> f32 {
         let side = (signed >= 0.0) as usize;
         let (base, _) = self.profile(sample, signed);
         let edge = sample.barrier[side];
-        let raw = city.height(x, z).max(0.9);
+        let mut raw = city.height(x, z).max(0.9);
+        if side == self.seaward && self.in_tunnel(s, 20.0) && signed.abs() < 90.0 {
+            raw = raw.min(base - 1.0).max(0.9);
+        }
         if side == 1 && sample.pit > 0.5 {
             return mix(base, raw, smoothstep(PIT_REACH, PIT_REACH + 6.0, signed));
         }
@@ -642,7 +658,7 @@ impl Track {
         let nearest = Vec2::new(x - sample.pos.x, z - sample.pos.z).length();
         let signed = if located.d >= 0.0 { nearest } else { -nearest };
         if let Some(city) = &self.city {
-            return (self.city_height(city, &sample, signed, x, z), nearest);
+            return (self.city_height(city, &sample, located.s, signed, x, z), nearest);
         }
         let (base, _) = self.profile(&sample, signed);
         let rise = smoothstep(60.0, 420.0, nearest);

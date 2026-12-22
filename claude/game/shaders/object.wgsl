@@ -1035,7 +1035,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
         alpha = max(alpha, 1.0 - smoothstep(0.03, 0.06, in.uv.y));
         if (alpha < 0.25) { alpha = 0.0; }
         s.albedo = mix(vec3f(0.040, 0.075, 0.020), vec3f(0.115, 0.125, 0.040), hash21(floor(in.world.xz * 3.0)) * 0.6 + in.uv.x * 0.3);
-        s.roughness = 0.55;
+        s.roughness = 0.82;
         s.translucency = 0.35;
       }
     }

@@ -5,7 +5,7 @@ use apex::track::Track;
 use serde_json::{json, Value};
 
 fn harbor() -> Value {
-    let text = BUNDLED.iter().find(|(id, _)| *id == "harbor_circuit").unwrap().1;
+    let text = include_str!("tracks/harbor_circuit.json");
     serde_json::from_str(text).unwrap()
 }
 
@@ -22,7 +22,7 @@ fn every_bundled_track_is_valid_and_goes_by_its_own_id() {
         assert_eq!(course.id, id);
         assert!(Track::named(id).is_ok());
     }
-    assert!(Track::named("nowhere").err().unwrap().contains("harbor_circuit"));
+    assert!(Track::named("nowhere").err().unwrap().contains("monaco"));
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn every_problem_is_reported_at_once() {
 
 #[test]
 fn harbor_is_a_seventy_second_lap_with_two_places_to_pass() {
-    let track = Track::named("harbor_circuit").unwrap();
+    let track = Track::named("tests/tracks/harbor_circuit.json").unwrap();
     let mut car = Car::on_grid(&track, track.length - 12.0, 0.0);
     let mut timer = LapTimer::new(track.length - 12.0);
     let (mut slowest, mut fastest, mut closest) = (f32::MAX, 0.0f32, f32::MAX);

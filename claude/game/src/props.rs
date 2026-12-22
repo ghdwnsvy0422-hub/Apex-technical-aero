@@ -41,6 +41,12 @@ impl Props<'_> {
     }
 
     fn ribbon(&mut self, s0: f32, s1: f32, side: usize, profile: &[(f32, f32)], material: u32, u: f32) {
+        if self.track.street && s1 - s0 > 2.5 {
+            let middle = (s0 + s1) * 0.5;
+            self.ribbon(s0, middle, side, profile, material, u);
+            self.ribbon(middle, s1, side, profile, material, u + middle - s0);
+            return;
+        }
         let (a, first) = self.wall_point(s0, side, 0.0);
         let (b, second) = self.wall_point(s1, side, 0.0);
         let sign = if side == 0 { -1.0 } else { 1.0 };
@@ -173,7 +179,7 @@ impl Props<'_> {
                 if zone < 0.42 && !corner && s > 700.0 {
                     continue;
                 }
-                let offset = -0.13;
+                let offset = if self.track.street { -0.19 } else { -0.13 };
                 let (low, high) = if corner { (0.08, 0.98) } else { (0.10, 0.98) };
                 let pieces = 6;
                 let span = 12.0 / pieces as f32;
@@ -305,7 +311,7 @@ impl Props<'_> {
                 let corner = |k: f32, x: f32, y: f32| place(s - inward * k, x, y);
                 mesh.solid([
                     corner(1.0, x, -0.5), corner(1.0, x + 0.82, -0.5), corner(1.0, x + 0.82, y + 1.0), corner(1.0, x, y + 1.0),
-                    corner(0.1, x, -0.5), corner(0.1, x + 0.82, -0.5), corner(0.1, x + 0.82, y + 1.0), corner(0.1, x, y + 1.0),
+                    corner(0.4, x, -0.5), corner(0.4, x + 0.82, -0.5), corner(0.4, x + 0.82, y + 1.0), corner(0.4, x, y + 1.0),
                 ], m::CLADDING);
             }
         }
@@ -432,12 +438,13 @@ impl Props<'_> {
                 mesh.block(frame, b(0.0, -0.5, z0), b(14.0, 12.0, z1), m::CLADDING);
             }
             let deck = |x: f32, z: f32| frame.at(b(x, 0.06, z));
-            mesh.panel([deck(14.0, half), deck(62.0, half), deck(62.0, -half), deck(14.0, -half)], m::PAVING);
+            let yard = if track.street { 14.6 } else { 62.0 };
+            mesh.panel([deck(14.0, half), deck(yard, half), deck(yard, -half), deck(14.0, -half)], m::PAVING);
             if i % 4 == 1 {
                 let stand = self.frame(s + bay * 0.5, self.track.pit_wall + 1.6);
                 self.pit_wall_desk(stand, s, team);
             }
-            if i % 2 == 0 {
+            if i % 2 == 0 && !track.street {
                 if let Some(team) = team {
                     let lorry = Frame { origin: frame.at(b(24.0, 0.06, (i % 4) as f32 * 0.4)), ..frame };
                     self.lorry(lorry, s, team);
@@ -707,8 +714,7 @@ impl Props<'_> {
                     mesh.rod(frame.at(b(x, 1.0, z)), frame.at(b(x, 3.1, z)), 0.035, 6, m::STEEL);
                 }
                 mesh.block(frame, b(0.5, 3.1, -1.4), b(3.1, 3.22, 1.4), m::RED);
-                mesh.blob(frame, b(1.6, 1.85, 0.0), b(0.16, 0.42, 0.24), 5, 8, Vec2::new(0.07, 0.5), m::PERSON);
-                mesh.blob(frame, b(1.6, 2.42, 0.0), b(0.11, 0.14, 0.10), 5, 8, Vec2::new(2.4, 0.5), m::PERSON);
+                person(mesh, turned(frame, b(1.35, 1.0, 0.1), 0.2), Vec2::new(0.07, 0.5), 0.3);
                 mesh.rod(frame.at(b(4.2, -0.5, 0.0)), frame.at(b(4.2, 13.0, 0.0)), 0.13, 8, m::STEEL);
                 mesh.block(frame, b(3.3, 12.8, -1.2), b(3.6, 13.6, 1.2), m::DARK);
                 mesh.block(frame, b(3.26, 12.9, -1.1), b(3.30, 13.5, 1.1), m::LAMP);

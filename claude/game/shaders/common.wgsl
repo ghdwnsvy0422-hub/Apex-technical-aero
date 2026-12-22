@@ -294,7 +294,7 @@ fn sheltered(world: vec3f) -> f32 {
       inside = max(inside, 1.0 - exp(-max(portal, 0.0) / 11.0));
     }
   }
-  return mix(1.0, 0.13, inside);
+  return mix(1.0, 0.22, inside);
 }
 
 fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
