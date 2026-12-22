@@ -22,6 +22,7 @@ pub mod rival;
 pub mod shore;
 pub mod sim;
 pub mod skids;
+pub mod sound;
 pub mod spray;
 pub mod store;
 pub mod street;

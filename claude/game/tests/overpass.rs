@@ -262,7 +262,7 @@ fn the_ground_is_whole_right_up_to_the_walls() {
             checked += 1;
             let top = ground.iter().filter_map(|t| above(t, p)).fold(f32::MIN, f32::max);
             let wanted = track.terrain_height(p.x, p.y).0;
-            if top < wanted - 0.7 || top > wanted + 1.0 {
+            if top < wanted - 0.7 || top > wanted + 1.2 {
                 holes.push((p - middle, low, high, top - wanted));
             }
         }

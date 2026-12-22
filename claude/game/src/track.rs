@@ -409,7 +409,7 @@ impl Track {
                     if let Some((away, other, facing)) = self.neighbour(i, sign, apart) {
                         let theirs = &self.samples[other];
                         let their_pit = self.pit_share(theirs, facing);
-                        let share = if pit > 0.0 || their_pit > 0.0 { away - mix(theirs.barrier[facing] + 0.4, PIT_REACH, their_pit) } else { away * 0.5 };
+                        let share = if pit > 0.0 || their_pit > 0.0 { away - mix(theirs.barrier[facing] + 0.4, PIT_REACH, their_pit) } else { away * 0.5 + self.lap_over(sample) };
                         reach = reach.min(share);
                     }
                     reach.max(own)

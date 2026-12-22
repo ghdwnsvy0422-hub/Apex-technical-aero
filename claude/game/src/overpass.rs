@@ -5,6 +5,7 @@ use glam::{Vec2, Vec3};
 const HIGHER: f32 = 4.0;
 const PASS: f32 = 240.0;
 const SHAPED: (f32, f32) = (110.0, 170.0);
+pub const BANKED: f32 = 45.0;
 const BACK: f32 = 0.4;
 const SILL: f32 = 0.11;
 const OVERLAP: f32 = 1.5;
@@ -154,6 +155,20 @@ impl Track {
 
     pub fn near_crossing(&self, x: f32, z: f32, reach: f32) -> bool {
         self.crossings.iter().any(|crossing| crossing.middle.distance(Vec2::new(x, z)) < reach)
+    }
+
+    pub fn lap_over(&self, sample: &Sample) -> f32 {
+        let near = |reach| self.near_crossing(sample.pos.x, sample.pos.z, reach);
+        if near(SHAPED.0) && !near(BANKED) { OVERLAP } else { 0.0 }
+    }
+
+    pub fn creased(&self, x: f32, z: f32) -> bool {
+        const AROUND: f32 = 1.2;
+        let ground = |x: f32, z: f32| self.shaped_ground(x, z, 0.0);
+        let here = ground(x, z);
+        [(AROUND, 0.0), (0.0, AROUND), (AROUND, AROUND), (AROUND, -AROUND)]
+            .into_iter()
+            .any(|(a, b)| ((ground(x + a, z + b) + ground(x - a, z - b)) * 0.5 - here).abs() > 0.2)
     }
 
     pub fn roads_block(&self, x: f32, z: f32, room: f32) -> bool {

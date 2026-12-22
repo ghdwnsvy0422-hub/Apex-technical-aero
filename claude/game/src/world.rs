@@ -1,3 +1,4 @@
+use crate::overpass::BANKED;
 use crate::marks::Marks;
 use crate::mesh::{Bounds, GroundVertex};
 use crate::track::{mix, smoothstep, value_noise, Track, KERB_WIDTH, STRIP};
@@ -391,6 +392,9 @@ fn grass(track: &Track) -> Vec<PlantPatch> {
         let p = sample.pos + sample.right * sign * a;
         let height = track.verge(&sample, sign * a);
         if track.near_crossing(p.x, p.z, 110.0) && (sample.runoff[side] > 0.3 && a < sample.barrier[side] || (0.0..1.3).contains(&(a - sample.barrier[side])) || a > sample.reach[side]) {
+            continue;
+        }
+        if track.near_crossing(p.x, p.z, BANKED) && track.creased(p.x, p.z) {
             continue;
         }
         let trimmed = if a < sample.barrier[side] - 0.35 { 1.0 } else { 2.4 };
