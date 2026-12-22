@@ -1,0 +1,115 @@
+use apex::driver::{autopilot, LapTimer};
+use apex::rival::{Pace, Rival, HARDEST};
+use apex::sim::{Car, Controls, TICK};
+use apex::track::Track;
+use std::sync::Arc;
+
+struct Run {
+    laps: Vec<f32>,
+    closest: f32,
+    widest: f32,
+}
+
+fn run(track: &Track, laps: usize, mut drive: impl FnMut(&Car) -> Controls) -> Run {
+    let start = track.length - 12.0;
+    let mut car = Car::on_grid(track, start, 0.0);
+    let mut timer = LapTimer::new(start);
+    let mut result = Run { laps: Vec::new(), closest: f32::MAX, widest: 0.0 };
+    let mut seen = 1;
+    for _ in 0..((laps + 1) as f32 * 200.0 / TICK) as usize {
+        car.controls = drive(&car);
+        car.step(track);
+        let found = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+        let sample = track.interpolated(found.index, found.blend);
+        result.closest = result.closest.min(sample.barrier[(found.d > 0.0) as usize] - found.d.abs());
+        result.widest = result.widest.max(found.d.abs() - track.half_width);
+        timer.advance(found.s, track.length, TICK);
+        if timer.lap > seen {
+            seen = timer.lap;
+            result.laps.push(timer.last.unwrap_or(f32::MAX));
+            if result.laps.len() == laps {
+                break;
+            }
+        }
+    }
+    assert_eq!(result.laps.len(), laps, "unfinished, stopped at {:?}", track.locate(car.position.x, car.position.z, None));
+    result
+}
+
+fn rival_run(track: &Track, difficulty: f32, seed: u32, laps: usize) -> Run {
+    let pace = Arc::new(Pace::new(track, difficulty));
+    let mut rival = Rival::new(pace, seed);
+    run(track, laps, |car| rival.drive(car, track))
+}
+
+fn together<T: Send>(jobs: Vec<Box<dyn Fn() -> T + Send + Sync>>) -> Vec<T> {
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = jobs.iter().map(|job| scope.spawn(job)).collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    })
+}
+
+#[test]
+fn the_best_rival_beats_the_autopilot() {
+    let jobs = ["aurora_speedway", "monaco", "monza"].map(|id| {
+        Box::new(move || {
+            let track = Track::named(id).unwrap();
+            let plain = run(&track, 1, |car| autopilot(car, &track));
+            let best = rival_run(&track, HARDEST, 0, 1);
+            println!("{id} autopilot {:.2} rival {:.2} gap {:.2} wide {:.2}", plain.laps[0], best.laps[0], best.closest, best.widest);
+            assert!(best.laps[0] < plain.laps[0] * 0.99, "{id} {} {}", best.laps[0], plain.laps[0]);
+            assert!(best.closest > 0.85 && best.widest < 0.8, "{id} {} {}", best.closest, best.widest);
+        }) as Box<dyn Fn() + Send + Sync>
+    });
+    together(jobs.into());
+}
+
+#[test]
+fn every_step_of_difficulty_is_worth_the_same_time() {
+    for id in ["aurora_speedway", "monaco", "monza"] {
+        let jobs = (0..5)
+            .map(|k| {
+                Box::new(move || {
+                    let track = Track::named(id).unwrap();
+                    rival_run(&track, k as f32 * 25.0, 0, 2).laps[1]
+                }) as Box<dyn Fn() -> f32 + Send + Sync>
+            })
+            .collect();
+        let laps = together(jobs);
+        let steps: Vec<f32> = laps.windows(2).map(|w| w[0] - w[1]).collect();
+        let mean = steps.iter().sum::<f32>() / 4.0;
+        println!("{id} {laps:?} steps {steps:?}");
+        assert!(mean > laps[4] * 0.015, "{id} {mean}");
+        for step in steps {
+            assert!((step / mean - 1.0).abs() < 0.35, "{id} {step} {mean}");
+        }
+    }
+}
+
+#[test]
+fn rivals_stay_on_the_road_for_a_long_run() {
+    let jobs = [("aurora_speedway", 100.0, 1), ("monaco", 60.0, 2), ("monza", 20.0, 3)].map(|(id, difficulty, seed)| {
+        Box::new(move || {
+            let track = Track::named(id).unwrap();
+            let run = rival_run(&track, difficulty, seed, 20);
+            println!("{id} {:.2} {:.2} gap {:.2} wide {:.2}", run.laps[1], run.laps[19], run.closest, run.widest);
+            assert!(run.closest > 0.8 && run.widest < 1.5, "{id} {} {}", run.closest, run.widest);
+        }) as Box<dyn Fn() + Send + Sync>
+    });
+    together(jobs.into());
+}
+
+#[test]
+fn weaker_rivals_make_more_mistakes() {
+    let jobs = [100.0, 0.0].map(|difficulty| {
+        Box::new(move || {
+            let track = Track::aurora();
+            let laps = rival_run(&track, difficulty, 7, 9).laps.split_off(1);
+            let mean = laps.iter().sum::<f32>() / laps.len() as f32;
+            println!("{difficulty} {laps:?}");
+            (laps.iter().map(|t| (t - mean).powi(2)).sum::<f32>() / laps.len() as f32).sqrt()
+        }) as Box<dyn Fn() -> f32 + Send + Sync>
+    });
+    let spread = together(jobs.into());
+    assert!(spread[0] > 0.005 && spread[1] > spread[0] * 2.0, "{spread:?}");
+}

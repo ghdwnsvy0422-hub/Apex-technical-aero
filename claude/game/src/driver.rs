@@ -13,11 +13,28 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
     let target = track.at(located.s + speed * 0.45).speed;
     let braking_target = track.at(located.s + speed * 0.20).speed;
     let planned = target - track.at(located.s).speed;
+    let mut controls = steer_along(car, track, located.s);
 
-    let bend = (-10..9).map(|k| track.at(located.s + k as f32 * 4.0).curvature.abs()).fold(0.0, f32::max);
+    controls.brake = if speed < braking_target + 0.6 {
+        0.0
+    } else {
+        ((speed - braking_target) * 0.22).clamp(0.0, 1.0)
+    };
+    if controls.brake <= 0.0 && speed < target - 0.2 {
+        let demand = (target - speed) * 0.30 + planned.max(0.0) * 3.0;
+        controls.throttle *= demand.clamp(0.0, (0.28 + speed / 16.0).min(1.0));
+    } else {
+        controls.throttle = 0.0;
+    }
+    controls
+}
+
+pub fn steer_along(car: &Car, track: &Track, s: f32) -> Controls {
+    let speed = car.velocity.length();
+    let bend = (-10..9).map(|k| track.at(s + k as f32 * 4.0).curvature.abs()).fold(0.0, f32::max);
     let tight = smoothstep(0.010, 0.022, bend);
     let reach = mix((speed * 0.62).clamp(14.0, 75.0), (speed * 0.34).clamp(6.5, 24.0), tight);
-    let aim = track.at(located.s + reach).line_pos;
+    let aim = track.at(s + reach).line_pos;
     let mut to_aim = aim - car.position;
     to_aim.y = 0.0;
     let forward = car.forward();
@@ -28,22 +45,13 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
     let slide = -car.spin.y - wanted;
     let steer = mix(across * 2.6, pursuit - slide * SLIDE_CATCH, tight).clamp(-1.0, 1.0);
 
-    let brake = if speed < braking_target + 0.6 {
-        0.0
-    } else {
-        ((speed - braking_target) * 0.22).clamp(0.0, 1.0)
-    };
-    let mut throttle = 0.0;
-    if brake <= 0.0 && speed < target - 0.2 {
-        let demand = (target - speed) * 0.30 + planned.max(0.0) * 3.0;
-        throttle = demand.clamp(0.0, (0.28 + speed / 16.0).min(1.0));
-    }
+    let mut throttle = 1.0;
     if speed > 5.0 {
         let drift = car.velocity.normalize().dot(right).asin().abs();
         throttle *= 1.0 - smoothstep(0.052, 0.079, drift);
         throttle *= 1.0 - 0.75 * tight * smoothstep(0.25, 0.75, pursuit.abs());
     }
-    Controls { throttle, brake, steer, ..Default::default() }
+    Controls { throttle, steer, ..Default::default() }
 }
 
 #[derive(Default)]

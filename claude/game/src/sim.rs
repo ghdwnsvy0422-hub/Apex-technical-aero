@@ -143,6 +143,36 @@ fn torque_share(rpm: f32) -> f32 {
     (1.0 - 0.55 * x * x).clamp(0.0, 1.0)
 }
 
+pub fn cornering(speed: f32) -> f32 {
+    let down = 0.5 * AIR * speed * speed * DOWNFORCE_AREA;
+    let axle = |balance: f32, weight: f32| {
+        let load = (MASS * GRAVITY * weight + down * balance) * 0.5;
+        2.0 * TYRE_FRICTION * REFERENCE_LOAD * (load / REFERENCE_LOAD).powf(LOAD_SENSITIVITY)
+    };
+    let front = axle(AERO_BALANCE, 0.46) / 0.46;
+    let rear = axle(1.0 - AERO_BALANCE, 0.54) / 0.54;
+    front.min(rear) / MASS
+}
+
+pub fn pull(speed: f32) -> f32 {
+    let push = (0..GEARS)
+        .map(|gear| {
+            let ratio = RATIOS[gear] * FINAL_DRIVE;
+            let rpm = speed / WHEEL_RADIUS * ratio * 60.0 / std::f32::consts::TAU;
+            PEAK_TORQUE * torque_share(rpm.max(IDLE_RPM)) * ratio * EFFICIENCY / WHEEL_RADIUS
+        })
+        .fold(0.0, f32::max);
+    (push - air_drag(speed)) / MASS - ROLLING_RESISTANCE * GRAVITY
+}
+
+pub fn stopping(speed: f32) -> f32 {
+    ((MAX_BRAKE / WHEEL_RADIUS) / MASS).min(cornering(speed) * 0.92) + air_drag(speed) / MASS
+}
+
+fn air_drag(speed: f32) -> f32 {
+    0.5 * AIR * speed * speed * DRAG_AREA
+}
+
 pub fn wheel_centre(index: usize) -> Vec3 {
     let mount = wheel_mount(index);
     Vec3::new(mount.x, WHEEL_RADIUS, mount.z)

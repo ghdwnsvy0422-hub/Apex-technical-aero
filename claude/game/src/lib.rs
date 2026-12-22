@@ -16,6 +16,7 @@ pub mod pads;
 pub mod plugs;
 pub mod props;
 pub mod render;
+pub mod rival;
 pub mod shore;
 pub mod sim;
 pub mod skids;
