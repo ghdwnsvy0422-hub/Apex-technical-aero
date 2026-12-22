@@ -1,6 +1,6 @@
 use crate::assets::{self, Pixels};
 use crate::livery::colour;
-use crate::mesh::{material as m, Frame, Mesh};
+use crate::mesh::{material as m, Frame, Mesh, Vertex};
 use glam::{Vec2, Vec3};
 use serde::Deserialize;
 
@@ -11,6 +11,7 @@ const SKIPPED: usize = 1;
 pub const TEAMS: usize = 11;
 const SPAN: Vec2 = Vec2::new(64.0, 8.0);
 const NOWHERE: f32 = -20.0;
+const PRINTED: f32 = 4.0;
 const DARK: [f32; 3] = [0.007, 0.0075, 0.0085];
 const LIGHT: [f32; 3] = [0.62, 0.63, 0.64];
 const BRIGHT: f32 = 0.30;
@@ -113,6 +114,24 @@ impl Mesh {
         let first = self.vertices.len();
         self.block(frame, low, high, m::EMBLEM);
         self.vertices[first..].iter_mut().for_each(|vertex| vertex.uv = plain(ground, team));
+    }
+
+    pub fn print(&mut self, grid: &[Vec<(Vec3, Vec3)>], team: f32) {
+        let tall = grid.len() - 1;
+        for (j, line) in grid.iter().enumerate() {
+            let base = self.vertices.len() as u32;
+            let wide = line.len() - 1;
+            for (i, (place, normal)) in line.iter().enumerate() {
+                let uv = (Vec2::new(PRINTED, team) + 0.5) * SPAN + Vec2::new(i as f32 / wide as f32, j as f32 / tall as f32);
+                self.vertices.push(Vertex { pos: (*place).into(), normal: (*normal).into(), uv: uv.into(), material: m::EMBLEM });
+            }
+            if j < tall {
+                for i in 0..wide as u32 {
+                    let (a, down) = (base + i, base + i + wide as u32 + 1);
+                    self.indices.extend([a, down, a + 1, a + 1, down, down + 1]);
+                }
+            }
+        }
     }
 
     pub fn sheet(&mut self, corners: [Vec3; 4], ground: Ground, team: f32) {

@@ -5,7 +5,7 @@ use apex::soil::Soil;
 use apex::assets::{self, Sky};
 use apex::desktop;
 use apex::canvas::Canvas;
-use apex::game::{parade, Game, View};
+use apex::game::{orbit, parade, Game, View};
 use apex::gpu::Gpu;
 use apex::hud::Status;
 use apex::light::{Effects, Time};
@@ -338,13 +338,15 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             }
             let room = Vec2::new(width as f32, height as f32);
             let inside = shown.as_ref().filter(|_| staged).map(|shown| scene(&game, &shown.menu, room, options.run, options.grid));
-            let (camera, cars) = inside.unwrap_or_else(|| (match &options.orbit {
+            let (camera, cars) = inside.unwrap_or_else(|| (game.camera(), parade(&game, options.grid)));
+            let camera = match &options.orbit {
                 Some(v) if v.len() >= 3 => {
                     let focus = Vec3::new(*v.get(3).unwrap_or(&0.0), *v.get(4).unwrap_or(&0.45), *v.get(5).unwrap_or(&-0.3));
-                    game.orbit(v[0], v[1], v[2], focus, *v.get(6).unwrap_or(&32.0))
+                    let body = if staged { cars[0].body } else { game.shown() };
+                    orbit(body, v[0], v[1], v[2], focus, *v.get(6).unwrap_or(&32.0))
                 }
-                _ => game.camera(),
-            }, parade(&game, options.grid)));
+                _ => camera,
+            };
             let guide = game.guide();
             renderer.hud.display(&game.car, &game.timer);
             renderer.hud.vertices.clear();

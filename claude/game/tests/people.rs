@@ -19,7 +19,7 @@ fn people_have_human_measures_and_stand_on_the_ground() {
         let (mesh, low, high) = of(&Pose::standing(k as f32 / 12.0), &PUBLIC);
         assert!(low.y.abs() < 0.02 && (1.70..1.86).contains(&(high.y - low.y)) || high.y > 1.86, "{k} {low} {high}");
         assert!((0.40..1.3).contains(&(high.z - low.z)), "{k} {low} {high}");
-        assert!((350..1700).contains(&(mesh.indices.len() / 3)), "{}", mesh.indices.len() / 3);
+        assert!((350..5000).contains(&(mesh.indices.len() / 3)), "{}", mesh.indices.len() / 3);
     }
     assert!(of(&Pose::crouching(), &PUBLIC).2.y < 1.35);
     let (_, low, high) = of(&Pose::seated(), &PUBLIC);
@@ -66,4 +66,47 @@ fn a_crew_at_work_never_cheers() {
         let pose = apex::people::Pose::working(k as f32 / 200.0);
         assert!(pose.hands.iter().all(|hand| hand.y < 1.55), "{k} {:?}", pose.hands);
     }
+}
+
+fn parts(mesh: &Mesh, part: usize) -> Vec<Vec3> {
+    let of = |uv: [f32; 2]| ((uv[0] - if uv[0] > 59.0 { 60.0 } else { 20.0 }) / 2.0) as usize;
+    mesh.vertices.iter().filter(|v| v.material == apex::mesh::material::PERSON && of(v.uv) == part).map(|v| Vec3::from(v.pos)).collect()
+}
+
+#[test]
+fn a_person_seen_from_near_has_a_face() {
+    let (mesh, ..) = of(&Pose::standing(0.1), &PUBLIC);
+    let skin = parts(&mesh, 1);
+    let eyes = parts(&mesh, 10);
+    let lips = parts(&mesh, 11);
+    let face: Vec<Vec3> = skin.iter().copied().filter(|p| (1.50..1.80).contains(&p.y)).collect();
+    let front = face.iter().map(|p| p.x).fold(0.0, f32::min);
+    let tip = face.iter().find(|p| p.x == front).unwrap();
+    assert!(tip.z.abs() < 0.02, "the nose is the foremost point: {tip}");
+    assert!([-1.0, 1.0].iter().all(|side| eyes.iter().any(|p| p.z * side > 0.02 && p.z * side < 0.05 && p.y > tip.y)));
+    assert!(!lips.is_empty() && lips.iter().all(|p| p.y < tip.y && p.z.abs() < 0.04));
+    let far = Who { fine: false, ..PUBLIC };
+    assert!(parts(&of(&Pose::standing(0.1), &far).0, 10).is_empty());
+}
+
+#[test]
+fn a_hand_has_fingers_and_a_thumb() {
+    let near = parts(&of(&Pose::standing(0.1), &PUBLIC).0, 1).into_iter().filter(|p| p.y < 1.0 && p.z > 0.0).count();
+    let far = parts(&of(&Pose::standing(0.1), &Who { fine: false, ..PUBLIC }).0, 1).into_iter().filter(|p| p.y < 1.0 && p.z > 0.0).count();
+    assert!(near > far * 3, "{near} {far}");
+}
+
+#[test]
+fn a_mechanic_wears_the_team_logo_on_chest_and_back() {
+    let crew = Who { crew: Some(3.0), head: Head::Headset, ..PUBLIC };
+    let (mesh, ..) = of(&Pose::standing(0.1), &crew);
+    let logo: Vec<_> = mesh.vertices.iter().filter(|v| v.material == apex::mesh::material::EMBLEM).collect();
+    for way in [-1.0, 1.0] {
+        let print: Vec<_> = logo.iter().filter(|v| v.normal[0] * way > 0.8 && v.pos[0] * way > 0.08).collect();
+        assert!(!print.is_empty(), "{way}");
+        let by = |v: &&&&apex::mesh::Vertex| apex::logos::read(v.uv).1;
+        let (left, right) = (print.iter().min_by(|a, b| by(a).total_cmp(&by(b))).unwrap(), print.iter().max_by(|a, b| by(a).total_cmp(&by(b))).unwrap());
+        assert!((right.pos[2] - left.pos[2]) * way < -0.02, "mirrored: {way}");
+    }
+    assert!(logo.iter().all(|v| apex::logos::read(v.uv).0 == 3));
 }

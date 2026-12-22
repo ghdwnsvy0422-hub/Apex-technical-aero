@@ -105,3 +105,21 @@ fn the_crew_works_around_the_car_without_hiding_it() {
         }
     }
 }
+
+#[test]
+fn the_garage_is_as_bright_beside_every_circuit() {
+    for circuit in circuits().iter().step_by(3) {
+        let track = Track::named(&circuit.id).unwrap();
+        let (_, own) = hall::build(&track);
+        let road = track.samples.iter().step_by(200).map(|s| apex::light::Lamp::new(s.pos + Vec3::Y * 20.0, s.pos, 60.0, Vec3::ONE, 1.0));
+        let lamps: Vec<_> = road.chain(own.iter().copied()).collect();
+        let grid = LampGrid::new(&lamps);
+        let frame = hall::frame(&track);
+        for k in 0..60 {
+            let p = frame.at(Vec3::new(-5.0 + (k % 10) as f32 * 1.7, 1.0, -9.5 + (k / 10) as f32 * 3.4));
+            let whole: f32 = own.iter().map(|lamp| lamp.light(p, Vec3::Y).x).sum();
+            let near: f32 = grid.near(p).iter().map(|k| lamps[*k as usize].light(p, Vec3::Y).x).sum();
+            assert!(near > whole * 0.98, "{} {p} {near} {whole}", circuit.id);
+        }
+    }
+}

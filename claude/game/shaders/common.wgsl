@@ -198,7 +198,7 @@ fn reflected(direction: vec3f, roughness: f32, local: f32) -> vec3f {
 }
 
 fn lamp_cell(world: vec3f) -> u32 {
-  if (frame.lens.w <= 0.0 && frame.cover[0].w <= 0.0) { return 0u; }
+  if (frame.lens.w <= 0.0 && frame.cover[0].w <= 0.0 && !indoors(world)) { return 0u; }
   let origin = vec2f(bitcast<f32>(lamp_cells[0]), bitcast<f32>(lamp_cells[1]));
   let at = floor((world.xz - origin) / LAMP_CELL);
   let size = vec2f(f32(lamp_cells[2]), f32(lamp_cells[3]));
@@ -369,7 +369,7 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
     light += diffuse_colour * vec3f(1.10, 1.12, 0.50) * radiance * through * s.translucency * max(0.0, 0.62 - 0.45 * nl) * s.occlusion / PI;
   }
   let r = reflect(-v, n);
-  let around_light = select(sky_irradiance(n), vec3f(1.0, 0.99, 0.97) * (0.62 + 0.18 * n.y), room);
+  let around_light = select(sky_irradiance(n), vec3f(1.0, 0.99, 0.97) * (0.44 + 0.16 * n.y), room);
   let bounce = diffuse_colour * around_light / PI;
   let horizon = clamp(1.0 + 1.4 * dot(r, s.coat_normal), 0.0, 1.0);
   let specular_ao = clamp(pow(nv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);

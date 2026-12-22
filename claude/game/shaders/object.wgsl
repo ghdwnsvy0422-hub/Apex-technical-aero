@@ -724,19 +724,35 @@ fn team_tones(team: u32) -> Tones {
   return all[min(team, 10u)];
 }
 
-fn emblem(s: ptr<function, Surface>, uv: vec2f, world: vec3f) {
+fn dressed(side: f32) -> Tones {
+  var dress = team_tones(u32(side));
+  let outfit = paint[OWN * HEADER + 16u];
+  let bright = dot(dress.back, vec3f(0.2126, 0.7152, 0.0722));
+  if (bright > 0.42 && dot(dress.ink, vec3f(0.2126, 0.7152, 0.0722)) < bright) { dress = Tones(dress.ink, dress.back); }
+  if (abs(outfit.w - 1.0 - side) < 0.5) { dress.back = outfit.rgb; }
+  return dress;
+}
+
+fn emblem(s: ptr<function, Surface>, uv: vec2f, world: vec3f) -> f32 {
   let place = uv / vec2f(64.0, 8.0);
   let row = floor(place.y);
   let team = select(row, frame.viewport.w, row > 89.5);
   let at = (place - floor(place) - 0.5) * vec2f(64.0, 8.0);
   var all = GROUNDS;
-  let tone = all[min(u32(team), 10u)][u32(place.x) & 3u];
+  var tone = all[min(u32(team), 10u)][u32(place.x) & 3u];
+  let printed = place.x >= 4.0;
+  if (printed) { tone.w = step(0.30, dot(dressed(team).back, vec3f(0.2126, 0.7152, 0.0722))); }
   let inside = step(vec2f(0.0), at) * step(at, vec2f(1.0));
   let cell = vec2f(0.5, 1.0 / 11.0);
   let art = textureSampleGrad(emblems, tiled, (vec2f(tone.w, team) + clamp(at, vec2f(0.0), vec2f(1.0))) * cell, dpdx(uv) * cell, dpdy(uv) * cell);
   let worn = select(mix(1.0, 0.80, stains(world, 0.8) * 0.5), 1.0, indoors(world));
   (*s).albedo = mix(tone.rgb, art.rgb * 0.86, art.a * inside.x * inside.y) * worn;
   (*s).roughness = 0.42;
+  if (!printed) { return 1.0; }
+  (*s).albedo = art.rgb * 0.8;
+  (*s).roughness = 0.75;
+  (*s).occlusion = 0.85;
+  return step(0.5, art.a);
 }
 
 fn monitor(at: vec2f, kind: u32, seed: f32) -> vec3f {
@@ -1179,11 +1195,7 @@ fn person(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   let tone = clamp(code - f32(part) * 2.0, 0.0, 1.0);
   let depth = select(in.uv.y, fract(tone * 23.7), crew);
   let side = select(floor(max(in.uv.y, 0.0) + 0.5), frame.viewport.w, in.uv.y > 89.5);
-  var dress = team_tones(u32(side));
-  let outfit = paint[OWN * HEADER + 16u];
-  let bright = dot(dress.back, vec3f(0.2126, 0.7152, 0.0722));
-  if (bright > 0.42 && dot(dress.ink, vec3f(0.2126, 0.7152, 0.0722)) < bright) { dress = Tones(dress.ink, dress.back); }
-  if (abs(outfit.w - 1.0 - side) < 0.5) { dress.back = outfit.rgb; }
+  let dress = dressed(side);
   let skin = mix(vec3f(0.40, 0.235, 0.165), vec3f(0.095, 0.050, 0.032), depth * depth);
   let hair = mix(vec3f(0.012, 0.009, 0.007), mix(vec3f(0.11, 0.065, 0.032), vec3f(0.22, 0.21, 0.20), step(0.93, depth)), step(0.72, depth));
   let above = in.world.y;
@@ -1206,8 +1218,11 @@ fn person(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
     case 6: { colour = mix(vec3f(0.018), dress.ink * 0.5, step(0.6, tone)); }
     case 7: { colour = select(shirt_colour(tone, 1.0 - depth), dress.back * 0.8, crew); }
     case 8: { colour = mix(dress.back, dress.ink, smoothstep(0.55, 0.60, abs(n.y))); (*s).roughness = 0.2; (*s).coat = 0.9; }
-    default: { colour = vec3f(0.010, 0.012, 0.015); (*s).roughness = 0.05; (*s).coat = 1.0; }
+    case 9: { colour = vec3f(0.010, 0.012, 0.015); (*s).roughness = 0.05; (*s).coat = 1.0; }
+    case 10: { colour = vec3f(0.52, 0.49, 0.46); (*s).roughness = 0.12; }
+    default: { colour = mix(skin, vec3f(0.24, 0.055, 0.050), 0.45); (*s).roughness = 0.42; }
   }
+  if (part == 1) { colour *= mix(vec3f(0.90, 0.86, 0.84), vec3f(1.06, 1.03, 1.02), layered_noise(vec2f(in.world.x + in.world.z, above) * 34.0)); }
   if (part == 0 || part == 2) {
     colour *= mix(0.72, 1.12, fold) * mix(0.86, 1.08, weave);
     (*s).normal = normalize(n + (vec3f(noise(vec2f(above * 17.0, in.world.x * 9.0)), noise(vec2f(above * 13.0 + 7.0, in.world.z * 9.0)), noise(vec2f(in.world.x * 11.0, in.world.z * 11.0 + above * 6.0))) - 0.5) * 0.55);
@@ -1903,7 +1918,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 68u: {
       if (in.uv.x > 1.5) { flame_wall(&s, vec2f(in.uv.x - 2.0, in.uv.y), in.world, n); } else { lit_globe(&s, in.uv, n); }
     }
-    case 69u: { emblem(&s, in.uv, in.world); }
+    case 69u: { alpha = emblem(&s, in.uv, in.world); }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }
   }
   s.coat_normal = lacquer;

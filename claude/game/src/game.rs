@@ -538,7 +538,11 @@ impl Game {
     }
 
     pub fn orbit(&self, yaw: f32, pitch: f32, distance: f32, focus: Vec3, fov: f32) -> Camera {
-        orbit(self.shown.body_transform(), yaw, pitch, distance, focus, fov)
+        orbit(self.shown(), yaw, pitch, distance, focus, fov)
+    }
+
+    pub fn shown(&self) -> Mat4 {
+        self.shown.body_transform()
     }
 }
 
