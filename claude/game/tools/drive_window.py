@@ -259,6 +259,29 @@ def pads(session, pictures):
     print(f"pad ok at {session.frame['kph']} km/h, widest {furthest:.1f} m")
 
 
+def race(session):
+    session.frames(2)
+    place, level = session.frame["place"], float(session.frame["level"])
+    session.hold({"w"})
+    session.frames(2)
+    if float(session.frame["kph"]) > 3 or session.frame["phase"] != "Grid":
+        raise SystemExit(f"the car left before the lights: {session.frame}")
+    session.hold(set())
+    session.xdo("key", "equal")
+    session.wait(lambda: float(session.frame["level"]) == level + 5, 20, "a harder level")
+    session.xdo("key", "minus")
+    session.wait(lambda: float(session.frame["level"]) == level, 20, "an easier level")
+    if json.loads((Path(session.home.name) / "settings.json").read_text())["level"] != level:
+        raise SystemExit("the level was not saved")
+    print("level keys ok", level)
+    session.wait(lambda: session.frame["phase"] == "Green", 60, "the lights to go out")
+    session.wait(lambda: float(session.frame["leader"]) > 150, 90, "the rivals to drive away")
+    print(f"race ok, started {place}, leader at {session.frame['leader']} m")
+    session.xdo("key", "n")
+    session.wait(lambda: session.frame["phase"] == "Grid", 20, "a new race")
+    print("new race ok")
+
+
 def quit_key(session):
     session.xdo("key", "Escape")
     if session.game.wait(20) != 0:
@@ -269,12 +292,13 @@ def quit_key(session):
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device"])
+    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race"])
     parser.add_argument("--pictures")
     parser.add_argument("--size", default="320x180")
     parser.add_argument("--limit", type=float, default=560)
     found = parser.parse_args()
     options = ["--quality=" + ("low" if found.check == "views" else "draft")] + (["--drop-device=1.5"] if found.check == "device" else [])
+    options += ["--cars=8", "--laps=1"] if found.check == "race" else ["--cars=1"]
     session = Session(options, found.size)
     try:
         session.open()
@@ -286,6 +310,8 @@ def main():
             pads(session, found.pictures)
         elif found.check == "sizes":
             sizes(session)
+        elif found.check == "race":
+            race(session)
         elif found.check == "lap":
             time_taken, rate = lap(session, found.limit)
             print(f"lap ok {time_taken:.3f} s at {rate:.1f} fps")

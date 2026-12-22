@@ -472,8 +472,13 @@ impl App {
             .map(|k| k as f32 * 10.0)
             .map(|ahead| (game.track.at(found.s + ahead).speed.powi(2) + 24.0 * ahead).sqrt())
             .fold(f32::MAX, f32::min);
+        let race = game.race.as_ref().map_or("phase=None".to_string(), |race| {
+            let order = race.order();
+            let place = order.iter().position(|k| Some(*k) == race.player).map_or(0, |k| k + 1);
+            format!("phase={:?} place={place} level={:.0} leader={:.0}", race.phase(), game.level, race.racers[order[0]].distance)
+        });
         println!(
-            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2}",
+            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2} {race}",
             game.time, found.s, found.d, car.speed_kph(), pace * 3.6, game.timer.lap, game.timer.last.unwrap_or(0.0), game.view, game.track.id, renderer_time(&self.renderer),
             held.device, self.devices.prompt().map_or(0, |prompt| prompt.step),
             self.screen.as_ref().map_or(0, |s| s.config.width), self.screen.as_ref().map_or(0, |s| s.config.height),
