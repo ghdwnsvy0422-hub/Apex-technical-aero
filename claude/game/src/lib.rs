@@ -25,6 +25,7 @@ pub mod lesson;
 pub mod lids;
 pub mod light;
 pub mod livery;
+pub mod logos;
 pub mod marks;
 pub mod menu;
 pub mod mesh;

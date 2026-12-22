@@ -720,7 +720,9 @@ fn team_colours_stay_readable_on_their_own_wall() {
     for team in Season::load().unwrap().teams {
         let [r, g, b] = team.tint();
         let tint = [r, g, b, 1.0];
-        let wall = light(apex::pages::deep(tint, 0.030, 1.0));
+        let [r, g, b, _] = apex::pages::wall(1.0);
+        let wall = light([r, g, b, 1.0]);
+        assert!(wall < 0.004 && r.max(g).max(b) - r.min(g).min(b) < 0.001, "the wall is black");
         assert!(ratio(light(apex::pages::clear(tint)), wall) >= 4.5, "{}", team.short);
         assert!(ratio(light(apex::pages::ink(tint)), light(tint)) >= 3.0, "{}", team.short);
         assert!(ratio(0.44, wall) >= 4.5, "{}", team.short);
@@ -731,4 +733,53 @@ fn team_colours_stay_readable_on_their_own_wall() {
 fn circuits_show_their_official_length() {
     let shown = |id: &str| apex::menu::circuits().iter().find(|c| c.id == id).unwrap().length;
     assert_eq!((shown("monaco"), shown("spa"), shown("monza")), (3337.0, 7004.0, 5793.0));
+}
+
+fn covered(canvas: &Canvas, at: Vec2) -> Option<[f32; 4]> {
+    let mut shown = None;
+    for face in canvas.vertices.chunks(3).filter(|face| face.iter().all(|v| v.uv[0] < 0.0)) {
+        let [a, b, c] = [0, 1, 2].map(|k| Vec2::from(face[k].pos));
+        let whole = (b - a).perp_dot(c - a);
+        let part = [(b - a).perp_dot(at - a), (c - b).perp_dot(at - b), (a - c).perp_dot(at - c)];
+        if whole.abs() > 1e-3 && part.iter().all(|p| p / whole >= -1e-4) && face.iter().all(|v| v.colour[3] > 0.99) {
+            shown = Some(face[0].colour);
+        }
+    }
+    shown
+}
+
+#[test]
+fn a_wipe_hides_the_whole_screen_only_in_the_middle() {
+    let season = Season::load().unwrap();
+    let profile = Profile::default();
+    let mut canvas = Canvas::new().unwrap();
+    let menu = Menu::new(Settings::default());
+    for size in [Vec2::new(1280.0, 720.0), Vec2::new(3440.0, 1440.0), Vec2::new(1024.0, 768.0)] {
+        for side in [1.0, -1.0] {
+            let mut share = |phase: f32| {
+                canvas.begin();
+                View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.wipe(&mut canvas, &menu, phase, side);
+                let points: Vec<Vec2> = (0..400).map(|k| Vec2::new((k % 20) as f32 + 0.5, (k / 20) as f32 + 0.5) / 20.0 * size).collect();
+                points.iter().filter(|p| covered(&canvas, **p).is_some()).count() as f32 / 400.0
+            };
+            assert_eq!(share(1.0), 1.0, "{size} {side}");
+            assert!(share(0.0) < 0.02 && share(2.0) < 0.02, "{size} {side}");
+            let parts: Vec<f32> = (0..=20).map(|k| share(k as f32 / 10.0)).collect();
+            assert!(parts[..=10].windows(2).all(|w| w[1] >= w[0]) && parts[10..].windows(2).all(|w| w[1] <= w[0]), "{parts:?}");
+        }
+    }
+}
+
+#[test]
+fn a_team_is_shown_by_its_logo() {
+    let season = Season::load().unwrap();
+    let profile = Profile::default();
+    let mut canvas = Canvas::new().unwrap();
+    let mut menu = Menu::new(Settings { team: 3, ..Default::default() });
+    menu.open(Page::Free);
+    canvas.begin();
+    View { size: Vec2::new(1920.0, 1080.0), pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.draw(&mut canvas, &menu);
+    let logo: Vec<_> = canvas.vertices.iter().filter(|v| v.uv[0] >= 2.0).collect();
+    assert!(!logo.is_empty());
+    assert!(logo.iter().all(|v| (3.0 / 11.0 - 1e-4..=4.0 / 11.0 + 1e-4).contains(&v.uv[1]) && v.uv[0] <= 3.0));
 }

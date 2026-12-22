@@ -470,6 +470,7 @@ pub enum Act {
     Quit,
 }
 
+#[derive(Clone)]
 pub struct Menu {
     pub settings: Settings,
     mode: Mode,
@@ -483,6 +484,7 @@ pub struct Menu {
     said: Option<String>,
 }
 
+#[derive(Clone)]
 struct Match {
     circuit: String,
     left: f32,
@@ -648,6 +650,12 @@ impl Menu {
         };
         self.asking = None;
         true
+    }
+
+    pub fn turns(&self, press: Press) -> bool {
+        let mut ahead = self.clone();
+        let act = ahead.press(press);
+        act == Some(Act::Match) || (ahead.page() != self.page() && act != Some(Act::Resume))
     }
 
     pub fn press(&mut self, press: Press) -> Option<Act> {

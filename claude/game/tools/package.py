@@ -19,6 +19,7 @@ GROUPS = {
     "cache/surface_": "바닥과 벽 표면",
     "cache/": "운전석과 바퀴",
     "livery/": "차 무늬",
+    "logos": "팀 로고",
     "sky": "하늘",
     "font_": "글꼴",
 }

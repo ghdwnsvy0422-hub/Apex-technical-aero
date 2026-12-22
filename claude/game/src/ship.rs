@@ -45,6 +45,7 @@ pub fn files(teams: &[Team], cells: &[f32]) -> Result<Vec<String>, String> {
             names.extend(["right", "left"].map(|hand| format!("livery/{}_{hand}{suffix}.png", team.sheet)));
         }
     }
+    names.push(crate::logos::FILE.into());
     names.extend(SURFACES.map(|name| format!("cache/surface_{name}_packed.bin")));
     names.extend(models(teams, cells)?.into_iter().map(|name| format!("cache/{name}")));
     Ok(names)

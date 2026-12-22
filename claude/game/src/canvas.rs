@@ -11,6 +11,7 @@ const LARGEST: f32 = 420.0;
 const LONGEST_MITRE: f32 = 2.0;
 const FEATHER: f32 = 1.2;
 const SOLID: Vec2 = Vec2::splat(-1.0);
+const PICTURES: f32 = 2.0;
 
 pub type Colour = [f32; 4];
 
@@ -202,6 +203,16 @@ impl Canvas {
             let [r, g, b, a] = colours[i];
             self.vertices.push(HudVertex { pos: (corners[i] + self.shift).into(), uv: uv[i].into(), colour: [r, g, b, a * self.seen] });
         }
+    }
+
+    pub fn picture(&mut self, area: Area, [low, high]: [Vec2; 2], alpha: f32) {
+        let end = Vec2::new(area.x + area.w, area.y + area.h);
+        let at = |x: f32, y: f32| Vec2::new(PICTURES + x, y);
+        self.quad(
+            [Vec2::new(area.x, area.y), Vec2::new(end.x, area.y), end, Vec2::new(area.x, end.y)],
+            [at(low.x, low.y), at(high.x, low.y), at(high.x, high.y), at(low.x, high.y)],
+            [[1.0, 1.0, 1.0, alpha]; 4],
+        );
     }
 
     pub fn ghost(&mut self, text: &str, at: Vec2, face: Face, size: f32, align: f32, colour: Colour) {

@@ -26,8 +26,8 @@ const fn note(start: f32, hertz: f32, strength: f32, seconds: f32) -> Note {
 
 const MOVE: [Note; 1] = [note(0.0, 620.0, 0.05, 0.014)];
 const CHANGE: [Note; 1] = [note(0.0, 820.0, 0.05, 0.012)];
-const ACCEPT: [Note; 2] = [note(0.0, 520.0, 0.07, 0.030), note(0.055, 780.0, 0.07, 0.045)];
-const BACK: [Note; 2] = [note(0.0, 560.0, 0.06, 0.025), note(0.050, 390.0, 0.06, 0.035)];
+const ACCEPT: [Note; 3] = [note(0.0, 130.0, 0.12, 0.016), note(0.018, 980.0, 0.08, 0.012), note(0.040, 1470.0, 0.07, 0.050)];
+const BACK: [Note; 2] = [note(0.0, 740.0, 0.06, 0.014), note(0.030, 370.0, 0.07, 0.035)];
 const RADIO: [Note; 2] = [note(0.0, 1180.0, 0.05, 0.050), note(0.090, 1180.0, 0.05, 0.050)];
 
 fn notes(chime: Chime) -> &'static [Note] {

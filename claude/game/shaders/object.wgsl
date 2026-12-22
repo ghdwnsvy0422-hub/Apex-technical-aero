@@ -712,7 +712,7 @@ struct Tones {
 
 const SIGNS = SIGN_TONES;
 const TEAMS = TEAM_TONES;
-const TEAM_ROW: f32 = 18.0;
+const GROUNDS = GROUND_TONES;
 
 fn sign_tones(kind: u32) -> Tones {
   var all = SIGNS;
@@ -722,6 +722,70 @@ fn sign_tones(kind: u32) -> Tones {
 fn team_tones(team: u32) -> Tones {
   var all = TEAMS;
   return all[min(team, 10u)];
+}
+
+fn emblem(s: ptr<function, Surface>, uv: vec2f, world: vec3f) {
+  let place = uv / vec2f(64.0, 8.0);
+  let row = floor(place.y);
+  let team = select(row, frame.viewport.w, row > 89.5);
+  let at = (place - floor(place) - 0.5) * vec2f(64.0, 8.0);
+  var all = GROUNDS;
+  let tone = all[min(u32(team), 10u)][u32(place.x) & 3u];
+  let inside = step(vec2f(0.0), at) * step(at, vec2f(1.0));
+  let cell = vec2f(0.5, 1.0 / 11.0);
+  let art = textureSampleGrad(emblems, tiled, (vec2f(tone.w, team) + clamp(at, vec2f(0.0), vec2f(1.0))) * cell, dpdx(uv) * cell, dpdy(uv) * cell);
+  let worn = select(mix(1.0, 0.80, stains(world, 0.8) * 0.5), 1.0, indoors(world));
+  (*s).albedo = mix(tone.rgb, art.rgb * 0.86, art.a * inside.x * inside.y) * worn;
+  (*s).roughness = 0.42;
+}
+
+fn monitor(at: vec2f, kind: u32, seed: f32) -> vec3f {
+  let time = frame.options.z;
+  let thin = max(fwidth(at.y), 0.004);
+  let base = vec3f(0.012, 0.018, 0.030);
+  if (kind == 1u) {
+    let row = floor(at.y / 0.052);
+    let line = abs(fract(at.y / 0.052) - 0.5) * 2.0;
+    let shown = 1.0 - smoothstep(0.55 - thin * 6.0, 0.55 + thin * 6.0, line);
+    let first = band(at.x, 0.03, 0.06, thin);
+    let name = band(at.x, 0.08, 0.17, thin) * step(0.28, noise(vec2f(at.x * 90.0, row * 7.0)));
+    let lap = band(at.x, 0.24, 0.40, thin) * step(0.30, noise(vec2f(at.x * 70.0 + floor(time * 0.7), row * 13.0)));
+    let gap = band(at.x, 0.46, 0.46 + 0.10 * hash21(vec2f(row, seed)) + 0.06, thin) * step(0.30, noise(vec2f(at.x * 70.0, row * 23.0)));
+    let tint = mix(vec3f(0.95, 0.25, 0.05), vec3f(0.10, 0.50, 1.30), hash21(vec2f(row, 3.0)));
+    let best = select(vec3f(0.75), vec3f(0.10, 1.10, 0.25), hash21(vec2f(row, floor(time * 0.3))) > 0.82);
+    return base + shown * (tint * first * 1.4 + vec3f(0.85) * name + best * lap + vec3f(0.62, 0.55, 0.10) * gap);
+  }
+  if (kind == 2u) {
+    let p = at - vec2f(0.42, 0.24);
+    let angle = atan2(p.y * 1.5, p.x);
+    let reach = 0.150 + 0.045 * sin(angle * 2.0 + seed * 6.0) + 0.022 * sin(angle * 3.0 + 1.0) + 0.012 * sin(angle * 5.0);
+    let away = abs(length(vec2f(p.x, p.y * 1.5)) - reach);
+    var light = base + vec3f(0.75) * (1.0 - smoothstep(0.004 + thin, 0.007 + thin * 2.0, away));
+    for (var k = 0; k < 4; k++) {
+      let turn = fract(f32(k) * 0.23 + time * 0.012) * 2.0 * PI - PI;
+      let far = 0.150 + 0.045 * sin(turn * 2.0 + seed * 6.0) + 0.022 * sin(turn * 3.0 + 1.0) + 0.012 * sin(turn * 5.0);
+      let dot_at = vec2f(cos(turn), sin(turn) / 1.5) * far;
+      let tint = array<vec3f, 4>(vec3f(1.6, 0.15, 0.05), vec3f(0.1, 0.9, 1.4), vec3f(1.5, 0.8, 0.05), vec3f(0.2, 1.3, 0.3))[k];
+      light = mix(light, tint, 1.0 - smoothstep(0.012, 0.015 + thin, length(p - dot_at)));
+    }
+    return light;
+  }
+  if (kind == 3u) {
+    let cell = vec2f(at.x / 0.21, at.y / 0.25);
+    let inner = abs(fract(cell) - 0.5) * 2.0;
+    let box = (1.0 - smoothstep(0.72, 0.76, inner.x)) * (1.0 - smoothstep(0.66, 0.72, inner.y));
+    let heat = hash21(floor(cell) + seed) * 0.7 + 0.15 + 0.05 * sin(time * 0.8 + cell.x);
+    let level = 1.0 - smoothstep(heat - 0.02, heat + 0.02, fract(cell.y));
+    let tint = mix(vec3f(0.08, 0.75, 0.30), vec3f(1.30, 0.45, 0.04), smoothstep(0.45, 0.80, heat));
+    return base + box * (vec3f(0.05, 0.06, 0.08) + tint * level * 0.55);
+  }
+  let x = at.x * 9.0;
+  let wave = 0.24 + 0.13 * noise(vec2f(x + time * 0.5, seed * 40.0)) + 0.10 * sin(x * 1.3 + seed * 20.0 + time * 0.3);
+  let other = 0.42 + 0.16 * noise(vec2f(x * 2.3 + time * 0.5, seed * 90.0));
+  let lines = 1.0 - smoothstep(thin, thin * 2.5, abs(fract(at.y * 8.0) - 0.5) / 8.0);
+  var light = base + vec3f(0.03) * lines;
+  light += vec3f(1.6, 0.42, 0.05) * (1.0 - smoothstep(thin, thin * 2.5, abs(at.y - wave)));
+  return light + vec3f(0.10, 0.75, 1.6) * (1.0 - smoothstep(thin, thin * 2.5, abs(at.y - other)));
 }
 
 fn sign_art(kind: f32, uv: vec2f, pw: f32) -> vec3f {
@@ -1612,15 +1676,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = 0.2;
       s.emission = mix(vec3f(0.05, 0.4, 1.1), vec3f(0.9, 0.8, 0.5), hash21(cell)) * step(0.3, hash21(cell + 9.0)) * 0.9;
       if (indoors(in.world)) {
-        let kind = hash21(floor(in.world.xz * 0.4));
-        let x = in.uv.x * 9.0;
-        let wave = 0.24 + 0.13 * noise(vec2f(x + frame.options.z * 0.5, kind * 40.0)) + 0.10 * sin(x * 1.3 + kind * 20.0 + frame.options.z * 0.3);
-        let other = 0.42 + 0.16 * noise(vec2f(x * 2.3 + frame.options.z * 0.5, kind * 90.0));
-        let thin = max(fwidth(in.uv.y), 0.004);
-        let lines = 1.0 - smoothstep(thin, thin * 2.5, abs(fract(in.uv.y * 8.0) - 0.5) / 8.0);
-        s.emission = vec3f(0.012, 0.018, 0.030) + vec3f(0.03) * lines;
-        s.emission += vec3f(1.6, 0.42, 0.05) * (1.0 - smoothstep(thin, thin * 2.5, abs(in.uv.y - wave)));
-        s.emission += vec3f(0.10, 0.75, 1.6) * (1.0 - smoothstep(thin, thin * 2.5, abs(in.uv.y - other)));
+        s.emission = monitor(vec2f(in.uv.x - floor(in.uv.x / 8.0) * 8.0, in.uv.y), u32(in.uv.x / 8.0), hash21(floor(in.world.xz * 0.4)));
       }
     }
     case 46u: { s.albedo = vec3f(0.66, 0.67, 0.68) * mix(1.0, 0.86, noise(in.uv * 2.0)); s.roughness = 0.42; }
@@ -1639,9 +1695,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 51u: {
       let team = select(floor(in.uv.y + 0.0005), frame.viewport.w, in.uv.y > 89.5);
       let tones = team_tones(u32(team));
-      let uv = vec2f(in.uv.x, 1.0 - fract(in.uv.y));
-      let text = decal(uv, row_cell(TEAM_ROW + team, 0.0, 2048.0)) * step(in.uv.x, 1.0);
-      s.albedo = mix(tones.back, tones.ink, text) * mix(1.0, 0.75, stains(in.world, 0.8) * 0.5);
+      s.albedo = tones.back * mix(1.0, 0.75, stains(in.world, 0.8) * 0.5);
       s.roughness = 0.34;
     }
     case 52u: {
@@ -1666,7 +1720,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       if (indoors(in.world)) {
         let tile = abs(fract(in.world.xz / 3.0) - 0.5);
         let joint = smoothstep(0.4985 - fwidth(in.world.x) * 0.3, 0.4995, max(tile.x, tile.y));
-        s.albedo = vec3f(0.115, 0.118, 0.123) * mix(0.96, 1.04, noise(in.world.xz * 3.0)) * (1.0 - 0.5 * joint);
+        s.albedo = vec3f(0.085, 0.088, 0.093) * mix(0.96, 1.04, noise(in.world.xz * 3.0)) * (1.0 - 0.5 * joint);
         s.roughness = 0.17 + 0.05 * noise(in.world.xz * 1.3);
         var open = 0.0;
         for (var k = 0; k < 9; k++) {
@@ -1849,6 +1903,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 68u: {
       if (in.uv.x > 1.5) { flame_wall(&s, vec2f(in.uv.x - 2.0, in.uv.y), in.world, n); } else { lit_globe(&s, in.uv, n); }
     }
+    case 69u: { emblem(&s, in.uv, in.world); }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }
   }
   s.coat_normal = lacquer;

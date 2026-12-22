@@ -4,6 +4,7 @@ use crate::game::{parade, Game};
 use crate::hall;
 use crate::hud::clock;
 use crate::input::Action;
+use crate::logos;
 use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press, PRESETS};
 use crate::profile::{Profile, Summary};
 use crate::shop::Kind;
@@ -15,7 +16,7 @@ use std::f32::consts::TAU;
 
 const WHITE: u32 = 0xf4f6f8;
 const SOFT: u32 = 0xa9b1bb;
-const NIGHT: u32 = 0x07090d;
+const NIGHT: u32 = 0x050505;
 const TYRES: [(&str, u32); 3] = [("소프트", 0xe8262a), ("미디엄", 0xf2c81e), ("하드", 0xeef0f2)];
 const TIMES: [(&str, &str); 3] = [("day", "낮"), ("sunset", "노을"), ("night", "밤")];
 const QUALITIES: [(&str, &str); 4] = [("low", "낮음"), ("medium", "보통"), ("high", "높음"), ("ultra", "최고")];
@@ -35,9 +36,14 @@ const GOOD: u32 = 0x4fd08a;
 const BAD: u32 = 0xff7a70;
 
 const FRAME: Vec2 = Vec2::new(1920.0, 1080.0);
-const COVER: f32 = 0.985;
+const COVER: f32 = 1.0;
 const PANEL: f32 = 0.96;
-const WALL: f32 = 0.030;
+const WALL: f32 = 0.0016;
+const SHARDS: [f32; 6] = [0.0, 0.55, 0.2, 0.9, 0.35, 1.0];
+const LATEST: f32 = 0.34;
+const HEAD: f32 = 0.05;
+const LEAD: f32 = 0.018;
+const PUNCH: f32 = 0.13;
 const READABLE: f32 = 4.6;
 const CLEAR: f32 = 800.0;
 const FOOT: f32 = 772.0;
@@ -55,6 +61,7 @@ const FIRST_SWING: f32 = 0.45;
 const LIFT: f32 = 1.75;
 const WIDEST: f32 = 0.85;
 const ELBOW: f32 = 0.8;
+const EMBLEM: f32 = 226.0;
 
 pub struct Slot {
     pub item: Item,
@@ -127,14 +134,16 @@ fn mixed(a: Colour, b: Colour, share: f32) -> Colour {
     std::array::from_fn(|k| a[k] + (b[k] - a[k]) * share)
 }
 
+fn colour_of(k: usize, tint: Colour) -> Colour {
+    if k % 2 == 0 { hex(WHITE, 1.0) } else { tint }
+}
+
 fn faint([r, g, b, _]: Colour, alpha: f32) -> Colour {
     [r, g, b, alpha]
 }
 
-pub fn deep(tint: Colour, wanted: f32, alpha: f32) -> Colour {
-    let share = wanted / light(tint).max(1e-3);
-    let [r, g, b, _] = tint;
-    [(r * share).min(0.25), (g * share).min(0.25), (b * share).min(0.25), alpha]
+pub fn wall(alpha: f32) -> Colour {
+    [WALL, WALL, WALL, alpha]
 }
 
 pub fn clear(tint: Colour) -> Colour {
@@ -462,13 +471,12 @@ impl View<'_> {
         let u = grid.unit;
         let (head, foot) = (self.flow.rim(page) * u, FOOT * u);
         let tall = self.size.y;
-        let (top, bottom) = (deep(tint, WALL, COVER), deep(tint, 0.007, COVER));
         let edge = |from: f32, wide: f32, high: Colour, low: Colour, canvas: &mut Canvas| {
             canvas.poly(&[Vec2::new(head + from, 0.0), Vec2::new(head + from + wide, 0.0), Vec2::new(foot + from + wide, tall), Vec2::new(foot + from, tall)], &[high, high, low, low]);
         };
-        canvas.poly(&[Vec2::new(-4.0, 0.0), Vec2::new(head, 0.0), Vec2::new(foot, tall), Vec2::new(-4.0, tall)], &[top, top, bottom, bottom]);
+        canvas.poly(&[Vec2::new(-4.0, 0.0), Vec2::new(head, 0.0), Vec2::new(foot, tall), Vec2::new(-4.0, tall)], &[wall(COVER)]);
         canvas.lean = LEAN;
-        canvas.ghost(number, Vec2::new(foot - 60.0 * u, tall + 40.0 * u), Face::Number, 760.0 * u, 1.0, faint(tint, 0.10 * (0.16 / light(tint)).min(1.0)));
+        canvas.ghost(number, Vec2::new(foot - 60.0 * u, tall + 40.0 * u), Face::Number, 760.0 * u, 1.0, faint(tint, 0.07 * (0.16 / light(tint)).min(1.0)));
         canvas.lean = 0.0;
         edge(0.0, 14.0 * u, tint, tint, canvas);
         edge(22.0 * u, 5.0 * u, hex(WHITE, 0.9), hex(WHITE, 0.9), canvas);
@@ -518,18 +526,25 @@ impl View<'_> {
         canvas.rest();
         let slots = slots(self.size, menu);
         let bar = slots.iter().find(|slot| slot.item == focus).map(|slot| self.flow.focus(slot.area));
+        let mut on = ink(tint);
         if let Some(bar) = bar {
             let (_, seen) = self.flow.enter(2);
-            let wide = (MARGIN + ROW + 14.0) * u * seen;
-            canvas.slant(Area::new(-40.0 * u, bar.y, wide + 40.0 * u, bar.h), LEAN, [tint, tint]);
+            let jolt = self.flow.jolt();
+            let blow = self.flow.blow().map_or(0.0, |(_, age)| (-age * 16.0).exp());
+            let swell = bar.h * PUNCH * jolt.max(blow * 1.4);
+            let wide = (MARGIN + ROW + 14.0) * u * seen + swell * 2.2;
+            let lit = mixed(tint, hex(WHITE, 1.0), (jolt * 0.55).max(blow));
+            on = ink(lit);
+            canvas.slant(Area::new(-40.0 * u, bar.y - swell, wide + 40.0 * u, bar.h + swell * 2.0), LEAN, [lit, lit]);
         }
         for (k, slot) in slots.iter().enumerate() {
             let (aside, seen) = self.flow.enter(k + 1);
             (canvas.shift, canvas.seen) = (Vec2::X * (aside * 90.0 * u).round(), seen);
             let near = bar.map_or(0.0, |bar| 1.0 - ((bar.y - slot.area.y).abs() / slot.area.h).min(1.0));
-            self.slot(canvas, menu, slot, near, tint, page);
+            self.slot(canvas, menu, slot, near, [tint, on], page);
         }
         canvas.rest();
+        self.burst(canvas, tint);
         let asked = menu.asking().map(|action| format!("'{}'에 쓸 키를 누르세요. Esc를 누르면 그만둡니다.", action_name(action)));
         let advice = menu.said().or(asked.as_deref()).unwrap_or(advice(focus, menu.mode(), page));
         canvas.text(advice, grid.at(MARGIN, 960.0), Face::Text, 24.0 * u, 0.0, white);
@@ -557,6 +572,32 @@ impl View<'_> {
         canvas.rest();
     }
 
+    fn burst(&self, canvas: &mut Canvas, tint: Colour) {
+        let Some((area, age)) = self.flow.blow() else { return };
+        let u = Grid::new(self.size).unit;
+        for (late, grow, thick, colour) in [(0.0, 64.0, 9.0, hex(WHITE, 1.0)), (0.05, 110.0, 5.0, tint)] {
+            let share = ((age - late) / 0.34).clamp(0.0, 1.0);
+            if share <= 0.0 || share >= 1.0 {
+                continue;
+            }
+            let out = ease(share) * grow * u;
+            let (low, high) = (area.y - out, area.y + area.h + out);
+            let (left, right) = (area.x - MARGIN * u - out, area.x + area.w + 14.0 * u + out);
+            let over = (high - low) * LEAN;
+            let ring = [Vec2::new(left + over, low), Vec2::new(right + over, low), Vec2::new(right, high), Vec2::new(left, high)];
+            canvas.ribbon(&ring, thick * u * (1.0 - share), faint(colour, 1.0 - share * share));
+        }
+        let share = (age / 0.24).clamp(0.0, 1.0);
+        if share < 1.0 {
+            let middle = area.middle().y;
+            for (k, up) in [-0.9_f32, -0.35, 0.2, 0.75].into_iter().enumerate() {
+                let from = area.x + area.w + (30.0 + ease(share) * (170.0 + 60.0 * (k % 2) as f32)) * u;
+                let long = (150.0 - 40.0 * (k % 3) as f32) * u * (1.0 - share);
+                canvas.slant(Area::new(from, middle + up * area.h, long, 5.0 * u), LEAN, [faint(colour_of(k, tint), 0.0), colour_of(k, tint)]);
+            }
+        }
+    }
+
     fn hints(&self, canvas: &mut Canvas, page: Page, grid: Grid, colour: Colour) {
         let keys = if self.pad { ["↑↓", "←→", "A", "B"] } else { ["↑↓", "←→", "Enter", "Esc"] };
         let change = !matches!(page, Page::Main | Page::Pause | Page::Result | Page::Records | Page::Keys | Page::Confirm | Page::School);
@@ -576,14 +617,13 @@ impl View<'_> {
         }
     }
 
-    fn slot(&self, canvas: &mut Canvas, menu: &Menu, slot: &Slot, near: f32, tint: Colour, page: Page) {
+    fn slot(&self, canvas: &mut Canvas, menu: &Menu, slot: &Slot, near: f32, [tint, on]: [Colour; 2], page: Page) {
         let u = Grid::new(self.size).unit;
         let area = slot.area;
         let (_, height) = row(slot.item, page);
         let baseline = area.middle().y + height * u * 0.36;
         let inset = 24.0 * u;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
-        let on = ink(tint);
         let face = if slot.item.is_choice() { Face::Text } else { Face::Title };
         let colour = mixed(if slot.item.is_choice() { soft } else { white }, on, near);
         let shown = if slot.item.is_choice() { height * 0.92 } else { height };
@@ -653,7 +693,7 @@ impl View<'_> {
             Item::Team | Item::Driver | Item::Tyre => {
                 let driver = &team.drivers[chosen.driver];
                 let (text, lead) = match item {
-                    Item::Team => (team.short.as_str(), size * 0.9),
+                    Item::Team => (team.short.as_str(), size * 2.5),
                     Item::Driver => (driver.name.as_str(), size * 1.5),
                     _ => (TYRES[chosen.tyre].0, size * 1.1),
                 };
@@ -661,7 +701,11 @@ impl View<'_> {
                 let wide = canvas.width(text, Face::Title, size) + lead + gap;
                 let x = middle.x - wide * 0.5;
                 match item {
-                    Item::Team => canvas.fill(Area::new(x, baseline - size * 0.74, lead, size * 0.76), tint),
+                    Item::Team => {
+                        let area = Area::new(x, middle.y - lead * 0.25, lead, lead * 0.5);
+                        canvas.slant(Area::new(area.x - size * 0.2, area.y - size * 0.1, area.w + size * 0.2, area.h + size * 0.2), LEAN, [wall(1.0); 2]);
+                        canvas.picture(area, logos::dark(chosen.team), 1.0);
+                    }
                     Item::Driver => {
                         canvas.text(&driver.number.to_string(), Vec2::new(x + lead, baseline), Face::Number, size * 1.25, 1.0, tint);
                     }
@@ -773,14 +817,15 @@ impl View<'_> {
         let right = grid.from_right(MARGIN);
         let number = driver.number.to_string();
         let digits = canvas.width(&number, Face::Number, 128.0 * u) / u + 64.0;
-        let words = canvas.width(&driver.name, Face::Title, 44.0 * u).max(canvas.width(&team.short, Face::Text, 26.0 * u)) / u + 84.0;
+        let words = canvas.width(&driver.name, Face::Title, 44.0 * u).max(canvas.width(&team.short, Face::Text, 26.0 * u)) / u + 84.0 + EMBLEM;
         let (top, high) = (858.0, 134.0);
         canvas.slant(grid.area(right - digits - words - 40.0, top, words + 20.0, high), LEAN, [hex(NIGHT, PANEL); 2]);
         canvas.slant(grid.area(right - digits - 28.0, top, digits, high), LEAN, [tint; 2]);
         canvas.lean = LEAN;
         canvas.text(&number, grid.at(right - 54.0, top + 113.0), Face::Number, 128.0 * u, 1.0, ink(tint));
         canvas.lean = 0.0;
-        let edge = right - digits - words + 8.0;
+        let edge = right - digits - words + 8.0 + EMBLEM;
+        canvas.picture(grid.area(edge - EMBLEM + 4.0, top + (high - EMBLEM * 0.42) * 0.5, EMBLEM * 0.84, EMBLEM * 0.42), logos::dark(menu.settings.team), 1.0);
         canvas.text(&driver.name, grid.at(edge, top + 64.0), Face::Title, 44.0 * u, 0.0, hex(WHITE, 1.0));
         canvas.text(&team.short, grid.at(edge, top + 104.0), Face::Text, 26.0 * u, 0.0, hex(SOFT, 1.0));
     }
@@ -1036,8 +1081,7 @@ impl View<'_> {
         let circuit = menu.circuit();
         let tint = self.tint(menu);
         let Vec2 { x: wide, y: tall } = self.size;
-        let (top, bottom) = (deep(tint, WALL, 1.0), deep(tint, 0.006, 1.0));
-        canvas.shade(Area::new(0.0, 0.0, wide, tall), [top, top, bottom, bottom]);
+        canvas.shade(Area::new(0.0, 0.0, wide, tall), [wall(1.0); 4]);
         for (at, band, alpha) in [(0.60, 210.0, 0.10), (0.755, 60.0, 0.16), (0.81, 18.0, 0.55)] {
             let drift = (seconds * 0.35 + at * 9.0).sin() * 24.0 * u;
             canvas.slant(Area::new(wide * at - tall * LEAN * 0.5 + drift, -2.0, band * u, tall + 4.0), LEAN, [faint(tint, alpha); 2]);
@@ -1057,14 +1101,41 @@ impl View<'_> {
         canvas.text("불러오는 중", line(924.0), Face::Text, 26.0 * u, 0.5, hex(WHITE, 0.75));
     }
 
-    pub fn curtain(&self, canvas: &mut Canvas, menu: &Menu, share: f32) {
+    pub fn wipe(&self, canvas: &mut Canvas, menu: &Menu, phase: f32, side: f32) {
         let tint = self.tint(menu);
         let Vec2 { x: wide, y: tall } = self.size;
         let over = tall * LEAN;
-        let gone = ease(share) * (wide + over * 2.0);
-        let deep = deep(tint, WALL, 1.0);
-        for (late, band, colour) in [(0.0, wide + over * 2.0, deep), (-0.030, 0.022 * wide, tint), (-0.055, 0.008 * wide, hex(WHITE, 1.0))] {
-            canvas.slant(Area::new(gone - over + late * wide, -2.0, band, tall + 4.0), LEAN, [colour; 2]);
+        let (reach, high) = (wide + over + (LEAD + HEAD) * wide, tall / SHARDS.len() as f32);
+        let (closing, share) = if phase < 1.0 { (true, phase) } else { (false, phase - 1.0) };
+        for (k, late) in SHARDS.into_iter().enumerate() {
+            let y = high * k as f32;
+            let part = ((share - late * LATEST) / (1.0 - LATEST)).clamp(0.0, 1.0);
+            let front = if closing { 1.0 - (1.0 - part).powi(2) } else { part * part } * reach;
+            let foot = -over + (tall - y - high) * LEAN;
+            let mut band = |from: f32, to: f32, colour: Colour| {
+                let (from, to) = if side > 0.0 { (from, to) } else { (wide - over - to, wide - over - from) };
+                canvas.slant(Area::new(from + foot + over, y - 1.0, to - from, high + 2.0), LEAN, [colour; 2]);
+            };
+            let start = -over;
+            let front = start + front - (LEAD + HEAD) * wide * closing as u32 as f32;
+            if closing {
+                band(front, front + HEAD * wide, tint);
+                band(front + HEAD * wide, front + (HEAD + LEAD) * wide, hex(WHITE, 1.0));
+                if part > 0.0 {
+                    band(start - over, front, wall(1.0));
+                }
+            } else {
+                band(front - HEAD * wide, front, tint);
+                band(front - (HEAD + LEAD) * wide, front - HEAD * wide, hex(WHITE, 1.0));
+                if part < 1.0 {
+                    band(front, start + reach + over * 2.0, wall(1.0));
+                }
+            }
+        }
+        let shown = (1.0 - (phase - 1.0).abs() * 2.4).clamp(0.0, 1.0);
+        if shown > 0.0 {
+            let h = tall * 0.34 * (1.0 + (1.0 - shown) * 0.12);
+            canvas.picture(Area::new(wide * 0.5 - h, tall * 0.5 - h * 0.5, h * 2.0, h), logos::dark(menu.settings.team), shown);
         }
     }
 }

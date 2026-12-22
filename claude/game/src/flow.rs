@@ -1,5 +1,5 @@
 use crate::canvas::Area;
-use crate::menu::{Item, Menu, Page};
+use crate::menu::{Item, Menu, Page, Press};
 use crate::pages::{rim, slots};
 use glam::Vec2;
 use std::cell::RefCell;
@@ -12,6 +12,11 @@ const RIM_RATE: f32 = 13.0;
 const VALUE_RATE: f32 = 11.0;
 const TRACE: f32 = 1.3;
 const LAP: f32 = 7.0;
+const HOLD: f32 = 0.17;
+const BEAT: f32 = 0.10;
+const REVEAL: f32 = 0.30;
+const BLOW: f32 = 0.46;
+const JOLT_RATE: f32 = 11.0;
 
 #[derive(Default)]
 pub struct Flow {
@@ -27,6 +32,11 @@ pub struct Flow {
     share: f32,
     still: bool,
     values: RefCell<HashMap<Item, f32>>,
+    held: Option<Press>,
+    struck: Option<(Area, f32)>,
+    sweep: Option<(f32, f32)>,
+    item: Option<Item>,
+    jolt: f32,
 }
 
 pub fn ease(t: f32) -> f32 {
@@ -38,8 +48,65 @@ impl Flow {
         Flow { still: true, ..Default::default() }
     }
 
-    pub fn advance(&mut self, menu: &Menu, size: Vec2, dt: f32) {
+    pub fn hold(&mut self, menu: &Menu, size: Vec2, press: Press) -> bool {
+        if self.still || !matches!(press, Press::Accept | Press::Back) {
+            return false;
+        }
+        if press == Press::Accept {
+            self.struck = slots(size, menu).into_iter().find(|slot| Some(slot.item) == menu.item()).map(|slot| (slot.area, 0.0));
+        }
+        if !menu.turns(press) {
+            return false;
+        }
+        let side = if press == Press::Back || menu.item() == Some(Item::Back) { -1.0 } else { 1.0 };
+        let wait = if press == Press::Accept { BEAT / HOLD } else { 0.0 };
+        (self.held, self.sweep) = (Some(press), Some((-wait, side)));
+        true
+    }
+
+    pub fn hurry(&mut self) -> Option<Press> {
+        let held = self.held.take()?;
+        self.struck = None;
+        self.sweep = self.sweep.map(|(_, side)| (1.0, side));
+        Some(held)
+    }
+
+    pub fn tap(&mut self) {
+        self.jolt = 1.0;
+    }
+
+    pub fn blow(&self) -> Option<(Area, f32)> {
+        self.struck.filter(|_| !self.still)
+    }
+
+    pub fn wipe(&self) -> Option<(f32, f32)> {
+        self.sweep.filter(|(phase, _)| !self.still && *phase >= 0.0)
+    }
+
+    pub fn jolt(&self) -> f32 {
+        if self.still { 0.0 } else { self.jolt }
+    }
+
+    fn sweep(&mut self, dt: f32) -> Option<Press> {
+        self.jolt *= (-dt * JOLT_RATE).exp();
+        self.struck = self.struck.map(|(area, age)| (area, age + dt)).filter(|(_, age)| *age < BLOW);
+        let (phase, side) = self.sweep?;
+        if self.held.is_some() {
+            let phase = (phase + dt / HOLD).min(1.0);
+            self.sweep = Some((phase, side));
+            if phase < 1.0 {
+                return None;
+            }
+            self.struck = None;
+            return self.held.take();
+        }
+        self.sweep = Some((phase + dt / REVEAL, side)).filter(|(phase, _)| *phase < 2.0);
+        None
+    }
+
+    pub fn advance(&mut self, menu: &Menu, size: Vec2, dt: f32) -> Option<Press> {
         self.still = !menu.settings.shake;
+        let due = self.sweep(dt);
         self.time += dt;
         let page = menu.page();
         let depth = menu.depth();
@@ -48,6 +115,11 @@ impl Flow {
             (self.page, self.depth, self.age, self.bar) = (page, depth, 0.0, None);
             self.values.borrow_mut().clear();
             self.drawn = 0.0;
+            self.item = menu.item();
+        }
+        if menu.item() != self.item {
+            self.item = menu.item();
+            self.jolt = 1.0;
         }
         self.age += dt;
         if menu.circuit().id != self.circuit {
@@ -65,6 +137,7 @@ impl Flow {
             (Some(bar), Some(goal)) => Some(bar.lerp(goal, 1.0 - (-dt * FOCUS_RATE).exp())),
             (_, goal) => goal,
         };
+        due
     }
 
     pub fn enter(&self, order: usize) -> (f32, f32) {

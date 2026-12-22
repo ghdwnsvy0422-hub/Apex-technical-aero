@@ -56,6 +56,7 @@ struct Lamp {
 
 @group(0) @binding(25) var<storage, read> lamp_cells: array<u32>;
 @group(0) @binding(26) var<storage, read> lamps: array<Lamp>;
+@group(0) @binding(27) var emblems: texture_2d<f32>;
 
 const LAMP_CELL: f32 = 12.0;
 const LAMP_STRIDE: u32 = 8u;
@@ -252,6 +253,7 @@ fn lamp_light(s: Surface, world: vec3f, v: vec3f, f0: vec3f, diffuse_colour: vec
   let nv = max(dot(s.normal, v), 0.02);
   let cnv = max(dot(s.coat_normal, v), 0.02);
   let wide = min(a + 0.045, 1.0);
+  let glint = select(1.0, 0.22, indoors(world));
   var light = vec3f(0.0);
   for (var i = 0u; i < lamp_cells[cell]; i++) {
     let lamp = lamps[lamp_cells[cell + 1u + i]];
@@ -269,7 +271,7 @@ fn lamp_light(s: Surface, world: vec3f, v: vec3f, f0: vec3f, diffuse_colour: vec
     let f = fresnel(f0, vh);
     if (nl > 0.0) {
       let shine = f * distribution(max(dot(s.normal, h), 0.0), wide) * visibility(nv, nl, wide) * (1.0 - s.translucency * 0.6);
-      light += (diffuse_colour * (1.0 - f) / PI + shine) * radiance * nl;
+      light += (diffuse_colour * (1.0 - f) / PI + shine * glint) * radiance * nl;
     }
     light += diffuse_colour * vec3f(1.05, 1.08, 0.6) * radiance * s.translucency * s.occlusion * max(0.25 - 0.15 * nl, 0.0) / PI;
     if (s.coat > 0.0 && cnl > 0.0) {
@@ -314,11 +316,12 @@ fn indoors(world: vec3f) -> bool {
   return world.y < -250.0;
 }
 
-const HALL_HALF: vec3f = vec3f(11.0, 2.35, 10.0);
-const HALL_SEEN: vec3f = vec3f(0.0, -1.6, -0.2);
+const HALL_HALF: vec3f = vec3f(8.2, 2.35, 9.0);
+const HALL_MIDDLE: vec3f = vec3f(2.8, 2.35, -1.0);
+const HALL_SEEN: vec3f = vec3f(-2.8, -1.6, 0.8);
 
 fn in_hall(world: vec3f, direction: vec3f) -> vec3f {
-  let place = world - frame.hall.xyz - vec3f(0.0, HALL_HALF.y, 0.0);
+  let place = world - frame.hall.xyz - HALL_MIDDLE;
   let safe = direction + select(vec3f(1e-4), vec3f(-1e-4), direction < vec3f(0.0));
   let reach = (sign(safe) * HALL_HALF - place) / safe;
   return place + direction * max(min(reach.x, min(reach.y, reach.z)), 0.0) - HALL_SEEN;

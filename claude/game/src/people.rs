@@ -109,6 +109,12 @@ impl Pose {
         }
     }
 
+    pub fn working(pick: f32) -> Pose {
+        let calm = [0.0, 2.0, 3.0, 4.0, 8.0, 9.0, 10.0, 11.0];
+        let at = pick.clamp(0.0, 0.999) * calm.len() as f32;
+        Pose::standing((calm[at as usize] + at.fract().clamp(0.01, 0.99)) / 12.0)
+    }
+
     pub fn crouching() -> Pose {
         let v = Vec3::new;
         Pose {

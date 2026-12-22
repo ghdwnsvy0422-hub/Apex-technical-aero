@@ -59,3 +59,11 @@ fn a_distant_person_is_as_tall_with_few_faces() {
     let top = mesh.vertices.iter().map(|v| v.pos[1]).fold(0.0, f32::max);
     assert!((1.70..1.86).contains(&top) && mesh.indices.len() / 3 < 30, "{top}");
 }
+
+#[test]
+fn a_crew_at_work_never_cheers() {
+    for k in 0..200 {
+        let pose = apex::people::Pose::working(k as f32 / 200.0);
+        assert!(pose.hands.iter().all(|hand| hand.y < 1.55), "{k} {:?}", pose.hands);
+    }
+}

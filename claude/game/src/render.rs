@@ -46,7 +46,7 @@ const NEAR: f32 = 0.1;
 const MAX_NEAR_TREES: usize = 2048;
 const SHADED_CARS: usize = 4;
 const TOP_SPEED: f32 = 90.0;
-const INDOOR_EXPOSURE: f32 = 1.55;
+const INDOOR_EXPOSURE: f32 = 1.0;
 const TALLEST: f32 = 28.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -395,7 +395,7 @@ fn write_level(queue: &Queue, target: &Texture, level: u32, layer: u32, width: u
     );
 }
 
-fn upload(device: &Device, queue: &Queue, pixels: &Pixels, format: TextureFormat) -> TextureView {
+pub(crate) fn upload(device: &Device, queue: &Queue, pixels: &Pixels, format: TextureFormat) -> TextureView {
     let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
     let target = texture(device, pixels.width, pixels.height, 1, pixels.levels.len() as u32, 1, format, usage);
     for (level, data) in pixels.levels.iter().enumerate() {
@@ -694,6 +694,7 @@ fn shared_layout(device: &Device) -> BindGroupLayout {
         sampled(TextureViewDimension::D2, float),
         BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
         BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+        sampled(TextureViewDimension::D2, float),
     ];
     let entries: Vec<BindGroupLayoutEntry> = kinds
         .into_iter()
@@ -748,6 +749,7 @@ fn shared_group(device: &Device, layout: &BindGroupLayout, shared: &Shared, v: V
         view(&shared.textures[9]),
         shared.lamp_cells.as_entire_binding(),
         shared.lamps.as_entire_binding(),
+        view(&shared.textures[10]),
     ];
     let entries: Vec<BindGroupEntry> = resources
         .into_iter()
@@ -798,7 +800,7 @@ fn draw_to(encoder: &mut CommandEncoder, target: &TextureView, pipeline: &Render
 fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout, time: &Time, title: &str, street: bool) -> Result<(Vec<TextureView>, Sky), String> {
     let mut surfaces = Vec::new();
     let mut trees = (Err(String::new()), Err(String::new()));
-    let mut sky = Err(String::new());
+    let (mut sky, mut logos) = (Err(String::new()), Err(String::new()));
     let packed = coat_packed(device);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let work = || {
@@ -810,9 +812,11 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
         let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(&work)).collect();
         let tree_job = scope.spawn(|| (assets::atlas("trees"), assets::atlas("leaves")));
         let sky_job = scope.spawn(|| Sky::load(time, street));
+        let logo_job = scope.spawn(crate::logos::sheet);
         surfaces = jobs.into_iter().flat_map(|job| job.join().unwrap()).collect();
         trees = tree_job.join().unwrap();
         sky = sky_job.join().unwrap();
+        logos = logo_job.join().unwrap();
     });
     let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
     let covering = |wide: TextureFormat, plain: TextureFormat| {
@@ -844,6 +848,7 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
             upload(device, queue, &layout.legend()?, TextureFormat::Rgba8UnormSrgb),
             upload(device, queue, &leaf_colour, TextureFormat::Rgba8UnormSrgb),
             upload(device, queue, &leaf_normal, TextureFormat::Rgba8Unorm),
+            upload(device, queue, &logos?, TextureFormat::Rgba8UnormSrgb),
         ],
         sky,
     ))
@@ -1024,7 +1029,7 @@ impl Renderer {
         });
         let teams = teams.collect::<Result<Vec<_>, String>>()?;
         let table = |rows: &[String]| format!("array<Tones, {}>({})", rows.len(), rows.join(", "));
-        let object_shader = include_str!("../shaders/object.wgsl").replace("SIGN_TONES", &table(&signs)).replace("TEAM_TONES", &table(&teams));
+        let object_shader = include_str!("../shaders/object.wgsl").replace("SIGN_TONES", &table(&signs)).replace("TEAM_TONES", &table(&teams)).replace("GROUND_TONES", &crate::logos::table()?);
         let spans: Vec<f32> = serde_json::from_str(include_str!("../data/trees.json")).map_err(|e| e.to_string())?;
         let spans = spans.iter().map(|s| format!("{s:.3}")).collect::<Vec<_>>().join(", ");
         let source = [

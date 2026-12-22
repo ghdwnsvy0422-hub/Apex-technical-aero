@@ -26,8 +26,7 @@ fn the_camera_stays_in_the_garage_and_looks_at_the_car() {
             let camera = hall::camera(&track, size, k as f32);
             let out = camera.eye - frame.origin;
             let place = Vec3::new(out.dot(frame.right), out.y, out.dot(frame.back));
-            assert!(place.x.abs() < hall::HALF.x - 0.3 && place.z.abs() < hall::HALF.z - 0.3, "{size} {k} {place}");
-            assert!(place.y > 0.4 && place.y < hall::HALF.y - 0.3, "{size} {k} {place}");
+            assert!(place.cmpgt(hall::LOW + 0.3).all() && place.cmplt(hall::HIGH - 0.3).all(), "{size} {k} {place}");
             let to = (frame.origin + Vec3::Y * 0.5 - camera.eye).normalize();
             let facing = to.dot((camera.target - camera.eye).normalize());
             assert!(facing > (camera.fov * 0.5 * size.x / size.y).cos(), "{size} {k} {facing}");
@@ -90,7 +89,7 @@ fn the_crew_works_around_the_car_without_hiding_it() {
     };
     let people: Vec<Vec3> = chunk.vertices.iter().filter(|v| v.material == m::PERSON).map(|v| place(v.pos)).collect();
     assert!(people.len() > 6 * 500, "{}", people.len());
-    assert!(people.iter().all(|p| p.x.abs() < hall::HALF.x && p.z.abs() < hall::HALF.z && p.y > -0.02 && p.y < 2.2));
+    assert!(people.iter().all(|p| p.x > hall::LOW.x && p.x < hall::HIGH.x && p.z > hall::LOW.z && p.z < hall::HIGH.z && p.y > -0.02 && p.y < 2.2));
     assert!(people.iter().all(|p| !(p.x.abs() < 0.55 && (-2.6..2.2).contains(&p.z) && p.y < 0.8)), "someone stands in the car");
     assert!(people.iter().any(|p| p.x.abs() < 2.4 && p.z.abs() < 3.0), "nobody works on the car");
     let near: Vec<Vec3> = chunk.vertices.iter().filter(|v| !matches!(v.material, m::FLOOR | m::TUBE)).map(|v| place(v.pos)).filter(|p| p.y > 0.1).collect();

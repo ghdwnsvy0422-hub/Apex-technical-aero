@@ -144,3 +144,128 @@ fn every_frame_of_a_page_change_draws_inside_reach() {
         }
     }
 }
+
+fn carry(flow: &mut Flow, menu: &mut Menu, seconds: f32) -> Vec<(f32, Press)> {
+    let mut carried = Vec::new();
+    for k in 0..(seconds / FRAME).round() as usize {
+        if let Some(press) = flow.advance(menu, SIZE, FRAME) {
+            carried.push((k as f32 * FRAME, press));
+            menu.press(press);
+        }
+    }
+    carried
+}
+
+#[test]
+fn a_pressed_button_is_struck_before_the_page_changes() {
+    let mut menu = menu(Page::Main);
+    let mut flow = Flow::default();
+    run(&mut flow, &menu, 1.0);
+    menu.press(Press::Down);
+    run(&mut flow, &menu, 0.5);
+    let button = focused(&menu);
+    assert!(flow.hold(&menu, SIZE, Press::Accept));
+    flow.advance(&menu, SIZE, FRAME);
+    let (area, age) = flow.blow().unwrap();
+    assert_eq!(area, button);
+    assert!(age < 0.05);
+    assert_eq!(menu.page(), Some(Page::Main));
+    assert!(flow.wipe().is_none(), "the struck button is seen first");
+    let carried = carry(&mut flow, &mut menu, 1.0);
+    assert_eq!(carried.len(), 1);
+    assert!((0.2..0.32).contains(&carried[0].0) && carried[0].1 == Press::Accept, "{carried:?}");
+    assert_ne!(menu.page(), Some(Page::Main));
+    assert!(flow.blow().is_none() && flow.wipe().is_none(), "everything comes to rest");
+}
+
+#[test]
+fn a_wipe_covers_the_old_page_and_uncovers_the_new_one() {
+    let mut menu = menu(Page::Main);
+    let mut flow = Flow::default();
+    run(&mut flow, &menu, 1.0);
+    menu.press(Press::Down);
+    flow.hold(&menu, SIZE, Press::Accept);
+    let mut before = 0.0;
+    let mut turned = None;
+    for _ in 0..60 {
+        let old = menu.page();
+        if let Some(press) = flow.advance(&menu, SIZE, FRAME) {
+            turned = flow.wipe();
+            menu.press(press);
+        }
+        let Some((phase, side)) = flow.wipe() else { continue };
+        assert!(phase >= before && phase <= 2.0 && side > 0.0, "{before} {phase}");
+        assert!(old == Some(Page::Main) || phase >= 1.0, "the page changed in sight at {phase}");
+        before = phase;
+    }
+    assert_eq!(turned.unwrap().0, 1.0);
+    assert!(before > 1.8);
+    flow.hold(&menu, SIZE, Press::Back);
+    flow.advance(&menu, SIZE, FRAME);
+    assert!(flow.wipe().unwrap().1 < 0.0, "going back sweeps the other way");
+}
+
+#[test]
+fn presses_that_change_no_page_are_not_held() {
+    let mut menu = menu(Page::Sound);
+    let mut flow = Flow::default();
+    run(&mut flow, &menu, 1.0);
+    for press in [Press::Up, Press::Down, Press::Left, Press::Right] {
+        assert!(!flow.hold(&menu, SIZE, press));
+    }
+    while menu.item() != Some(Item::Volume) {
+        menu.press(Press::Down);
+    }
+    assert!(!flow.hold(&menu, SIZE, Press::Accept));
+    flow.advance(&menu, SIZE, FRAME);
+    assert!(flow.wipe().is_none() && flow.blow().is_some());
+}
+
+#[test]
+fn finding_a_match_turns_the_page_too() {
+    let menu = menu(Page::Main);
+    assert_eq!(menu.item(), Some(Item::Ranked));
+    assert!(menu.turns(Press::Accept) && !menu.turns(Press::Back) && !menu.turns(Press::Down));
+}
+
+#[test]
+fn a_second_press_does_not_wait_and_nothing_is_lost() {
+    let mut menu = menu(Page::Main);
+    let mut flow = Flow::default();
+    run(&mut flow, &menu, 1.0);
+    menu.press(Press::Down);
+    assert!(flow.hold(&menu, SIZE, Press::Accept));
+    flow.advance(&menu, SIZE, FRAME);
+    assert_eq!(flow.hurry(), Some(Press::Accept));
+    assert_eq!(flow.hurry(), None);
+    assert!(carry(&mut flow, &mut menu, 1.0).is_empty());
+}
+
+#[test]
+fn a_still_menu_answers_at_once() {
+    let mut settings = Settings::default();
+    settings.shake = false;
+    let mut still = Menu::new(settings);
+    still.open(Page::Main);
+    let mut flow = Flow::default();
+    flow.advance(&still, SIZE, FRAME);
+    assert!(!flow.hold(&still, SIZE, Press::Accept));
+    assert!(flow.blow().is_none() && flow.wipe().is_none());
+    assert_eq!(flow.jolt(), 0.0);
+}
+
+#[test]
+fn a_changed_value_and_a_new_focus_give_a_short_jolt() {
+    let mut menu = menu(Page::Sound);
+    let mut flow = Flow::default();
+    run(&mut flow, &menu, 1.0);
+    assert!(flow.jolt() < 0.01);
+    menu.press(Press::Down);
+    flow.advance(&menu, SIZE, FRAME);
+    assert!(flow.jolt() > 0.6);
+    run(&mut flow, &menu, 0.6);
+    assert!(flow.jolt() < 0.01);
+    flow.tap();
+    flow.advance(&menu, SIZE, FRAME);
+    assert!(flow.jolt() > 0.6);
+}

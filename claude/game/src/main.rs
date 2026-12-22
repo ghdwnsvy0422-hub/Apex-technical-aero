@@ -9,7 +9,7 @@ use apex::game::{parade, Game, View};
 use apex::gpu::Gpu;
 use apex::hud::Status;
 use apex::light::{Effects, Time};
-use apex::menu::{Asked, Menu, Mode, Page, Settings};
+use apex::menu::{Asked, Menu, Mode, Page, Press, Settings};
 use apex::flow::Flow;
 use apex::overlay::Overlay;
 use apex::profile::{Profile, Summary};
@@ -71,6 +71,7 @@ struct Options {
     circuit: Option<String>,
     menu: Option<String>,
     age: Option<f32>,
+    struck: Option<f32>,
     pad: bool,
 }
 
@@ -114,6 +115,7 @@ fn defaults() -> Options {
         circuit: None,
         menu: None,
         age: None,
+        struck: None,
         pad: false,
     }
 }
@@ -183,6 +185,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--costs" => options.costs = value == "1",
             "--line" => options.line = true,
             "--age" => options.age = value.parse().ok(),
+            "--struck" => options.struck = value.parse().ok(),
             "--menu" => options.menu = Some(value.into()),
             "--pad-hints" => options.pad = true,
             _ => eprintln!("unknown option {key}"),
@@ -237,10 +240,22 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
     let mut menu = Menu::driving(settings, if options.cars.is_some_and(|cars| cars < 2) { Mode::Free } else { Mode::Race });
     menu.open(Page::Main);
     menu.open(Page::named(name)?);
-    let overlay = Overlay::new(renderer.device(), renderer.queue(), FORMAT);
+    let overlay = Overlay::new(renderer.device(), renderer.queue(), FORMAT)?;
+    let size = Vec2::new(options.size.0 as f32, options.size.1 as f32);
     let mut flow = Flow::settled();
     if let Some(age) = options.age {
-        flow.advance(&menu, Vec2::new(options.size.0 as f32, options.size.1 as f32), age);
+        flow.advance(&menu, size, age);
+    }
+    if let Some(seconds) = options.struck {
+        flow = Flow::default();
+        flow.advance(&menu, size, 2.0);
+        flow.advance(&menu, size, 2.0);
+        flow.hold(&menu, size, Press::Accept);
+        for _ in 0..(seconds * 60.0) as usize {
+            if let Some(press) = flow.advance(&menu, size, 1.0 / 60.0) {
+                menu.press(press);
+            }
+        }
     }
     Ok(Some(Shown { menu, canvas: Canvas::new()?, overlay, season: Season::load()?, flow }))
 }
@@ -355,11 +370,15 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 glass: if staged || options.orbit.is_some() { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
             });
         }
-        if let Some(Shown { menu, canvas, overlay, season, flow }) = &mut shown {
+        if let Some(Shown { menu, canvas, overlay, season, flow }) = shown.as_mut().filter(|_| options.hud) {
             canvas.begin();
             let standing = Standing::of(&game);
             let summary = Summary::of(&game, Some(12.0), 108, false);
-            Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile::default(), summary: summary.as_ref(), flow }.draw(canvas, menu);
+            let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile::default(), summary: summary.as_ref(), flow };
+            pages.draw(canvas, menu);
+            if let Some((phase, side)) = flow.wipe() {
+                pages.wipe(canvas, menu, phase, side);
+            }
             overlay.draw(&view, options.size, canvas, false);
         }
         let device = renderer.device();

@@ -1,10 +1,11 @@
 use crate::canvas::{Canvas, SHEET};
 use crate::hud::HudVertex;
+use crate::{logos, render};
 use wgpu::*;
 
 const FIRST_ROOM: u64 = 16_384;
 const ATTRIBUTES: [VertexAttribute; 3] = vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4];
-const BACKGROUND: Color = Color { r: 0.004, g: 0.005, b: 0.008, a: 1.0 };
+const BACKGROUND: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
 
 pub struct Overlay {
     device: Device,
@@ -27,7 +28,7 @@ fn vertex_room(device: &Device, count: u64) -> Buffer {
 }
 
 impl Overlay {
-    pub fn new(device: &Device, queue: &Queue, format: TextureFormat) -> Overlay {
+    pub fn new(device: &Device, queue: &Queue, format: TextureFormat) -> Result<Overlay, String> {
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("menu"),
             source: ShaderSource::Wgsl(include_str!("../shaders/overlay.wgsl").into()),
@@ -47,7 +48,7 @@ impl Overlay {
             },
             fragment: Some(FragmentState {
                 module: &module,
-                entry_point: Some("overlay_fragment"),
+                entry_point: Some("menu_fragment"),
                 compilation_options: Default::default(),
                 targets: &[Some(ColorTargetState { format, blend: Some(BlendState::ALPHA_BLENDING), write_mask: ColorWrites::ALL })],
             }),
@@ -73,7 +74,8 @@ impl Overlay {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let sampler = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..Default::default() });
+        let sampler = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, mipmap_filter: FilterMode::Linear, ..Default::default() });
+        let pictures = render::upload(device, queue, &logos::small()?, TextureFormat::Rgba8UnormSrgb);
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("menu"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -81,10 +83,11 @@ impl Overlay {
                 BindGroupEntry { binding: 0, resource: size.as_entire_binding() },
                 BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&sheet.create_view(&Default::default())) },
                 BindGroupEntry { binding: 2, resource: BindingResource::Sampler(&sampler) },
+                BindGroupEntry { binding: 3, resource: BindingResource::TextureView(&pictures) },
             ],
         });
         let vertices = vertex_room(device, FIRST_ROOM);
-        Overlay { device: device.clone(), queue: queue.clone(), pipeline, sheet, size, group, vertices, room: FIRST_ROOM }
+        Ok(Overlay { device: device.clone(), queue: queue.clone(), pipeline, sheet, size, group, vertices, room: FIRST_ROOM })
     }
 
     pub fn draw(&mut self, target: &TextureView, size: (u32, u32), canvas: &mut Canvas, fresh: bool) {

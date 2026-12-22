@@ -2,12 +2,14 @@ use crate::course::{Gate, House, Roof, Trim};
 use crate::light::Lamp;
 use crate::gear::Kit;
 use crate::people::{distant, fan, figure, Pose, Who};
+use crate::logos::Ground;
 use crate::mesh::{material as m, Bounds, Frame, Mesh};
 use crate::street::Berth;
 use crate::track::GARAGE_DOOR;
 use crate::track::{mix, value_noise, Sample, Track};
 use crate::world::{Chunk, Random};
 use glam::{Vec2, Vec3};
+use std::f32::consts::FRAC_PI_2;
 
 const GROUND_FLOOR: f32 = 4.6;
 const STOREY: f32 = 3.7;
@@ -424,44 +426,35 @@ impl Props<'_> {
             mesh.panel([frame.at(b(0.30, 0.0, half)), frame.at(b(0.30, 0.0, 0.45 - half)), frame.at(b(0.30, 3.5, 0.45 - half)), frame.at(b(0.30, 3.5, half))], m::ROOF);
             return;
         };
-        let plain = |mesh: &mut Mesh, corners: [Vec3; 4]| {
-            let uv = [Vec2::new(2.0, 0.0), Vec2::new(3.0, 0.0), Vec2::new(3.0, 0.9), Vec2::new(2.0, 0.9)].map(|t| t + Vec2::Y * team as f32);
-            mesh.quad(corners.map(|c| frame.at(c)), uv, m::TEAM);
-        };
+        let own = team as f32;
         let crew: Vec<[f32; 4]> = (0..4).map(|_| [self.random.next(), self.random.next(), self.random.next(), self.random.next()]).collect();
         let mesh = self.bucket(s);
-        let wall = |x0: f32, x1: f32, z: f32, y0: f32, y1: f32| [b(x0, y0, z), b(x1, y0, z), b(x1, y1, z), b(x0, y1, z)];
-        for (z, open) in [(0.45 - half, true), (half - 0.01, false)] {
-            mesh.panel(wall(near, far, z, 1.15, 3.54).map(|c| frame.at(c)), m::INTERIOR);
-            plain(mesh, wall(near, far, z, 0.03, 1.15));
-            if open {
-                mesh.block(frame, b(3.2, 0.03, z + 0.01), b(8.6, 0.95, z + 0.65), m::DARK);
-                plain(mesh, [b(3.2, 0.96, z + 0.01), b(8.6, 0.96, z + 0.01), b(8.6, 0.96, z + 0.65), b(3.2, 0.96, z + 0.65)]);
-                for k in 0..6 {
-                    let x = 3.3 + k as f32 * 0.9;
-                    mesh.block(frame, b(x, 0.12, z + 0.65), b(x + 0.80, 0.88, z + 0.665), m::STEEL);
+        let low = 0.03;
+        let (open, shut) = (0.45 - half, half - 0.62);
+        let mut kit = Kit { mesh: &mut *mesh, frame, team: own };
+        let long = far - near - 0.99;
+        for k in 0..3 {
+            let bay = long / 3.0;
+            let x = near + 0.6 + bay * (k as f32 + 0.5);
+            for (z, turn, tools) in [(open, -FRAC_PI_2, true), (shut, FRAC_PI_2, false)] {
+                let place = kit.at(b(x, low, z), turn);
+                if tools {
+                    kit.plain_bay(place, bay, k);
+                } else {
+                    kit.slab(place, b(-0.04, 0.0, -bay * 0.5), b(0.0, 1.985, bay * 0.5), Ground::Dark);
                 }
-                for k in 0..2 {
-                    let x = 4.4 + k as f32 * 1.9;
-                    mesh.block(frame, b(x, 1.45, z + 0.02), b(x + 1.3, 2.20, z + 0.08), m::DARK);
-                    mesh.panel(wall(x + 0.04, x + 1.26, z + 0.095, 1.49, 2.16).map(|c| frame.at(c)), m::SCREEN);
-                }
+                kit.wall_panel(place, bay, 1.985, 3.36, if k % 2 == 1 { 0.70 } else { 0.0 });
             }
         }
-        mesh.panel([b(far, 0.0, half), b(far, 0.0, -half), b(far, 1.4, -half), b(far, 1.4, half)].map(|c| frame.at(c)), m::INTERIOR);
-        plain(mesh, [b(far, 1.4, half), b(far, 1.4, -half), b(far, 3.54, -half), b(far, 3.54, half)]);
-        let across = |z: f32| 1.0 - (slot as f32 + 0.5 - z / (2.0 * half)) / 4.0;
-        mesh.quad(
-            [b(far - 0.02, 2.1, half), b(far - 0.02, 2.1, -half), b(far - 0.02, 3.0, -half), b(far - 0.02, 3.0, half)].map(|c| frame.at(c)),
-            [(across(half), 0.0), (across(-half), 0.0), (across(-half), 0.999), (across(half), 0.999)].map(|(u, v)| Vec2::new(u, team as f32 + v)),
-            m::TEAM,
-        );
-        mesh.panel([b(near, 3.46, half), b(far, 3.46, half), b(far, 3.46, 0.45 - half), b(near, 3.46, 0.45 - half)].map(|c| frame.at(c)), m::LAMP);
-        mesh.panel([b(near, 0.03, half), b(far, 0.03, half), b(far, 0.03, 0.45 - half), b(near, 0.03, 0.45 - half)].map(|c| frame.at(c)), m::FLOOR);
-        mesh.block(frame, b(near - 0.02, -0.5, 0.45 - half), b(near, 0.03, half), m::CONCRETE);
+        kit.wall_panel(kit.at(b(far, low, -0.085), 0.0), 2.0 * half - 1.08, 0.0, 3.36, 0.46);
+        let long = (far - near) * 0.36;
+        kit.pod(kit.at(b(near + long + 0.5, 0.0, 0.2), FRAC_PI_2), 3.06, 1.6, long, false);
+        mesh.panel([b(near, 3.49, shut), b(far, 3.49, shut), b(far, 3.49, open), b(near, 3.49, open)].map(|c| frame.at(c)), m::INTERIOR);
+        mesh.panel([b(near, low, shut), b(far, low, shut), b(far, low, open), b(near, low, open)].map(|c| frame.at(c)), m::FLOOR);
+        mesh.block(frame, b(near - 0.02, -0.5, open), b(near, low, shut), m::CONCRETE);
         if slot % 2 == 0 {
             for k in 0..6 {
-                let (x, z) = (2.0 + (k % 3) as f32 * 0.82, half - 0.55 - (k / 3) as f32 * 0.82);
+                let (x, z) = (2.0 + (k % 3) as f32 * 0.82, half - 1.06 - (k / 3) as f32 * 0.82);
                 tyre_stack(mesh, frame, b(x, 0.05, z), if k % 2 == 0 { 4 } else { 3 }, (k % 3) as f32);
             }
         }
@@ -482,14 +475,13 @@ impl Props<'_> {
             Kit { mesh: &mut *mesh, frame, team: team as f32 }.wheel_gun(frame, b(x, 1.62, z));
         }
         let mut kit = Kit { mesh, frame, team: team as f32 };
-        kit.cabinet(kit.at(b(8.4, 0.03, 0.2), 0.0), 2);
         match slot {
             0 => kit.tyre_trolley(kit.at(b(1.7, 0.03, 0.45 - half + 1.3), 1.45), 1.0),
             1 => kit.jack(kit.at(b(1.3, 0.03, -0.3), 0.3)),
             2 => kit.spare_nose(kit.at(b(2.4, 0.03, half - 1.7), 0.2)),
-            _ => kit.tyre_trolley(kit.at(b(1.7, 0.03, half - 1.3), -1.45), 0.0),
+            _ => kit.tyre_trolley(kit.at(b(1.7, 0.03, half - 1.45), -1.45), 0.0),
         }
-        kit.extinguisher(kit.at(b(0.75, 0.03, half - 0.35), 0.0));
+        kit.extinguisher(kit.at(b(0.75, 0.03, half - 0.78), 0.0));
         let mesh = self.bucket(s);
         for (k, [x, z, tone, turn]) in crew.into_iter().enumerate() {
             let at = if k == 3 { b(-0.3 - x * 0.9, 0.0, (z - 0.5) * 5.0) } else { b(1.2 + x * 6.0, 0.03, (z - 0.42) * 4.0) };
@@ -519,17 +511,18 @@ impl Props<'_> {
             let guests: Vec<[f32; 4]> = (0..7).map(|_| [self.random.next(), self.random.next(), self.random.next(), self.random.next()]).collect();
             let mesh = self.bucket(s);
             mesh.block(frame, b(0.0, -0.5, -half), b(0.5, 3.5, 0.45 - half), m::CLADDING);
+            if team.is_some() {
+                mesh.block(frame, b(0.0, -0.5, half - 0.62), b(0.5, 3.5, half), m::CLADDING);
+            }
             mesh.block(frame, b(0.0, 3.5, -half), b(0.5, 4.35, half), m::CLADDING);
-            let (row, material) = match team {
-                Some(team) => (team as f32, m::TEAM),
-                None => (9.0, m::BOARD),
-            };
-            let (u1, u0) = (1.0 - slot as f32 * 0.25, 0.75 - slot as f32 * 0.25);
-            mesh.quad(
-                [b(-0.03, 3.52, half), b(-0.03, 3.52, -half), b(-0.03, 4.33, -half), b(-0.03, 4.33, half)].map(|c| frame.at(c)),
-                [Vec2::new(u1, row), Vec2::new(u0, row), Vec2::new(u0, row + 0.999), Vec2::new(u1, row + 0.999)],
-                material,
-            );
+            let fascia = [b(-0.03, 3.52, half), b(-0.03, 3.52, -half), b(-0.03, 4.33, -half), b(-0.03, 4.33, half)].map(|c| frame.at(c));
+            match team {
+                Some(team) => mesh.emblem([fascia[1], fascia[0], fascia[3], fascia[2]], Ground::Wall, team as f32, 0.84),
+                None => {
+                    let (u1, u0) = (1.0 - slot as f32 * 0.25, 0.75 - slot as f32 * 0.25);
+                    mesh.quad(fascia, [Vec2::new(u1, 9.0), Vec2::new(u0, 9.0), Vec2::new(u0, 9.999), Vec2::new(u1, 9.999)], m::BOARD);
+                }
+            }
             for level in 0..house.floors {
                 let y = GROUND_FLOOR + level as f32 * STOREY;
                 mesh.block(frame, b(-2.4, y - 0.25, -half), b(13.9, y, half), m::CONCRETE);
@@ -616,7 +609,6 @@ impl Props<'_> {
         let tones: Vec<f32> = (0..5).map(|_| self.random.next()).collect();
         let mesh = self.bucket(s);
         let row = team.unwrap_or(0) as f32;
-        let material = if team.is_some() { m::TEAM } else { m::DARK };
         mesh.block(stand, b(-0.5, 0.0, -2.4), b(1.1, 0.35, 2.4), m::DARK);
         mesh.block(stand, b(-0.55, 0.35, -2.4), b(-0.35, 1.45, 2.4), m::DARK);
         mesh.block(stand, b(-0.35, 1.05, -2.2), b(0.10, 1.12, 2.2), m::STEEL);
@@ -633,11 +625,11 @@ impl Props<'_> {
             figure(mesh, seat, &who, &Pose::driving_desk());
         }
         mesh.block(stand, b(-0.8, 2.75, -2.7), b(1.4, 2.95, 2.7), m::WHITE);
-        mesh.quad(
-            [b(1.42, 2.45, 2.7), b(1.42, 2.45, -2.7), b(1.42, 2.95, -2.7), b(1.42, 2.95, 2.7)].map(|c| stand.at(c)),
-            [Vec2::new(0.25, row), Vec2::new(0.75, row), Vec2::new(0.75, row + 0.999), Vec2::new(0.25, row + 0.999)],
-            material,
-        );
+        let banner = [b(1.42, 2.45, -2.7), b(1.42, 2.45, 2.7), b(1.42, 2.95, 2.7), b(1.42, 2.95, -2.7)].map(|c| stand.at(c));
+        match team {
+            Some(_) => mesh.emblem(banner, Ground::Wall, row, 0.90),
+            None => mesh.panel(banner, m::DARK),
+        }
         for z in [-2.55, 2.55] {
             mesh.rod(stand.at(b(-0.5, 0.0, z)), stand.at(b(-0.5, 2.75, z)), 0.04, 6, m::DARK);
             mesh.rod(stand.at(b(1.0, 0.0, z)), stand.at(b(1.0, 2.75, z)), 0.04, 6, m::DARK);
@@ -648,30 +640,25 @@ impl Props<'_> {
     fn lorry(&mut self, frame: Frame, s: f32, team: usize) {
         let b = Vec3::new;
         let mesh = self.bucket(s);
-        let sheet = |mesh: &mut Mesh, corners: [Vec3; 4], u: [f32; 2]| {
-            let v = team as f32;
-            mesh.quad(
-                corners.map(|c| frame.at(c)),
-                [Vec2::new(u[0], v), Vec2::new(u[1], v), Vec2::new(u[1], v + 0.999), Vec2::new(u[0], v + 0.999)],
-                m::TEAM,
-            );
-        };
+        let own = team as f32;
+        let sheet = |mesh: &mut Mesh, corners: [Vec3; 4], ground: Ground| mesh.sheet(corners.map(|c| frame.at(c)), ground, own);
         let (x0, x1, wide) = (0.0, 13.6, 1.27);
-        for (z, u) in [(wide, [0.0, 1.0]), (-wide, [1.0, 0.0])] {
-            sheet(mesh, [b(x0, 1.0, z), b(x1, 1.0, z), b(x1, 1.75, z), b(x0, 1.75, z)], [2.0, 3.0]);
-            sheet(mesh, [b(x0, 1.75, z), b(x1, 1.75, z), b(x1, 2.9, z), b(x0, 2.9, z)], u);
-            sheet(mesh, [b(x0, 2.9, z), b(x1, 2.9, z), b(x1, 4.0, z), b(x0, 4.0, z)], [2.0, 3.0]);
+        for side in [-1.0f32, 1.0] {
+            let z = side * wide;
+            sheet(mesh, [b(x0, 1.0, z), b(x1, 1.0, z), b(x1, 1.25, z), b(x0, 1.25, z)], Ground::Trim);
+            let (near, far) = if side > 0.0 { (x0, x1) } else { (x1, x0) };
+            mesh.emblem([b(near, 1.25, z), b(far, 1.25, z), b(far, 4.0, z), b(near, 4.0, z)].map(|c| frame.at(c)), Ground::Wall, own, 0.72);
         }
         for x in [x0, x1] {
-            sheet(mesh, [b(x, 1.0, -wide), b(x, 1.0, wide), b(x, 4.0, wide), b(x, 4.0, -wide)], [2.0, 3.0]);
+            sheet(mesh, [b(x, 1.0, -wide), b(x, 1.0, wide), b(x, 4.0, wide), b(x, 4.0, -wide)], Ground::Wall);
         }
         mesh.panel([b(x0, 4.0, wide), b(x1, 4.0, wide), b(x1, 4.0, -wide), b(x0, 4.0, -wide)].map(|c| frame.at(c)), m::WHITE);
         mesh.block(frame, b(0.4, 0.75, -1.1), b(13.4, 0.98, 1.1), m::DARK);
-        sheet(mesh, [b(14.3, 0.7, 1.24), b(16.4, 0.7, 1.24), b(16.2, 3.6, 1.24), b(14.3, 3.6, 1.24)], [2.0, 3.0]);
-        sheet(mesh, [b(14.3, 0.7, -1.24), b(16.4, 0.7, -1.24), b(16.2, 3.6, -1.24), b(14.3, 3.6, -1.24)], [2.0, 3.0]);
-        sheet(mesh, [b(16.4, 0.7, -1.24), b(16.4, 0.7, 1.24), b(16.2, 3.6, 1.24), b(16.2, 3.6, -1.24)], [2.0, 3.0]);
-        sheet(mesh, [b(14.3, 0.7, -1.24), b(14.3, 0.7, 1.24), b(14.3, 3.6, 1.24), b(14.3, 3.6, -1.24)], [2.0, 3.0]);
-        sheet(mesh, [b(14.3, 3.6, -1.24), b(16.2, 3.6, -1.24), b(16.2, 3.6, 1.24), b(14.3, 3.6, 1.24)], [2.0, 3.0]);
+        sheet(mesh, [b(14.3, 0.7, 1.24), b(16.4, 0.7, 1.24), b(16.2, 3.6, 1.24), b(14.3, 3.6, 1.24)], Ground::Wall);
+        sheet(mesh, [b(14.3, 0.7, -1.24), b(16.4, 0.7, -1.24), b(16.2, 3.6, -1.24), b(14.3, 3.6, -1.24)], Ground::Wall);
+        sheet(mesh, [b(16.4, 0.7, -1.24), b(16.4, 0.7, 1.24), b(16.2, 3.6, 1.24), b(16.2, 3.6, -1.24)], Ground::Wall);
+        sheet(mesh, [b(14.3, 0.7, -1.24), b(14.3, 0.7, 1.24), b(14.3, 3.6, 1.24), b(14.3, 3.6, -1.24)], Ground::Wall);
+        sheet(mesh, [b(14.3, 3.6, -1.24), b(16.2, 3.6, -1.24), b(16.2, 3.6, 1.24), b(14.3, 3.6, 1.24)], Ground::Wall);
         mesh.block(frame, b(16.25, 1.95, -1.1), b(16.42, 3.0, 1.1), m::DARK);
         for x in [1.6, 2.9, 4.2, 14.9] {
             for z in [-1.12, 0.82] {
@@ -1114,7 +1101,8 @@ pub(crate) fn toned(mesh: &mut Mesh, first: usize, uv: [f32; 2]) {
 
 fn bystander(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
     let who = Who::dressed(uv);
-    figure(mesh, frame, &who, &Pose::standing((pose * 1.37 + uv.x * 3.1).fract()));
+    let pick = (pose * 1.37 + uv.x * 3.1).fract();
+    figure(mesh, frame, &who, &if who.crew.is_some() { Pose::working(pick) } else { Pose::standing(pick) });
     let first = mesh.vertices.len();
     distant(mesh, frame, &who, false);
     mesh.vertices[first..].iter_mut().for_each(|v| v.material = m::FAR_PERSON);

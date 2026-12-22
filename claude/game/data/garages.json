@@ -1,0 +1,16 @@
+{
+  "url": "https://media.formula1.com/image/upload/v1740000001/common/f1/2026/{team}/2026{team}{kind}.svg",
+  "teams": [
+    { "logo": "mclaren", "dark": "logo", "light": "logo", "wall": "#17191c", "trim": "#ff7a00" },
+    { "logo": "mercedes", "dark": "logowhite", "light": "logo", "wall": "#0d0f11", "trim": "#00d7b6" },
+    { "logo": "redbullracing", "dark": "logo", "light": "logo", "wall": "#0b1736", "trim": "#e2142d" },
+    { "logo": "ferrari", "dark": "logo", "light": "logo", "wall": "#9e040b", "trim": "#fff200" },
+    { "logo": "williams", "dark": "logowhite", "light": "logo", "wall": "#071a4d", "trim": "#0a5cff" },
+    { "logo": "racingbulls", "dark": "logowhite", "light": "logo", "wall": "#e9ecef", "trim": "#1534cc" },
+    { "logo": "astonmartin", "dark": "logowhite", "light": "logo", "wall": "#00443c", "trim": "#cedc00" },
+    { "logo": "haasf1team", "dark": "logo", "light": "logo", "wall": "#e4e6e8", "trim": "#e6002b" },
+    { "logo": "audi", "dark": "logowhite", "light": "logo", "wall": "#1b1c1e", "trim": "#f50537" },
+    { "logo": "alpine", "dark": "logo", "light": "logo", "wall": "#0a1b3d", "trim": "#0093d6" },
+    { "logo": "cadillac", "dark": "logowhite", "light": "logo", "wall": "#0f1012", "trim": "#b9bcc0" }
+  ]
+}

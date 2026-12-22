@@ -47,7 +47,8 @@ use winit::window::{Window, WindowId};
 const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   A  BOOST   X  PIT STOP   LB RB  GEARS   Y  VIEW   BACK  RESET   START  MENU";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
 const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
-const CURTAIN_SECONDS: f32 = 0.7;
+const CURTAIN_SECONDS: f32 = 0.55;
+const SLOWEST: f32 = 0.1;
 const NOTHING: &str = "NO CONTROLLER FOUND";
 const READY: &str = "CONTROLLER READY";
 const SOUND: [&str; 2] = ["SOUND ON", "SOUND OFF"];
@@ -289,7 +290,7 @@ impl Screen {
             view_formats: vec![],
         };
         surface.configure(&gpu.device, &config);
-        let overlay = Overlay::new(&gpu.device, &gpu.queue, format);
+        let overlay = Overlay::new(&gpu.device, &gpu.queue, format)?;
         Ok(Screen { surface, config, limit, device: gpu.device, queue: gpu.queue, lost: gpu.lost, overlay })
     }
 
@@ -429,7 +430,10 @@ impl App {
         }
         self.rate.count();
         if let Some(screen) = &self.screen {
-            self.flow.advance(&self.menu, Vec2::new(screen.config.width as f32, screen.config.height as f32), dt.min(0.05));
+            let size = Vec2::new(screen.config.width as f32, screen.config.height as f32);
+            if let Some(press) = self.flow.advance(&self.menu, size, dt.min(SLOWEST)) {
+                self.carry(press);
+            }
         }
         self.lifted = if self.renderer.is_none() { 0.0 } else { self.lifted + dt.min(0.05) };
         self.paint()
@@ -524,9 +528,13 @@ impl App {
         }
         let lifting = self.renderer.is_some() && self.lifted < CURTAIN_SECONDS;
         if lifting {
-            pages.curtain(&mut self.canvas, &self.menu, self.lifted / CURTAIN_SECONDS);
+            pages.wipe(&mut self.canvas, &self.menu, 1.0 + self.lifted / CURTAIN_SECONDS, 1.0);
         }
-        if open || self.renderer.is_none() || taught.is_some() || lifting {
+        let wiping = self.flow.wipe().filter(|_| !lifting);
+        if let Some((phase, side)) = wiping {
+            pages.wipe(&mut self.canvas, &self.menu, phase, side);
+        }
+        if open || self.renderer.is_none() || taught.is_some() || lifting || wiping.is_some() {
             screen.overlay.draw(&target, size, &mut self.canvas, self.renderer.is_none());
         }
         self.window.as_ref().expect("window").pre_present_notify();
@@ -549,14 +557,28 @@ impl App {
     }
 
     fn press(&mut self, press: Press) {
-        let (before, stood) = (self.menu.settings.clone(), (self.menu.page(), self.menu.item()));
-        let act = self.menu.press(press);
-        match press {
-            Press::Accept => self.sound.ring(Chime::Accept),
-            Press::Back => self.sound.ring(Chime::Back),
-            _ if (self.menu.page(), self.menu.item()) != stood => self.sound.ring(Chime::Move),
-            _ => self.sound.ring(Chime::Change),
+        if let Some(held) = self.flow.hurry() {
+            self.carry(held);
         }
+        let stood = self.menu.item();
+        let size = self.screen.as_ref().map(|screen| Vec2::new(screen.config.width as f32, screen.config.height as f32));
+        if !size.is_some_and(|size| self.flow.hold(&self.menu, size, press)) {
+            self.carry(press);
+        }
+        self.sound.ring(match press {
+            Press::Accept => Chime::Accept,
+            Press::Back => Chime::Back,
+            _ if self.menu.item() != stood => Chime::Move,
+            _ => {
+                self.flow.tap();
+                Chime::Change
+            }
+        });
+    }
+
+    fn carry(&mut self, press: Press) {
+        let before = self.menu.settings.clone();
+        let act = self.menu.press(press);
         self.settle(&before);
         if act == Some(Act::Leave) && self.menu.mode() == Mode::Ranked && self.summary.is_none() {
             let lost = self.game.abandoned(RIVALS + 1);
