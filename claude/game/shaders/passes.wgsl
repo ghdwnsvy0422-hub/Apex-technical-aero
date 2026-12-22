@@ -23,7 +23,7 @@ fn motion(now: vec4f, before: vec4f) -> vec2f {
 }
 
 @fragment fn tree_thin(in: TreeOut) -> Thin {
-  if (tree_alpha(in).a < 0.4) { discard; }
+  if (in.fade < 0.5 || tree_alpha(in).a < 0.4) { discard; }
   let n = normalize(frame.eye.xyz - in.world);
   return Thin(vec4f(motion(in.now, in.before), encode_normal(n)));
 }

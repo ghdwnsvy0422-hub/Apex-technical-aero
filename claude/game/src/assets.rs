@@ -1,10 +1,10 @@
 use glam::{Vec2, Vec3};
 use std::path::{Path, PathBuf};
 
-pub const SURFACES: [&str; 16] = [
+pub const SURFACES: [&str; 18] = [
     "asphalt_track", "leafy_grass", "gravel_floor_02", "concrete_wall_008", "asphalt_pit_lane", "asphalt_04", "aerial_asphalt_01",
     "withered_grass", "park_dirt", "concrete_wall_006", "plastered_wall_04", "patterned_paving", "clay_roof_tiles_02",
-    "yellow_stone_wall", "concrete_floor_worn_001", "sparse_grass",
+    "yellow_stone_wall", "concrete_floor_worn_001", "sparse_grass", "pine_bark", "forest_ground_04",
 ];
 pub const SURFACE_SIZE: u32 = 2048;
 pub const SURFACE_LEVELS: u32 = 12;
@@ -162,14 +162,42 @@ pub fn surface(name: &str, packed: bool) -> Result<Covering, String> {
     Ok(Covering { colour: whole(made), normal: whole(normal) })
 }
 
-pub fn trees() -> Result<(Pixels, Pixels), String> {
-    let colour = open("trees_albedo.png")?.to_rgba8();
-    let normal = open("trees_normal.png")?.to_rgba8();
+pub fn atlas(name: &str) -> Result<(Pixels, Pixels), String> {
+    let colour = open(&format!("{name}_albedo.png"))?.to_rgba8();
+    let normal = open(&format!("{name}_normal.png"))?.to_rgba8();
     let (w, h) = colour.dimensions();
     Ok((
         mip_chain(colour.into_raw(), w, h, true, true, 6),
         mip_chain(normal.into_raw(), w, h, false, false, 6),
     ))
+}
+
+pub struct TreeShape {
+    pub vertices: Vec<[f32; 10]>,
+    pub indices: Vec<u32>,
+}
+
+pub fn tree_shapes() -> Result<Vec<TreeShape>, String> {
+    let path = folder().join("trees.bin");
+    let data = std::fs::read(&path).map_err(|e| format!("{}: {e} (run the bake_trees tool)", path.display()))?;
+    let broken = || format!("{} is damaged", path.display());
+    let mut rest = &data[..];
+    let mut take = |bytes: usize| -> Result<Vec<u8>, String> {
+        let (head, tail) = rest.split_at_checked(bytes).ok_or_else(broken)?;
+        rest = tail;
+        Ok(head.to_vec())
+    };
+    let number = |bytes: &[u8]| u32::from_le_bytes(bytes.try_into().unwrap()) as usize;
+    let count = number(&take(4)?);
+    (0..count)
+        .map(|_| {
+            let (vertices, indices) = (number(&take(4)?), number(&take(4)?));
+            Ok(TreeShape {
+                vertices: bytemuck::pod_collect_to_vec(&take(vertices * 40)?),
+                indices: bytemuck::pod_collect_to_vec(&take(indices * 4)?),
+            })
+        })
+        .collect()
 }
 
 fn pack(c: Vec3) -> u32 {

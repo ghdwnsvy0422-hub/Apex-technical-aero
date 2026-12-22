@@ -13,9 +13,10 @@ struct TreeOut {
   @location(4) @interpolate(flat) right: vec3f,
   @location(5) now: vec4f,
   @location(6) before: vec4f,
+  @location(7) @interpolate(flat) fade: f32,
 }
 
-const TREE_SPAN = array<f32, 6>(SPANS);
+const TREE_SPAN = array<f32, 8>(SPANS);
 
 fn place_tree(index: u32, plant: PlantIn, toward: vec3f) -> TreeOut {
   let corner = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0))[index];
@@ -30,11 +31,15 @@ fn place_tree(index: u32, plant: PlantIn, toward: vec3f) -> TreeOut {
   let turn = fract(azimuth / (2.0 * PI)) * 8.0;
   out.view = vec3f(floor(turn), fract(turn), 0.0);
   out.right = right;
+  out.fade = 1.0;
   return out;
 }
 
 @vertex fn tree_vertex(@builtin(vertex_index) index: u32, plant: PlantIn) -> TreeOut {
+  let fade = tree_fade(plant.pos);
   var out = place_tree(index, plant, frame.eye.xyz - plant.pos);
+  if (fade <= 0.0) { out.world = plant.pos; }
+  out.fade = min(2.0 * fade, 1.0);
   out.clip = frame.view_proj * vec4f(out.world, 1.0);
   out.now = out.clip;
   out.before = frame.previous_view_proj * vec4f(out.world, 1.0);
@@ -49,13 +54,13 @@ fn place_tree(index: u32, plant: PlantIn, toward: vec3f) -> TreeOut {
 
 fn tree_uv(uv: vec2f, view: f32, row: f32) -> vec2f {
   let inner = clamp(uv, vec2f(0.004), vec2f(0.996));
-  return (vec2f(view - 8.0 * floor(view / 8.0), row) + inner) / vec2f(8.0, 6.0);
+  return (vec2f(view - 8.0 * floor(view / 8.0), row) + inner) / vec2f(8.0, 8.0);
 }
 
 fn tree_alpha(in: TreeOut) -> vec4f {
   let blend = smoothstep(0.35, 0.65, in.view.y);
-  let dx = dpdx(in.uv) / vec2f(8.0, 6.0);
-  let dy = dpdy(in.uv) / vec2f(8.0, 6.0);
+  let dx = dpdx(in.uv) / vec2f(8.0, 8.0);
+  let dy = dpdy(in.uv) / vec2f(8.0, 8.0);
   let a = textureSampleGrad(tree_colour, clamped, tree_uv(in.uv, in.view.x, in.look.x), dx, dy);
   let b = textureSampleGrad(tree_colour, clamped, tree_uv(in.uv, in.view.x + 1.0, in.look.x), dx, dy);
   return mix(a, b, blend);
@@ -68,22 +73,18 @@ fn tree_alpha(in: TreeOut) -> vec4f {
 @fragment fn tree_fragment(in: TreeOut) -> @location(0) vec4f {
   let texel = tree_alpha(in);
   let width = max(fwidth(texel.a), 0.08);
-  let alpha = clamp((texel.a - 0.38) / width + 0.5, 0.0, 1.0);
+  let alpha = clamp((texel.a - 0.38) / width + 0.5, 0.0, 1.0) * in.fade;
   if (alpha < 0.05) { discard; }
   let packed = textureSampleLevel(tree_normal, clamped, tree_uv(in.uv, in.view.x + step(0.5, in.view.y), in.look.x), 0.5).xyz * 2.0 - 1.0;
   let forward = cross(in.right, vec3f(0.0, 1.0, 0.0));
   let bulge = vec3f((in.uv.x - 0.5) * 1.6, (0.55 - in.uv.y) * 1.2, 0.55);
   let mixed = normalize(packed * 0.55 + bulge * 0.75);
   let n = normalize(in.right * mixed.x + vec3f(0.0, 1.0, 0.0) * mixed.y + forward * mixed.z);
-  var s = plain_surface(n);
-  let season = mix(vec3f(0.80, 0.92, 0.66), vec3f(1.12, 1.02, 0.62), in.look.z);
-  s.albedo = texel.rgb * season * mix(0.62, 0.95, hash21(vec2f(in.look.z * 91.0, 3.0)));
-  s.roughness = 0.85;
-  s.translucency = 0.6;
   let depth = smoothstep(0.0, 0.55, length(in.uv - vec2f(0.5, 0.45)));
-  s.occlusion = mix(0.42, 1.0, depth) * mix(1.0, 0.55, smoothstep(0.55, 1.0, in.uv.y));
-  s.coat_normal = n;
-  let colour = haze(shade(s, in.world, in.clip.xy), in.world);
+  let open = mix(0.50, 1.0, depth) * mix(1.0, 0.55, smoothstep(0.55, 1.0, in.uv.y));
+  let s = leaf_surface(texel.rgb * season(in.look), n, open);
+  let ahead = in.world + frame.sun_direction.xyz * TREE_SPAN[u32(in.look.x)] * 0.42;
+  let colour = haze(shade_from(s, in.world, ahead, in.clip.xy), in.world);
   return vec4f(colour, alpha);
 }
 
@@ -113,9 +114,8 @@ struct GrassOut {
   var out: GrassOut;
   out.world = base + vec3f(0.0, height * level, 0.0) + out_direction * (lean * height * level * level) + side * edge * width;
   out.normal = normalize(vec3f(0.0, 1.0, 0.0) + out_direction * 0.35 + side * edge * 0.25);
-  let dry = smoothstep(0.42, 0.78, layered_noise(plant.pos.xz * 0.011 + 40.0) * 0.7 + layered_noise(plant.pos.xz * 0.035) * 0.35);
-  let tone = mix(vec3f(0.064, 0.118, 0.022), vec3f(0.19, 0.17, 0.066), clamp(dry * 0.72 + 0.06 + (plant.look.z - 0.5) * 0.3, 0.0, 1.0));
-  out.shade = tone * mix(0.42, 1.25, level) * mix(0.8, 1.2, seed.y);
+  let tone = turf_tone(clamp(turf_dryness(plant.pos.xz) + (plant.look.z - 0.5) * 0.45, 0.0, 1.0));
+  out.shade = tone * mix(0.40, 1.50, level) * mix(0.8, 1.2, seed.y);
   out.clip = frame.view_proj * vec4f(out.world, 1.0);
   return out;
 }

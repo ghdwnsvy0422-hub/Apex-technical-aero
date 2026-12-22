@@ -39,6 +39,8 @@ struct Frame {
 @group(0) @binding(20) var panel: texture_2d<f32>;
 @group(0) @binding(21) var mirrors: texture_2d<f32>;
 @group(0) @binding(22) var track_marks: texture_2d_array<f32>;
+@group(0) @binding(23) var leaf_colour: texture_2d<f32>;
+@group(0) @binding(24) var leaf_normal: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 
@@ -168,6 +170,10 @@ fn reflected(direction: vec3f, roughness: f32, local: f32) -> vec3f {
 }
 
 fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
+  return shade_from(s, world, world, pixel);
+}
+
+fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f {
   let v = normalize(frame.eye.xyz - world);
   let l = frame.sun_direction.xyz;
   let n = s.normal;
@@ -177,7 +183,7 @@ fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
   let spread = min(dot(variance, vec3f(1.0)) * 0.5, 0.18);
   let roughness = clamp(sqrt(sqrt(pow(s.roughness, 4.0) + spread)), 0.045, 1.0);
   let a = roughness * roughness;
-  let f0 = mix(vec3f(0.04), s.albedo, s.metallic);
+  let f0 = mix(vec3f(0.04) * (1.0 - s.translucency * 0.7), s.albedo, s.metallic);
   let diffuse_colour = s.albedo * (1.0 - s.metallic);
   let screen_ao = textureLoad(occlusion, clamp(vec2i(pixel * frame.options.y), vec2i(0), vec2i(textureDimensions(occlusion)) - 1), 0).r;
   let ao = min(s.occlusion, mix(1.0, screen_ao, frame.options.x));
@@ -185,7 +191,7 @@ fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
   var light = vec3f(0.0);
   var sun = 0.0;
   if (nl > 0.0 || s.translucency > 0.0) {
-    sun = sun_visibility(world, s.coat_normal, pixel);
+    sun = sun_visibility(lit_from, s.coat_normal, pixel);
   }
   let radiance = frame.sun_colour.rgb * sun;
   let h = normalize(l + v);
@@ -193,20 +199,20 @@ fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
   var coat_loss = 1.0;
   if (nl > 0.0 && sun > 0.0) {
     let nh = max(dot(n, h), 0.0);
-    let f = fresnel(f0, vh);
+    let f = fresnel(f0, vh) * (1.0 - s.translucency * 0.6);
     let specular = f * distribution(nh, a) * visibility(nv, nl, a);
     let diffuse = diffuse_colour * (1.0 - f) / PI;
     light += (diffuse + specular) * radiance * nl;
   }
   if (s.translucency > 0.0) {
-    let through = pow(max(dot(-v, l), 0.0), 3.0) * 0.6 + 0.35;
-    light += diffuse_colour * vec3f(1.05, 1.15, 0.45) * radiance * through * s.translucency * max(0.0, 0.55 - 0.45 * nl) / PI;
+    let through = pow(max(dot(-v, l), 0.0), 3.0) * 0.8 + 0.30;
+    light += diffuse_colour * vec3f(1.10, 1.12, 0.50) * radiance * through * s.translucency * max(0.0, 0.62 - 0.45 * nl) * s.occlusion / PI;
   }
   let r = reflect(-v, n);
   let bounce = diffuse_colour * sky_irradiance(n) / PI;
   let horizon = clamp(1.0 + 1.4 * dot(r, s.coat_normal), 0.0, 1.0);
   let specular_ao = clamp(pow(nv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
-  let mirror = reflected(r, roughness, s.local_reflection) * environment_brdf(f0, roughness, nv) * horizon * horizon;
+  let mirror = reflected(r, roughness, s.local_reflection) * environment_brdf(f0, roughness, nv) * horizon * horizon * (1.0 - s.translucency * 0.8);
   light += bounce * ao + mirror * specular_ao;
 
   if (s.coat > 0.0) {

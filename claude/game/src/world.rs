@@ -165,7 +165,8 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
                     let z = centre.z + warp(first + k / side);
                     let (height, distance) = track.terrain_height(x, z);
                     let sink = if distance < 36.0 { 0.6 } else { 0.0 };
-                    *cell = (Vec3::new(x, height - sink, z), distance);
+                    let shaded = smoothstep(0.44, 0.60, woodland(x, z)) * smoothstep(26.0, 60.0, distance);
+                    *cell = (Vec3::new(x, height - sink, z), shaded);
                 }
             });
         }
@@ -178,7 +179,7 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
             pos: at(x, z).into(),
             normal: along.cross(across).normalize().into(),
             path: [1000.0, 0.0, 0.0, 0.0],
-            edge: [0.0, 0.0, 0.0, 0.0],
+            edge: [grid[z.min(cells) * side + x.min(cells)].1, 0.0, 0.0, 0.0],
         }
     };
     let block = 40;
@@ -368,20 +369,18 @@ impl Props<'_> {
                 if zone < 0.42 && !corner && s > 700.0 {
                     continue;
                 }
-                let sign = if side == 0 { -1.0 } else { 1.0 };
-                let offset = if corner { -0.03 } else if (900.0..self.track.length - 260.0).contains(&s) { -0.09 } else { -0.02 };
+                let offset = -0.13;
                 let (low, high) = if corner { (0.08, 0.98) } else { (0.10, 0.98) };
-                let pieces = 3;
+                let pieces = 6;
                 let span = 12.0 / pieces as f32;
                 for k in 0..pieces {
-                    let (a, first) = self.wall_point(s + k as f32 * span, side, offset);
-                    let (b, second) = self.wall_point(s + (k + 1) as f32 * span, side, offset);
-                    let lean = if corner { 0.0 } else { 0.10 };
+                    let (a, _) = self.wall_point(s + k as f32 * span, side, offset);
+                    let (b, _) = self.wall_point(s + (k + 1) as f32 * span, side, offset);
                     let mut corners = [
                         a + Vec3::Y * low,
                         b + Vec3::Y * low,
-                        b + second.right * sign * lean + Vec3::Y * high,
-                        a + first.right * sign * lean + Vec3::Y * high,
+                        b + Vec3::Y * high,
+                        a + Vec3::Y * high,
                     ];
                     let (u0, u1) = (k as f32 / pieces as f32, (k + 1) as f32 / pieces as f32);
                     let base = kind as f32;
@@ -671,6 +670,28 @@ fn patches(plants: Vec<Plant>, size: f32, margin: f32) -> Vec<PlantPatch> {
         .collect()
 }
 
+fn open_ground(track: &Track, x: f32, z: f32, room: f32) -> Option<(f32, f32)> {
+    let located = track.locate(x, z, None);
+    let sample = track.interpolated(located.index, located.blend);
+    let (height, distance) = track.terrain_height(x, z);
+    let side = (located.d > 0.0) as usize;
+    let mut clear = sample.barrier[side] + room;
+    if track.pit_share(&sample, side) > 0.1 {
+        clear = 70.0;
+    }
+    let stand = located.s < 220.0
+        || located.s > track.length - 350.0
+        || (740.0..890.0).contains(&located.s);
+    if side == 0 && stand {
+        clear += 26.0;
+    }
+    (distance >= clear).then_some((height, distance - clear))
+}
+
+fn woodland(x: f32, z: f32) -> f32 {
+    value_noise(x * 0.008 + 9.0, z * 0.008) * 0.7 + value_noise(x * 0.03, z * 0.03) * 0.3
+}
+
 fn trees(track: &Track) -> Vec<PlantPatch> {
     let mut random = Random::new(3);
     let mut plants = Vec::new();
@@ -681,26 +702,9 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
         let spread = 900.0 * random.next().powf(1.4) + 20.0;
         let x = random.range(area.low.x - spread, area.high.x + spread);
         let z = random.range(area.low.z - spread, area.high.z + spread);
-        let located = track.locate(x, z, None);
-        let sample = track.interpolated(located.index, located.blend);
-        let (height, distance) = track.terrain_height(x, z);
-        let side = (located.d > 0.0) as usize;
-        let mut clear = sample.barrier[side] + 11.0;
-        if track.pit_share(&sample, side) > 0.1 {
-            clear = 70.0;
-        }
-        let stand = located.s < 220.0
-            || located.s > track.length - 350.0
-            || (740.0..890.0).contains(&located.s);
-        if side == 0 && stand {
-            clear += 26.0;
-        }
-        if distance < clear {
-            continue;
-        }
-        let wood = value_noise(x * 0.008 + 9.0, z * 0.008) * 0.7 + value_noise(x * 0.03, z * 0.03) * 0.3;
-        let edge = 1.0 - smoothstep(clear, clear + 60.0, distance);
-        if wood + edge * 0.16 < 0.50 {
+        let Some((height, beyond)) = open_ground(track, x, z, 11.0) else { continue };
+        let edge = 1.0 - smoothstep(0.0, 60.0, beyond);
+        if woodland(x, z) + edge * 0.16 < 0.50 {
             continue;
         }
         let conifer = value_noise(x * 0.005 + 50.0, z * 0.005) > 0.5;
@@ -714,16 +718,36 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
         } else {
             (5.0, random.range(1.2, 2.2))
         };
-        plants.push(Plant {
-            pos: [x, height - 0.15, z],
-            size,
-            kind,
-            turn: random.next() * std::f32::consts::TAU,
-            tint: random.next(),
-            spare: 0.0,
-        });
+        plants.push(planted([x, height - 0.15, z], kind, size, &mut random));
+    }
+    let mut attempts = 0;
+    let mut bushes = 0;
+    while bushes < 5_000 && attempts < 60_000 {
+        attempts += 1;
+        let s = random.next() * track.length;
+        let sample = track.at(s);
+        let side = (random.next() > 0.5) as usize;
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let away = sample.barrier[side] + 5.0 + random.next().powf(1.6) * 70.0;
+        let p = sample.pos + sample.right * sign * away;
+        let Some((height, beyond)) = open_ground(track, p.x, p.z, 5.0) else { continue };
+        let thicket = value_noise(p.x * 0.06, p.z * 0.06 + 20.0);
+        if woodland(p.x, p.z) * 0.6 + thicket * 0.5 < 0.52 {
+            continue;
+        }
+        let (kind, size) = if random.next() < 0.45 {
+            (6.0, random.range(0.40, 0.85) * mix(0.7, 1.1, smoothstep(0.0, 15.0, beyond)))
+        } else {
+            (7.0, random.range(0.55, 1.25))
+        };
+        plants.push(planted([p.x, height - 0.08, p.z], kind, size, &mut random));
+        bushes += 1;
     }
     patches(plants, 160.0, 14.0)
+}
+
+fn planted(pos: [f32; 3], kind: f32, size: f32, random: &mut Random) -> Plant {
+    Plant { pos, size, kind, turn: random.next() * std::f32::consts::TAU, tint: random.next(), spare: 0.0 }
 }
 
 fn grass(track: &Track) -> Vec<PlantPatch> {
@@ -731,7 +755,7 @@ fn grass(track: &Track) -> Vec<PlantPatch> {
     let mut plants = Vec::new();
     let kerb = track.half_width + KERB_WIDTH;
     let area = track.length * 11.0 * 2.0;
-    for _ in 0..(area * 9.0) as usize {
+    for _ in 0..(area * 12.0) as usize {
         let s = random.next() * track.length;
         let side = (random.next() > 0.5) as usize;
         let sign = if side == 0 { -1.0 } else { 1.0 };
@@ -740,8 +764,8 @@ fn grass(track: &Track) -> Vec<PlantPatch> {
             continue;
         }
         let bare = sample.kerb[side] > 0.05;
-        let start = if bare { kerb } else { track.half_width } + 0.10;
-        let a = start + random.next().powf(1.3) * 11.0;
+        let start = if bare { kerb + 1.45 } else { track.half_width + 0.25 };
+        let a = start + random.next().powf(1.5) * 13.0;
         let (height, surface) = track.profile(&sample, sign * a);
         if surface != crate::track::Surface::Grass || (a - sample.barrier[side]).abs() < 0.12 {
             continue;

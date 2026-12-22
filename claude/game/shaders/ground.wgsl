@@ -27,25 +27,69 @@ struct GroundOut {
   return out;
 }
 
-fn grass_surface(world: vec3f, normal: vec3f, near: f32, mown: f32, path: vec2f) -> Surface {
-  var s = plain_surface(normal);
-  let uv = world.xz;
-  let fine = untiled(uv * 0.42, 1, 0.17);
-  let wide = textureSample(surface_colour, tiled, uv * 0.037, 1);
-  let luma = dot(fine.colour.rgb, vec3f(0.35, 0.5, 0.15)) / 0.10;
-  let patchy = layered_noise(uv * 0.035);
-  let dry = smoothstep(0.42, 0.78, layered_noise(uv * 0.011 + 40.0) * 0.7 + patchy * 0.35);
-  let lush = vec3f(0.058, 0.098, 0.022);
-  let straw = vec3f(0.155, 0.142, 0.058);
-  var colour = mix(lush, straw, dry * 0.72 + 0.10);
-  colour *= mix(0.62, 1.32, clamp(luma * 0.5, 0.0, 1.0));
-  colour *= mix(0.86, 1.16, clamp(dot(wide.rgb, vec3f(3.2)), 0.0, 1.0));
-  let stripe = step(0.5, fract(path.y / 9.0));
-  colour *= mix(1.0, mix(0.90, 1.10, stripe), mown);
+fn turf_dryness(xz: vec2f) -> f32 {
+  let broad = noise(xz * 0.011 + 40.0) * 0.6 + noise(xz * 0.043 + 9.0) * 0.4;
+  let close = noise(xz * 0.31 + 3.0) * 0.6 + noise(xz * 1.13) * 0.4;
+  return clamp(smoothstep(0.30, 0.86, broad) * 0.78 + (close - 0.5) * 0.55, 0.0, 1.0);
+}
+
+fn turf_tone(dry: f32) -> vec3f {
+  let lush = vec3f(0.034, 0.056, 0.016);
+  let middle = vec3f(0.076, 0.088, 0.030);
+  let straw = vec3f(0.185, 0.155, 0.080);
+  return mix(mix(lush, middle, smoothstep(0.0, 0.5, dry)), straw, smoothstep(0.45, 1.0, dry));
+}
+
+fn bare_soil(xz: vec2f) -> f32 {
+  let spots = noise(xz * 0.17 + 60.0) * 0.55 + noise(xz * 0.71 + 21.0) * 0.30 + noise(xz * 2.9) * 0.15;
+  return smoothstep(0.66, 0.78, spots);
+}
+
+fn soil(xz: vec2f, normal: vec3f, near: f32, layer: i32) -> Surface {
+  let earth = untiled(xz * 0.45, layer, 0.19);
+  var s = plain_surface(perturb(normal, vec3f(1.0, 0.0, 0.0), earth.normal, 1.3 * near));
+  let grain = grey(earth.colour.rgb) / max(grey(mean_colour(layer)), 1e-3);
+  s.albedo = mix(vec3f(0.128, 0.098, 0.064), mean_colour(layer), 0.35) * clamp(grain, 0.35, 1.9);
+  s.roughness = 0.94;
+  return s;
+}
+
+fn lay(under: Surface, over: Surface, amount: f32) -> Surface {
+  var s = under;
+  s.albedo = mix(under.albedo, over.albedo, amount);
+  s.roughness = mix(under.roughness, over.roughness, amount);
+  s.normal = normalize(mix(under.normal, over.normal, amount));
+  s.translucency = mix(under.translucency, over.translucency, amount);
+  s.occlusion = mix(under.occlusion, over.occlusion, amount);
+  return s;
+}
+
+fn grass_surface(world: vec3f, normal: vec3f, near: f32, mown: f32, path: vec2f, floor_share: f32) -> Surface {
+  let xz = world.xz;
+  let close = untiled(xz * 0.62, 7, 0.17);
+  let wide = textureSample(surface_colour, tiled, xz * 0.071, 1).rgb;
+  let grain = grey(close.colour.rgb) / max(grey(mean_colour(7)), 1e-3);
+  let patchy = grey(wide) / max(grey(mean_colour(1)), 1e-3);
+  let greener = clamp((wide.g - wide.r) * 3.0 + 0.5, 0.0, 1.0);
+  let dry = clamp(turf_dryness(xz) + (0.45 - greener) * 0.35 + (grain - 1.0) * 0.16 * near - mown * 0.06, 0.0, 1.0);
+  var s = plain_surface(perturb(normal, vec3f(1.0, 0.0, 0.0), close.normal, 1.1 * near));
+  var colour = turf_tone(dry);
+  let blades = noise(xz * vec2f(31.0, 27.0)) * 0.6 + noise(xz * vec2f(67.0, 73.0)) * 0.4;
+  colour *= mix(1.0, clamp(grain, 0.35, 1.8), 0.55 * near + 0.15);
+  colour *= mix(1.0, mix(0.50, 1.45, blades), near * near * 0.75);
+  colour *= mix(1.0, clamp(patchy, 0.5, 1.6), 0.60);
+  let stripe = smoothstep(0.42, 0.58, abs(fract(path.y / 11.0 + noise(path * vec2f(0.4, 0.05)) * 0.05) - 0.5) * 2.0);
+  colour *= mix(1.0, mix(0.90, 1.09, stripe), mown);
   s.albedo = colour;
-  s.roughness = mix(0.92, 0.78, fine.colour.a);
-  s.normal = perturb(normal, vec3f(1.0, 0.0, 0.0), fine.normal, 0.9 * near);
-  s.translucency = 0.25;
+  s.roughness = 0.88;
+  s.translucency = 0.30;
+  let earth = soil(xz, normal, near, 8);
+  s = lay(s, earth, clamp(bare_soil(xz) * mix(0.75, 0.45, mown), 0.0, 1.0));
+  if (floor_share > 0.0) {
+    var litter = soil(xz * 0.8, normal, near, 8);
+    litter.albedo *= vec3f(0.62, 0.58, 0.50) * mix(0.7, 1.2, noise(xz * 0.4));
+    s = lay(s, litter, smoothstep(0.25, 0.75, floor_share + (noise(xz * 0.35) - 0.5) * 0.5) * 0.85);
+  }
   return s;
 }
 
@@ -71,14 +115,17 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   let length_width = max(fwidth(s_along), 0.0005);
 
   let mown = (1.0 - smoothstep(barrier - 0.5, barrier + 0.5, a)) * step(a, 100.0);
-  var s = grass_surface(in.world, n, near, mown, vec2f(d, s_along));
-  if (a > 60.0) {
+  let wild = a > 60.0;
+  var s = grass_surface(in.world, n, near, mown, vec2f(d, s_along), select(0.0, in.edge.x, wild));
+  if (wild) {
     return vec4f(haze(shade(s, in.world, in.clip.xy), in.world), 1.0);
   }
   let travel = along_track(in.world, s_along);
   let uv = vec2f(d, s_along);
   let gravel = untiled(in.world.xz * 0.55, 2, 0.3);
+  let worn = track_wear(d, s_along);
 
+  let frayed = (noise(in.world.xz * 2.3) - 0.5) * 0.22 + (noise(in.world.xz * 9.0) - 0.5) * 0.10;
   let is_road = 1.0 - smoothstep(half_width - pw, half_width + pw, a);
   let paved_runoff = smoothstep(0.30, 0.40, runoff + (noise(in.world.xz * 0.8) - 0.5) * 0.06);
   let runoff_limit = 14.0 + (noise(vec2f(s_along * 0.05, 2.0)) - 0.5) * 0.4;
@@ -87,43 +134,98 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   let in_gravel = paved_runoff * smoothstep(runoff_limit - pw, runoff_limit + pw, a) * (1.0 - smoothstep(barrier - 1.4, barrier - 1.1, a + ragged));
   let in_kerb = smoothstep(half_width - pw, half_width + pw, a) * (1.0 - smoothstep(kerb_edge - pw, kerb_edge + pw, a)) * smoothstep(0.02, 0.06, kerb);
 
+  let beyond = a - barrier;
+  let outer_edge = select(half_width, kerb_edge, kerb > 0.05);
+  let verge = 1.0 - smoothstep(0.05, 0.75, a - outer_edge + frayed * 1.6);
+  let foot = exp(-abs(beyond) * 3.2) * 0.55;
+  let service = band(beyond + frayed * 2.4, 1.3, 4.1, 0.35) * (1.0 - step(0.5, pit));
+  let ridden = max(verge * 0.92, clamp(worn.x * 1.6 + worn.y * 0.8, 0.0, 1.0) * step(a, barrier));
+  if (max(max(ridden, foot), service) > 0.01) {
+    let dirt = soil(in.world.xz, n, near, 8);
+    s = lay(s, dirt, clamp(max(ridden, foot), 0.0, 1.0));
+    var track = soil(in.world.xz, n, near, 17);
+    let rut = 1.0 - smoothstep(0.18, 0.42, abs(abs(beyond - 2.7) - 0.78));
+    track.albedo *= mix(1.15, 0.85, rut);
+    let tuft = (1.0 - rut) * smoothstep(0.45, 0.75, noise(in.world.xz * 1.7)) * 0.7;
+    s = lay(s, track, service * (1.0 - tuft));
+  }
+
   if (in_gravel > 0.0) {
-    var g = plain_surface(perturb(n, vec3f(1.0, 0.0, 0.0), gravel.normal, 1.5 * near));
+    let coarse = untiled(in.world.xz * 0.23 + 5.0, 2, 0.3);
+    var g = plain_surface(perturb(n, vec3f(1.0, 0.0, 0.0), normalize(gravel.normal + coarse.normal * vec3f(0.6, 0.6, 0.0)), 1.7 * near));
     let rake = sin((a + noise(vec2f(s_along * 0.1, 7.0)) * 0.5) * 9.0) * 0.5 + 0.5;
-    g.albedo = pow(gravel.colour.rgb, vec3f(0.92)) * vec3f(1.25, 1.12, 0.92) * mix(0.86, 1.06, rake * near);
-    g.roughness = 0.93;
-    s.albedo = mix(s.albedo, g.albedo, in_gravel);
-    s.normal = normalize(mix(s.normal, g.normal, in_gravel));
-    s.translucency *= 1.0 - in_gravel;
+    let stones = grey(gravel.colour.rgb) / max(grey(mean_colour(2)), 1e-3) * mix(1.0, grey(coarse.colour.rgb) / max(grey(mean_colour(2)), 1e-3), 0.5);
+    g.albedo = vec3f(0.330, 0.275, 0.198) * clamp(stones, 0.30, 1.75) * mix(0.84, 1.06, rake * near);
+    g.albedo *= mix(0.80, 1.10, layered_noise(in.world.xz * 0.21));
+    let ploughed = smoothstep(0.62, 0.70, noise(vec2f(d * 0.55 - s_along * 0.10, s_along * 0.018 + 5.0)));
+    g.albedo *= 1.0 - 0.28 * ploughed;
+    g.roughness = 0.94;
+    g.occlusion = mix(1.0, clamp(0.35 + stones * 0.6, 0.3, 1.0), near);
+    s = lay(s, g, in_gravel);
   }
 
   let paved = max(is_road, in_asphalt);
-  let worn = track_wear(d, s_along);
   if (paved > 0.0) {
-    let r = road_surface(in.world, n, uv, worn, is_road, pit, near, vec2f(pw, length_width));
-    s.albedo = mix(s.albedo, r.albedo, paved);
-    s.roughness = mix(s.roughness, r.roughness, paved);
-    s.normal = normalize(mix(s.normal, r.normal, paved));
-    s.translucency *= 1.0 - paved;
+    var r = road_surface(in.world, n, uv, worn, is_road, pit, near, vec2f(pw, length_width));
+    let painted = band(a, kerb_edge + 0.35, kerb_edge + 1.75, pw) * in_asphalt * step(0.05, kerb) * (1.0 - step(0.5, pit));
+    let chipped = smoothstep(0.28, 0.60, layered_noise(uv * vec2f(3.1, 1.3)) + 0.12 - worn.x * 0.6);
+    let slant = segment_mask(s_along + a * 1.0, 3.2, 0.5, max(length_width + pw, 0.004));
+    let tint = mix(vec3f(0.035, 0.085, 0.27), vec3f(0.52, 0.52, 0.50), slant);
+    r.albedo = mix(r.albedo, tint * mix(0.75, 1.05, layered_noise(uv * 1.7)), painted * chipped * 0.92);
+    r.roughness = mix(r.roughness, 0.55, painted * chipped);
+    s = lay(s, r, paved);
+    let grit = (1.0 - is_road) * smoothstep(runoff_limit - 1.6, runoff_limit, a) * step(pit, 0.5);
+    let scatter = smoothstep(0.62, 0.70, noise(in.world.xz * 21.0)) * grit * near;
+    s.albedo = mix(s.albedo, vec3f(0.27, 0.225, 0.165), scatter);
+  }
+
+  let apron = band(a, kerb_edge, kerb_edge + 1.35 + frayed * 0.25, pw) * step(0.05, kerb) * (1.0 - in_asphalt) * (1.0 - in_gravel);
+  if (apron > 0.0) {
+    let slab = untiled(uv * 0.55, 14, 0.2);
+    let grain = grey(slab.colour.rgb) / max(grey(mean_colour(14)), 1e-3);
+    var c = plain_surface(perturb(n, vec3f(1.0, 0.0, 0.0), slab.normal, 0.9 * near));
+    let flake = noise(uv * vec2f(19.0, 13.0)) * 0.14 + noise(uv * vec2f(57.0, 43.0)) * 0.08 * near;
+    let chipped = smoothstep(0.52, 0.60, layered_noise(uv * vec2f(2.7, 1.1)) * 0.62 + grain * 0.22 + flake - worn.x * 0.5);
+    c.albedo = mix(vec3f(0.245, 0.232, 0.205) * clamp(grain, 0.5, 1.5), vec3f(0.022, 0.088, 0.036) * mix(0.70, 1.2, layered_noise(uv * 0.9)), chipped * 0.90);
+    let gap = abs(fract(s_along / 4.8) - 0.5) * 4.8;
+    c.albedo *= 1.0 - 0.7 * (1.0 - smoothstep(0.012, 0.03 + length_width, 2.4 - gap));
+    c.albedo = mix(c.albedo, vec3f(0.020), worn.x * 0.75);
+    c.albedo = mix(c.albedo, vec3f(0.150, 0.118, 0.080), smoothstep(kerb_edge + 0.7, kerb_edge + 1.35, a + frayed) * 0.75);
+    c.roughness = 0.78;
+    s = lay(s, c, apron);
   }
 
   if (in_kerb > 0.0) {
-    let stripe_width = max(length_width, 0.004);
-    let stripe = segment_mask(s_along, 2.4, 0.5, stripe_width);
+    let across = (a - half_width) / 1.3;
+    let stripe = segment_mask(s_along, 2.4, 0.5, max(length_width, 0.004));
     let filtered = mix(stripe, 0.5, smoothstep(0.6, 1.8, length_width));
+    let slab = untiled(uv * 0.6, 14, 0.2);
+    let grain = grey(slab.colour.rgb) / max(grey(mean_colour(14)), 1e-3);
     let scuffed = layered_noise(uv * vec2f(2.2, 0.7)) * 0.6 + noise(uv * vec2f(9.0, 3.0)) * 0.4;
-    let used = smoothstep(0.36, 0.72, scuffed + (1.0 - smoothstep(half_width, kerb_edge, a)) * 0.18);
-    var colour = mix(vec3f(0.66, 0.65, 0.62), vec3f(0.52, 0.018, 0.014), filtered);
-    colour = mix(colour, vec3f(0.050, 0.047, 0.045), used * 0.62);
-    let ridge = sin(s_along * 2.0 * PI / 0.30);
-    let ridge_near = exp(-length_width * 16.0);
-    colour *= mix(1.0, 0.86 + 0.14 * ridge, ridge_near);
-    s.albedo = mix(s.albedo, colour, in_kerb);
-    s.roughness = mix(s.roughness, 0.52, in_kerb);
-    let along = normalize(cross(vec3f(0.0, 1.0, 0.0), n) + vec3f(1e-4, 0.0, 0.0));
-    let slope = normalize(n + travel * cos(s_along * 2.0 * PI / 0.30) * 0.16 * ridge_near);
-    s.normal = normalize(mix(s.normal, slope, in_kerb));
-    s.translucency *= 1.0 - in_kerb;
+    let flake = noise(uv * vec2f(23.0, 17.0)) * 0.10 + noise(uv * vec2f(61.0, 53.0)) * 0.06 * near;
+    let chips = smoothstep(0.62, 0.66, layered_noise(uv * vec2f(5.0, 3.4)) * 0.62 + scuffed * 0.30 + flake + (1.0 - grain) * 0.10);
+    let period = fract(s_along / 0.30);
+    let ridge_near = exp(-length_width * 14.0);
+    let ramp = smoothstep(0.0, 0.72, period) * (1.0 - smoothstep(0.80, 1.0, period));
+    let crest = smoothstep(0.55, 0.78, period) * (1.0 - smoothstep(0.80, 0.92, period));
+    let faded = mix(vec3f(0.62, 0.60, 0.56), vec3f(0.43, 0.030, 0.020), filtered);
+    var colour = mix(faded, faded * 0.72 + vec3f(0.05, 0.045, 0.04), layered_noise(uv * vec2f(0.8, 0.3)));
+    colour = mix(colour, vec3f(0.235, 0.222, 0.200) * clamp(grain, 0.5, 1.5), chips * 0.85);
+    let used = smoothstep(0.30, 0.68, scuffed * 0.8 + (1.0 - across) * 0.24 + worn.x * 0.4);
+    let on_top = mix(1.0, 0.45 + 0.85 * crest, ridge_near);
+    colour = mix(colour, vec3f(0.034, 0.032, 0.031), clamp(used * 0.60 * on_top, 0.0, 0.92));
+    colour *= mix(1.0, 0.55 + 0.45 * ramp, ridge_near);
+    let gap = 1.2 - abs(fract(s_along / 2.4) - 0.5) * 2.4;
+    let joint = max(1.0 - smoothstep(0.010, 0.022 + length_width, gap), 1.0 - smoothstep(0.012, 0.03 + pw, a - half_width));
+    colour *= 1.0 - joint * 0.75 * exp(-length_width * 6.0);
+    colour = mix(colour, vec3f(0.150, 0.120, 0.085), smoothstep(0.72, 1.05, across + frayed * 0.8) * 0.5);
+    var k = plain_surface(n);
+    k.albedo = colour;
+    k.roughness = mix(0.72, 0.52, used);
+    let rise = select(-1.5, 0.7, period < 0.80) * smoothstep(0.0, 0.10, period);
+    k.normal = perturb(normalize(n - travel * rise * 0.22 * ridge_near), vec3f(1.0, 0.0, 0.0), slab.normal, 0.7 * near);
+    k.occlusion = mix(1.0, 0.45 + 0.55 * ramp, ridge_near);
+    s = lay(s, k, in_kerb);
   }
   s.coat_normal = n;
   return vec4f(haze(shade(s, in.world, in.clip.xy), in.world), 1.0);

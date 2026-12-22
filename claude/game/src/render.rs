@@ -32,6 +32,7 @@ const MAX_PARTICLES: u64 = 4096;
 const MAX_HUD: u64 = 24_000;
 const MAX_PANEL: u64 = 2000;
 const NEAR: f32 = 0.1;
+const MAX_NEAR_TREES: usize = 2048;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Quality {
@@ -42,6 +43,7 @@ pub struct Quality {
     pub capture_faces: u32,
     pub grass_distance: f32,
     pub view_distance: f32,
+    pub tree_distance: f32,
     pub bare: bool,
     pub body_cell: f32,
 }
@@ -49,11 +51,11 @@ pub struct Quality {
 impl Quality {
     pub fn named(name: &str) -> Quality {
         match name {
-            "draft" => Quality { shadow_size: 256, mirror_size: 96, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, bare: true, body_cell: 0.05 },
-            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, bare: false, body_cell: 0.016 },
-            "medium" => Quality { shadow_size: 2048, mirror_size: 360, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, bare: false, body_cell: 0.011 },
-            "ultra" => Quality { shadow_size: 4096, mirror_size: 800, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, bare: false, body_cell: 0.0075 },
-            _ => Quality { shadow_size: 2048, mirror_size: 560, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, bare: false, body_cell: 0.0075 },
+            "draft" => Quality { shadow_size: 256, mirror_size: 96, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, tree_distance: 0.0, bare: true, body_cell: 0.05 },
+            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, tree_distance: 35.0, bare: false, body_cell: 0.016 },
+            "medium" => Quality { shadow_size: 2048, mirror_size: 360, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, tree_distance: 70.0, bare: false, body_cell: 0.011 },
+            "ultra" => Quality { shadow_size: 4096, mirror_size: 800, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 150.0, bare: false, body_cell: 0.0075 },
+            _ => Quality { shadow_size: 2048, mirror_size: 560, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 110.0, bare: false, body_cell: 0.0075 },
         }
     }
 }
@@ -150,6 +152,15 @@ struct Plants {
     patches: Vec<(std::ops::Range<u32>, Bounds)>,
 }
 
+struct NearTrees {
+    vertices: Buffer,
+    indices: Buffer,
+    shapes: Vec<(i32, std::ops::Range<u32>)>,
+    patches: Vec<PlantPatch>,
+    chosen: Buffer,
+    counts: Vec<std::ops::Range<u32>>,
+}
+
 struct Pipelines {
     ground: RenderPipeline,
     object: RenderPipeline,
@@ -221,6 +232,9 @@ pub struct Renderer {
     thin_ground: RenderPipeline,
     thin_object: RenderPipeline,
     thin_tree: RenderPipeline,
+    thin_near_tree: RenderPipeline,
+    near_tree: RenderPipeline,
+    near_trees: NearTrees,
     shadow_object: RenderPipeline,
     shadow_tree: RenderPipeline,
     blended: RenderPipeline,
@@ -457,11 +471,37 @@ fn plants(device: &Device, patches: &[PlantPatch]) -> Plants {
     Plants { buffer, patches: ranges }
 }
 
+fn near_trees(device: &Device, patches: &[PlantPatch]) -> Result<NearTrees, String> {
+    let (mut vertices, mut indices, mut shapes) = (Vec::new(), Vec::new(), Vec::new());
+    for shape in assets::tree_shapes()? {
+        let first = indices.len() as u32;
+        indices.extend_from_slice(&shape.indices);
+        shapes.push((vertices.len() as i32, first..indices.len() as u32));
+        vertices.extend_from_slice(&shape.vertices);
+    }
+    let fixed = |contents: &[u8], usage| device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage });
+    Ok(NearTrees {
+        vertices: fixed(bytemuck::cast_slice(&vertices), BufferUsages::VERTEX),
+        indices: fixed(bytemuck::cast_slice(&indices), BufferUsages::INDEX),
+        shapes,
+        patches: patches.iter().map(|p| PlantPatch { plants: p.plants.clone(), bounds: p.bounds }).collect(),
+        chosen: device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: (MAX_NEAR_TREES * std::mem::size_of::<Plant>()) as u64,
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }),
+        counts: Vec::new(),
+    })
+}
+
 const GROUND_ATTRIBUTES: [VertexAttribute; 4] =
     vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x4];
 const OBJECT_ATTRIBUTES: [VertexAttribute; 4] =
     vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32];
 const PLANT_ATTRIBUTES: [VertexAttribute; 3] = vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x4];
+const LEAF_ATTRIBUTES: [VertexAttribute; 4] = vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2];
+const ROOT_ATTRIBUTES: [VertexAttribute; 3] = vertex_attr_array![4 => Float32x3, 5 => Float32, 6 => Float32x4];
 const PUFF_ATTRIBUTES: [VertexAttribute; 5] =
     vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x3, 3 => Float32, 4 => Float32x4];
 const HUD_ATTRIBUTES: [VertexAttribute; 3] = vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4];
@@ -550,6 +590,8 @@ fn shared_layout(device: &Device) -> BindGroupLayout {
         sampled(TextureViewDimension::D2, float),
         sampled(TextureViewDimension::D2, float),
         sampled(TextureViewDimension::D2Array, float),
+        sampled(TextureViewDimension::D2, float),
+        sampled(TextureViewDimension::D2, float),
     ];
     let entries: Vec<BindGroupLayoutEntry> = kinds
         .into_iter()
@@ -600,6 +642,8 @@ fn shared_group(device: &Device, layout: &BindGroupLayout, shared: &Shared, v: V
         view(&shared.panel),
         view(v.mirrors),
         view(&shared.marks),
+        view(&shared.textures[8]),
+        view(&shared.textures[9]),
     ];
     let entries: Vec<BindGroupEntry> = resources
         .into_iter()
@@ -649,7 +693,7 @@ fn draw_to(encoder: &mut CommandEncoder, target: &TextureView, pipeline: &Render
 
 fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout) -> Result<(Vec<TextureView>, Sky), String> {
     let mut surfaces = Vec::new();
-    let mut trees = Err(String::new());
+    let mut trees = (Err(String::new()), Err(String::new()));
     let mut sky = Err(String::new());
     let packed = coat_packed(device);
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -660,7 +704,7 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
     std::thread::scope(|scope| {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(&work)).collect();
-        let tree_job = scope.spawn(assets::trees);
+        let tree_job = scope.spawn(|| (assets::atlas("trees"), assets::atlas("leaves")));
         let sky_job = scope.spawn(Sky::load);
         surfaces = jobs.into_iter().flat_map(|job| job.join().unwrap()).collect();
         trees = tree_job.join().unwrap();
@@ -680,7 +724,7 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
         write_coat(queue, &normals, layer, &made.normal);
     }
     let layered = |whole: &Texture| whole.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
-    let (tree_colour, tree_normal) = trees?;
+    let ((tree_colour, tree_normal), (leaf_colour, leaf_normal)) = (trees.0?, trees.1?);
     let sky = sky?;
     let sky_map = texture(device, sky.width, sky.height, 1, 1, 1, TextureFormat::Rgb9e5Ufloat, usage);
     write_level(queue, &sky_map, 0, 0, sky.width, sky.height, 4, bytemuck::cast_slice(&sky.packed));
@@ -694,6 +738,8 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
             sky_map.create_view(&Default::default()),
             upload_ink(device, queue, paint_ink),
             upload(device, queue, &layout.legend()?, TextureFormat::Rgba8UnormSrgb),
+            upload(device, queue, &leaf_colour, TextureFormat::Rgba8UnormSrgb),
+            upload(device, queue, &leaf_normal, TextureFormat::Rgba8Unorm),
         ],
         sky,
     ))
@@ -824,6 +870,7 @@ impl Renderer {
             include_str!("../shaders/object.wgsl"),
             &include_str!("../shaders/plants.wgsl").replace("SPANS", &spans),
             include_str!("../shaders/passes.wgsl"),
+            include_str!("../shaders/trees.wgsl"),
             include_str!("../shaders/particles.wgsl"),
         ]
         .join("\n");
@@ -857,6 +904,10 @@ impl Renderer {
         let ground_buffers = [vertex_layout::<GroundVertex>(&GROUND_ATTRIBUTES, VertexStepMode::Vertex)];
         let object_buffers = [vertex_layout::<Vertex>(&OBJECT_ATTRIBUTES, VertexStepMode::Vertex)];
         let plant_buffers = [vertex_layout::<Plant>(&PLANT_ATTRIBUTES, VertexStepMode::Instance)];
+        let leaf_buffers = [
+            vertex_layout::<[f32; 10]>(&LEAF_ATTRIBUTES, VertexStepMode::Vertex),
+            vertex_layout::<Plant>(&ROOT_ATTRIBUTES, VertexStepMode::Instance),
+        ];
         let puff_buffers = [vertex_layout::<Particle>(&PUFF_ATTRIBUTES, VertexStepMode::Instance)];
         let hud_buffers = [vertex_layout::<HudVertex>(&HUD_ATTRIBUTES, VertexStepMode::Vertex)];
         let base = || Recipe {
@@ -1022,6 +1073,8 @@ impl Renderer {
             thin_ground: thin("ground_vertex", "ground_thin", &ground_buffers),
             thin_object: thin("object_vertex", "object_thin", &object_buffers),
             thin_tree: thin("tree_vertex", "tree_thin", &plant_buffers),
+            thin_near_tree: thin("near_tree_vertex", "near_tree_thin", &leaf_buffers),
+            near_tree: pipeline(&device, Recipe { cutout: true, vertex: "near_tree_vertex", fragment: Some("near_tree_fragment"), buffers: &leaf_buffers, ..base() }),
             shadow_object: shadow_recipe("object_vertex", None, &object_buffers),
             shadow_tree: shadow_recipe("tree_shadow_vertex", Some("tree_shadow_fragment"), &plant_buffers),
             blended: pipeline(&device, Recipe {
@@ -1070,6 +1123,7 @@ impl Renderer {
             wheels,
             season,
             trees: plants(&device, &world.trees),
+            near_trees: near_trees(&device, &world.trees)?,
             grass_plants: plants(&device, &world.grass),
             particle_buffer: vertex_buffer(MAX_PARTICLES * std::mem::size_of::<Particle>() as u64),
             overlay_buffer: vertex_buffer(MAX_HUD * std::mem::size_of::<HudVertex>() as u64),
@@ -1336,6 +1390,41 @@ impl Renderer {
         pass.set_bind_group(1, &self.object_group, &[0]);
     }
 
+    fn choose_near_trees(&mut self, matrix: &Mat4, eye: Vec3) {
+        let reach = self.quality.tree_distance;
+        let near = &mut self.near_trees;
+        let mut picked: Vec<Vec<Plant>> = vec![Vec::new(); near.shapes.len()];
+        for patch in near.patches.iter().filter(|p| eye.clamp(p.bounds.low, p.bounds.high).distance(eye) < reach && p.bounds.touches(matrix)) {
+            for plant in &patch.plants {
+                let root = Vec3::from(plant.pos);
+                let wide = Vec3::splat(12.0);
+                let bounds = Bounds { low: root - wide, high: root + wide + Vec3::Y * 14.0 };
+                if (root - eye).with_y(0.0).length() < reach && bounds.touches(matrix) {
+                    picked[plant.kind as usize].push(*plant);
+                }
+            }
+        }
+        let mut all: Vec<Plant> = Vec::new();
+        near.counts.clear();
+        for group in picked {
+            let start = all.len() as u32;
+            all.extend(group);
+            all.truncate(MAX_NEAR_TREES);
+            near.counts.push(start.min(all.len() as u32)..all.len() as u32);
+        }
+        self.queue.write_buffer(&near.chosen, 0, bytemuck::cast_slice(&all));
+    }
+
+    fn draw_near_trees<'a>(&'a self, pass: &mut RenderPass<'a>) {
+        let near = &self.near_trees;
+        pass.set_vertex_buffer(0, near.vertices.slice(..));
+        pass.set_vertex_buffer(1, near.chosen.slice(..));
+        pass.set_index_buffer(near.indices.slice(..), IndexFormat::Uint32);
+        for ((base, range), count) in near.shapes.iter().zip(&near.counts).filter(|(_, count)| !count.is_empty()) {
+            pass.draw_indexed(range.clone(), *base, count.clone());
+        }
+    }
+
     fn draw_plants<'a>(&'a self, pass: &mut RenderPass<'a>, plants: &'a Plants, vertices: u32, matrix: &Mat4, eye: Vec3, reach: f32) {
         pass.set_vertex_buffer(0, plants.buffer.slice(..));
         for (range, bounds) in plants.patches.iter().filter(|_| !self.quality.bare) {
@@ -1372,7 +1461,7 @@ impl Renderer {
             sun_direction: self.sky.sun_direction.extend(0.0),
             sun_colour: self.sky.sun_colour.extend(0.0),
             irradiance: self.sky.irradiance,
-            viewport: Vec4::new(width as f32, height as f32, 0.0, 0.0),
+            viewport: Vec4::new(width as f32, height as f32, self.quality.tree_distance, 0.0),
             options: Vec4::new(1.0, 1.0, scene.time, scene.start_lights),
             blob: Vec4::new(self.half_width, 0.0, 0.0, self.grid_line),
             forward: forward.extend(0.0),
@@ -1397,6 +1486,7 @@ impl Renderer {
         let canvas = [size.0 as f32, size.1 as f32, 0.0, 0.0];
         self.queue.write_buffer(&self.overlay_uniform, 0, bytemuck::cast_slice(&canvas));
         self.load_bodies(scene.cars);
+        self.choose_near_trees(&view_proj, camera.eye);
         let cars = if self.quality.bare { &[] } else { scene.cars };
         let draws = self.upload_objects(scene, cars);
         let panel_count = self.hud.panel.len().min(MAX_PANEL as usize);
@@ -1447,6 +1537,7 @@ impl Renderer {
                 inverse_view_proj: matrix.inverse(),
                 eye: eye.extend(self.sky.turn),
                 options: Vec4::new(0.0, 0.0, data.options.z, data.options.w),
+                viewport: Vec4::ZERO,
                 ..*data
             };
             self.queue.write_buffer(&self.face_buffers[face], 0, bytemuck::bytes_of(&face_data));
@@ -1504,6 +1595,7 @@ impl Renderer {
                 inverse_view_proj: matrix.inverse(),
                 eye: eye.extend(self.sky.turn),
                 options: Vec4::new(0.0, 0.0, data.options.z, data.options.w),
+                viewport: Vec4::ZERO,
                 forward: body.transform_vector3(Vec3::Z).extend(0.0),
                 ..*data
             }));
@@ -1564,6 +1656,8 @@ impl Renderer {
             }
             pass.set_pipeline(&self.thin_tree);
             self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 4000.0);
+            pass.set_pipeline(&self.thin_near_tree);
+            self.draw_near_trees(&mut pass);
         }
         draw_to(encoder, &targets.ao_raw, &self.ao_pipeline, &targets.ao_group);
         draw_to(encoder, &targets.ao, &self.ao_blur_pipeline, &targets.ao_blur_group);
@@ -1582,6 +1676,8 @@ impl Renderer {
         pass.set_pipeline(&self.main.object);
         self.draw_cars(&mut pass, draws, matrix, true);
         self.draw_world(&mut pass, &self.main, matrix, eye);
+        pass.set_pipeline(&self.near_tree);
+        self.draw_near_trees(&mut pass);
         pass.set_pipeline(&self.grass);
         self.draw_plants(&mut pass, &self.grass_plants, 27, matrix, eye, self.quality.grass_distance);
         pass.set_pipeline(&self.main.sky);

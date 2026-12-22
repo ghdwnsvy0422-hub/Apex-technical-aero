@@ -29,10 +29,12 @@ TEXTURES = {
     "yellow_stone_wall": "2k",
     "concrete_floor_worn_001": "2k",
     "sparse_grass": "2k",
+    "pine_bark": "2k",
+    "forest_ground_04": "2k",
 }
 MAPS = {"Diffuse": "diff", "nor_gl": "nor", "Rough": "rough"}
 SKY = ("kloofendal_48d_partly_cloudy_puresky", "4k")
-TREES = ["fir_tree_01", "jacaranda_tree", "tree_small_02", "island_tree_01"]
+TREES = ["fir_tree_01", "jacaranda_tree", "tree_small_02", "island_tree_01", "searsia_burchellii", "searsia_lucida"]
 FONT_CSS = "https://fonts.googleapis.com/css2?family="
 FONTS = {
     "font_bold.ttf": "Rajdhani:wght@700",
@@ -84,7 +86,11 @@ def main():
     jobs.append((entry["url"], OUT / "sky.hdr", entry["md5"]))
     if "--trees" in sys.argv:
         for tree in TREES:
-            entry = listing(tree)["gltf"]["1k"]["gltf"]
+            files = listing(tree)
+            entry = files["gltf"]["1k"]["gltf"]
+            if "Alpha" in files:
+                mask = files["Alpha"]["1k"]["png"]
+                jobs.append((mask["url"], RAW / tree / "alpha.png", mask["md5"]))
             jobs.append((entry["url"], RAW / tree / f"{tree}.gltf", entry["md5"]))
             for name, item in entry["include"].items():
                 if "_arm_" not in name:
