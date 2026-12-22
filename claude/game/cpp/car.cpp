@@ -1,5 +1,6 @@
 #include "forms.h"
 #include "shape.h"
+#include "tail.h"
 
 namespace {
 
@@ -63,27 +64,6 @@ void build_floor(Mesh& mesh) {
     return V3{(u - 0.5f) * 2.0f * w, 0.070f + 0.010f * (1.0f - v), z};
   });
   block(mesh, {0, 0.048f, -0.10f}, {0.150f, 0.008f, 1.28f}, 0.0f, kDark);
-  panel(mesh, 40, 48, 0.014f, kCarbon, [](float u, float v) {
-    float z = mixf(1.30f, 2.010f, v);
-    float across = (u - 0.5f) * 2.0f;
-    float w = mixf(0.555f, 0.500f, smooth(0.0f, 0.5f, v));
-    float arch = 1.0f - 0.22f * smooth(0.72f, 1.0f, std::fabs(across));
-    return V3{across * w, 0.076f + 0.235f * std::pow(v, 1.45f) * arch, z};
-  });
-  panel(mesh, 3, 48, 0.006f, kCarbon, [](float u, float v) {
-    float across = (u - 0.5f) * 2.0f;
-    float arch = 1.0f - 0.22f * smooth(0.72f, 1.0f, std::fabs(across));
-    return V3{across * 0.500f, 0.076f + 0.235f * arch + 0.026f * v, 2.012f + 0.004f * v};
-  });
-  for (float x : {-0.500f, -0.330f, -0.175f, 0.175f, 0.330f, 0.500f}) {
-    panel(mesh, 12, 28, 0.007f, kCarbon, [&](float u, float v) {
-      float z = mixf(1.31f, 2.040f, u);
-      float t = clampf((z - 1.30f) / 0.710f, 0, 1);
-      float roof = 0.076f + 0.235f * std::pow(t, 1.45f) * (std::fabs(x) > 0.45f ? 0.80f : 0.97f);
-      float low = 0.050f + 0.060f * t * t;
-      return V3{x * mixf(1.06f, 1.0f, t), mixf(low, std::fmax(roof, low + 0.002f), v), z};
-    });
-  }
   for (float side : {-1.0f, 1.0f}) {
     build_board(mesh, side);
     panel(mesh, 8, 60, 0.006f, kCarbon, [&](float u, float v) {
@@ -130,22 +110,6 @@ WingLine front_wing_line(int element, float t) {
     line.pitch = 0.400f + 0.12f * hump;
   }
   return line;
-}
-
-void pipe(Mesh& mesh, V3 a, V3 b, float outer, float inner) {
-  V3 along = normalize(b - a), wide{1, 0, 0}, tall = cross(along, wide);
-  const V2 line[] = {{0, outer}, {1, outer}, {1, inner}, {0.05f, inner * 0.94f}};
-  for (int part = 0; part < 3; part++) {
-    Part piece(mesh, 50.0f);
-    grid(
-        mesh, part == 1 ? 1 : 8, 48,
-        [&](float u, float v) {
-          V2 from = line[part], to = line[part + 1];
-          float r = mixf(from.y, to.y, v), angle = -u * kTau;
-          return mix(a, b, mixf(from.x, to.x, v)) + wide * (std::cos(angle) * r) + tall * (std::sin(angle) * r);
-        },
-        [&](V3, float, float) { return uint32_t(part == 2 ? kDark : kMetal); });
-  }
 }
 
 void build_front_wing(Mesh& mesh) {
@@ -254,14 +218,6 @@ void build_rear_wing(Mesh& mesh) {
   pebble(mesh, {0, 0.964f, 2.060f}, {0.026f, 0.030f, 0.120f}, 2.3f, 24, kCarbon);
   V3 rod[2] = {{0, 0.930f, 2.150f}, {0, 0.965f, 2.250f}};
   tube(mesh, rod, 2, 0.008f, 0.008f, {1, 0, 0}, kMetal, 1, 12);
-  pipe(mesh, {0, 0.470f, 1.440f}, {0, 0.500f, 1.980f}, 0.054f, 0.050f);
-  for (float side : {-1.0f, 1.0f}) {
-    pipe(mesh, {side * 0.072f, 0.446f, 1.540f}, {side * 0.070f, 0.468f, 1.930f}, 0.017f, 0.0145f);
-  }
-  pebble(mesh, {0, 0.352f, 2.262f}, {0.050f, 0.056f, 0.044f}, 7.0f, 30, kDark);
-  panel(mesh, 1, 1, 0.003f, kRainLight, [](float u, float v) {
-    return V3{(u - 0.5f) * 0.070f, mixf(0.308f, 0.396f, v), 2.3075f};
-  });
 }
 
 void build_suspension(Mesh& mesh) {
@@ -543,7 +499,10 @@ extern "C" Mesh* apex_build_car(uint32_t part) {
   Mesh* mesh = static_cast<Mesh*>(std::calloc(1, sizeof(Mesh)));
   if (part == 0) build_floor(*mesh);
   if (part == 1) build_front_wing(*mesh);
-  if (part == 2) build_rear_wing(*mesh);
+  if (part == 2) {
+    build_rear_wing(*mesh);
+    build_tail(*mesh);
+  }
   if (part == 3) build_suspension(*mesh);
   if (part == 4) build_details(*mesh);
   if (part >= 5) build_wheel(*mesh, part <= 6 ? 0.280f : 0.375f, part % 2 == 1 ? -1.0f : 1.0f);

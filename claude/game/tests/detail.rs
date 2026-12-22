@@ -1,5 +1,7 @@
 use apex::detail::{choose, levels, thinned, LEVELS};
+use apex::menu::QUALITIES;
 use apex::mesh::{Bounds, Mesh, Vertex};
+use apex::render::Quality;
 use apex::teams::Season;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -112,4 +114,20 @@ fn twenty_two_cars_cost_a_fifth_of_the_full_models() {
         let drawn: usize = distances(gap).map(|d| car(choose(d, 1.0))).sum();
         assert!(drawn * 5 <= car(0) * 22, "{gap} m apart: {drawn} of {}", car(0) * 22);
     }
+}
+
+#[test]
+fn every_quality_drives_the_cars_that_ship_with_the_game() {
+    let shipped = Quality::named("high").body_cell;
+    for name in QUALITIES {
+        assert_eq!(Quality::named(name).body_cell, shipped, "{name}");
+    }
+}
+
+#[test]
+fn a_lower_quality_turns_to_simpler_cars_sooner() {
+    let first = |name: &str| (1..400).find(|metres| choose(*metres as f32 * Quality::named(name).plainness, 0.7) > 0).unwrap();
+    let steps = QUALITIES.map(first);
+    println!("{steps:?}");
+    assert!(steps[0] < steps[1] && steps[1] < steps[2] && steps[2] <= steps[3], "{steps:?}");
 }

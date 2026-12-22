@@ -1,6 +1,7 @@
 use crate::track::{mix, smoothstep, Surface, Track};
 use crate::damage::Damage;
 use crate::setup::Tune;
+use crate::soil::Soil;
 use crate::tyres::Tyres;
 use glam::{EulerRot, Mat3, Mat4, Quat, Vec3};
 use std::sync::LazyLock;
@@ -159,6 +160,7 @@ pub struct Car {
     pub acceleration: Vec3,
     pub impact: f32,
     pub scraped: f32,
+    pub soil: Soil,
     pub wing: f32,
     pub charge: f32,
     pub tow: f32,
@@ -275,6 +277,7 @@ impl Car {
             acceleration: Vec3::ZERO,
             impact: 0.0,
             scraped: 0.0,
+            soil: Soil::default(),
             wing: 0.0,
             charge: 1.0,
             tow: 0.0,
@@ -302,8 +305,8 @@ impl Car {
     }
 
     pub fn placed(&self, track: &Track, s: f32, d: f32) -> Car {
-        let Car { tyres, damage, boost, charge, tune, aided, manual, .. } = self.clone();
-        Car { tyres, damage, boost, charge, tune, aided, manual, ..Car::on_grid(track, s, d) }
+        let Car { tyres, damage, soil, boost, charge, tune, aided, manual, .. } = self.clone();
+        Car { tyres, damage, soil, boost, charge, tune, aided, manual, ..Car::on_grid(track, s, d) }
     }
 
     pub fn forward(&self) -> Vec3 {
@@ -396,6 +399,8 @@ impl Car {
         self.hint = track
             .locate(self.position.x, self.position.z, Some(self.hint))
             .index;
+        let loose = self.wheels.iter().filter(|wheel| wheel.grounded && matches!(wheel.surface, Surface::Grass | Surface::Gravel)).count();
+        self.soil.gather(self.velocity.length() * TICK, loose as f32 / 4.0);
     }
 
     fn rub_floor(&mut self, force: &mut Vec3, torque: &mut Vec3) {

@@ -2,6 +2,7 @@ struct Object {
   model: mat4x4f,
   previous: mat4x4f,
   params: vec4f,
+  soil: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> object: Object;
@@ -177,6 +178,71 @@ fn seams(p: vec3f, pw: f32) -> vec2f {
   total = max(total, seam(0.330 - p.z, p.y, step(0.60, p.y) * step(x, 0.20), pw));
   total = max(total, seam(p.z - 0.905, x + p.y * 0.5, step(p.z, 1.1), pw));
   return total;
+}
+
+fn soiled(s: ptr<function, Surface>, p: vec3f, n: vec3f, hold: f32) {
+  let dust = object.soil.x * hold;
+  let mud = object.soil.y * hold;
+  if (dust + mud <= 0.001) { return; }
+  let shift = object.soil.z * 3.7;
+  let pw = max(length(fwidth(p)), 0.0001);
+  let front = smoothstep(-0.1, 0.8, -n.z);
+  let side = abs(p.x);
+  let low = 1.0 - smoothstep(0.06, 0.60, p.y);
+  let ahead = smoothstep(-1.50, -1.05, p.z) * (1.0 - smoothstep(-0.9, 1.5, p.z)) * smoothstep(0.25, 0.60, side) * low;
+  let behind = smoothstep(1.65, 2.0, p.z) * (1.0 - smoothstep(0.35, 0.95, p.y));
+  let wake = clamp(ahead + behind, 0.0, 1.0);
+  let across = p.y + p.x * 0.62;
+  let fine = 1.0 - smoothstep(0.002, 0.010, pw);
+  let streak = noise(vec2f(p.z * 1.3 + shift, across * 34.0)) * 0.6 + mix(0.5, noise(vec2f(p.z * 4.0 - shift, across * 120.0)), fine) * 0.4;
+  let cloud = layered_noise(vec2f(p.z * 2.6 + p.y * 2.0 + shift, p.x * 3.4 + p.y * 3.0));
+  let film = clamp(dust * (0.26 + 0.62 * front + 0.45 * low + 0.75 * wake) * mix(0.30, 1.45, cloud) * mix(0.25, 1.65, streak), 0.0, 0.9);
+  let film_tone = mix(vec3f(0.120, 0.108, 0.090), vec3f(0.034, 0.032, 0.030), clamp(wake * 0.6 + streak * 0.35, 0.0, 1.0));
+  (*s).albedo = mix((*s).albedo, film_tone, film * 0.72);
+  (*s).roughness = mix((*s).roughness, 0.86, film);
+  (*s).coat *= 1.0 - film * 0.8;
+  (*s).metallic *= 1.0 - film * 0.7;
+
+  let haze = clamp(mud * (low * 0.55 + wake * 0.45) * mix(0.35, 1.3, cloud) * mix(0.5, 1.3, streak), 0.0, 0.8);
+  let earth = mix(vec3f(0.155, 0.112, 0.066), vec3f(0.085, 0.062, 0.038), noise(vec2f(p.z * 19.0, across * 23.0)));
+  (*s).albedo = mix((*s).albedo, earth, haze);
+  (*s).roughness = mix((*s).roughness, 0.93, haze);
+  (*s).coat *= 1.0 - haze;
+
+  let lane = across / 0.0055;
+  let run = p.z / mix(0.10, 0.32, hash21(vec2f(floor(lane), 4.0))) + hash21(vec2f(floor(lane), 9.0)) * 7.0 + shift;
+  let mark = vec2f(floor(run), floor(lane));
+  let taper = smoothstep(0.0, 0.10, fract(run)) * (1.0 - smoothstep(0.15, 1.0, fract(run)));
+  let smear = taper * (1.0 - smoothstep(0.12, 0.42, abs(fract(lane) - 0.5))) * step(hash21(mark), dust * (0.06 + 0.10 * front + 0.22 * wake + 0.10 * low)) * fine * (1.0 - smoothstep(0.35, 0.8, -n.z));
+  (*s).albedo = mix((*s).albedo, vec3f(0.022, 0.021, 0.020), smear * 0.75);
+  (*s).roughness = mix((*s).roughness, 0.8, smear);
+
+  let ahead_facing = abs(n.z) > 0.6;
+  let flat_place = select(vec2f(p.z * 0.42, across), p.xy, ahead_facing);
+  for (var k = 0; k < 3; k++) {
+    let size = select(select(0.034, 0.0145, k == 1), 0.0062, k == 2);
+    let shown = 1.0 - smoothstep(size * 0.12, size * 0.45, pw);
+    if (shown <= 0.0) { continue; }
+    let q = flat_place / size + f32(k) * 19.3 + shift;
+    let cell = floor(q);
+    let chance = hash21(cell);
+    let centre = vec2f(hash21(cell + 7.1), hash21(cell + 3.9)) * 0.44 + 0.28;
+    let radius = mix(0.05, 0.27, hash21(cell + 11.7) * hash21(cell + 2.3));
+    let offset = fract(q) - centre;
+    let ragged = (noise(q * 7.0) - 0.5) * 0.9 + (noise(q * 17.0) - 0.5) * 0.6;
+    let away = length(offset * vec2f(1.0, mix(0.6, 1.5, hash21(cell + 5.5)))) - radius * ragged;
+    let blot = (1.0 - smoothstep(radius * 0.55, radius * 0.95, away)) * shown * mix(0.45, 1.0, hash21(cell + 13.0));
+    let grit = blot * step(chance, dust * (0.10 + 0.50 * front + 0.40 * wake) * mix(0.6, 1.5, f32(k) * 0.5));
+    let bug = step(0.72, hash21(cell + 23.0)) * front;
+    let chip = step(hash21(cell + 31.0), 0.35) * front * step(1.5, f32(k));
+    (*s).albedo = mix((*s).albedo, mix(mix(vec3f(0.014), vec3f(0.12, 0.10, 0.045), bug), vec3f(0.20, 0.20, 0.21), chip), grit * 0.88);
+    let drop = blot * step(1.0 - mud * clamp(low * 0.65 + wake * 0.55 + 0.10 * front, 0.0, 0.9), chance);
+    (*s).albedo = mix((*s).albedo, earth * mix(0.7, 1.1, hash21(cell + 41.0)), drop);
+    let stuck = max(grit, drop);
+    (*s).roughness = mix((*s).roughness, 0.88, stuck);
+    (*s).coat *= 1.0 - stuck * 0.9;
+    (*s).metallic *= 1.0 - stuck;
+  }
 }
 
 fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
@@ -625,10 +691,12 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 0u: {
       livery(&s, p, ln, in.cover.z > 0.002);
       if (concealed > 0.5) { carbon(&s, p, ln, 0.6); }
+      soiled(&s, p, ln, 1.0);
     }
     case 1u: {
       carbon(&s, p, ln, 0.75);
       if (concealed > 0.5) { s.albedo = vec3f(0.006); s.coat = 0.0; s.roughness = 0.9; }
+      soiled(&s, p, ln, 0.8);
     }
     case 2u: {
       let across = abs(in.uv.y - 0.5) * 2.0;
@@ -654,6 +722,9 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let text = coat_strip(p, vec4f(900.0, 848.0, 2048.0, 128.0), 0.2493, 0.3522, spin, pw).r * wall * step(0.2493, radius);
       let compound = select(select(vec3f(0.72, 0.72, 0.70), vec3f(0.80, 0.52, 0.010), object.params.z < 1.5), vec3f(0.66, 0.018, 0.014), object.params.z < 0.5);
       s.albedo = mix(s.albedo, compound, text * 0.92);
+      let clung = clamp(object.soil.y * mix(0.25, 1.1, noise(vec2f(round * 90.0, p.x * 26.0))) * mix(0.75, 1.0, wall) + object.soil.x * wall * 0.22, 0.0, 0.8);
+      s.albedo = mix(s.albedo, vec3f(0.140, 0.108, 0.070), clung);
+      s.roughness = mix(s.roughness, 0.95, clung);
     }
     case 3u: {
       s.albedo = vec3f(0.028, 0.029, 0.031);
@@ -686,8 +757,8 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.coat = 0.35;
       alpha = cover.w;
     }
-    case 21u: { plate(&s, p, ln, select(vec2f(0.0), vec2f(-2502.0, 277.0), p.z < 0.0)); }
-    case 22u: { plate(&s, p, ln, vec2f(-1870.0, 317.0)); }
+    case 21u: { plate(&s, p, ln, select(vec2f(0.0), vec2f(-2502.0, 277.0), p.z < 0.0)); soiled(&s, p, ln, 1.0); }
+    case 22u: { plate(&s, p, ln, vec2f(-1870.0, 317.0)); soiled(&s, p, ln, 1.0); }
     case 23u: {
       s.albedo = paint_slot(3u).rgb;
       s.roughness = 0.38;
@@ -701,6 +772,10 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.metallic = 0.3 * (1.0 - ring.a);
       s.roughness = mix(0.30, 0.38, ring.a);
       s.coat = 0.6;
+      let powder = clamp(object.soil.x * mix(0.35, 1.25, noise(vec2f(atan2(p.y, p.z) * 7.0, radius * 40.0))) * mix(1.0, 0.45, smoothstep(0.10, 0.24, radius)), 0.0, 0.85);
+      s.albedo = mix(s.albedo, vec3f(0.040, 0.034, 0.029), powder * 0.75);
+      s.roughness = mix(s.roughness, 0.85, powder);
+      s.coat *= 1.0 - powder * 0.8;
     }
     case 25u: {
       s.albedo = paint_slot(5u).rgb;
@@ -758,9 +833,11 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 7u: { s.albedo = vec3f(0.006, 0.006, 0.009); s.roughness = 0.08; s.coat = 1.0; }
     case 8u: {
       let cell = length(fract(p.xy * 90.0) - 0.5);
-      s.albedo = vec3f(0.16, 0.004, 0.004);
-      s.roughness = 0.25;
-      s.coat = 0.6;
+      let bulb = 1.0 - smoothstep(0.14, 0.40, cell);
+      s.albedo = mix(vec3f(0.095, 0.004, 0.004), vec3f(0.36, 0.035, 0.030), bulb);
+      s.normal = bump(n, in.world, bulb * 0.0006 * (1.0 - smoothstep(0.0006, 0.0030, length(fwidth(p)))));
+      s.roughness = 0.16;
+      s.coat = 1.0;
       s.emission = vec3f(26.0, 0.5, 0.22) * object.params.z * (1.0 - smoothstep(0.18, 0.5, cell));
     }
     case 9u: {
@@ -770,7 +847,18 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let heat = object.params.y * band(radius, 0.10, 0.17, 0.02);
       s.emission = vec3f(9.0, 1.55, 0.14) * heat * heat;
     }
-    case 10u: { s.albedo = vec3f(0.46, 0.43, 0.40); s.metallic = 1.0; s.roughness = 0.28; }
+    case 10u: {
+      s.albedo = vec3f(0.46, 0.43, 0.40);
+      s.metallic = 1.0;
+      s.roughness = 0.28;
+      let hot = smoothstep(1.50, 2.0, p.z) * step(0.42, p.y) * step(p.y, 0.60) * step(abs(p.x), 0.10);
+      let burn = clamp(hot + (noise(p.zy * vec2f(9.0, 30.0)) - 0.5) * 0.22 * step(0.01, hot), 0.0, 1.0);
+      s.albedo = mix(s.albedo, vec3f(0.44, 0.29, 0.13), smoothstep(0.05, 0.40, burn));
+      s.albedo = mix(s.albedo, vec3f(0.27, 0.13, 0.19), smoothstep(0.45, 0.70, burn));
+      s.albedo = mix(s.albedo, vec3f(0.13, 0.17, 0.30), smoothstep(0.72, 0.90, burn));
+      s.albedo = mix(s.albedo, vec3f(0.050, 0.046, 0.043), smoothstep(1.955, 1.982, p.z) * hot * 0.8);
+      s.roughness = mix(0.28, 0.42, burn);
+    }
     case 11u: {
       s.albedo = vec3f(0.86);
       s.metallic = 1.0;

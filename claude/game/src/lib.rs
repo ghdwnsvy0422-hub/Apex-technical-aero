@@ -46,6 +46,7 @@ pub mod shore;
 pub mod sim;
 pub mod shop;
 pub mod skids;
+pub mod soil;
 pub mod sound;
 pub mod spray;
 pub mod store;

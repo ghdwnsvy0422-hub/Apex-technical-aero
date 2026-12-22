@@ -14,6 +14,7 @@ use crate::shop::Dress;
 use crate::spray::Spray;
 use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
+use crate::soil::Soil;
 use crate::track::Track;
 use crate::tyres::Compound;
 use glam::{Mat4, Quat, Vec2, Vec3};
@@ -456,6 +457,10 @@ impl Game {
         self.lag = self.lag.lerp(self.car.acceleration * 0.011, 1.0 - (-dt * 5.0).exp());
     }
 
+    pub fn cover(&mut self, soil: Soil) {
+        (self.car.soil, self.before.soil, self.shown.soil) = (soil, soil, soil);
+    }
+
     pub fn car_view(&self) -> CarView {
         portrait(&self.shown, (self.team, self.driver), self.compound())
     }
@@ -557,6 +562,7 @@ fn portrait(car: &Car, seat: (usize, usize), tyre: usize) -> CarView {
         compound: tyre as f32,
         turn: cockpit::turn(car.wheels[0].steer),
         lights: cockpit::lights(car.rpm),
+        soil: car.soil,
     }
 }
 
@@ -593,6 +599,7 @@ pub fn parade(game: &Game, count: usize) -> Vec<CarView> {
             compound: (k % 5 % 3) as f32,
             turn: 0.0,
             lights: 0.0,
+            soil: Default::default(),
         });
     }
     cars

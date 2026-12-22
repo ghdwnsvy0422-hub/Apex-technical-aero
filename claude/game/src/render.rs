@@ -11,6 +11,7 @@ use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
 use crate::sim::wheel_centre;
 use crate::assist::GUIDES;
+use crate::soil::Soil;
 use crate::skids::{Mark, Skids, CAPACITY};
 use crate::track::Track;
 use crate::workshop::Workshop;
@@ -58,16 +59,17 @@ pub struct Quality {
     pub tree_distance: f32,
     pub bare: bool,
     pub body_cell: f32,
+    pub plainness: f32,
 }
 
 impl Quality {
     pub fn named(name: &str) -> Quality {
         match name {
-            "draft" => Quality { shadow_size: 256, mirror_size: 96, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, tree_distance: 0.0, bare: true, body_cell: 0.05 },
-            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, tree_distance: 35.0, bare: false, body_cell: 0.016 },
-            "medium" => Quality { shadow_size: 2048, mirror_size: 360, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, tree_distance: 70.0, bare: false, body_cell: 0.011 },
-            "ultra" => Quality { shadow_size: 4096, mirror_size: 800, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 150.0, bare: false, body_cell: 0.0075 },
-            _ => Quality { shadow_size: 2048, mirror_size: 560, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 110.0, bare: false, body_cell: 0.0075 },
+            "draft" => Quality { shadow_size: 256, mirror_size: 96, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, tree_distance: 0.0, bare: true, body_cell: 0.05, plainness: 1.0 },
+            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, tree_distance: 35.0, bare: false, body_cell: 0.0075, plainness: 2.2 },
+            "medium" => Quality { shadow_size: 2048, mirror_size: 360, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, tree_distance: 70.0, bare: false, body_cell: 0.0075, plainness: 1.5 },
+            "ultra" => Quality { shadow_size: 4096, mirror_size: 800, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 150.0, bare: false, body_cell: 0.0075, plainness: 0.7 },
+            _ => Quality { shadow_size: 2048, mirror_size: 560, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 110.0, bare: false, body_cell: 0.0075, plainness: 1.0 },
         }
     }
 }
@@ -104,6 +106,7 @@ struct ObjectData {
     model: Mat4,
     previous: Mat4,
     params: Vec4,
+    soil: Vec4,
 }
 
 #[repr(C)]
@@ -145,6 +148,7 @@ pub struct CarView {
     pub compound: f32,
     pub turn: f32,
     pub lights: f32,
+    pub soil: Soil,
 }
 
 pub struct Scene<'a> {
@@ -1545,12 +1549,12 @@ impl Renderer {
         let mut data = vec![0u8; (OBJECT_STRIDE * MAX_OBJECTS) as usize];
         let mut matrices = vec![Mat4::IDENTITY];
         let mut draws = Vec::new();
-        let mut write = |slot: usize, model: Mat4, previous: Mat4, params: Vec4| {
+        let mut write = |slot: usize, model: Mat4, previous: Mat4, params: Vec4, soil: Vec4| {
             let at = slot * OBJECT_STRIDE as usize;
-            let object = ObjectData { model, previous, params };
+            let object = ObjectData { model, previous, params, soil };
             data[at..at + std::mem::size_of::<ObjectData>()].copy_from_slice(bytemuck::bytes_of(&object));
         };
-        write(0, Mat4::IDENTITY, Mat4::IDENTITY, Vec4::ZERO);
+        write(0, Mat4::IDENTITY, Mat4::IDENTITY, Vec4::ZERO, Vec4::ZERO);
         for (index, car) in cars.iter().take((MAX_OBJECTS as usize - 1) / PARTS_PER_CAR).enumerate() {
             let old_body = self.previous_objects.get(matrices.len()).copied().unwrap_or(car.body);
             let centre = car.body.transform_point3(Vec3::new(0.0, 0.5, 0.0));
@@ -1559,11 +1563,12 @@ impl Renderer {
             let paint = (car.team * 2 + car.driver) as f32 + if first { 100.0 } else { 0.0 };
             let own = first && scene.own;
             let live = if first && scene.mirrors { 1.0 } else { 0.0 };
+            let soil = Vec4::new(car.soil.dust, car.soil.mud, (car.team * 2 + car.driver) as f32, 0.0);
             let back = old_body * car.body.inverse();
-            let level = if first { 0 } else { detail::choose(centre.distance(scene.camera.eye), scene.camera.fov) * SIMPLER };
+            let level = if first { 0 } else { detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness, scene.camera.fov) * SIMPLER };
             let mut place = |part: usize, model: Mat4, params: Vec4, shown: bool| {
                 let slot = matrices.len();
-                write(slot, model, back * model, params);
+                write(slot, model, back * model, params, soil);
                 matrices.push(model);
                 if shown {
                     draws.push(Draw { part, offset: (slot as u64 * OBJECT_STRIDE) as u32, bounds, own });
