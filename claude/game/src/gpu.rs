@@ -1,3 +1,4 @@
+use crate::probe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use wgpu::*;
@@ -47,7 +48,7 @@ impl Gpu {
         let name = format!("{} {:?} {:?} {}", card.name, card.backend, card.device_type, card.driver_info);
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             required_limits: Limits { max_sampled_textures_per_shader_stage: 24, ..Default::default() },
-            required_features: adapter.features() & Features::TEXTURE_COMPRESSION_BC,
+            required_features: adapter.features() & (Features::TEXTURE_COMPRESSION_BC | probe::NEEDS),
             ..Default::default()
         }))
         .map_err(|error| {

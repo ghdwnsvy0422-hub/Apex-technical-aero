@@ -1,3 +1,4 @@
+use crate::probe::STAGES;
 use crate::cockpit::{lights, Readout};
 use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
@@ -61,6 +62,7 @@ pub struct Status<'a> {
     pub track: &'a Track,
     pub timer: &'a LapTimer,
     pub fps: Option<f32>,
+    pub costs: Option<&'a [f32; STAGES.len()]>,
     pub note: Option<&'a str>,
     pub prompt: Option<&'a Prompt>,
     pub inside: bool,
@@ -173,6 +175,9 @@ impl Hud {
         if let Some(fps) = status.fps {
             self.text(&format!("{fps:.0} FPS"), size.x - 24.0 * u, 34.0 * u, 0, 22.0 * u, 1.0, MUTED);
         }
+        if let Some(costs) = status.costs {
+            self.stages(costs);
+        }
         if let Some(note) = status.note {
             let height = 40.0 * u * (size.x * 0.94 / self.width(note, 1, 40.0 * u)).min(1.0);
             self.text(note, size.x * 0.5, size.y * 0.24, 1, height, 0.5, WHITE);
@@ -248,6 +253,19 @@ impl Hud {
             self.text(label, x + 20.0 * u, row, 0, 22.0 * u, 0.0, MUTED);
             let shown = value.map_or("-:--.---".to_string(), clock);
             self.text(&shown, x + 248.0 * u, row, 0, 26.0 * u, 1.0, WHITE);
+        }
+    }
+
+    fn stages(&mut self, costs: &[f32; STAGES.len()]) {
+        let u = self.unit;
+        let (w, row) = (250.0 * u, 26.0 * u);
+        let (x, y) = (self.size.x - 24.0 * u - w, 52.0 * u);
+        self.rect(x, y, w, row * (STAGES.len() as f32 + 1.6), PANEL);
+        let rows = STAGES.iter().copied().zip(costs.iter().copied()).chain([("GPU", costs.iter().sum())]);
+        for (k, (name, cost)) in rows.enumerate() {
+            let base = y + row * (k as f32 + 1.0);
+            self.text(name, x + 14.0 * u, base, 0, 18.0 * u, 0.0, MUTED);
+            self.text(&format!("{cost:.2} MS"), x + w - 14.0 * u, base, 0, 18.0 * u, 1.0, WHITE);
         }
     }
 

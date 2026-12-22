@@ -20,6 +20,7 @@ pub const QUALITIES: [&str; 4] = ["low", "medium", "high", "ultra"];
 pub const TEAMS: usize = 11;
 pub const TYRES: usize = 3;
 pub const CARS: (usize, usize) = (2, 22);
+pub const SCALES: [u32; 7] = [0, 50, 60, 70, 80, 90, 100];
 const STEP: f32 = 5.0;
 const TRIM: f32 = 0.25;
 const PREPARING: f32 = 55.0;
@@ -109,6 +110,8 @@ pub struct Settings {
     pub miles: bool,
     pub frames: bool,
     pub shake: bool,
+    pub detail: bool,
+    pub scale: u32,
     pub keys: Keys,
 }
 
@@ -137,6 +140,8 @@ impl Default for Settings {
             miles: false,
             frames: true,
             shake: true,
+            detail: false,
+            scale: 0,
             keys: Keys::default(),
         }
     }
@@ -192,6 +197,7 @@ impl Settings {
         for part in [&mut self.volume, &mut self.engine, &mut self.others, &mut self.effects, &mut self.crowd] {
             *part = (*part).min(LOUDEST);
         }
+        self.scale = if SCALES.contains(&self.scale) { self.scale } else { usual.scale };
         self.slot = if self.slot < self.kit.setups.len() { self.slot } else { usual.slot };
         self.kit.setups = self.kit.setups.map(|setup| setup.sane());
         self
@@ -309,7 +315,7 @@ impl Page {
                 Item::Garage, Item::Go, Item::Back,
             ],
             Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Garage, Item::Go, Item::Back],
-            Page::Settings => &[Item::Quality, Item::Units, Item::Frames, Item::Shake, Item::Sound, Item::Aids, Item::Keys, Item::Back],
+            Page::Settings => &[Item::Quality, Item::Scale, Item::Units, Item::Frames, Item::Detail, Item::Shake, Item::Sound, Item::Aids, Item::Keys, Item::Back],
             Page::Keys => &KEY_ROWS,
             Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Settings, Item::Leave],
             Page::Garage => &[
@@ -389,6 +395,8 @@ pub enum Item {
     Usual,
     School,
     Lesson(usize),
+    Scale,
+    Detail,
 }
 
 const KEY_ROWS: [Item; Action::ALL.len() + 2] = {
@@ -422,7 +430,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail
         )
     }
 
@@ -780,6 +788,8 @@ impl Menu {
             Item::Units => chosen.miles = !chosen.miles,
             Item::Frames => chosen.frames = !chosen.frames,
             Item::Shake => chosen.shake = !chosen.shake,
+            Item::Detail => chosen.detail = !chosen.detail,
+            Item::Scale => chosen.scale = SCALES[turned(SCALES.iter().position(|known| *known == chosen.scale).unwrap_or(0), SCALES.len(), by)],
             _ => {}
         }
         if matches!(item, Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy) {

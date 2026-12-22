@@ -398,7 +398,7 @@ def menu(session, pictures):
         session.wait(lambda: session.frame["page"] == to, 120, f"the {to} page after {parts}")
 
     tap(*["Down"] * 6, "Accept", to="Settings")
-    tap("Down", "Down", "Down", "Down", "Accept", to="Sound")
+    tap(*["Down"] * 6, "Accept", to="Sound")
     tap("Right", "Back", to="Settings")
     tap("Back", to="Main")
     session.wait(lambda: saved(session).get("volume") == 85, 20, "the volume to be saved")
@@ -482,7 +482,7 @@ def shop(session):
 def keys(session):
     session.frames(2)
     page(session, *["Down"] * 6, "Return", to="Settings")
-    page(session, *["Down"] * 6, "Return", to="Keys")
+    page(session, *["Down"] * 8, "Return", to="Keys")
     session.xdo("key", "Return", "i")
     session.wait(lambda: saved(session).get("keys", {}).get("throttle") == "I", 20, "the new key to be saved")
     page(session, "Escape", to="Settings")

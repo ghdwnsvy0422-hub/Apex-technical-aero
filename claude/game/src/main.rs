@@ -11,6 +11,7 @@ use apex::menu::{Asked, Menu, Mode, Page, Settings};
 use apex::overlay::Overlay;
 use apex::profile::{Profile, Summary};
 use apex::assist::Aids;
+use apex::probe::STAGES;
 use apex::shop::catalogue;
 use apex::pages::{stage, Standing, View as Pages};
 use apex::render::{Glass, Quality, Renderer, Scene};
@@ -40,6 +41,7 @@ struct Options {
     quality: String,
     autopilot: bool,
     line: bool,
+    costs: bool,
     wear: Vec<String>,
     teams: Vec<usize>,
     driver: usize,
@@ -77,6 +79,7 @@ fn defaults() -> Options {
         quality: "high".into(),
         autopilot: false,
         line: false,
+        costs: false,
         wear: Vec::new(),
         teams: vec![0],
         driver: 0,
@@ -159,6 +162,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--level" => options.level = value.parse().ok(),
             "--autopilot" => options.autopilot = true,
             "--wear" => options.wear = value.split(',').map(String::from).collect(),
+            "--costs" => options.costs = value == "1",
             "--line" => options.line = true,
             "--menu" => options.menu = Some(value.into()),
             "--pad-hints" => options.pad = true,
@@ -269,6 +273,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     });
     let view = target.create_view(&Default::default());
     let passes = options.settle;
+    renderer.probing = options.costs;
     let started = game.time;
     for team in &options.teams {
         game.team = *team;
@@ -292,7 +297,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             renderer.hud.vertices.clear();
             if options.hud && shown.is_none() {
                 let board = game.board();
-                let status = Status { board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit };
+                let status = Status { board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit };
                 renderer.hud.build(room, &status);
             }
             renderer.render(&view, options.size, &Scene {
@@ -338,6 +343,9 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         renderer.queue().submit([encoder.finish()]);
         buffer.slice(..).map_async(MapMode::Read, |result| result.expect("readback"));
         device.poll(PollType::Wait).map_err(|e| e.to_string())?;
+        if let Some(costs) = renderer.costs() {
+            STAGES.iter().zip(costs).for_each(|(name, cost)| println!("{name} {cost:.2} ms"));
+        }
         let data = buffer.slice(..).get_mapped_range();
         let pixels: Vec<u8> = data
             .chunks(row as usize)

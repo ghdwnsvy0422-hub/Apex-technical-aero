@@ -7,6 +7,7 @@ use crate::gpu::Gpu;
 use crate::hud::Status;
 use crate::assets::Sky;
 use crate::lesson::Lesson;
+use crate::scale::Governor;
 use crate::input::{choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
@@ -100,6 +101,10 @@ fn help(keys: &Keys) -> String {
     format!("{ahead} {back} {left} {right}   {boost}  BOOST   {pit}  PIT STOP   {down} {up}  GEARS   {view}  VIEW   {reset}  RESET   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   K  SOUND   ESC  MENU")
 }
 
+fn share(chosen: &Settings, governor: &Governor) -> f32 {
+    if chosen.scale == 0 { governor.share } else { chosen.scale as f32 / 100.0 }
+}
+
 fn renderer_time(renderer: &Option<Renderer>) -> &str {
     renderer.as_ref().map_or("none", |renderer| &renderer.time().name)
 }
@@ -145,6 +150,7 @@ struct App {
     till: TestTill,
     summary: Option<Summary>,
     lesson: Option<Lesson>,
+    governor: Governor,
     ended: Option<f32>,
     record: bool,
     notice: Option<(String, Instant)>,
@@ -192,6 +198,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         till: TestTill,
         summary: None,
         lesson: None,
+        governor: Governor::default(),
         ended: None,
         record: false,
         store,
@@ -353,6 +360,8 @@ impl App {
         let mut renderer = made?;
         let screen = self.screen.as_ref().expect("screen");
         renderer.effects = self.launch.effects;
+        self.governor = Governor::default();
+        renderer.share = share(&self.menu.settings, &self.governor);
         renderer.resize(screen.config.width, screen.config.height);
         self.renderer = Some(renderer);
         self.last = Instant::now();
@@ -393,6 +402,9 @@ impl App {
             self.count(dt);
         }
         self.game.dress = self.menu.trying(&self.profile.wallet.dress());
+        if self.menu.settings.scale == 0 && self.renderer.is_some() && self.focused {
+            self.governor.watch(dt);
+        }
         self.rate.count();
         self.paint()
     }
@@ -414,6 +426,13 @@ impl App {
         let game = &self.game;
         let (open, staged) = (self.menu.is_open(), self.menu.is_open() && !self.menu.is_paused());
         if let Some(renderer) = &mut self.renderer {
+            let wanted = share(&self.menu.settings, &self.governor);
+            if renderer.share != wanted {
+                renderer.share = wanted;
+                renderer.resize(screen.config.width, screen.config.height);
+            }
+            renderer.probing = self.menu.settings.detail;
+            let costs = renderer.costs().copied();
             renderer.hud.vertices.clear();
             renderer.hud.miles = self.menu.settings.miles;
             if self.launch.hud && !open {
@@ -427,6 +446,7 @@ impl App {
                     track: &game.track,
                     timer: &game.timer,
                     fps: self.rate.shown.filter(|_| self.menu.settings.frames),
+                    costs: costs.as_ref().filter(|_| self.menu.settings.detail),
                     note: note.filter(|_| prompt.is_none()),
                     prompt: prompt.as_ref(),
                     inside: game.view == View::Cockpit,

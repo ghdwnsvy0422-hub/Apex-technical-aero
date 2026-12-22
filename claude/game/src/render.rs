@@ -3,6 +3,7 @@ use crate::cockpit::{self, Layout};
 use crate::detail;
 use crate::light::{jitter, Effects, LampGrid, Time};
 use crate::livery::{dressed, Paintwork, HEADER};
+use crate::probe::{Probe, STAGES};
 use crate::shop::Dress;
 use crate::hud::{Hud, HudVertex, PANEL_SIZE};
 use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
@@ -284,6 +285,9 @@ pub struct Renderer {
     guide_count: u32,
     paintwork: Paintwork,
     dressed: Option<(usize, Dress)>,
+    pub share: f32,
+    pub probing: bool,
+    probe: Option<Probe>,
     ao_pipeline: RenderPipeline,
     ao_blur_pipeline: RenderPipeline,
     motion_pipeline: RenderPipeline,
@@ -1193,6 +1197,9 @@ impl Renderer {
             guide_count: 0,
             paintwork,
             dressed: None,
+            share: 1.0,
+            probing: false,
+            probe: Probe::new(&device, &queue),
             ao_pipeline: post("occlusion_fragment", ao_format),
             ao_blur_pipeline: post("occlusion_blur_fragment", ao_format),
             motion_pipeline: post("motion_fragment", HDR),
@@ -1331,8 +1338,9 @@ impl Renderer {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        let w = ((width as f32 * self.quality.scale) as u32).max(16);
-        let h = ((height as f32 * self.quality.scale) as u32).max(16);
+        let scale = self.quality.scale * self.share;
+        let w = ((width as f32 * scale) as u32).max(16);
+        let h = ((height as f32 * scale) as u32).max(16);
         let device = &self.device;
         let both = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
         let make = |w: u32, h: u32, samples: u32, format| {
@@ -1616,6 +1624,10 @@ impl Renderer {
         }
     }
 
+    pub fn costs(&self) -> Option<&[f32; STAGES.len()]> {
+        self.probe.as_ref().filter(|_| self.probing)?.costs()
+    }
+
     pub fn render(&mut self, output: &TextureView, size: (u32, u32), scene: &Scene) {
         let (width, height) = {
             let targets = self.targets.as_ref().expect("resize before render");
@@ -1702,17 +1714,38 @@ impl Renderer {
         self.queue.write_buffer(&self.panel_buffer, 0, bytemuck::cast_slice(&self.hud.panel[..panel_count]));
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut probe = self.probe.take();
+        let mut gauge = probe.as_mut().filter(|_| self.probing);
+        if let Some(probe) = &mut gauge {
+            probe.begin(&mut encoder);
+        }
+        let mut mark = |encoder: &mut CommandEncoder| if let Some(probe) = &mut gauge { probe.mark(encoder) };
         self.shadow_passes(&mut encoder, &cascades, &draws, camera.eye);
+        mark(&mut encoder);
         if scene.refresh_reflections && !scene.cars.is_empty() && !(self.quality.bare && self.near_ready) {
             self.reflection_passes(&mut encoder, &data, scene.cars[0].body);
         }
+        mark(&mut encoder);
         self.panel_passes(&mut encoder, panel_count as u32);
+        mark(&mut encoder);
         if scene.mirrors && !draws.is_empty() {
             self.mirror_pass(&mut encoder, &data, scene.cars[0].body, &draws);
         }
+        mark(&mut encoder);
+        self.depth_passes(&mut encoder, &view_proj, &draws, camera.eye);
+        mark(&mut encoder);
         self.scene_passes(&mut encoder, &view_proj, &draws, camera.eye, particles.len() as u32);
+        mark(&mut encoder);
         self.post_passes(&mut encoder, output, hud_count as u32);
+        mark(&mut encoder);
+        if let Some(probe) = &mut gauge {
+            probe.end(&mut encoder);
+        }
         self.queue.submit([encoder.finish()]);
+        if let Some(probe) = &mut gauge {
+            probe.collect();
+        }
+        self.probe = probe;
         self.previous_view_proj = still;
         self.clock = scene.time;
         self.settled += 1;
@@ -1846,7 +1879,7 @@ impl Renderer {
         self.draw_plants(pass, &self.trees, 6, matrix, eye, 4000.0);
     }
 
-    fn scene_passes(&self, encoder: &mut CommandEncoder, matrix: &Mat4, draws: &[Draw], eye: Vec3, particles: u32) {
+    fn depth_passes(&self, encoder: &mut CommandEncoder, matrix: &Mat4, draws: &[Draw], eye: Vec3) {
         let targets = self.targets.as_ref().unwrap();
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -1875,6 +1908,10 @@ impl Renderer {
         }
         draw_to(encoder, &targets.ao_raw, &self.ao_pipeline, &targets.ao_group[self.frames % 2]);
         draw_to(encoder, &targets.ao, &self.ao_blur_pipeline, &targets.ao_blur_group);
+    }
+
+    fn scene_passes(&self, encoder: &mut CommandEncoder, matrix: &Mat4, draws: &[Draw], eye: Vec3, particles: u32) {
+        let targets = self.targets.as_ref().unwrap();
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: &targets.colour,
