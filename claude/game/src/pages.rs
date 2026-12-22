@@ -1,12 +1,13 @@
 use crate::canvas::{hex, Area, Canvas, Colour, Face};
-use crate::game::Game;
+use crate::game::{parade, Game};
+use crate::hall;
 use crate::hud::clock;
 use crate::input::Action;
 use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press, PRESETS};
 use crate::profile::{Profile, Summary};
 use crate::shop::Kind;
 use crate::rating::{artificial, PLACEMENTS};
-use crate::render::Camera;
+use crate::render::{Camera, CarView};
 use crate::teams::Season;
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -334,13 +335,24 @@ pub fn hit(size: Vec2, menu: &Menu, at: Vec2) -> Option<(Item, Option<Press>)> {
     Some((slot.item, press))
 }
 
+pub fn framing(size: Vec2, yaw: f32, distance: f32, fov: f32) -> Vec3 {
+    let clear = COLUMN * Grid::new(size).unit / size.x;
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    Vec3::new(-cos, 0.0, sin) * clear * distance * (fov.to_radians() * 0.5).tan() * size.x / size.y
+}
+
+pub fn scene(game: &Game, menu: &Menu, size: Vec2, seconds: f32, grid: usize) -> (Camera, Vec<CarView>) {
+    if menu.page().is_some_and(Page::is_indoors) {
+        return (hall::camera(&game.track, size, seconds), vec![hall::park(&game.track, &game.car_view())]);
+    }
+    (stage(game, size, seconds), parade(game, grid))
+}
+
 pub fn stage(game: &Game, size: Vec2, seconds: f32) -> Camera {
     let yaw = open_side(game) * (MIDDLE_YAW + SWING * (FIRST_SWING + seconds * TAU / SWING_SECONDS).sin());
     let (pitch, distance, fov) = (9.0f32, 8.2f32, 42.0f32);
     let half = (fov.to_radians() * 0.5).tan();
-    let clear = COLUMN * Grid::new(size).unit / size.x;
-    let (sin, cos) = yaw.to_radians().sin_cos();
-    let left = Vec3::new(-cos, 0.0, sin) * clear * distance * half * size.x / size.y;
+    let left = framing(size, yaw, distance, fov);
     let mut camera = game.orbit(yaw, pitch, distance, left + Vec3::new(0.0, LIFT, 0.0), fov);
     let share = inside(game, camera.target, camera.eye);
     camera.eye = camera.target + (camera.eye - camera.target) * share;

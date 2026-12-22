@@ -887,7 +887,7 @@ pub(crate) fn person(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
     mesh.blob(frame, b(-0.01, 1.63, 0.0), b(0.10, 0.13, 0.085), 5, 8, uv + Vec2::X * 2.0, m::PERSON);
 }
 
-fn tyre_stack(mesh: &mut Mesh, frame: Frame, at: Vec3, count: usize, compound: f32) {
+pub(crate) fn tyre_stack(mesh: &mut Mesh, frame: Frame, at: Vec3, count: usize, compound: f32) {
     let first = mesh.vertices.len();
     let top = at + Vec3::Y * 0.36 * count as f32;
     mesh.drum(frame.at(at), frame.at(top), 0.36, 14, m::TYRES);
@@ -896,7 +896,7 @@ fn tyre_stack(mesh: &mut Mesh, frame: Frame, at: Vec3, count: usize, compound: f
     }
 }
 
-fn part(mesh: &Mesh, reach: f32, wanted: impl Fn(u32) -> bool) -> Chunk<crate::mesh::Vertex> {
+pub(crate) fn part(mesh: &Mesh, reach: f32, wanted: impl Fn(u32) -> bool) -> Chunk<crate::mesh::Vertex> {
     let mut places = vec![u32::MAX; mesh.vertices.len()];
     let mut vertices = Vec::new();
     let mut indices = Vec::new();

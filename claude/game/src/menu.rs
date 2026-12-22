@@ -281,6 +281,10 @@ pub enum Page {
 }
 
 impl Page {
+    pub fn is_indoors(self) -> bool {
+        !matches!(self, Page::Race | Page::Free | Page::Prepare | Page::Pause | Page::Result)
+    }
+
     pub fn named(name: &str) -> Result<Page, String> {
         match name {
             "" | "main" => Ok(Page::Main),

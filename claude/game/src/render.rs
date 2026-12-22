@@ -5,6 +5,7 @@ use crate::light::{jitter, Effects, LampGrid, Time};
 use crate::livery::{dressed, Paintwork, HEADER};
 use crate::probe::{Probe, STAGES};
 use crate::shop::Dress;
+use crate::hall;
 use crate::hud::{Hud, HudVertex, PANEL_SIZE};
 use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
@@ -41,6 +42,7 @@ const MAX_PANEL: u64 = 2000;
 const NEAR: f32 = 0.1;
 const MAX_NEAR_TREES: usize = 2048;
 const SHADED_CARS: usize = 4;
+const INDOOR_EXPOSURE: f32 = 1.55;
 const TALLEST: f32 = 28.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -92,6 +94,7 @@ struct FrameData {
     lens: Vec4,
     shades: [Mat4; SHADED_CARS],
     cover: [Vec4; COVER],
+    hall: Vec4,
 }
 
 #[repr(C)]
@@ -285,6 +288,7 @@ pub struct Renderer {
     guide_count: u32,
     paintwork: Paintwork,
     dressed: Option<(usize, Dress)>,
+    hall: Vec4,
     pub share: f32,
     pub probing: bool,
     probe: Option<Probe>,
@@ -921,7 +925,8 @@ impl Renderer {
         let mirrors = texture(&device, quality.mirror_size * 2, mirror_height, 1, 1, 1, HDR, bound | drawn);
         let mirror_depth = texture(&device, quality.mirror_size * 2, mirror_height, 1, 1, 1, DEPTH, drawn);
         let marks = marks_texture(&device, &queue, &world.marks);
-        let (grid, lamps) = (LampGrid::new(&world.lamps), &world.lamps[..]);
+        let lamps: Vec<_> = world.lamps.iter().chain(&world.hall.1).copied().collect();
+        let (grid, lamps) = (LampGrid::new(&lamps), &lamps[..]);
         let fixed = |contents: &[u8]| device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage: BufferUsages::STORAGE });
         let shared = Shared {
             marks: marks.create_view(&array_view),
@@ -1197,6 +1202,7 @@ impl Renderer {
             guide_count: 0,
             paintwork,
             dressed: None,
+            hall: hall::frame(track).origin.extend(1.0),
             share: 1.0,
             probing: false,
             probe: Probe::new(&device, &queue),
@@ -1227,7 +1233,7 @@ impl Renderer {
             soften_cube,
             post_buffer: uniform(&device, std::mem::size_of::<PostData>() as u64),
             ground_spans: world.ground.iter().map(|chunk| ground_span(&device, chunk)).collect(),
-            prop_spans: world.props.iter().filter(|_| !quality.bare).map(|c| Span { reach: c.reach, ..object_span(&device, &c.vertices, &c.indices, c.bounds) }).collect(),
+            prop_spans: world.props.iter().chain([&world.hall.0]).filter(|_| !quality.bare).map(|c| Span { reach: c.reach, ..object_span(&device, &c.vertices, &c.indices, c.bounds) }).collect(),
             car_spans,
             wheels,
             season,
@@ -1645,7 +1651,7 @@ impl Renderer {
         let nudge = if smooth { jitter(self.frames) * 2.0 / Vec2::new(width as f32, height as f32) } else { Vec2::ZERO };
         let view_proj = Mat4::from_translation(nudge.extend(0.0)) * still;
         let phase = if smooth { (self.frames % 8) as f32 } else { 0.0 };
-        let shaded = scene.cars.iter().filter(|_| self.time.lamps > 0.0).filter(|car| car.body.w_axis.truncate().distance(camera.eye) < 90.0);
+        let shaded = scene.cars.iter().filter(|car| self.time.lamps > 0.0 || car.body.w_axis.y < hall::ROOF).filter(|car| car.body.w_axis.truncate().distance(camera.eye) < 90.0);
         let mut shades = [Mat4::IDENTITY; SHADED_CARS];
         let mut shade_count = 0;
         for (slot, car) in shades.iter_mut().zip(shaded) {
@@ -1665,7 +1671,7 @@ impl Renderer {
             sun_direction: self.sky.sun_direction.extend(self.time.disc),
             sun_colour: self.sky.sun_colour.extend(self.time.haze),
             irradiance: self.sky.irradiance,
-            viewport: Vec4::new(width as f32, height as f32, self.quality.tree_distance, 0.0),
+            viewport: Vec4::new(width as f32, height as f32, self.quality.tree_distance, scene.cars.first().map_or(0.0, |car| car.team as f32)),
             options: Vec4::new(1.0, 1.0, scene.time, scene.start_lights),
             blob: Vec4::new(self.half_width, shade_count as f32, phase, self.grid_line),
             forward: forward.extend(0.0),
@@ -1673,6 +1679,7 @@ impl Renderer {
             lens: Vec4::new(nudge.x, nudge.y, self.shadow_depth(), self.time.lamps),
             shades,
             cover: self.cover,
+            hall: self.hall,
         };
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&data));
         for (buffer, matrix) in self.cascade_buffers.iter().zip(cascades) {
@@ -1682,7 +1689,7 @@ impl Renderer {
             inverse_view_proj: view_proj.inverse(),
             view_proj: self.previous_view_proj,
             size: Vec4::new(width as f32, height as f32, nudge.x * 0.5, nudge.y * -0.5),
-            look: Vec4::new(scene.shutter, self.time.exposure, scene.time.fract(), scene.glass.flare),
+            look: Vec4::new(scene.shutter, self.time.exposure * if camera.eye.y < hall::ROOF { INDOOR_EXPOSURE } else { 1.0 }, scene.time.fract(), scene.glass.flare),
             extra: Vec4::new(height as f32 * 0.5 / (camera.fov * 0.5).tan(), 1.0 / (self.settled + 1) as f32, self.effects.bits() as f32, phase),
             grade: Vec4::new(self.time.contrast, self.time.saturation, self.time.shimmer, scene.time % 64.0),
             focus: Vec4::new(scene.glass.distance, scene.glass.blur, 1.0 - (-(scene.time - self.clock).clamp(0.0, 0.1) * 2.2).exp(), 0.0),
@@ -1782,7 +1789,7 @@ impl Renderer {
                 inverse_view_proj: matrix.inverse(),
                 eye: eye.extend(self.sky.turn),
                 options: Vec4::new(0.0, 0.0, data.options.z, data.options.w),
-                viewport: Vec4::ZERO,
+                viewport: data.viewport * Vec4::W,
                 lens: data.lens * Vec4::new(0.0, 0.0, 1.0, 1.0),
                 ..*data
             };
@@ -1841,7 +1848,7 @@ impl Renderer {
                 inverse_view_proj: matrix.inverse(),
                 eye: eye.extend(self.sky.turn),
                 options: Vec4::new(0.0, 0.0, data.options.z, data.options.w),
-                viewport: Vec4::ZERO,
+                viewport: data.viewport * Vec4::W,
                 lens: data.lens * Vec4::new(0.0, 0.0, 1.0, 1.0),
                 forward: body.transform_vector3(Vec3::Z).extend(0.0),
                 ..*data

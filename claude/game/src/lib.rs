@@ -14,6 +14,7 @@ pub mod feel;
 pub mod force;
 pub mod game;
 pub mod gpu;
+pub mod hall;
 pub mod hud;
 pub mod input;
 pub mod lesson;

@@ -17,7 +17,7 @@ use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
 use crate::profile::{Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{Devices, Signal};
-use crate::pages::{hit, stage, Standing, View as Pages};
+use crate::pages::{hit, scene, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::render::{Glass, Quality, Renderer, Scene};
 use crate::rival::HARDEST;
@@ -470,11 +470,11 @@ impl App {
                 };
                 renderer.hud.build(room, &status);
             }
-            let cars = parade(game, self.launch.grid);
+            let (camera, cars) = if staged { scene(game, &self.menu, room, self.waited, self.launch.grid) } else { (game.camera(), parade(game, self.launch.grid)) };
             let guide = if staged { Vec::new() } else { game.guide() };
             renderer.hud.display(&game.car, &game.timer);
             renderer.render(&target, size, &Scene {
-                camera: if staged { stage(game, room, self.waited) } else { game.camera() },
+                camera,
                 cars: &cars,
                 particles: &game.particles,
                 skids: &game.skids,

@@ -14,7 +14,7 @@ use apex::assist::Aids;
 use apex::probe::STAGES;
 use apex::radio::Radio;
 use apex::shop::catalogue;
-use apex::pages::{stage, Standing, View as Pages};
+use apex::pages::{scene, Standing, View as Pages};
 use apex::render::{Glass, Quality, Renderer, Scene};
 use apex::sim::Controls;
 use apex::store::Store;
@@ -287,15 +287,14 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 game.advance(held, frame);
             }
             let room = Vec2::new(width as f32, height as f32);
-            let camera = match &options.orbit {
-                _ if staged => stage(&game, room, options.run),
+            let inside = shown.as_ref().filter(|_| staged).map(|shown| scene(&game, &shown.menu, room, options.run, options.grid));
+            let (camera, cars) = inside.unwrap_or_else(|| (match &options.orbit {
                 Some(v) if v.len() >= 3 => {
                     let focus = Vec3::new(*v.get(3).unwrap_or(&0.0), *v.get(4).unwrap_or(&0.45), *v.get(5).unwrap_or(&-0.3));
                     game.orbit(v[0], v[1], v[2], focus, *v.get(6).unwrap_or(&32.0))
                 }
                 _ => game.camera(),
-            };
-            let cars = parade(&game, options.grid);
+            }, parade(&game, options.grid)));
             let guide = game.guide();
             renderer.hud.display(&game.car, &game.timer);
             renderer.hud.vertices.clear();

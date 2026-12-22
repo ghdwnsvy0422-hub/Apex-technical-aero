@@ -534,16 +534,7 @@ impl Game {
     }
 
     pub fn orbit(&self, yaw: f32, pitch: f32, distance: f32, focus: Vec3, fov: f32) -> Camera {
-        let body = self.shown.body_transform();
-        let (sy, cy) = yaw.to_radians().sin_cos();
-        let (sp, cp) = pitch.to_radians().sin_cos();
-        let offset = Vec3::new(sy * cp, sp, cy * cp) * distance;
-        Camera {
-            eye: body.transform_point3(focus + offset),
-            target: body.transform_point3(focus),
-            up: Vec3::Y,
-            fov: fov.to_radians(),
-        }
+        orbit(self.shown.body_transform(), yaw, pitch, distance, focus, fov)
     }
 }
 
@@ -566,6 +557,18 @@ fn portrait(car: &Car, seat: (usize, usize), tyre: usize) -> CarView {
         compound: tyre as f32,
         turn: cockpit::turn(car.wheels[0].steer),
         lights: cockpit::lights(car.rpm),
+    }
+}
+
+pub fn orbit(body: Mat4, yaw: f32, pitch: f32, distance: f32, focus: Vec3, fov: f32) -> Camera {
+    let (sy, cy) = yaw.to_radians().sin_cos();
+    let (sp, cp) = pitch.to_radians().sin_cos();
+    let offset = Vec3::new(sy * cp, sp, cy * cp) * distance;
+    Camera {
+        eye: body.transform_point3(focus + offset),
+        target: body.transform_point3(focus),
+        up: Vec3::Y,
+        fov: fov.to_radians(),
     }
 }
 

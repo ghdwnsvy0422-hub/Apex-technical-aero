@@ -17,6 +17,7 @@ struct Frame {
   lens: vec4f,
   shades: array<mat4x4f, 4>,
   cover: array<vec4f, 12>,
+  hall: vec4f,
 }
 
 struct Lamp {
@@ -297,6 +298,20 @@ fn sheltered(world: vec3f) -> f32 {
   return mix(1.0, 0.36, inside);
 }
 
+fn indoors(world: vec3f) -> bool {
+  return world.y < -250.0;
+}
+
+const HALL_HALF: vec3f = vec3f(11.0, 2.35, 10.0);
+const HALL_SEEN: vec3f = vec3f(0.0, -1.6, -0.2);
+
+fn in_hall(world: vec3f, direction: vec3f) -> vec3f {
+  let place = world - frame.hall.xyz - vec3f(0.0, HALL_HALF.y, 0.0);
+  let safe = direction + select(vec3f(1e-4), vec3f(-1e-4), direction < vec3f(0.0));
+  let reach = (sign(safe) * HALL_HALF - place) / safe;
+  return place + direction * max(min(reach.x, min(reach.y, reach.z)), 0.0) - HALL_SEEN;
+}
+
 fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
   return shade_from(s, world, world, pixel);
 }
@@ -318,7 +333,9 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
 
   var light = vec3f(0.0);
   var sun = 0.0;
-  if (nl > 0.0 || s.translucency > 0.0) {
+  let room = indoors(world);
+  let local = select(s.local_reflection, 1.0, room);
+  if (!room && (nl > 0.0 || s.translucency > 0.0)) {
     sun = sun_visibility(lit_from, s.coat_normal, pixel);
   }
   let radiance = frame.sun_colour.rgb * sun;
@@ -337,10 +354,11 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
     light += diffuse_colour * vec3f(1.10, 1.12, 0.50) * radiance * through * s.translucency * max(0.0, 0.62 - 0.45 * nl) * s.occlusion / PI;
   }
   let r = reflect(-v, n);
-  let bounce = diffuse_colour * sky_irradiance(n) / PI;
+  let around_light = select(sky_irradiance(n), vec3f(1.0, 0.99, 0.97) * (0.62 + 0.18 * n.y), room);
+  let bounce = diffuse_colour * around_light / PI;
   let horizon = clamp(1.0 + 1.4 * dot(r, s.coat_normal), 0.0, 1.0);
   let specular_ao = clamp(pow(nv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
-  let mirror = reflected(r, roughness, s.local_reflection) * environment_brdf(f0, roughness, nv) * horizon * horizon * (1.0 - s.translucency * 0.8);
+  let mirror = reflected(select(r, in_hall(world, r), room), roughness, local) * environment_brdf(f0, roughness, nv) * horizon * horizon * (1.0 - s.translucency * 0.8);
   light += bounce * ao + mirror * specular_ao + diffuse_colour * around.rgb;
   light += lamp_light(s, world, v, f0, diffuse_colour, a) * mix(ao, 1.0, 0.4);
 
@@ -352,7 +370,7 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
     let cr = reflect(-v, cn);
     let coat_ao = clamp(pow(cnv + ao, 0.45) - 1.0 + ao, 0.0, 1.0);
     let cf = (0.04 + 0.96 * pow(1.0 - cnv, 5.0)) * s.coat;
-    var gloss = reflected(cr, coat_roughness, s.local_reflection) * cf * coat_ao;
+    var gloss = reflected(select(cr, in_hall(world, cr), room), coat_roughness, local) * cf * coat_ao;
     let cnl = dot(cn, l);
     if (cnl > 0.0 && sun > 0.0) {
       let ca = coat_roughness * coat_roughness;

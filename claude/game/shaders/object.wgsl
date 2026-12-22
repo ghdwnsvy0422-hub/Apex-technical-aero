@@ -962,9 +962,10 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let kind = floor(in.uv.x * 0.5) - select(0.0, 3.0, crew);
       let tone = fract(in.uv.x);
       let depth = select(in.uv.y, fract(tone * 23.7), crew);
-      var dress = team_tones(u32(max(in.uv.y, 0.0) + 0.5));
+      let side = select(floor(max(in.uv.y, 0.0) + 0.5), frame.viewport.w, in.uv.y > 89.5);
+      var dress = team_tones(u32(side));
       let outfit = paint[OWN * HEADER + 16u];
-      if (abs(outfit.w - 1.0 - floor(max(in.uv.y, 0.0) + 0.5)) < 0.5) { dress.back = outfit.rgb; }
+      if (abs(outfit.w - 1.0 - side) < 0.5) { dress.back = outfit.rgb; }
       let shirt = select(shirt_colour(fract(tone * 7.31 + depth * 3.17), depth), mix(dress.back, dress.ink * 0.5, step(0.75, fract(tone * 5.3))), crew);
       let skin = mix(vec3f(0.36, 0.21, 0.145), vec3f(0.10, 0.052, 0.032), depth * depth);
       let hair = mix(vec3f(0.012, 0.009, 0.007), vec3f(0.10, 0.060, 0.030), step(0.75, depth));
@@ -995,6 +996,17 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo = vec3f(0.01);
       s.roughness = 0.2;
       s.emission = mix(vec3f(0.05, 0.4, 1.1), vec3f(0.9, 0.8, 0.5), hash21(cell)) * step(0.3, hash21(cell + 9.0)) * 0.9;
+      if (indoors(in.world)) {
+        let kind = hash21(floor(in.world.xz * 0.4));
+        let x = in.uv.x * 9.0;
+        let wave = 0.24 + 0.13 * noise(vec2f(x + frame.options.z * 0.5, kind * 40.0)) + 0.10 * sin(x * 1.3 + kind * 20.0 + frame.options.z * 0.3);
+        let other = 0.42 + 0.16 * noise(vec2f(x * 2.3 + frame.options.z * 0.5, kind * 90.0));
+        let thin = max(fwidth(in.uv.y), 0.004);
+        let lines = 1.0 - smoothstep(thin, thin * 2.5, abs(fract(in.uv.y * 8.0) - 0.5) / 8.0);
+        s.emission = vec3f(0.012, 0.018, 0.030) + vec3f(0.03) * lines;
+        s.emission += vec3f(1.6, 0.42, 0.05) * (1.0 - smoothstep(thin, thin * 2.5, abs(in.uv.y - wave)));
+        s.emission += vec3f(0.10, 0.75, 1.6) * (1.0 - smoothstep(thin, thin * 2.5, abs(in.uv.y - other)));
+      }
     }
     case 46u: { s.albedo = vec3f(0.66, 0.67, 0.68) * mix(1.0, 0.86, noise(in.uv * 2.0)); s.roughness = 0.42; }
     case 47u: { s.albedo = vec3f(0.55, 0.028, 0.014); s.roughness = 0.40; }
@@ -1010,7 +1022,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     }
     case 50u: { s.albedo = vec3f(0.5); s.emission = vec3f(3.2, 3.25, 3.3) * (1.0 + frame.lens.w * 0.8) * step(0.72, fract(in.uv.x * 0.7)) * step(0.3, fract(in.uv.y * 0.45)); }
     case 51u: {
-      let team = floor(in.uv.y + 0.0005);
+      let team = select(floor(in.uv.y + 0.0005), frame.viewport.w, in.uv.y > 89.5);
       let tones = team_tones(u32(team));
       let uv = vec2f(in.uv.x, 1.0 - fract(in.uv.y));
       let text = decal(uv, row_cell(TEAM_ROW + team, 0.0, 2048.0)) * step(in.uv.x, 1.0);
@@ -1036,6 +1048,19 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo = vec3f(0.30, 0.31, 0.32) * mix(0.85, 1.05, noise(in.world.xz * 0.7));
       s.albedo *= 1.0 - 0.4 * smoothstep(0.62, 0.75, noise(in.world.xz * 1.9));
       s.roughness = 0.16;
+      if (indoors(in.world)) {
+        let tile = abs(fract(in.world.xz / 3.0) - 0.5);
+        let joint = smoothstep(0.4985 - fwidth(in.world.x) * 0.3, 0.4995, max(tile.x, tile.y));
+        s.albedo = vec3f(0.115, 0.118, 0.123) * mix(0.96, 1.04, noise(in.world.xz * 3.0)) * (1.0 - 0.5 * joint);
+        s.roughness = 0.17 + 0.05 * noise(in.world.xz * 1.3);
+        var open = 0.0;
+        for (var k = 0; k < 9; k++) {
+          let turn = f32(k) * 2.399963;
+          let lean = sqrt(f32(k) / 9.0) * 1.9;
+          open += car_shade(in.world, in.world + vec3f(cos(turn) * lean, 1.0, sin(turn) * lean));
+        }
+        s.occlusion = mix(0.10, 1.0, open / 9.0);
+      }
     }
     case 54u: {
       let ground = untiled(in.world.xz * 0.5, 4, 0.2);

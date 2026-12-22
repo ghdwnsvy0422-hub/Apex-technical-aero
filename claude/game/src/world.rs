@@ -37,6 +37,7 @@ pub struct World {
     pub trees: Vec<PlantPatch>,
     pub grass: Vec<PlantPatch>,
     pub lamps: Vec<crate::light::Lamp>,
+    pub hall: (Chunk<crate::mesh::Vertex>, Vec<crate::light::Lamp>),
     pub berths: Vec<crate::street::Berth>,
 }
 
@@ -77,6 +78,7 @@ impl World {
             ground,
             props,
             lamps,
+            hall: crate::hall::build(track),
             berths,
             trees: if let Some(city) = &track.city { crate::street::trees(track, city) } else { trees(track) },
             grass: if track.street { Vec::new() } else { grass(track) },
