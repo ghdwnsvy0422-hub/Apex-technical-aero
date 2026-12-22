@@ -49,6 +49,8 @@ const LEVEL_STEP: f32 = 5.0;
 const NOTICE_SECONDS: f32 = 6.0;
 const CALM_SECONDS: f32 = 0.35;
 const HELP_SECONDS: f32 = 6.0;
+const RIVALS: usize = 7;
+const RANKED_LAPS: u32 = 5;
 const RESULT_SECONDS: f32 = 6.0;
 const STEADY_FRAMES: u32 = 60;
 const MOST_FAILURES: u32 = 3;
@@ -80,7 +82,7 @@ impl Launch {
         game.level = chosen.level;
         game.set_setup(*chosen.setup());
         game.set_aids(chosen.aids);
-        if mode == Mode::Race && self.start.is_none() {
+        if mode != Mode::Free && self.start.is_none() {
             let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
             game.begin(chosen.cars, chosen.level, chosen.laps, seed, chosen.qualifying);
         }
@@ -360,6 +362,10 @@ impl App {
         self.last = Instant::now();
         self.poll(dt);
         self.waited += dt;
+        if let Some(Act::Start(mode)) = self.menu.advance(dt) {
+            self.go_to(mode);
+            self.show_cursor();
+        }
         let held = self.clicked.or_else(|| self.keyboard.direction()).or_else(|| self.devices.direction()).filter(|_| self.menu.is_open());
         if let Some(press) = self.repeat.advance(held, dt) {
             self.press(press);
@@ -437,7 +443,7 @@ impl App {
         if open {
             pages.draw(&mut self.canvas, &self.menu);
         } else if self.renderer.is_none() {
-            pages.loading(&mut self.canvas, self.menu.settings.circuit(), self.waited);
+            pages.loading(&mut self.canvas, self.menu.circuit(), self.waited);
         }
         if open || self.renderer.is_none() {
             screen.overlay.draw(&target, size, &mut self.canvas, self.renderer.is_none());
@@ -470,11 +476,16 @@ impl App {
             self.tune();
             self.keep();
         }
+        if act == Some(Act::Leave) && self.menu.mode() == Mode::Ranked && self.summary.is_none() {
+            let lost = self.game.abandoned(RIVALS + 1);
+            self.profile.finish(&lost, true);
+            self.keep_profile();
+        }
         if matches!(act, Some(Act::Restart | Act::Leave)) {
             self.forget();
         }
         match act {
-            Some(Act::Start(mode)) => self.begin(mode),
+            Some(Act::Start(mode)) => self.go_to(mode),
             Some(Act::Restart) if self.game.race.is_some() => self.game.restart(),
             Some(Act::Restart) => {
                 let view = self.game.view;
@@ -485,6 +496,7 @@ impl App {
                 self.launch.view = self.game.view;
                 self.game = self.launch.game(self.game.track.clone(), &self.menu.settings, Mode::Free);
             }
+            Some(Act::Match) => self.find_match(),
             Some(Act::Quit) => self.over = true,
             Some(Act::Resume) | None => {}
         }
@@ -502,15 +514,32 @@ impl App {
         (self.summary, self.ended, self.record) = (None, None, false);
     }
 
-    fn begin(&mut self, mode: Mode) {
+    fn find_match(&mut self) {
+        let chance = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |t| t.subsec_nanos() as f32 / 1e9);
+        let circuit = self.profile.draw(chance);
+        self.keep_profile();
+        self.menu.reveal(&circuit);
+        self.go_to(Mode::Free);
+    }
+
+    fn agreed(&self, mode: Mode) -> Settings {
+        let chosen = Settings { circuit: self.menu.circuit().id.clone(), ..self.menu.settings.clone() };
+        match mode {
+            Mode::Ranked => Settings { cars: RIVALS + 1, laps: RANKED_LAPS, level: self.profile.level(), qualifying: true, ..chosen },
+            _ => chosen,
+        }
+    }
+
+    fn go_to(&mut self, mode: Mode) {
         self.forget();
-        let same = self.game.track.id == self.menu.settings.circuit;
-        let track = if same { Ok(self.game.track.clone()) } else { Track::named(&self.menu.settings.circuit) };
+        let agreed = self.agreed(mode);
+        let same = self.game.track.id == agreed.circuit;
+        let track = if same { Ok(self.game.track.clone()) } else { Track::named(&agreed.circuit) };
         match track {
             Ok(track) => {
                 self.launch.view = self.game.view;
                 self.launch.start = None;
-                self.game = self.launch.game(track, &self.menu.settings, mode);
+                self.game = self.launch.game(track, &agreed, mode);
                 self.light();
                 if !same {
                     self.load();
@@ -564,9 +593,9 @@ impl App {
             self.keep_profile();
         }
         if let Some(outcome) = self.game.outcome() {
-            let gained = self.profile.finish(&outcome);
+            let gained = self.profile.finish(&outcome, self.menu.mode() == Mode::Ranked);
             self.keep_profile();
-            self.summary = Summary::of(&self.game, Some(gained), self.record);
+            self.summary = Summary::of(&self.game, gained, self.record);
             self.ended = Some(0.0);
         }
         if let Some(since) = &mut self.ended {
@@ -662,7 +691,9 @@ impl App {
             }
             return;
         }
+        let ranked = self.menu.mode() == Mode::Ranked;
         match command {
+            Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if ranked => self.say("NOT IN A RANKED RACE"),
             Command::Press(Press::Accept) if self.devices.prompt().is_none() => self.go_on(),
             Command::Press(_) => {}
             Command::Pause => {

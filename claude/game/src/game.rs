@@ -171,6 +171,15 @@ impl Game {
         Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best, level: self.level })
     }
 
+    pub fn abandoned(&self, of: usize) -> Outcome {
+        let place = self.race.as_ref().filter(|race| race.kind == Kind::Race).and_then(|race| {
+            let player = race.player?;
+            race.racers[player].finish?;
+            race.order().iter().position(|k| *k == player)
+        });
+        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best, level: self.level }
+    }
+
     pub fn fresh_best(&mut self) -> Option<f32> {
         let best = self.timer.best.filter(|best| self.fastest.is_none_or(|before| *best < before))?;
         self.fastest = Some(best);

@@ -331,7 +331,7 @@ def menu(session, pictures):
     picture("main")
     session.xdo("key", "Up")
     session.xdo("key", "Down")
-    page(session, "Return", to="Race")
+    page(session, "Down", "Return", to="Race")
     session.xdo("key", "Right")
     for _ in range(3):
         session.xdo("key", "s")
@@ -397,7 +397,7 @@ def menu(session, pictures):
                 session.send("Button", device=1, code=pad[part], down=down, part=part)
         session.wait(lambda: session.frame["page"] == to, 120, f"the {to} page after {parts}")
 
-    tap("Down", "Down", "Down", "Accept", to="Settings")
+    tap("Down", "Down", "Down", "Down", "Accept", to="Settings")
     tap("Down", "Down", "Down", "Accept", to="Sound")
     tap("Right", "Back", to="Settings")
     tap("Back", to="Main")
@@ -414,8 +414,8 @@ def menu(session, pictures):
     tap("Pause", to="Pause")
     tap("Up", "Accept", to="Main")
     print("pad ok")
-    middle(session, 400, 450)
-    middle(session, 402, 452)
+    middle(session, 400, 530)
+    middle(session, 402, 532)
     session.xdo("click", 1)
     session.wait(lambda: session.frame["page"] == "Race", 20, "a click to open the race page")
     middle(session, 718, 442)
@@ -427,6 +427,27 @@ def menu(session, pictures):
     session.xdo("key", "Return")
     ended(session)
     return {**wanted, "team": 3, "level": 70.0, "volume": 85}
+
+
+def ranked(session):
+    session.frames(2)
+    page(session, "Return", to="Prepare")
+    circuit = session.frame["track"]
+    session.frames(3)
+    page(session, "Up", "Up", "Return", to="None")
+    if session.frame["kind"] != "Qualifying" or session.frame["cars"] != "8" or session.frame["track"] != circuit:
+        raise SystemExit(f"the match did not start with qualifying: {session.frame}")
+    session.wait(lambda: float(session.frame["kph"]) > 50, 60, "a rolling start")
+    print("qualifying ok", circuit)
+    page(session, "Escape", to="Pause")
+    page(session, "Up", "Return", to="Main")
+    session.frames(3)
+    if float(session.frame["rating"]) >= 1000:
+        raise SystemExit(f"leaving cost nothing: {session.frame}")
+    print("leaving ok", session.frame["rating"])
+    session.xdo("key", "Up")
+    session.xdo("key", "Return")
+    ended(session)
 
 
 def kept(session, wanted):
@@ -443,14 +464,14 @@ def kept(session, wanted):
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu"])
+    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu", "ranked"])
     parser.add_argument("--pictures")
     parser.add_argument("--size", default="320x180")
     parser.add_argument("--limit", type=float, default=560)
     found = parser.parse_args()
     options = ["--quality=" + ("low" if found.check == "views" else "draft")] + (["--drop-device=1.5"] if found.check == "device" else [])
     options += ["--cars=8", "--laps=1"] if found.check == "race" else ["--cars=1"]
-    if found.check == "menu":
+    if found.check in ["menu", "ranked"]:
         options = options[:1]
     session = Session(options, found.size)
     try:
@@ -465,6 +486,9 @@ def main():
             sizes(session)
         elif found.check == "race":
             race(session)
+        elif found.check == "ranked":
+            ranked(session)
+            return
         elif found.check == "menu":
             wanted = menu(session, found.pictures)
             session.close()

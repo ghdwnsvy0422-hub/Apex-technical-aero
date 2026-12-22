@@ -1,12 +1,16 @@
+use crate::course::BUNDLED;
 use crate::game::Game;
 use crate::hud::clock;
 use crate::rating::{artificial, Rating};
 use crate::report::{report, Report};
+use crate::rival::HARDEST;
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const FILE: &str = "profile.json";
+const REMEMBERED: usize = 6;
+const RARE: f32 = 0.08;
 
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,6 +28,7 @@ pub struct Profile {
     pub wins: u32,
     pub podiums: u32,
     pub circuits: BTreeMap<String, Record>,
+    pub recent: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -91,7 +96,25 @@ impl Profile {
         better
     }
 
-    pub fn finish(&mut self, outcome: &Outcome) -> f32 {
+    pub fn level(&self) -> f32 {
+        let easiest = artificial(0.0);
+        ((self.rating.value - easiest) / (artificial(HARDEST) - easiest) * HARDEST).clamp(0.0, HARDEST)
+    }
+
+    pub fn draw(&mut self, chance: f32) -> String {
+        let weight = |id: &str| if self.recent.iter().any(|known| known == id) { RARE } else { 1.0 };
+        let mut left = chance.clamp(0.0, 1.0) * BUNDLED.iter().map(|(id, _)| weight(id)).sum::<f32>();
+        let found = BUNDLED.iter().find(|(id, _)| {
+            left -= weight(id);
+            left < 0.0
+        });
+        let circuit = found.unwrap_or(&BUNDLED[BUNDLED.len() - 1]).0.to_string();
+        self.recent.push(circuit.clone());
+        self.recent.drain(..self.recent.len().saturating_sub(REMEMBERED));
+        circuit
+    }
+
+    pub fn finish(&mut self, outcome: &Outcome, ranked: bool) -> Option<f32> {
         self.races += 1;
         self.wins += (outcome.place == 1) as u32;
         self.podiums += (outcome.place <= 3) as u32;
@@ -101,6 +124,6 @@ impl Profile {
         if let Some(best) = outcome.best {
             self.lap(&outcome.circuit, best);
         }
-        self.rating.finish(outcome.place, &vec![artificial(outcome.level); outcome.of.saturating_sub(1)])
+        ranked.then(|| self.rating.finish(outcome.place, &vec![artificial(outcome.level); outcome.of.saturating_sub(1)]))
     }
 }

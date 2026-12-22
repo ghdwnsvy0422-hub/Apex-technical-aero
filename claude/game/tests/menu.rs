@@ -15,8 +15,8 @@ use glam::{Mat4, Vec2, Vec3};
 use serde_json::json;
 use winit::keyboard::KeyCode;
 
-const PAGES: [Page; 10] = [
-    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result,
+const PAGES: [Page; 11] = [
+    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare,
 ];
 const SIZES: [(f32, f32); 7] = [(1280.0, 720.0), (1920.0, 1080.0), (3840.0, 2160.0), (3440.0, 1440.0), (5120.0, 1440.0), (1024.0, 768.0), (800.0, 1200.0)];
 
@@ -47,7 +47,7 @@ fn raced() -> Profile {
     let mut profile = Profile::default();
     for (id, _) in BUNDLED {
         for place in [21, 22] {
-            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0 });
+            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0 }, true);
         }
     }
     profile.rating.value = 2088.0;
@@ -69,7 +69,7 @@ fn summary() -> Summary {
 fn a_fresh_menu_starts_a_race_or_a_free_drive() {
     let mut menu = menu();
     assert_eq!(menu.page(), Some(Page::Main));
-    assert_eq!(menu.items(), [Item::Race, Item::Free, Item::Records, Item::Settings, Item::Quit]);
+    assert_eq!(menu.items(), [Item::Ranked, Item::Race, Item::Free, Item::Records, Item::Settings, Item::Quit]);
     assert_eq!(choose(&mut menu, Item::Race), None);
     assert_eq!(menu.page(), Some(Page::Race));
     assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(Mode::Race)));
@@ -99,7 +99,7 @@ fn the_focus_wraps_around_and_back_returns_to_where_it_was() {
     assert_eq!(menu.item(), Some(Item::Quit));
     assert_eq!(menu.press(Press::Accept), Some(Act::Quit));
     menu.press(Press::Down);
-    assert_eq!(menu.item(), Some(Item::Race));
+    assert_eq!(menu.item(), Some(Item::Ranked));
     choose(&mut menu, Item::Settings);
     assert_eq!(menu.page(), Some(Page::Settings));
     assert_eq!(menu.press(Press::Back), None);
@@ -534,4 +534,56 @@ fn a_damaged_kit_falls_back_to_one_that_works() {
     assert!(read.slot < 3 && read.engine == 100 && read.aids.brake && read.aids.grip);
     assert_eq!(read.kit.setups[0], Setup { aero: 2, wing: 1.0, ..Setup::default() });
     assert_eq!(Settings::read(&json!({ "kit": { "setups": [] } })).kit, Settings::default().kit);
+}
+
+fn matched() -> Menu {
+    let mut menu = menu();
+    assert_eq!(choose(&mut menu, Item::Ranked), Some(Act::Match));
+    menu.reveal("monza");
+    menu
+}
+
+#[test]
+fn a_ranked_match_shows_its_circuit_and_leaves_the_chosen_one_alone() {
+    let mut menu = matched();
+    assert_eq!((menu.page(), menu.mode()), (Some(Page::Prepare), Mode::Ranked));
+    assert_eq!((menu.circuit().id.as_str(), menu.settings.circuit.as_str()), ("monza", "aurora_speedway"));
+    assert_eq!(menu.advice().unwrap().pick, 0);
+    choose(&mut menu, Item::Advise);
+    assert_eq!(menu.settings.slot, 0);
+    for item in [Item::Aero, Item::Circuit, Item::Level, Item::Cars] {
+        assert!(!menu.items().contains(&item));
+    }
+    assert_eq!(choose(&mut menu, Item::Ready), Some(Act::Start(Mode::Ranked)));
+    assert!(!menu.is_open());
+}
+
+#[test]
+fn the_preparation_ends_by_itself() {
+    let mut menu = matched();
+    let mut seconds = 0;
+    while menu.advance(1.0).is_none() {
+        seconds += 1;
+        assert!(menu.left().unwrap() > 0.0 && seconds < 90);
+    }
+    assert!((50..=60).contains(&seconds), "{seconds}");
+    assert!(!menu.is_open());
+    assert_eq!(menu.advance(100.0), None);
+}
+
+#[test]
+fn a_ranked_match_can_be_left_but_not_restarted() {
+    let mut menu = matched();
+    choose(&mut menu, Item::Back);
+    assert_eq!((menu.page(), menu.circuit().id.as_str()), (Some(Page::Main), "aurora_speedway"));
+    assert_eq!(menu.advance(100.0), None);
+    let mut menu = matched();
+    choose(&mut menu, Item::Ready);
+    menu.pause();
+    assert!(!menu.items().contains(&Item::Restart) && !menu.items().contains(&Item::Change));
+    assert_eq!(choose(&mut menu, Item::Leave), Some(Act::Leave));
+    let mut menu = matched();
+    choose(&mut menu, Item::Ready);
+    menu.open(Page::Result);
+    assert_eq!(choose(&mut menu, Item::Ranked), Some(Act::Match));
 }

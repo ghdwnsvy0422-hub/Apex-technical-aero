@@ -87,10 +87,10 @@ fn outcome(place: usize) -> Outcome {
 #[test]
 fn the_profile_counts_races_and_keeps_the_best() {
     let mut profile = Profile::default();
-    let gained = profile.finish(&outcome(3));
+    let gained = profile.finish(&outcome(3), true).unwrap();
     assert!((profile.rating.value - 1000.0 - gained).abs() < 1e-3);
-    profile.finish(&outcome(1));
-    profile.finish(&Outcome { best: None, ..outcome(8) });
+    profile.finish(&outcome(1), true);
+    profile.finish(&Outcome { best: None, ..outcome(8) }, true);
     assert_eq!((profile.races, profile.wins, profile.podiums), (3, 1, 2));
     let monza = &profile.circuits["monza"];
     assert_eq!((monza.races, monza.place, monza.lap), (3, Some(1), Some(85.0)));
@@ -106,7 +106,7 @@ fn the_profile_survives_a_restart_and_a_crash_while_saving() {
     let folder = std::env::temp_dir().join(format!("apex_profile_{}", std::process::id()));
     let store = apex::store::Store::at(folder.clone());
     let mut profile = Profile::default();
-    profile.finish(&outcome(2));
+    profile.finish(&outcome(2), true);
     profile.save(&store).unwrap();
     std::fs::write(folder.join("profile.json.new"), "{ half").unwrap();
     assert_eq!(Profile::load(&store), profile);
@@ -146,4 +146,54 @@ fn a_finished_race_is_counted_once() {
     assert_eq!(summary.rows.len(), 2);
     assert!(summary.rows[seen[0].place - 1].player && summary.ahead.is_some());
     assert!(summary.rows[1].time.starts_with('+'));
+}
+
+#[test]
+fn only_ranked_races_change_the_rating() {
+    let mut profile = Profile::default();
+    assert_eq!(profile.finish(&outcome(1), false), None);
+    assert_eq!((profile.rating.value, profile.rating.races, profile.wins), (1000.0, 0, 1));
+    assert!(profile.finish(&outcome(1), true).unwrap() > 0.0);
+}
+
+#[test]
+fn opponents_match_the_rating() {
+    let mut profile = Profile::default();
+    for (rating, level) in [(1000.0, 28.6), (1440.0, 60.0), (300.0, 0.0), (2600.0, 100.0)] {
+        profile.rating.value = rating;
+        assert!((profile.level() - level).abs() < 0.1, "{rating} {}", profile.level());
+    }
+}
+
+#[test]
+fn recent_circuits_come_back_less_often() {
+    let mut profile = Profile::default();
+    let mut counts = std::collections::BTreeMap::new();
+    let mut close = 0;
+    let mut last: Vec<String> = Vec::new();
+    let mut seed = 7u32;
+    for _ in 0..2000 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let circuit = profile.draw((seed >> 8) as f32 / (1 << 24) as f32);
+        close += last.contains(&circuit) as u32;
+        last.push(circuit.clone());
+        last.drain(..last.len().saturating_sub(5));
+        *counts.entry(circuit).or_insert(0) += 1;
+    }
+    assert_eq!(counts.len(), 25);
+    assert!(counts.values().all(|count| (30..=140).contains(count)), "{counts:?}");
+    assert!(close < 100, "{close}");
+}
+
+#[test]
+fn leaving_early_counts_as_last_but_a_finished_race_keeps_its_place() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.begin(4, 0.0, 1, 5, false);
+    game.proceed();
+    run(&mut game, 10.0);
+    assert_eq!(game.abandoned(4).place, 4);
+    let race = game.race.as_mut().unwrap();
+    let player = race.player.unwrap();
+    race.racers[player].finish = Some(1.0);
+    assert_eq!(game.abandoned(4).place, 1);
 }

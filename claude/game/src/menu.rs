@@ -18,6 +18,7 @@ pub const TYRES: usize = 3;
 pub const CARS: (usize, usize) = (2, 22);
 const STEP: f32 = 5.0;
 const TRIM: f32 = 0.25;
+const PREPARING: f32 = 55.0;
 const LOUDEST: u32 = 100;
 const OUTLINE_STEP: usize = 5;
 const FIRST_WAIT: f32 = 0.42;
@@ -228,6 +229,7 @@ impl Repeat {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
+    Ranked,
     Race,
     Free,
 }
@@ -244,6 +246,7 @@ pub enum Page {
     Aids,
     Records,
     Result,
+    Prepare,
 }
 
 impl Page {
@@ -259,13 +262,17 @@ impl Page {
             "aids" => Ok(Page::Aids),
             "records" => Ok(Page::Records),
             "result" => Ok(Page::Result),
-            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result")),
+            "prepare" => Ok(Page::Prepare),
+            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare")),
         }
     }
 
-    fn items(self) -> &'static [Item] {
+    fn items(self, mode: Mode) -> &'static [Item] {
         match self {
-            Page::Main => &[Item::Race, Item::Free, Item::Records, Item::Settings, Item::Quit],
+            Page::Pause if mode == Mode::Ranked => &[Item::Resume, Item::Settings, Item::Leave],
+            Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Leave],
+            Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Ready, Item::Back],
+            Page::Main => &[Item::Ranked, Item::Race, Item::Free, Item::Records, Item::Settings, Item::Quit],
             Page::Race => &[
                 Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Level, Item::Cars, Item::Laps, Item::Time, Item::Qualifying,
                 Item::Garage, Item::Go, Item::Back,
@@ -334,6 +341,8 @@ pub enum Item {
     Gears,
     Records,
     Again,
+    Ranked,
+    Ready,
 }
 
 impl Item {
@@ -353,6 +362,7 @@ impl Item {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Act {
+    Match,
     Start(Mode),
     Resume,
     Restart,
@@ -365,6 +375,12 @@ pub struct Menu {
     mode: Mode,
     pages: Vec<(Page, usize)>,
     advice: Option<Advice>,
+    matched: Option<Match>,
+}
+
+struct Match {
+    circuit: String,
+    left: f32,
 }
 
 pub const PRESETS: [(&str, fn() -> Aids); 3] = [("입문", Aids::all), ("일반", Aids::default), ("숙련", Aids::none)];
@@ -389,11 +405,11 @@ fn stepped(value: usize, by: i32, (low, high): (usize, usize)) -> usize {
 
 impl Menu {
     pub fn new(settings: Settings) -> Menu {
-        Menu { settings, mode: Mode::Race, pages: vec![(Page::Main, 0)], advice: None }
+        Menu { settings, mode: Mode::Race, pages: vec![(Page::Main, 0)], advice: None, matched: None }
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None }
+        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None }
     }
 
     pub fn page(&self) -> Option<Page> {
@@ -413,11 +429,11 @@ impl Menu {
     }
 
     pub fn items(&self) -> &'static [Item] {
-        self.page().map_or(&[], Page::items)
+        self.page().map_or(&[], |page| page.items(self.mode))
     }
 
     pub fn item(&self) -> Option<Item> {
-        self.pages.last().map(|(page, at)| page.items()[*at])
+        self.pages.last().map(|(page, at)| page.items(self.mode)[*at])
     }
 
     pub fn open(&mut self, page: Page) {
@@ -425,9 +441,32 @@ impl Menu {
             Page::Main | Page::Pause | Page::Result => self.pages = vec![(page, 0)],
             _ => self.pages.push((page, 0)),
         }
-        if page == Page::Garage {
+        if matches!(page, Page::Garage | Page::Prepare) {
             self.consult();
         }
+    }
+
+    pub fn reveal(&mut self, circuit: &str) {
+        self.matched = Some(Match { circuit: circuit.into(), left: PREPARING });
+        self.mode = Mode::Ranked;
+        self.open(Page::Main);
+        self.open(Page::Prepare);
+    }
+
+    pub fn left(&self) -> Option<f32> {
+        self.matched.as_ref().filter(|_| self.page() == Some(Page::Prepare)).map(|found| found.left)
+    }
+
+    pub fn advance(&mut self, dt: f32) -> Option<Act> {
+        self.left()?;
+        let found = self.matched.as_mut()?;
+        found.left -= dt;
+        if found.left > 0.0 { None } else { self.close(Act::Start(Mode::Ranked)) }
+    }
+
+    pub fn circuit(&self) -> &'static Circuit {
+        let chosen = self.matched.as_ref().map_or(&self.settings.circuit, |found| &found.circuit);
+        circuits().iter().find(|c| c.id == *chosen).unwrap_or(&circuits()[0])
     }
 
     pub fn advice(&self) -> Option<&Advice> {
@@ -435,7 +474,7 @@ impl Menu {
     }
 
     fn consult(&mut self) {
-        self.advice = survey(&self.settings.circuit).map(|course| advise(&course, &self.settings.kit));
+        self.advice = survey(&self.circuit().id).map(|course| advise(&course, &self.settings.kit));
     }
 
     pub fn pause(&mut self) {
@@ -444,7 +483,7 @@ impl Menu {
 
     pub fn point(&mut self, item: Item) {
         if let Some((page, at)) = self.pages.last_mut() {
-            *at = page.items().iter().position(|known| *known == item).unwrap_or(*at);
+            *at = page.items(self.mode).iter().position(|known| *known == item).unwrap_or(*at);
         }
     }
 
@@ -463,7 +502,7 @@ impl Menu {
 
     fn travel(&mut self, by: i32) {
         if let Some((page, at)) = self.pages.last_mut() {
-            *at = turned(*at, page.items().len(), by);
+            *at = turned(*at, page.items(self.mode).len(), by);
         }
     }
 
@@ -471,7 +510,10 @@ impl Menu {
         match self.page()? {
             Page::Main => self.point(Item::Quit),
             Page::Pause | Page::Result => return self.close(Act::Resume),
-            _ => {
+            page => {
+                if page == Page::Prepare {
+                    self.matched = None;
+                }
                 self.pages.pop();
                 if self.pages.is_empty() {
                     self.open(Page::Main);
@@ -491,7 +533,7 @@ impl Menu {
             Item::Race => self.open(Page::Race),
             Item::Free => self.open(Page::Free),
             Item::Settings => self.open(Page::Settings),
-            Item::Change => self.open(if self.mode == Mode::Race { Page::Race } else { Page::Free }),
+            Item::Change => self.open(if self.mode == Mode::Free { Page::Free } else { Page::Race }),
             Item::Back => return self.back(),
             Item::Quit => return Some(Act::Quit),
             Item::Resume => return self.close(Act::Resume),
@@ -506,11 +548,15 @@ impl Menu {
                     self.settings.kit.setups[advice.pick] = advice.setup;
                 }
             }
+            Item::Ranked => return Some(Act::Match),
+            Item::Ready => return self.close(Act::Start(Mode::Ranked)),
             Item::Leave => {
+                self.matched = None;
                 self.open(Page::Main);
                 return Some(Act::Leave);
             }
             Item::Go => {
+                self.matched = None;
                 self.mode = if self.page() == Some(Page::Free) { Mode::Free } else { Mode::Race };
                 return self.close(Act::Start(self.mode));
             }
