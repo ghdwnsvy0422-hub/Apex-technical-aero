@@ -61,3 +61,4 @@ pub mod tyres;
 pub mod window;
 pub mod workshop;
 pub mod world;
+pub mod yacht;

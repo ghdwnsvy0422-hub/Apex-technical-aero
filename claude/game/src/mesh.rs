@@ -375,7 +375,7 @@ impl Mesh {
         let along = (b - a).normalize();
         let side = along.any_orthonormal_vector();
         let other = along.cross(side);
-        for (centre, normal) in [(a, -along), (b, along)] {
+        for (centre, normal, turn) in [(a, -along, 1), (b, along, 0)] {
             let base = self.vertices.len() as u32;
             let mut push = |offset: Vec3, reach: f32| {
                 self.vertices.push(Vertex { pos: (centre + offset).into(), normal: normal.into(), uv: [reach, -1.0], material });
@@ -385,7 +385,7 @@ impl Mesh {
                 let (s, c) = (i as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
                 push((side * c + other * s) * radius, 1.0);
             }
-            self.indices.extend((0..sides).flat_map(|i| [base, base + 1 + i, base + 2 + i]));
+            self.indices.extend((0..sides).flat_map(|i| [base, base + 1 + i + turn, base + 2 + i - turn]));
         }
     }
 

@@ -3,7 +3,8 @@ use crate::light::Lamp;
 use crate::mesh::{material as m, Bounds, Frame, Mesh, Vertex};
 use crate::props::{person, turned};
 use crate::shore::{landward, pieces, quay_height};
-use crate::track::{mix, smoothstep, Track};
+use crate::track::{mix, Track};
+use crate::yacht::Yacht;
 use crate::world::{patches, planted, Chunk, PlantPatch, Random};
 use glam::{Vec2, Vec3};
 use std::collections::BTreeMap;
@@ -656,6 +657,22 @@ impl Builder<'_> {
                 for z in [-1.32, 1.32] {
                     mesh.rod(frame.at(Vec3::new(0.4, -2.0, z)), frame.at(Vec3::new(0.4, 2.2, z)), 0.12, 8, m::WHITE);
                 }
+                let long = a.distance(b);
+                let mesh = self.fine(a);
+                let at = |x: f32, y: f32, z: f32| frame.at(Vec3::new(x, y, z));
+                for (k, z) in [(0.25, -0.92), (0.75, 0.92)] {
+                    let x = long * k;
+                    mesh.block(frame, Vec3::new(x - 0.11, PIER_TOP, z - 0.11), Vec3::new(x + 0.11, PIER_TOP + 0.92, z + 0.11), m::WHITE);
+                    mesh.block(frame, Vec3::new(x - 0.12, PIER_TOP + 0.92, z - 0.12), Vec3::new(x + 0.12, PIER_TOP + 1.0, z + 0.12), m::LAMP);
+                    mesh.rod(at(x + 0.12, PIER_TOP + 0.5, z), at(x + 0.9, PIER_TOP + 0.03, z * 0.9), 0.02, 5, m::DARK);
+                }
+                for z in [-1.08, 1.08] {
+                    for k in 0..(long / 2.4) as usize {
+                        let x = 1.2 + k as f32 * 2.4;
+                        mesh.rod(at(x - 0.16, PIER_TOP + 0.10, z), at(x + 0.16, PIER_TOP + 0.10, z), 0.025, 6, m::STEEL);
+                        mesh.rod(at(x, PIER_TOP, z), at(x, PIER_TOP + 0.10, z), 0.035, 6, m::STEEL);
+                    }
+                }
             }
         }
     }
@@ -702,105 +719,18 @@ impl Builder<'_> {
     }
 
     fn boat(&mut self, berth: &Berth) {
-        let (length, half) = (berth.length, berth.beam * 0.5);
-        let tone = self.random.next();
-        let cabins = self.random.next();
-        let guests: Vec<[f32; 4]> = (0..(length / 4.5) as usize).map(|_| [self.random.next(), self.random.next(), self.random.next(), self.random.next()]).collect();
-        let frame = Frame { origin: up(berth.centre - berth.ahead * length * 0.5, 0.0), right: up(berth.ahead.perp(), 0.0), back: up(berth.ahead, 0.0) };
-        let p = |x: f32, y: f32, z: f32| frame.at(Vec3::new(x, y, z));
-        let stations = 12;
-        let side = length * 0.055 + 0.55;
-        let shape = |k: usize| {
-            let t = k as f32 / stations as f32;
-            let wide = half * (0.90 + 0.10 * smoothstep(0.0, 0.3, t)) * (1.0 - ((t - 0.42).max(0.0) / 0.58).powf(2.3)).max(0.02);
-            (t * length, wide, side * (0.86 + 0.42 * t * t))
-        };
-        let uv = |kind: f32| [Vec2::new(tone, kind); 4];
+        let yacht = Yacht::new(berth.length, berth.beam, self.random.next());
+        let guests: Vec<[f32; 4]> = (0..(berth.length / 4.5) as usize).map(|_| [self.random.next(), self.random.next(), self.random.next(), self.random.next()]).collect();
+        let frame = Frame { origin: up(berth.centre - berth.ahead * berth.length * 0.5, 0.0), right: up(berth.ahead.perp(), 0.0), back: up(berth.ahead, 0.0) };
+        yacht.build(frame, self.mesh(berth.centre));
         let mesh = self.fine(berth.centre);
-        for k in 5..stations {
-            let ((z0, w0, h0), (z1, w1, h1)) = (shape(k), shape(k + 1));
-            for s in [-0.93, 0.93] {
-                for y in [0.55, 0.95] {
-                    mesh.rod(p(s * w0, h0 + y, z0), p(s * w1, h1 + y, z1), 0.018, 5, m::STEEL);
-                }
-                mesh.rod(p(s * w0, h0, z0), p(s * w0, h0 + 0.95, z0), 0.02, 5, m::STEEL);
-            }
-        }
-        let mesh = self.mesh(berth.centre);
-        for k in 0..stations {
-            let ((z0, w0, h0), (z1, w1, h1)) = (shape(k), shape(k + 1));
-            for s in [-1.0, 1.0] {
-                let rake = |z: f32, w: f32| (z - (1.0 - w / half).max(0.0).powi(2) * length * 0.07).max(0.0);
-                let corners = [p(s * w0 * 0.80, -0.5, rake(z0, w0)), p(s * w1 * 0.80, -0.5, rake(z1, w1)), p(s * w1, h1, z1), p(s * w0, h0, z0)];
-                mesh.quad(corners, [Vec2::new(tone, 0.0), Vec2::new(tone, 0.0), Vec2::new(tone, 0.5), Vec2::new(tone, 0.5)], m::HULL);
-                mesh.quad([p(s * w0, h0, z0), p(s * w1, h1, z1), p(s * w1 * 0.96, h1 + 0.28, z1), p(s * w0 * 0.96, h0 + 0.28, z0)], uv(1.0), m::HULL);
-                if length > 16.0 && (2..8).contains(&k) {
-                    let (y0, y1) = (h0 * 0.52, h0 * 0.72);
-                    let out = 0.80 + 0.20 * 0.72 + 0.012;
-                    mesh.quad([p(s * w0 * out, y0, z0 + length * 0.015), p(s * w1 * out, y0, z1 - length * 0.015), p(s * w1 * (out + 0.02), y1, z1 - length * 0.015), p(s * w0 * (out + 0.02), y1, z0 + length * 0.015)], uv(3.0), m::HULL);
-                }
-            }
-            mesh.quad([p(-w0, h0, z0), p(w0, h0, z0), p(w1, h1, z1), p(-w1, h1, z1)], [Vec2::new(-w0, 2.0 + z0), Vec2::new(w0, 2.0 + z0), Vec2::new(w1, 2.0 + z1), Vec2::new(-w1, 2.0 + z1)].map(|t| Vec2::new(t.x, 100.0 + t.y)), m::HULL);
-        }
-        let (_, w, h) = shape(0);
-        mesh.quad([p(-w * 0.8, -0.5, 0.0), p(w * 0.8, -0.5, 0.0), p(w, h, 0.0), p(-w, h, 0.0)], uv(0.3), m::HULL);
-        let tiers = ((length - 6.0) / 11.0).round().clamp(1.0, 4.0) as usize;
-        let mut y = side * 0.9;
-        for tier in 0..tiers {
-            let share = tier as f32 / tiers as f32;
-            let tall = if length > 20.0 { 2.35 } else { 1.55 };
-            let (z0, z1) = (length * (0.17 + 0.09 * tier as f32), length * (0.70 - 0.10 * tier as f32 - 0.03 * cabins));
-            let wide = half * (0.80 - 0.13 * share - 0.05 * tier as f32);
-            let slope = tall * 0.85;
-            let shell = |low: f32, high: f32, out: f32| {
-                let front = |y: f32| z1 - slope * (y - low.min(y)) / tall - slope * (low / tall) + slope * 0.0;
-                [
-                    p(-wide - out, y + low, z0 - out), p(wide + out, y + low, z0 - out), p(wide + out, y + high, z0 - out), p(-wide - out, y + high, z0 - out),
-                    p(-wide * 0.9 - out, y + low, front(low) + out), p(wide * 0.9 + out, y + low, front(low) + out), p(wide * 0.86 + out, y + high, front(high) + out), p(-wide * 0.86 - out, y + high, front(high) + out),
-                ]
-            };
-            let first = mesh.vertices.len();
-            mesh.solid(shell(0.0, tall, 0.0), m::HULL);
-            mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [tone, 1.0]);
-            let first = mesh.vertices.len();
-            mesh.solid(shell(tall * 0.40, tall * 0.80, 0.03), m::HULL);
-            mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [tone, 3.0]);
-            let first = mesh.vertices.len();
-            mesh.block(frame, Vec3::new(-wide - 0.35, y + tall, z0 - length * 0.07), Vec3::new(wide + 0.35, y + tall + 0.16, z1 - slope * 0.75), m::HULL);
-            mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [tone, 1.0]);
-            let aft = z0 - length * 0.07;
-            if tier + 1 < tiers {
-                let rail = |a: Vec3, b: Vec3, long: f32, mesh: &mut Mesh| {
-                    mesh.quad([a, b, b + Vec3::Y, a + Vec3::Y], [Vec2::new(0.0, 4.0), Vec2::new(long, 4.0), Vec2::new(long, 5.0), Vec2::new(0.0, 5.0)], m::RAIL);
-                };
-                let (x, up) = (wide + 0.28, y + tall + 0.16);
-                rail(p(x, up, aft + 0.05), p(-x, up, aft + 0.05), x * 2.0, mesh);
-                rail(p(-x, up, aft + 0.05), p(-x, up, z0 + length * 0.09), length * 0.16, mesh);
-                rail(p(x, up, z0 + length * 0.09), p(x, up, aft + 0.05), length * 0.16, mesh);
-            }
-            for x in [-wide, wide] {
-                mesh.rod(p(x, y, z0 - length * 0.06), p(x, y + tall, z0 - length * 0.06), 0.05, 6, m::WHITE);
-            }
-            y += tall + 0.16;
-        }
-        if tiers > 1 {
-            let floor = side * 0.9 + if length > 20.0 { 2.35 } else { 1.55 } + 0.16;
-            let crowd = self.fine(berth.centre);
+        yacht.trim(frame, mesh);
+        if berth.length > 13.0 {
+            let (floor, aft, fore, half) = yacht.lounge();
             for [x, z, tone, shade] in guests {
-                let at = p((x - 0.5) * half * 1.2, floor, length * (0.115 + 0.13 * z));
-                let spot = Frame { origin: at, ..frame };
-                person(crowd, turned(spot, Vec3::ZERO, tone * 6.28), Vec2::new((tone * 5.3).fract(), shade), x);
+                let spot = Frame { origin: frame.at(Vec3::new((x * 2.0 - 1.0) * half, floor, aft + (fore - aft).max(0.0) * z)), ..frame };
+                person(mesh, turned(spot, Vec3::ZERO, tone * 6.28), Vec2::new((tone * 5.3).fract(), shade), x);
             }
-        }
-        let mesh = self.mesh(berth.centre);
-        let z = length * 0.34;
-        for x in [-0.5, 0.5] {
-            mesh.rod(p(x * half * 0.7, y, z), p(x * half * 0.4, y + 1.5, z - 0.5), 0.07, 6, m::WHITE);
-        }
-        mesh.rod(p(-half * 0.25, y + 1.5, z - 0.5), p(half * 0.25, y + 1.5, z - 0.5), 0.09, 6, m::WHITE);
-        mesh.rod(p(0.0, y + 1.4, z - 0.5), p(0.0, y + 3.6 + length * 0.04, z - 0.7), 0.03, 5, m::WHITE);
-        if length > 24.0 {
-            mesh.blob(frame, Vec3::new(0.0, y + 1.9, z - 0.5), Vec3::new(0.45, 0.45, 0.45), 6, 10, Vec2::new(tone, 1.0), m::HULL);
         }
     }
 

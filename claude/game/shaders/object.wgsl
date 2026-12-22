@@ -1120,23 +1120,50 @@ fn hull(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
     return;
   }
   (*s).albedo = white;
-  (*s).roughness = 0.22;
-  (*s).coat = 0.8;
+  (*s).roughness = 0.16;
+  (*s).coat = 0.9;
   let across = select(in.world.x, in.world.z, abs(n.x) > abs(n.z));
-  let seam = min(abs(fract(across / 2.3) - 0.5), abs(fract(in.world.y / 1.27 + 0.3) - 0.5) * 0.6);
-  let clean = exp(-fwidth(across) * 9.0);
-  (*s).albedo *= mix(1.0, 0.72, (1.0 - smoothstep(0.004, 0.010, seam)) * clean);
-  (*s).albedo *= mix(0.86, 1.02, layered_noise(vec2f(across * 0.8, in.world.y * 0.25)));
-  if (n.y > 0.8 && kind > 0.9 && kind < 1.5) { (*s).albedo *= vec3f(0.80, 0.79, 0.76); (*s).roughness = 0.7; (*s).coat = 0.0; }
+  (*s).albedo *= mix(0.92, 1.02, layered_noise(vec2f(across * 0.5, in.world.y * 0.18)));
+  if (n.y > 0.8 && kind > 0.9 && kind < 1.5) { (*s).albedo *= vec3f(0.84, 0.83, 0.80); (*s).roughness = 0.62; (*s).coat = 0.0; }
+  if (kind > 8.9) {
+    let ripple = noise(in.world.xz * 6.0 + frame.options.z * 0.9);
+    (*s).albedo = vec3f(0.035, 0.30, 0.36) * mix(0.8, 1.3, ripple);
+    (*s).roughness = 0.05;
+    return;
+  }
+  if (kind > 7.9) {
+    var cloth = vec3f(0.62, 0.58, 0.50);
+    if (tone > 0.85) { cloth = vec3f(0.020, 0.024, 0.034); }
+    else if (tone > 0.6) { cloth = vec3f(0.30, 0.27, 0.23); }
+    else if (tone > 0.5) { cloth = vec3f(0.60, 0.60, 0.59); }
+    else if (tone > 0.34) { cloth = vec3f(0.025, 0.050, 0.115); }
+    if (kind > 8.2) { cloth = select(vec3f(0.42, 0.016, 0.024), vec3f(0.62, 0.62, 0.60), tone > 0.5); }
+    (*s).albedo = cloth * mix(0.85, 1.05, noise(in.world.xz * 9.0 + in.world.y * 7.0));
+    (*s).roughness = 0.85;
+    (*s).coat = 0.0;
+    return;
+  }
   if (kind > 2.5) {
-    (*s).albedo = vec3f(0.008, 0.010, 0.012);
-    (*s).roughness = 0.04;
-    (*s).emission = vec3f(1.0, 0.76, 0.48) * frame.lens.w * 0.55 * step(0.35, hash21(floor(in.world.xz * 0.35) + tone * 31.0));
+    let width = fwidth(in.uv.x);
+    let pane = floor(in.uv.x / 1.7);
+    let gap = abs(fract(in.uv.x / 1.7) - 0.5) * 1.7;
+    let post = smoothstep(0.80 - width, 0.82 + width * 0.5, gap) * exp(-width * 5.0);
+    let luck = hash21(vec2f(pane, floor(in.world.y / 2.4)));
+    let blind = step(0.80, luck) * smoothstep(0.02, 0.06, kind - 5.0) * 0.5;
+    (*s).albedo = mix(mix(vec3f(0.010, 0.013, 0.017), vec3f(0.14, 0.135, 0.12), blind), vec3f(0.020), post);
+    (*s).roughness = mix(0.03, 0.35, post);
+    (*s).coat = 1.0 - post;
+    (*s).emission = vec3f(1.0, 0.76, 0.48) * frame.lens.w * 0.55 * step(0.35, luck) * (1.0 - post);
     return;
   }
   if (kind < 0.9) {
     if (tone > 0.93) { (*s).albedo = vec3f(0.10, 0.115, 0.125); }
     else if (tone > 0.78) { (*s).albedo = vec3f(0.010, 0.019, 0.050); }
+    else if (tone > 0.70) { (*s).albedo = vec3f(0.30, 0.285, 0.255); }
+    let dance = noise(vec2f(across * 1.1 + frame.options.z * 0.5, in.world.y * 2.6 - frame.options.z * 0.35)) * noise(vec2f(across * 2.3 - frame.options.z * 0.4, in.world.y * 4.1));
+    (*s).albedo *= 1.0 + smoothstep(0.24, 0.48, dance) * 0.35 * exp(-max(in.world.y, 0.0) * 0.9);
+    let trim = smoothstep(0.405, 0.41, kind) * (1.0 - smoothstep(0.43, 0.435, kind));
+    (*s).albedo = mix((*s).albedo, vec3f(0.42, 0.40, 0.37), trim * 0.7);
     let boot = 1.0 - smoothstep(0.14, 0.17, in.world.y);
     (*s).albedo = mix((*s).albedo, vec3f(0.018, 0.020, 0.026), boot);
   }
@@ -1728,8 +1755,15 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
         let wet = 1.0 - smoothstep(0.25, 0.75, in.world.y + (noise(in.uv * vec2f(1.3, 0.2)) - 0.5) * 0.5);
         s.albedo = vec3f(0.33, 0.305, 0.26) * clamp(grey(stone.colour.rgb) / max(grey(mean_colour(13)), 1e-3), 0.4, 1.5);
         s.albedo = mix(s.albedo, vec3f(0.028, 0.040, 0.022), wet * 0.85);
-        s.normal = perturb(n, vec3f(0.0, 1.0, 0.0), stone.normal, 0.9);
+        s.normal = perturb(n, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.7), stone.normal, 0.9);
         s.roughness = mix(0.85, 0.30, wet);
+        if (n.y > 0.7) {
+          let plank = fract(in.uv.x / 0.14);
+          let gap = (1.0 - smoothstep(0.03, 0.08 + fwidth(in.uv.x) * 8.0, min(plank, 1.0 - plank))) * exp(-fwidth(in.uv.x) * 14.0);
+          s.albedo = vec3f(0.245, 0.215, 0.178) * mix(0.72, 1.15, hash21(vec2f(floor(in.uv.x / 0.14), 3.0))) * mix(0.85, 1.1, noise(in.uv * vec2f(9.0, 1.2))) * (1.0 - gap * 0.7);
+          s.normal = n;
+          s.roughness = 0.82;
+        }
       }
     }
     case 65u: {
