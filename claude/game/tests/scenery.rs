@@ -181,10 +181,15 @@ fn every_team_has_its_own_garage() {
 
 #[test]
 fn the_scenery_fits_the_triangle_budget() {
-    for world in [&world().1, city()] {
-        let total: usize = world.props.iter().map(|c| c.indices.len() / 3).sum();
+    let street = Track::named("monaco").unwrap();
+    for (track, world) in [(&world().0, &world().1), (&street, city())] {
         let largest = world.props.iter().map(|c| c.indices.len() / 3).max().unwrap();
-        println!("{total} triangles, {largest} in one stretch");
-        assert!(total < 2_500_000 && largest < 260_000);
+        let drawn = |eye: glam::Vec3| -> usize {
+            let near = world.props.iter().filter(|c| eye.clamp(c.bounds.low, c.bounds.high).distance(eye) < c.reach);
+            near.map(|c| c.indices.len() / 3).sum()
+        };
+        let most = (0..track.length as usize / 40).map(|k| drawn(track.at(k as f32 * 40.0).pos)).max().unwrap();
+        println!("{most} triangles, {largest} in one stretch");
+        assert!(most < 2_500_000 && largest < 260_000);
     }
 }

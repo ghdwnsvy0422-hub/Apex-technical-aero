@@ -1,6 +1,7 @@
 use crate::city::{segment_distance, triangulate, Block, City};
 use crate::light::Lamp;
 use crate::mesh::{material as m, Bounds, Frame, Mesh, Vertex};
+use crate::props::{person, turned};
 use crate::shore::{landward, pieces, quay_height};
 use crate::track::{mix, smoothstep, Track};
 use crate::world::{patches, planted, Chunk, PlantPatch, Random};
@@ -8,9 +9,12 @@ use glam::{Vec2, Vec3};
 use std::collections::BTreeMap;
 
 const CELL: f32 = 160.0;
+const FINE_CELL: f32 = 60.0;
+const FINE_REACH: f32 = 170.0;
 const STOREY: f32 = 3.1;
 const BAY: f32 = 3.3;
 const DETAILED: f32 = 95.0;
+const DRESSED: f32 = 52.0;
 const TUNNEL_HEIGHT: f32 = 5.6;
 const TUNNEL_LID: f32 = 0.6;
 const PIER_TOP: f32 = 0.85;
@@ -48,7 +52,7 @@ pub struct Street {
 struct Builder<'a> {
     track: &'a Track,
     city: &'a City,
-    cells: BTreeMap<(i32, i32), Mesh>,
+    cells: BTreeMap<(i32, i32, bool), Mesh>,
     random: Random,
 }
 
@@ -88,9 +92,9 @@ pub fn build(track: &Track, city: &City) -> Street {
     let lamps = builder.tunnel();
     let props = builder
         .cells
-        .into_values()
-        .filter(|mesh| !mesh.indices.is_empty())
-        .map(|mesh| Chunk { bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)), vertices: mesh.vertices, indices: mesh.indices })
+        .into_iter()
+        .filter(|(_, mesh)| !mesh.indices.is_empty())
+        .map(|((_, _, fine), mesh)| Chunk { reach: if fine { FINE_REACH } else { f32::MAX }, bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)), vertices: mesh.vertices, indices: mesh.indices })
         .collect();
     Street { props, lamps, berths }
 }
@@ -98,7 +102,12 @@ pub fn build(track: &Track, city: &City) -> Street {
 impl Builder<'_> {
     fn mesh(&mut self, p: Vec2) -> &mut Mesh {
         let key = (p / CELL).floor();
-        self.cells.entry((key.x as i32, key.y as i32)).or_default()
+        self.cells.entry((key.x as i32, key.y as i32, false)).or_default()
+    }
+
+    fn fine(&mut self, p: Vec2) -> &mut Mesh {
+        let key = (p / FINE_CELL).floor();
+        self.cells.entry((key.x as i32, key.y as i32, true)).or_default()
     }
 
     fn away(&self, p: Vec2) -> f32 {
@@ -118,7 +127,7 @@ impl Builder<'_> {
         let edges: Vec<(Vec2, Vec2)> = (0..n).map(|i| (ring[i], ring[(i + 1) % n])).collect();
         let near = edges.iter().map(|(a, b)| self.away((*a + *b) * 0.5)).fold(f32::MAX, f32::min);
         let mut pick = Random::new(index as u64 * 7919 + 13);
-        let style = if block.office || block.tall > 52.0 { 2 } else if pick.next() < if block.tall > 26.0 { 0.75 } else { 0.30 } { 1 } else { 0 };
+        let style = if block.office || (block.tall > 52.0 && pick.next() < 0.3) { 2 } else if pick.next() < if block.tall > 26.0 { 0.75 } else { 0.30 } { 1 } else { 0 };
         let seed = (pick.next() * 60.0).floor();
         let street = if near < DETAILED && !block.over {
             let (a, b) = *edges.iter().min_by(|a, b| self.away((a.0 + a.1) * 0.5).total_cmp(&self.away((b.0 + b.1) * 0.5))).unwrap();
@@ -130,10 +139,24 @@ impl Builder<'_> {
         let floors = (((mix(block.low, block.high, if block.over { 1.0 } else { 0.4 }) + block.tall - street) / STOREY).round()).clamp(2.0, 60.0);
         let top = street + floors * STOREY + 0.4;
         let centre = block.centre;
-        let code = (seed * 4.0 + style as f32) * 64.0;
         let rise = |y: f32| floors * 128.0 + 8.0 + (y - street) / STOREY;
-        for (a, b) in &edges {
+        let open: Vec<bool> = edges
+            .iter()
+            .map(|(a, b)| {
+                let (length, middle) = (a.distance(*b), (*a + *b) * 0.5);
+                let e = (*b - *a) / length.max(1e-3);
+                near < DETAILED
+                    && length >= 4.5
+                    && [2.2, 5.0].iter().all(|d| {
+                        let p = middle + Vec2::new(e.y, -e.x) * *d;
+                        !self.city.blocks_near(p).any(|other| other.holds(p))
+                    })
+            })
+            .collect();
+        for ((a, b), open) in edges.iter().zip(&open) {
             let length = a.distance(*b);
+            let kind = if style == 1 && !open { 3 } else { style };
+            let code = (seed * 4.0 + kind as f32) * 64.0;
             let bays = (length / BAY).round().max(1.0);
             let bays = if length < 1.6 { 0.12 } else { bays.min(62.0) };
             let cuts = if block.over { (length / 4.0).ceil().max(1.0) as usize } else { 1 };
@@ -151,8 +174,12 @@ impl Builder<'_> {
             self.undercroft(block, tone(2.0));
         }
         let hipped = n == 4 && block.area() < 420.0 && floors <= 7.0 && style == 0 && pick.next() < 0.75;
+        let mansard = style == 0 && !hipped && floors >= 4.0 && block.area() > 150.0 && edges.iter().all(|(a, b)| a.distance(*b) > 3.4) && pick.next() < 0.7;
         if hipped {
             self.hip_roof(ring, top);
+        } else if mansard {
+            self.ledge(ring, centre, top - 0.45, 0.45, 0.42, tone(2.0));
+            self.mansard(block, &edges, &open, top, seed);
         } else {
             self.ledge(ring, centre, top - 0.45, 0.45, 0.32, tone(2.0));
             let inner = grown(ring, -0.25);
@@ -188,16 +215,12 @@ impl Builder<'_> {
             self.ledge(ring, centre, street + STOREY * 1.32, 0.22, 0.16, tone(2.0));
         }
         let pattern = pick.next();
-        for (a, b) in &edges {
+        for ((a, b), open) in edges.iter().zip(&open) {
             let length = a.distance(*b);
             let e = (*b - *a) / length.max(1e-3);
             let out = Vec2::new(e.y, -e.x);
             let middle = (*a + *b) * 0.5;
-            let open = [2.2, 5.0].iter().all(|d| {
-                let p = middle + out * *d;
-                !self.city.blocks_near(p).any(|other| other.holds(p))
-            });
-            if length < 4.5 || !open || style == 2 {
+            if !open || style == 2 {
                 continue;
             }
             let bays = (length / BAY).round().max(1.0);
@@ -221,6 +244,13 @@ impl Builder<'_> {
                     }
                 }
             }
+            if self.away(middle) < DRESSED {
+                if style == 0 {
+                    self.window_dressing(*a, e, out, length, bays as usize, street, base, floors as usize, seed);
+                } else {
+                    self.loggias(*a, e, out, length, bays as usize, street, base, floors as usize, seed);
+                }
+            }
             if self.away(middle) < 45.0 && !block.over {
                 let shade = (pick.next() * 8.0).floor();
                 for k in (0..bays as usize).filter(|k| (k / 2) % 2 == 0) {
@@ -230,6 +260,171 @@ impl Builder<'_> {
                     let mesh = self.mesh(middle);
                     mesh.quad([wall(ends[1], 2.35, 1.25), wall(ends[0], 2.35, 1.25), wall(ends[0], 2.95, 0.02), wall(ends[1], 2.95, 0.02)], uv(0.5), m::AWNING);
                     mesh.quad([wall(ends[1], 2.12, 1.26), wall(ends[0], 2.12, 1.26), wall(ends[0], 2.35, 1.25), wall(ends[1], 2.35, 1.25)], uv(0.0), m::AWNING);
+                }
+            }
+        }
+    }
+
+    fn mansard(&mut self, block: &Block, edges: &[(Vec2, Vec2)], open: &[bool], top: f32, seed: f32) {
+        let ring = &block.ring;
+        let (inner, high) = (grown(ring, -1.15), 2.5);
+        let slate = [Vec2::new(seed + 0.5, 3.0); 4];
+        let centre = block.centre;
+        for (i, ((a, b), open)) in edges.iter().zip(open).enumerate() {
+            let k = (i + 1) % ring.len();
+            let mesh = self.mesh(centre);
+            mesh.quad([up(*b, top), up(*a, top), up(inner[i], top + high), up(inner[k], top + high)], slate, m::STUCCO);
+            let length = a.distance(*b);
+            let e = (*b - *a) / length;
+            let frame = Frame { origin: up(*a, top), right: up(e, 0.0), back: up(e.perp(), 0.0) };
+            if !open || self.away((*a + *b) * 0.5) > DETAILED {
+                continue;
+            }
+            let bays = (length / BAY).round().max(1.0);
+            for bay in (0..bays as usize).filter(|bay| bay % 2 == 0) {
+                let x = (bay as f32 + 0.5) * length / bays;
+                if x < 1.4 || x > length - 1.4 {
+                    continue;
+                }
+                let mesh = self.mesh(centre);
+                let first = mesh.vertices.len();
+                mesh.block(frame, Vec3::new(x - 0.62, 0.35, 0.10), Vec3::new(x + 0.62, 2.05, 1.05), m::STUCCO);
+                mesh.block(frame, Vec3::new(x - 0.75, 2.05, 0.0), Vec3::new(x + 0.75, 2.20, 1.1), m::STUCCO);
+                mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [seed + 0.5, 2.0]);
+                let glass = [(0.42, 0.55), (-0.42, 0.55), (-0.42, 1.90), (0.42, 1.90)].map(|(dx, y)| frame.at(Vec3::new(x + dx, y, 0.085)));
+                mesh.quad(glass, [Vec2::new(seed + 0.5, 5.0); 4], m::STUCCO);
+            }
+        }
+        for t in triangulate(ring) {
+            let c = [t[0], t[2], t[1]].map(|i| up(inner[i], top + high));
+            self.mesh(centre).quad([c[0], c[1], c[2], c[2]], [Vec2::new(seed + 0.5, 1.0); 4], m::STUCCO);
+        }
+        for (i, (a, b)) in edges.iter().enumerate().filter(|(i, _)| i % 2 == 0) {
+            let e = (*b - *a).normalize();
+            let p = (inner[i] + inner[(i + 1) % ring.len()]) * 0.5 + Vec2::new(-e.y, e.x) * 1.2;
+            if !block.holds(p) {
+                continue;
+            }
+            let frame = Frame { origin: up(p, top + high - 0.3), right: up(e, 0.0), back: up(e.perp(), 0.0) };
+            let mesh = self.mesh(centre);
+            let first = mesh.vertices.len();
+            mesh.block(frame, Vec3::new(-1.1, 0.0, -0.35), Vec3::new(1.1, 1.7, 0.35), m::STUCCO);
+            mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [seed + 0.5, 0.0]);
+            for x in [-0.75, -0.25, 0.25, 0.75] {
+                mesh.rod(frame.at(Vec3::new(x, 1.7, 0.0)), frame.at(Vec3::new(x, 2.15, 0.0)), 0.12, 8, m::TILES);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn window_dressing(&mut self, a: Vec2, e: Vec2, out: Vec2, length: f32, bays: usize, street: f32, base: f32, floors: usize, seed: f32) {
+        let bay = length / bays as f32;
+        let frame = Frame { origin: up(a, street), right: up(e, 0.0), back: up(out, 0.0) };
+        let mut pick = Random::new((seed as u64 + 3) * 977 + (length * 100.0) as u64);
+        let mesh = self.fine(a);
+        let mut slab = |low: Vec3, high: Vec3, kind: f32| {
+            let c = |x: f32, y: f32, z: f32| frame.at(Vec3::new(x, y, z));
+            let (l, h) = (low, high);
+            for corners in [
+                [c(h.x, l.y, h.z), c(l.x, l.y, h.z), c(l.x, h.y, h.z), c(h.x, h.y, h.z)],
+                [c(l.x, l.y, h.z), c(l.x, l.y, l.z), c(l.x, h.y, l.z), c(l.x, h.y, h.z)],
+                [c(h.x, l.y, l.z), c(h.x, l.y, h.z), c(h.x, h.y, h.z), c(h.x, h.y, l.z)],
+                [c(h.x, h.y, h.z), c(l.x, h.y, h.z), c(l.x, h.y, l.z), c(h.x, h.y, l.z)],
+                [c(l.x, l.y, h.z), c(h.x, l.y, h.z), c(h.x, l.y, l.z), c(l.x, l.y, l.z)],
+            ] {
+                mesh.quad(corners, [Vec2::new(seed + 0.5, kind); 4], m::STUCCO);
+            }
+        };
+        let foot = base - street;
+        let top = floors as f32 * STOREY;
+        for x in [0.0, length - 0.42] {
+            slab(Vec3::new(x, foot.max(-1.0), 0.0), Vec3::new(x + 0.42, top - 0.1, 0.07), 2.0);
+        }
+        let mut guards = Vec::new();
+        for floor in 1..floors {
+            let y = floor as f32 * STOREY;
+            if y < foot + 0.3 {
+                continue;
+            }
+            if floor > 1 {
+                slab(Vec3::new(0.42, y - 0.13, 0.0), Vec3::new(length - 0.42, y - 0.02, 0.055), 2.0);
+            }
+            for k in 0..bays {
+                let x = |t: f32| (k as f32 + t) * bay;
+                let shut = pick.next();
+                if shut > 0.06 {
+                    let ajar = if shut > 0.8 { 0.10 } else { 0.0 };
+                    slab(Vec3::new(x(0.09 + ajar), y + 0.10, 0.0), Vec3::new(x(0.265 + ajar), y + 2.32, 0.055), 4.0);
+                    slab(Vec3::new(x(0.735 - ajar), y + 0.10, 0.0), Vec3::new(x(0.91 - ajar), y + 2.32, 0.055), 4.0);
+                }
+                slab(Vec3::new(x(0.27), y + 2.40, 0.0), Vec3::new(x(0.73), y + 2.52, 0.11), 2.0);
+                if floor % 2 == 0 {
+                    slab(Vec3::new(x(0.30), y + 2.52, 0.0), Vec3::new(x(0.70), y + 2.62, 0.06), 2.0);
+                }
+                guards.push((x(0.30), x(0.70), y));
+            }
+        }
+        if floors <= 8 {
+            for k in 0..(length / 0.85) as usize {
+                let x = 0.3 + k as f32 * 0.85;
+                slab(Vec3::new(x, top - 0.34, 0.0), Vec3::new(x + 0.18, top - 0.08, 0.27), 2.0);
+            }
+        }
+        for (x0, x1, y) in guards {
+            let c = |x: f32, y: f32| frame.at(Vec3::new(x, y, 0.09));
+            mesh.quad([c(x1, y + 0.06), c(x0, y + 0.06), c(x0, y + 0.98), c(x1, y + 0.98)], [Vec2::new(0.0, 0.0), Vec2::new(x1 - x0, 0.0), Vec2::new(x1 - x0, 1.0), Vec2::new(0.0, 1.0)], m::RAIL);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn loggias(&mut self, a: Vec2, e: Vec2, out: Vec2, length: f32, bays: usize, street: f32, base: f32, floors: usize, seed: f32) {
+        let bay = length / bays as f32;
+        let frame = Frame { origin: up(a, street), right: up(e, 0.0), back: up(out, 0.0) };
+        let mut pick = Random::new((seed as u64 + 5) * 313 + (length * 100.0) as u64);
+        let b = Vec3::new;
+        let mesh = self.fine(a);
+        for floor in 1..floors {
+            let y = floor as f32 * STOREY + 0.02;
+            if y < base - street + 0.3 {
+                continue;
+            }
+            for k in 0..bays {
+                let x = |t: f32| (k as f32 + t) * bay;
+                if k > 0 && k % 2 == 0 {
+                    let first = mesh.vertices.len();
+                    mesh.block(frame, b(x(0.0) - 0.05, y, 0.0), b(x(0.0) + 0.05, y + 2.1, 1.18), m::STUCCO);
+                    mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [seed + 0.5, 2.0]);
+                }
+                let [what, shade, tone, turn] = [pick.next(), pick.next(), pick.next(), pick.next()];
+                if k == 0 || k + 1 == bays {
+                    continue;
+                }
+                if what < 0.16 {
+                    mesh.drum(frame.at(b(x(0.5), y + 0.68, 0.72)), frame.at(b(x(0.5), y + 0.72, 0.72)), 0.36, 12, m::WHITE);
+                    mesh.rod(frame.at(b(x(0.5), y, 0.72)), frame.at(b(x(0.5), y + 0.68, 0.72)), 0.03, 6, m::DARK);
+                    for side in [-0.72, 0.72] {
+                        mesh.block(frame, b(x(0.5) + side - 0.22, y + 0.40, 0.48), b(x(0.5) + side + 0.22, y + 0.45, 0.92), m::DARK);
+                        mesh.block(frame, b(x(0.5) + side * 1.28 - 0.02, y, 0.48), b(x(0.5) + side * 1.28 + 0.02, y + 0.88, 0.92), m::DARK);
+                    }
+                } else if what < 0.40 {
+                    let first = mesh.vertices.len();
+                    mesh.blob(frame, b(x(0.18), y + 0.72, 0.9), b(0.30, 0.46, 0.26), 5, 8, Vec2::new(tone, 7.0), m::STUCCO);
+                    mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [seed + 0.5, 7.0]);
+                    mesh.drum(frame.at(b(x(0.18), y, 0.9)), frame.at(b(x(0.18), y + 0.38, 0.9)), 0.19, 10, m::TILES);
+                } else if what < 0.62 && floor < 9 {
+                    for i in 0..1 + (shade * 2.6) as usize {
+                        let at = b(x(0.28 + 0.24 * i as f32), y, 0.92 - 0.1 * i as f32);
+                        let looking = Frame { origin: frame.origin, right: -frame.back, back: frame.right };
+                        let spot = Frame { origin: frame.at(at), ..looking };
+                        person(mesh, turned(spot, Vec3::ZERO, (turn - 0.5) * 1.4), Vec2::new((tone + i as f32 * 0.37).fract(), shade), turn);
+                    }
+                }
+                if shade > 0.78 {
+                    let dye = (seed % 4.0) * 8.0 + 32.0 * (seed % 2.0);
+                    let c = |t: f32, y: f32, z: f32| frame.at(b(x(t), y, z));
+                    let drop = 0.35 + tone * 0.75;
+                    let uv = [Vec2::new(dye, 0.0), Vec2::new(dye + 3.0, 0.0), Vec2::new(dye + 3.0, 1.0), Vec2::new(dye, 1.0)];
+                    mesh.quad([c(0.98, y + 2.80 - drop, 1.30), c(0.02, y + 2.80 - drop, 1.30), c(0.02, y + 2.82, 0.06), c(0.98, y + 2.82, 0.06)], uv, m::AWNING);
                 }
             }
         }

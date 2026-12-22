@@ -218,3 +218,19 @@ fn stone_walls_hold_up_the_higher_road() {
     }
     assert!(drops > 5, "{drops}");
 }
+
+#[test]
+fn houses_by_the_road_have_real_depth() {
+    let (track, world) = monaco();
+    let near = |p: &[f32; 3]| track.samples.iter().step_by(4).any(|s| Vec2::new(s.pos.x - p[0], s.pos.z - p[2]).length() < 40.0);
+    let mut shutters = 0;
+    let mut roofs = 0;
+    for chunk in &world.props {
+        for v in chunk.vertices.iter().step_by(4).filter(|v| v.material == material::STUCCO) {
+            shutters += (v.uv[1] == 4.0 && near(&v.pos)) as usize;
+            roofs += (v.uv[1] == 3.0) as usize;
+        }
+    }
+    assert!(shutters > 1500, "{shutters}");
+    assert!(roofs > 100, "{roofs}");
+}

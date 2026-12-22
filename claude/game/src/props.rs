@@ -740,12 +740,12 @@ pub fn in_front_of_stand(track: &Track, s: f32, side: usize) -> bool {
     })
 }
 
-fn turned(frame: Frame, at: Vec3, angle: f32) -> Frame {
+pub(crate) fn turned(frame: Frame, at: Vec3, angle: f32) -> Frame {
     let (sin, cos) = angle.sin_cos();
     Frame { origin: frame.at(at), right: frame.right * cos + frame.back * sin, back: frame.back * cos - frame.right * sin }
 }
 
-fn spectator(mesh: &mut Mesh, frame: Frame, colour: f32, tone: f32, pose: f32) {
+pub(crate) fn spectator(mesh: &mut Mesh, frame: Frame, colour: f32, tone: f32, pose: f32) {
     let b = Vec3::new;
     let uv = Vec2::new(colour, tone);
     let lean = (pose - 0.5) * 0.12;
@@ -759,7 +759,7 @@ fn spectator(mesh: &mut Mesh, frame: Frame, colour: f32, tone: f32, pose: f32) {
     }
 }
 
-fn person(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
+pub(crate) fn person(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
     let b = Vec3::new;
     let swing = pose * 0.16;
     for (z, side) in [(-0.10, 1.0), (0.10, -1.0)] {
@@ -810,6 +810,7 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
             bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)),
             vertices: mesh.vertices,
             indices: mesh.indices,
+            reach: f32::MAX,
         })
         .collect();
     (chunks, lamps)
