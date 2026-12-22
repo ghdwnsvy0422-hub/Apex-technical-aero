@@ -3,151 +3,68 @@ mod contact;
 mod device;
 mod engine;
 mod recording;
+mod scene;
+mod signal;
+mod stage;
+mod synth;
 mod tone;
+mod voice;
 
+pub use scene::{Crowd, Cues, Ear, Mix, Scene, Seat, Source, State, Tyre, Walls, MOST_OTHERS, OWN};
+pub use stage::Stage;
+pub use synth::Synth;
+
+use crate::game::Game;
 use crate::sim::Car;
-use crate::track::Surface;
-use contact::{Contact, Crash, Wind};
-use engine::Engine;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use scene::FIELDS;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::{AcqRel, Relaxed}};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use tone::Ease;
 
-const TUNE_EVERY: usize = 32;
-const LOUDEST: f32 = 0.98;
-const DEFAULT_VOLUME: f32 = 0.8;
 const STALE_SECONDS: f32 = 0.25;
-const SURFACES: [Surface; 5] = [Surface::Road, Surface::Kerb, Surface::Asphalt, Surface::Gravel, Surface::Grass];
-const TOUCHING: u32 = 1 << 8;
-const FIELDS: usize = 17;
+const FRESH: usize = 4;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Tyre {
-    pub slip: f32,
-    pub sliding: f32,
-    pub surface: Surface,
-    pub grounded: bool,
+struct Post {
+    pages: [[AtomicU32; FIELDS]; 3],
+    middle: AtomicUsize,
+    writing: AtomicUsize,
+    reading: AtomicUsize,
 }
 
-impl Default for Tyre {
-    fn default() -> Tyre {
-        Tyre { slip: 0.0, sliding: 0.0, surface: Surface::Road, grounded: false }
-    }
-}
-
-#[derive(Clone, Copy, Default, Debug)]
-pub struct State {
-    pub rpm: f32,
-    pub throttle: f32,
-    pub gear: usize,
-    pub speed: f32,
-    pub impact: f32,
-    pub tyres: [Tyre; 4],
-}
-
-fn within(value: f32, most: f32) -> f32 {
-    if value.is_nan() { 0.0 } else { value.clamp(0.0, most) }
-}
-
-impl State {
-    pub fn of(car: &Car) -> State {
-        State {
-            rpm: car.rpm,
-            throttle: car.controls.throttle,
-            gear: car.gear,
-            speed: car.velocity.length(),
-            impact: car.impact,
-            tyres: car.wheels.map(|wheel| Tyre {
-                slip: wheel.strain(),
-                sliding: wheel.sliding,
-                surface: wheel.surface,
-                grounded: wheel.grounded,
-            }),
-        }
-    }
-
-    fn sane(&self) -> State {
-        State {
-            rpm: within(self.rpm, 18_000.0),
-            throttle: within(self.throttle, 1.0),
-            gear: self.gear,
-            speed: within(self.speed, 130.0),
-            impact: within(self.impact, 100.0),
-            tyres: self.tyres.map(|tyre| Tyre { slip: within(tyre.slip, 20.0), sliding: within(tyre.sliding, 200.0), ..tyre }),
-        }
-    }
-
-    fn packed(&self) -> [u32; FIELDS] {
-        let mut all = [0; FIELDS];
-        all[..5].copy_from_slice(&[self.rpm.to_bits(), self.throttle.to_bits(), self.gear as u32, self.speed.to_bits(), self.impact.to_bits()]);
-        for (part, tyre) in all[5..].chunks_exact_mut(3).zip(&self.tyres) {
-            let surface = SURFACES.iter().position(|surface| *surface == tyre.surface).unwrap_or(0) as u32;
-            part.copy_from_slice(&[tyre.slip.to_bits(), tyre.sliding.to_bits(), surface | if tyre.grounded { TOUCHING } else { 0 }]);
-        }
-        all
-    }
-
-    fn unpacked(all: [u32; FIELDS]) -> State {
-        State {
-            rpm: f32::from_bits(all[0]),
-            throttle: f32::from_bits(all[1]),
-            gear: all[2] as usize,
-            speed: f32::from_bits(all[3]),
-            impact: f32::from_bits(all[4]),
-            tyres: std::array::from_fn(|k| {
-                let part = &all[5 + k * 3..];
-                Tyre {
-                    slip: f32::from_bits(part[0]),
-                    sliding: f32::from_bits(part[1]),
-                    surface: SURFACES[(part[2] & 0xff) as usize],
-                    grounded: part[2] & TOUCHING != 0,
-                }
-            }),
+impl Default for Post {
+    fn default() -> Post {
+        Post {
+            pages: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU32::new(0))),
+            middle: AtomicUsize::new(1),
+            writing: AtomicUsize::new(0),
+            reading: AtomicUsize::new(2),
         }
     }
 }
 
-fn limited(sample: f32) -> f32 {
-    let square = sample * sample;
-    LOUDEST * sample / (1.0 + square * square).sqrt().sqrt()
-}
-
-pub struct Synth {
-    engine: Engine,
-    contact: Contact,
-    wind: Wind,
-    crash: Crash,
-    count: usize,
-}
-
-impl Synth {
-    pub fn new(rate: f32) -> Synth {
-        Synth { engine: Engine::new(rate), contact: Contact::new(rate), wind: Wind::new(rate), crash: Crash::new(rate), count: 0 }
+impl Post {
+    fn send(&self, scene: &Scene) {
+        let page = self.writing.load(Relaxed);
+        for (field, value) in self.pages[page].iter().zip(scene.packed()) {
+            field.store(value, Relaxed);
+        }
+        self.writing.store(self.middle.swap(page | FRESH, AcqRel) & !FRESH, Relaxed);
     }
 
-    pub fn fill(&mut self, state: &State, frames: &mut [[f32; 2]]) {
-        let state = state.sane();
-        self.engine.shift(state.gear);
-        self.crash.strike(state.impact);
-        for frame in frames {
-            if self.count == 0 {
-                self.engine.tune();
-                self.contact.tune();
-                self.wind.tune();
-            }
-            self.count = (self.count + 1) % TUNE_EVERY;
-            let (engine, contact, wind) = (self.engine.next(&state), self.contact.next(&state), self.wind.next(&state));
-            let crash = self.crash.next(&state);
-            *frame = std::array::from_fn(|k| limited(engine[k] + contact[k] + wind[k] + crash));
+    fn take(&self) -> Option<Scene> {
+        if self.middle.load(Relaxed) & FRESH == 0 {
+            return None;
         }
+        let page = self.middle.swap(self.reading.load(Relaxed), AcqRel) & !FRESH;
+        self.reading.store(page, Relaxed);
+        Some(Scene::unpacked(&std::array::from_fn(|k| self.pages[page][k].load(Relaxed))))
     }
 }
 
 pub struct Shared {
-    fields: [AtomicU32; FIELDS],
-    beat: AtomicU32,
-    volume: AtomicU32,
+    post: Post,
+    mix: [AtomicU32; 5],
     muted: AtomicBool,
     away: AtomicBool,
 }
@@ -155,9 +72,8 @@ pub struct Shared {
 impl Default for Shared {
     fn default() -> Shared {
         Shared {
-            fields: Default::default(),
-            beat: AtomicU32::new(0),
-            volume: AtomicU32::new(DEFAULT_VOLUME.to_bits()),
+            post: Post::default(),
+            mix: Mix::default().parts().map(|part| AtomicU32::new(part.to_bits())),
             muted: AtomicBool::new(false),
             away: AtomicBool::new(false),
         }
@@ -166,18 +82,29 @@ impl Default for Shared {
 
 impl Shared {
     pub fn publish(&self, state: &State) {
-        for (field, value) in self.fields.iter().zip(state.packed()) {
-            field.store(value, Relaxed);
+        self.show(&Scene::alone(state));
+    }
+
+    pub fn show(&self, scene: &Scene) {
+        self.post.send(scene);
+    }
+
+    pub fn mix(&self) -> Mix {
+        Mix::from(std::array::from_fn(|k| f32::from_bits(self.mix[k].load(Relaxed))))
+    }
+
+    pub fn set_mix(&self, mix: &Mix) {
+        for (field, part) in self.mix.iter().zip(mix.sane().parts()) {
+            field.store(part.to_bits(), Relaxed);
         }
-        self.beat.fetch_add(1, Relaxed);
     }
 
     pub fn volume(&self) -> f32 {
-        f32::from_bits(self.volume.load(Relaxed))
+        self.mix().master
     }
 
     pub fn set_volume(&self, volume: f32) {
-        self.volume.store(within(volume, 1.0).to_bits(), Relaxed);
+        self.set_mix(&Mix { master: volume, ..self.mix() });
     }
 
     pub fn is_muted(&self) -> bool {
@@ -197,32 +124,35 @@ pub struct Player {
     synth: Synth,
     shared: Arc<Shared>,
     gain: Ease,
-    beat: u32,
     left: usize,
     fresh: usize,
 }
 
 impl Player {
     pub fn new(rate: f32, shared: Arc<Shared>) -> Player {
-        let beat = shared.beat.load(Relaxed);
-        Player { synth: Synth::new(rate), shared, gain: Ease::new(rate, 0.030), beat, left: 0, fresh: (rate * STALE_SECONDS) as usize }
+        shared.post.take();
+        Player { synth: Synth::new(rate), shared, gain: Ease::new(rate, 0.030), left: 0, fresh: (rate * STALE_SECONDS) as usize }
     }
 
     pub fn fill(&mut self, frames: &mut [[f32; 2]]) {
-        let beat = self.shared.beat.load(Relaxed);
-        if beat != self.beat {
-            self.beat = beat;
+        let scene = self.shared.post.take();
+        if scene.is_some() {
             self.left = self.fresh;
         }
+        let mix = self.shared.mix();
         let audible = self.left > 0 && !self.shared.is_muted() && !self.shared.away.load(Relaxed);
         self.left = self.left.saturating_sub(frames.len());
-        let target = if audible { self.shared.volume() } else { 0.0 };
-        if target == 0.0 && self.gain.value() < 1e-6 {
+        let target = if audible { mix.master } else { 0.0 };
+        let silent = target == 0.0 && self.gain.value() < 1e-6;
+        if let Some(scene) = scene {
+            if silent { self.synth.miss(&scene) } else { self.synth.hear(&scene) }
+        }
+        if silent {
             frames.fill([0.0; 2]);
             return;
         }
-        let state = State::unpacked(std::array::from_fn(|k| self.shared.fields[k].load(Relaxed)));
-        self.synth.fill(&state, frames);
+        self.synth.set_mix(&mix);
+        self.synth.run(frames);
         for frame in frames {
             let gain = self.gain.to(target);
             *frame = frame.map(|sample| sample * gain);
@@ -232,6 +162,7 @@ impl Player {
 
 pub struct Sound {
     shared: Arc<Shared>,
+    stage: Stage,
     _playing: Sender<()>,
 }
 
@@ -243,7 +174,19 @@ impl Sound {
         device::start(shared.clone(), ended);
         #[cfg(not(feature = "sound"))]
         drop(ended);
-        Sound { shared, _playing: playing }
+        Sound { shared, stage: Stage::default(), _playing: playing }
+    }
+
+    pub fn hear(&mut self, game: &Game) {
+        self.shared.show(&self.stage.watch(game));
+    }
+
+    pub fn mix(&self) -> Mix {
+        self.shared.mix()
+    }
+
+    pub fn set_mix(&self, mix: Mix) {
+        self.shared.set_mix(&mix);
     }
 
     pub fn follow(&self, car: &Car) {

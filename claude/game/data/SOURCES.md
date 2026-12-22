@@ -9,8 +9,11 @@
 | 바닥과 벽 표면, 하늘, 나무 | `assets/cache/surface_*`, `assets/sky*.hdr`, `assets/trees*`, `assets/leaves*` | [Poly Haven](https://polyhaven.com/) | CC0 |
 | 글꼴 | `assets/font_*.ttf` | Rajdhani (© 2014 Indian Type Foundry), Barlow Condensed (© 2017 The Barlow Project Authors), Poppins (© 2020 The Poppins Project Authors), Exo 2 (© 2013 The Exo 2 Project Authors), Montserrat (© 2011 The Montserrat Project Authors) | [SIL Open Font License 1.1](https://openfontlicense.org) |
 | 메뉴 한글 글꼴 | `fonts/menu_*.otf` | [Pretendard 1.3.9](https://github.com/orioncactus/pretendard) (길형진) | [SIL OFL 1.1](fonts/OFL.txt). 글자를 2,350자로 줄인 수정본이라 글꼴 안의 이름을 바꿨다 |
+| 관중 웅성거림 | `sound/crowd_calm.pcm` | [Crowd and field noise before and during homerun hit at MLB baseball stadium](https://freesound.org/people/bmadore/sounds/691975/) (bmadore, Freesound) | CC0. 앞쪽 0.8~13초만 쓴다 |
+| 관중 함성 | `sound/crowd_cheer.pcm` | [MLB Crowd Cheer - 09032022.wav](https://freesound.org/people/tylermyers1992/sounds/649156/) (tylermyers1992, Freesound) | CC0. 8~22초만 쓴다 |
+| 휠 건 | `sound/wheel_gun.pcm` | [Air Impact Wrench](https://freesound.org/people/sevenbsb/sounds/349398/) (sevenbsb, Freesound) | CC0. 3.19~3.84초만 쓴다 |
 
-엔진 소리는 `python3 tools/engine_sound.py assets_raw/sound/410894.mp3`로 다시 만든다(녹음 파일은 따로 받아야 한다).
+엔진 소리는 `python3 tools/engine_sound.py assets_raw/sound/410894.mp3`로 다시 만든다(녹음 파일은 따로 받아야 한다). 관중과 휠 건은 `assets_raw/sound/번호/번호.mp3`에 받아 두고 `python3 tools/scene_sound.py`로 다시 만든다. 출발 신호음, 잭과 공기 소리, 차가 가르는 바람 소리는 녹음 없이 프로그램이 만든다.
 
 메뉴 글꼴은 `python3 tools/fonts.py`로 다시 만든다.
 
