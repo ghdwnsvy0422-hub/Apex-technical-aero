@@ -6,6 +6,8 @@
 | 모나코 땅 높이 | `tracks/monaco.json`, `cities/monaco.json` | IGN RGE ALTI | [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) |
 | 나머지 서킷 땅 높이 | `tracks/`의 `path` | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen 등) | [출처 표시](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | 엔진 소리 | `sound/engine_*.pcm` | [Monza track side](https://freesound.org/people/wandererscapes/sounds/410894/) (wandererscapes, Freesound) | CC0. 녹음 설명에 차종은 없고, 기본음과 통과 속도로 보아 V6 터보 F1로 판단했다 |
+| 바닥과 벽 표면, 하늘, 나무 | `assets/cache/surface_*`, `assets/sky*.hdr`, `assets/trees*`, `assets/leaves*` | [Poly Haven](https://polyhaven.com/) | CC0 |
+| 글꼴 | `assets/font_*.ttf` | Rajdhani (© 2014 Indian Type Foundry), Barlow Condensed (© 2017 The Barlow Project Authors), Poppins (© 2020 The Poppins Project Authors), Exo 2 (© 2013 The Exo 2 Project Authors), Montserrat (© 2011 The Montserrat Project Authors) | [SIL Open Font License 1.1](https://openfontlicense.org) |
 
 엔진 소리는 `python3 tools/engine_sound.py assets_raw/sound/410894.mp3`로 다시 만든다(녹음 파일은 따로 받아야 한다).
 

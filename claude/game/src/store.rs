@@ -1,7 +1,7 @@
 use serde::{de::DeserializeOwned, Serialize};
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct Store {
     folder: PathBuf,
@@ -20,6 +20,10 @@ impl Store {
             .or_else(|| variable("HOME").map(|p| p.join(".config/apex")))
             .unwrap_or_else(|| PathBuf::from("settings"));
         Store::at(folder)
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     pub fn load<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, String> {

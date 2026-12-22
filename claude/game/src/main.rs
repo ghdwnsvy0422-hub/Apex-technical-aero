@@ -1,10 +1,14 @@
-use apex::assets::Sky;
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use apex::assets::{self, Sky};
+use apex::desktop;
 use apex::game::{parade, Game, View};
 use apex::gpu::Gpu;
 use apex::hud::Status;
 use apex::light::{Effects, Time};
 use apex::render::{Glass, Quality, Renderer, Scene};
 use apex::sim::Controls;
+use apex::store::Store;
 use apex::track::Track;
 use apex::window::{run, Launch};
 use apex::world::World;
@@ -137,7 +141,7 @@ fn tour(base: &Options, path: &str) -> Result<Vec<Options>, String> {
 fn shoot(shots: &[Options]) -> Result<(), String> {
     let clock = Instant::now();
     let first = shots.first().ok_or("nothing to shoot")?;
-    let Gpu { device, queue, .. } = Gpu::open(&Instance::default(), None)?;
+    let Gpu { device, queue, .. } = Gpu::open(&Instance::new(&InstanceDescriptor::from_env_or_default()), None)?;
     let track = Track::named(&first.track)?;
     let world = World::build(&track);
     println!("world {:?}", clock.elapsed());
@@ -281,6 +285,7 @@ fn start(options: &Options) -> Result<(), String> {
     if let Some(name) = &options.check {
         return check(name);
     }
+    assets::check(&assets::folder())?;
     match (&options.tour, &options.shot) {
         (Some(path), _) => tour(options, path).and_then(|shots| shoot(&shots)),
         (None, Some(_)) => shoot(std::slice::from_ref(options)),
@@ -309,9 +314,10 @@ fn start(options: &Options) -> Result<(), String> {
 }
 
 fn main() {
+    desktop::begin(Store::open().folder());
     let options = read(defaults(), std::env::args().skip(1));
     if let Err(error) = start(&options) {
-        eprintln!("{error}");
+        desktop::alarm(&error);
         std::process::exit(1);
     }
 }

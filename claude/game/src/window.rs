@@ -1,4 +1,5 @@
 use crate::course::Course;
+use crate::desktop;
 use crate::driver::autopilot;
 use crate::game::{parade, Game, View};
 use crate::gpu::Gpu;
@@ -190,7 +191,7 @@ impl Rate {
 
 impl Screen {
     fn open(window: &Arc<Window>) -> Result<Screen, String> {
-        let instance = Instance::default();
+        let instance = Instance::new(&InstanceDescriptor::from_env_or_default());
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let gpu = Gpu::open(&instance, Some(&surface))?;
         let formats = surface.get_capabilities(&gpu.adapter).formats;
@@ -199,7 +200,7 @@ impl Screen {
             .copied()
             .find(|f| matches!(f, TextureFormat::Bgra8UnormSrgb | TextureFormat::Rgba8UnormSrgb))
             .or_else(|| formats.iter().copied().find(|f| f.is_srgb()))
-            .ok_or("the display offers no sRGB format")?;
+            .ok_or("화면이 sRGB 색 형식을 지원하지 않습니다")?;
         let limit = gpu.device.limits().max_texture_dimension_2d;
         let size = window.inner_size();
         let config = SurfaceConfiguration {
@@ -226,7 +227,7 @@ impl Screen {
         match self.surface.get_current_texture() {
             Ok(frame) => Ok(Some(frame)),
             Err(SurfaceError::Timeout) => Ok(None),
-            Err(SurfaceError::OutOfMemory) => Err("the graphics card is out of memory".into()),
+            Err(SurfaceError::OutOfMemory) => Err("그래픽 카드의 메모리가 모자랍니다".into()),
             Err(_) => {
                 let _ = self.device.poll(PollType::Poll);
                 if !self.lost.load(Ordering::Relaxed) {
@@ -292,7 +293,7 @@ impl App {
         let made = match receive.try_recv() {
             Ok(made) => made,
             Err(TryRecvError::Empty) => return Ok(false),
-            Err(TryRecvError::Disconnected) => Err("loading stopped unexpectedly".into()),
+            Err(TryRecvError::Disconnected) => Err("트랙과 차를 불러오다가 멈췄습니다".into()),
         };
         self.loading = None;
         let mut renderer = made?;
@@ -310,7 +311,7 @@ impl App {
         if lost {
             self.failures += 1;
             if self.failures > MOST_FAILURES {
-                return Err("the graphics device keeps failing".into());
+                return Err("그래픽 카드가 자꾸 멈춥니다. 그래픽 드라이버를 최신으로 바꿔 보세요.".into());
             }
             println!("reopening the graphics device");
             self.open()?;
@@ -511,6 +512,7 @@ impl ApplicationHandler for App {
         }
         let attributes = Window::default_attributes()
             .with_title("Apex")
+            .with_window_icon(desktop::icon())
             .with_inner_size(PhysicalSize::new(self.launch.size.0, self.launch.size.1))
             .with_min_inner_size(PhysicalSize::new(320, 180));
         let result = events.create_window(attributes).map_err(|e| e.to_string()).and_then(|window| {
