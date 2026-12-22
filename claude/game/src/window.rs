@@ -9,6 +9,7 @@ use crate::light::{Effects, Time};
 use crate::pads::Devices;
 use crate::plugs::Plugs;
 use crate::render::{Quality, Renderer, Scene};
+use crate::sound::Sound;
 use crate::store::Store;
 use crate::track::Track;
 use crate::world::World;
@@ -27,12 +28,13 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-const HELP: &str = "W S A D   C  VIEW   T  TIME   M  TRACK   R  RESET   ESC  QUIT";
+const HELP: &str = "W S A D   C  VIEW   T  TIME   M  TRACK   N  SOUND   R  RESET   ESC  QUIT";
 const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   Y  VIEW   BACK  RESET";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
 const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
 const NOTHING: &str = "NO CONTROLLER FOUND";
 const READY: &str = "CONTROLLER READY";
+const SOUND: [&str; 2] = ["SOUND ON", "SOUND OFF"];
 const BINDING: &str = "controller.json";
 const NOTICE_SECONDS: f32 = 6.0;
 const HELP_SECONDS: f32 = 6.0;
@@ -93,6 +95,7 @@ struct App {
     launch: Launch,
     game: Game,
     keyboard: Keyboard,
+    sound: Sound,
     focused: bool,
     plugs: Plugs,
     devices: Devices,
@@ -128,6 +131,7 @@ pub fn run(launch: Launch) -> Result<(), String> {
         launch,
         game,
         keyboard: Keyboard::default(),
+        sound: Sound::open(),
         window: None,
         screen: None,
         loading: None,
@@ -292,6 +296,7 @@ impl App {
         if self.devices.prompt().is_none() {
             let controller = self.devices.controls().filter(|_| self.focused);
             self.game.advance(choose(self.keyboard.controls(), controller), dt);
+            self.sound.follow(&self.game.car);
         }
         self.rate.count();
         let (Some(screen), Some(renderer)) = (&mut self.screen, &mut self.renderer) else { return Ok(()) };
@@ -415,6 +420,7 @@ impl App {
                 self.devices.skip();
                 self.keep_binding();
             }
+            Command::Mute => self.say(SOUND[self.sound.toggle_mute() as usize]),
             Command::Quit => self.devices.cancel_setup(),
         }
     }
@@ -467,6 +473,7 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => events.exit(),
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
+                self.sound.focus(focused);
                 self.keyboard.release_all();
             }
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
