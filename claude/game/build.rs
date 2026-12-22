@@ -18,9 +18,10 @@ fn main() {
         .flag_if_supported("-fno-exceptions")
         .flag_if_supported("-fno-rtti")
         .flag_if_supported("-Wall")
-        .files(["cpp/car.cpp", "cpp/cockpit.cpp", "cpp/body.cpp", "cpp/sdf.cpp", "cpp/mesh_tools.cpp", "cpp/occlusion.cpp", "cpp/scene/particles.cpp", "cpp/scene/sheet.cpp", "cpp/scene/marks.cpp"]);
+        .files(["cpp/car.cpp", "cpp/cockpit.cpp", "cpp/body.cpp", "cpp/sdf.cpp", "cpp/mesh_tools.cpp", "cpp/occlusion.cpp", "cpp/scene/particles.cpp", "cpp/scene/sheet.cpp", "cpp/scene/marks.cpp", "cpp/devices/wheel_force.cpp"]);
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         build.cpp_link_stdlib(None);
+        println!("cargo:rustc-link-lib=dinput8");
         println!("cargo:rustc-link-arg=-static");
         for part in ["-Wl,--start-group", "-l:libstdc++.a", "-lgcc_eh", "-lgcc", "-lmingwex", "-lmsvcrt", "-lkernel32", "-Wl,--end-group"] {
             println!("cargo:rustc-link-arg={part}");

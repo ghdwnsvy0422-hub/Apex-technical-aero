@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod assist;
+pub mod broadcast;
 pub mod bustle;
 pub mod canvas;
 pub mod cockpit;
@@ -9,6 +10,8 @@ pub mod damage;
 pub mod desktop;
 pub mod detail;
 pub mod driver;
+pub mod feel;
+pub mod force;
 pub mod game;
 pub mod gpu;
 pub mod hud;

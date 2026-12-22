@@ -1,4 +1,5 @@
 use crate::pads::{Part, Signal};
+use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder};
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs, GilrsBuilder, MappingSource};
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -6,8 +7,15 @@ use std::io::{BufRead, BufReader};
 use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 
+const NOTICED: f32 = 0.02;
+
+pub struct Motor {
+    effect: Effect,
+    sent: f32,
+}
+
 pub enum Plugs {
-    Real { pads: Box<Gilrs>, known: BTreeSet<usize> },
+    Real { pads: Box<Gilrs>, known: BTreeSet<usize>, motors: Vec<Motor> },
     Script(Receiver<Signal>),
     Missing,
 }
@@ -18,7 +26,7 @@ impl Plugs {
             return Plugs::script(path.to_string());
         }
         match GilrsBuilder::new().with_default_filters(false).build() {
-            Ok(pads) => Plugs::Real { pads: Box::new(pads), known: BTreeSet::new() },
+            Ok(pads) => Plugs::Real { pads: Box::new(pads), known: BTreeSet::new(), motors: Vec::new() },
             Err(error) => {
                 eprintln!("controllers are unavailable: {error}");
                 Plugs::Missing
@@ -46,7 +54,8 @@ impl Plugs {
 
     pub fn poll(&mut self) -> Vec<Signal> {
         match self {
-            Plugs::Real { pads, known } => {
+            Plugs::Real { pads, known, motors } => {
+                let before = known.clone();
                 let mut signals = arrivals(pads, known);
                 while let Some(event) = pads.next_event() {
                     let device = usize::from(event.id);
@@ -59,12 +68,43 @@ impl Plugs {
                         other => signals.extend(translate(device, other)),
                     }
                 }
+                if *known != before {
+                    *motors = shakers(pads);
+                }
                 signals
             }
             Plugs::Script(receive) => receive.try_iter().collect(),
             Plugs::Missing => Vec::new(),
         }
     }
+}
+
+impl Plugs {
+    pub fn shake(&mut self, low: f32, high: f32) {
+        let Plugs::Real { motors, .. } = self else { return };
+        for (motor, wanted) in motors.iter_mut().zip([low, high]) {
+            let wanted = wanted.clamp(0.0, 1.0);
+            if (motor.sent - wanted).abs() > NOTICED || (wanted == 0.0 && motor.sent != 0.0) {
+                motor.sent = wanted;
+                let _ = motor.effect.set_gain(wanted);
+            }
+        }
+    }
+}
+
+fn shakers(pads: &mut Gilrs) -> Vec<Motor> {
+    let able: Vec<GamepadId> = pads.gamepads().filter(|(_, pad)| pad.is_ff_supported()).map(|(id, _)| id).collect();
+    if able.is_empty() {
+        return Vec::new();
+    }
+    [BaseEffectType::Strong { magnitude: u16::MAX }, BaseEffectType::Weak { magnitude: u16::MAX }]
+        .into_iter()
+        .filter_map(|kind| {
+            let effect = EffectBuilder::new().add_effect(BaseEffect { kind, ..Default::default() }).gain(0.0).gamepads(&able).finish(pads).ok()?;
+            effect.play().ok()?;
+            Some(Motor { effect, sent: 0.0 })
+        })
+        .collect()
 }
 
 fn arrivals(pads: &Gilrs, known: &mut BTreeSet<usize>) -> Vec<Signal> {

@@ -18,6 +18,11 @@ const REST_LENGTH: f32 = 0.12;
 const TRAVEL: f32 = 0.10;
 const STIFFNESS: f32 = 130_000.0;
 const BUMP_STOP: f32 = 600_000.0;
+const FLOOR: f32 = 0.075;
+const PLANK: f32 = 500_000.0;
+const RUB: f32 = 0.35;
+const CASTER: f32 = 0.008;
+const TRAIL: f32 = 0.045;
 const DAMPING_COMPRESSION: f32 = 5500.0;
 const DAMPING_REBOUND: f32 = 7500.0;
 const CONTACT_DEPTH: f32 = REST_LENGTH + WHEEL_RADIUS;
@@ -97,6 +102,7 @@ pub struct Wheel {
     pub angle: f32,
     pub compression: f32,
     pub load: f32,
+    pub side: f32,
     pub slip_ratio: f32,
     pub slip_angle: f32,
     pub sliding: f32,
@@ -114,6 +120,7 @@ impl Default for Wheel {
             angle: 0.0,
             compression: STATIC_COMPRESSION,
             load: 0.0,
+            side: 0.0,
             slip_ratio: 0.0,
             slip_angle: 0.0,
             sliding: 0.0,
@@ -128,6 +135,10 @@ impl Default for Wheel {
 impl Wheel {
     pub fn brake_heat(&self) -> f32 {
         self.heat
+    }
+
+    pub fn trail(&self) -> f32 {
+        CASTER + TRAIL * (1.0 - self.slip_angle.abs() / *PEAK_ANGLE / 1.3).max(0.0)
     }
 
     pub fn strain(&self) -> f32 {
@@ -147,6 +158,7 @@ pub struct Car {
     pub rpm: f32,
     pub acceleration: Vec3,
     pub impact: f32,
+    pub scraped: f32,
     pub wing: f32,
     pub charge: f32,
     pub tow: f32,
@@ -262,6 +274,7 @@ impl Car {
             rpm: IDLE_RPM,
             acceleration: Vec3::ZERO,
             impact: 0.0,
+            scraped: 0.0,
             wing: 0.0,
             charge: 1.0,
             tow: 0.0,
@@ -352,6 +365,8 @@ impl Car {
             self.simulate_wheel(index, drive, track, &mut force, &mut torque);
         }
 
+        self.rub_floor(&mut force, &mut torque);
+
         let pressure = 0.5 * AIR * speed;
         self.move_wings(track, speed);
         force -= self.velocity * pressure * DRAG_AREA * self.tune.drag * mix(1.0, OPEN_DRAG, self.wing) * (1.0 - TOW_DRAG * self.tow);
@@ -381,6 +396,24 @@ impl Car {
         self.hint = track
             .locate(self.position.x, self.position.z, Some(self.hint))
             .index;
+    }
+
+    fn rub_floor(&mut self, force: &mut Vec3, torque: &mut Vec3) {
+        self.scraped = 0.0;
+        let (origin, up) = (self.mount_origin(), self.up());
+        for (axle, z) in [(0, FRONT_AXLE_Z), (2, REAR_AXLE_Z)] {
+            let depth = (self.wheels[axle].compression + self.wheels[axle + 1].compression) * 0.5 - FLOOR;
+            if depth <= 0.0 {
+                continue;
+            }
+            let arm = origin + self.rotation * Vec3::new(0.0, -CONTACT_DEPTH, z) - self.position;
+            let load = PLANK * depth;
+            let slide = self.velocity - up * self.velocity.dot(up);
+            let push = up * load - slide.normalize_or_zero() * RUB * load * (slide.length() / LOW_SPEED).min(1.0);
+            *force += push;
+            *torque += arm.cross(push);
+            self.scraped += load / (MASS * GRAVITY);
+        }
     }
 
     pub fn needs_rescue(&self) -> bool {
@@ -477,7 +510,8 @@ impl Car {
         let front = index < 2;
         let up = self.up();
         let mount = self.mount_origin() + self.rotation * wheel_mount(index);
-        let (height, normal, surface, _) = track.ground(mount.x, mount.z, Some(self.hint));
+        let (height, normal, surface, located) = track.ground(mount.x, mount.z, Some(self.hint));
+        let height = height + track.bump(&located, surface);
         let distance = (mount.y - height) * normal.y / up.dot(normal).max(0.2);
         let bias = BRAKE_BALANCE + self.tune.balance;
         let share = if front { bias } else { 1.0 - bias };
@@ -502,6 +536,7 @@ impl Car {
             wheel.grounded = false;
             wheel.compression = (wheel.compression - TICK * 2.0).max(0.0);
             wheel.load = 0.0;
+            wheel.side = 0.0;
             wheel.sliding = 0.0;
             integrate_spin(wheel, drive, brake, 0.0, inertia, 0.0);
             return;
@@ -549,6 +584,7 @@ impl Car {
         } else {
             (stale * settled / slip_speed).clamp(-available, available)
         };
+        wheel.side = lateral;
         wheel.sliding = (settled * settled + side_speed * side_speed).sqrt() * (load / REFERENCE_LOAD).min(2.0);
         let rubbed = longitudinal.abs() * settled.abs() + lateral.abs() * side_speed.abs();
         let strain = wheel.strain();

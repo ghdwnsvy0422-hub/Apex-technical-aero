@@ -81,7 +81,7 @@ impl Spray {
             let low = (car.wheels[2].compression + car.wheels[3].compression) * 0.5;
             let bump = ((value_noise(along * 0.045, 3.0) - 0.52) * 6.0).clamp(0.0, 1.0);
             let kerb = car.wheels.iter().any(|wheel| wheel.surface == Surface::Kerb) as u8 as f32;
-            let scraping = scrape(low, speed) * (bump + kerb).min(1.0);
+            let scraping = (scrape(low, speed) * (bump + kerb).min(1.0)).max((car.scraped * 2.0).min(1.0));
             for _ in 0..(scraping * 9.0) as usize {
                 let floor = car.wheels[2].contact.lerp(car.wheels[3].contact, 0.5).y;
                 let scatter = self.scatter(0.0);

@@ -1,3 +1,4 @@
+use crate::broadcast;
 use crate::assist::{guide, help, Aids};
 use crate::cockpit;
 use crate::driver::{autopilot, LapTimer, Smoother};
@@ -16,6 +17,7 @@ use crate::sim::{Car, Controls, TICK};
 use crate::track::Track;
 use crate::tyres::Compound;
 use glam::{Mat4, Quat, Vec2, Vec3};
+use std::cell::Cell;
 use std::sync::Arc;
 
 const START_BACK: f32 = 12.0;
@@ -79,6 +81,7 @@ pub struct Game {
     others: Vec<Car>,
     before: Car,
     shown: Car,
+    post: Cell<Option<(usize, Vec3)>>,
     safe: f32,
     smoother: Smoother,
     leftover: f32,
@@ -117,6 +120,7 @@ impl Game {
             others: Vec::new(),
             before: car.clone(),
             shown: car.clone(),
+            post: Cell::new(None),
             safe: s.rem_euclid(track.length),
             track,
             car,
@@ -504,14 +508,12 @@ impl Game {
             }
             View::Trackside => {
                 let located = self.track.locate(self.shown.position.x, self.shown.position.z, Some(self.shown.track_index()));
-                let post = ((located.s + 40.0) / 170.0).floor() * 170.0 + 60.0;
-                let sample = self.track.at(post);
-                let side = if sample.curvature > 0.0 { 0 } else { 1 };
-                let sign = if side == 0 { -1.0 } else { 1.0 };
-                let d = sign * (sample.barrier[side] - 1.4).min(12.0);
-                let (height, _) = self.track.profile(&sample, d);
-                let place = sample.pos + sample.right * d;
-                let eye = Vec3::new(place.x, height + 1.9, place.z);
+                let segment = broadcast::segment(&self.track, located.s);
+                let eye = match self.post.get() {
+                    Some((known, eye)) if known == segment => eye,
+                    _ => broadcast::post(&self.track, segment),
+                };
+                self.post.set(Some((segment, eye)));
                 let target = origin + Vec3::Y * 0.5;
                 let distance = eye.distance(target);
                 Camera { eye, target, up: Vec3::Y, fov: (2.0 * (4.2 / distance).atan()).clamp(0.09, 0.95) }

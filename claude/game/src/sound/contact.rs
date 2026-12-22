@@ -1,12 +1,11 @@
 use super::tone::{pulse, smooth, Decay, Ease, Glide, Hiss, Noise, Wander, Wave};
 use super::State;
-use crate::track::Surface;
+use crate::track::{Surface, KERB_PITCH};
 use std::f32::consts::TAU;
 
 const FRONT_NOTE: f32 = 1020.0;
 const REAR_NOTE: f32 = 790.0;
 const DETUNE: [f32; 4] = [0.97, 1.03, 0.98, 1.025];
-const KERB_PITCH: f32 = 0.5;
 const HOWL: f32 = 0.20;
 const SCRUB: f32 = 0.060;
 const CROWDING: f32 = 0.6;

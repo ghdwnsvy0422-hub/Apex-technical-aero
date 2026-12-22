@@ -101,6 +101,8 @@ pub struct Settings {
     pub kit: Kit,
     pub slot: usize,
     pub aids: Aids,
+    pub force: u32,
+    pub flipped: bool,
     pub volume: u32,
     pub engine: u32,
     pub others: u32,
@@ -131,6 +133,8 @@ impl Default for Settings {
             kit: Kit::default(),
             slot: 1,
             aids: Aids::default(),
+            force: 60,
+            flipped: false,
             volume: 80,
             engine: LOUDEST,
             others: LOUDEST,
@@ -198,6 +202,7 @@ impl Settings {
             *part = (*part).min(LOUDEST);
         }
         self.scale = if SCALES.contains(&self.scale) { self.scale } else { usual.scale };
+        self.force = self.force.min(100);
         self.slot = if self.slot < self.kit.setups.len() { self.slot } else { usual.slot };
         self.kit.setups = self.kit.setups.map(|setup| setup.sane());
         self
@@ -322,7 +327,7 @@ impl Page {
                 Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Back,
             ],
             Page::Sound => &[Item::Volume, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
-            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Gears, Item::Back],
+            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Gears, Item::Force, Item::Flipped, Item::Back],
             Page::Records => &[Item::Back],
             Page::Result => &[Item::Again, Item::Change, Item::Leave],
         }
@@ -397,6 +402,8 @@ pub enum Item {
     Lesson(usize),
     Scale,
     Detail,
+    Force,
+    Flipped,
 }
 
 const KEY_ROWS: [Item; Action::ALL.len() + 2] = {
@@ -430,7 +437,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Force | Flipped
         )
     }
 
@@ -789,6 +796,8 @@ impl Menu {
             Item::Frames => chosen.frames = !chosen.frames,
             Item::Shake => chosen.shake = !chosen.shake,
             Item::Detail => chosen.detail = !chosen.detail,
+            Item::Force => chosen.force = (chosen.force as i32 + by * 20).clamp(0, 100) as u32,
+            Item::Flipped => chosen.flipped = !chosen.flipped,
             Item::Scale => chosen.scale = SCALES[turned(SCALES.iter().position(|known| *known == chosen.scale).unwrap_or(0), SCALES.len(), by)],
             _ => {}
         }

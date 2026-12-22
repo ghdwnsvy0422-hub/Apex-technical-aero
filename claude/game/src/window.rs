@@ -6,6 +6,8 @@ use crate::game::{parade, Game, View};
 use crate::gpu::Gpu;
 use crate::hud::Status;
 use crate::assets::Sky;
+use crate::feel::{Feel, Push};
+use crate::force::Force;
 use crate::lesson::Lesson;
 use crate::radio::Radio;
 use crate::scale::Governor;
@@ -14,7 +16,7 @@ use crate::light::{Effects, Time};
 use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
 use crate::profile::{Profile, Summary};
 use crate::overlay::Overlay;
-use crate::pads::Devices;
+use crate::pads::{Devices, Signal};
 use crate::pages::{hit, stage, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::render::{Glass, Quality, Renderer, Scene};
@@ -153,6 +155,8 @@ struct App {
     lesson: Option<Lesson>,
     governor: Governor,
     radio: Radio,
+    feel: Feel,
+    force: Force,
     ended: Option<f32>,
     record: bool,
     notice: Option<(String, Instant)>,
@@ -202,6 +206,8 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         lesson: None,
         governor: Governor::default(),
         radio: Radio::default(),
+        feel: Feel::default(),
+        force: Force::default(),
         ended: None,
         record: false,
         store,
@@ -392,6 +398,7 @@ impl App {
             self.go_to(mode);
             self.show_cursor();
         }
+        let mut push = Push::default();
         let held = self.clicked.or_else(|| self.keyboard.direction()).or_else(|| self.devices.direction()).filter(|_| self.menu.is_open());
         if let Some(press) = self.repeat.advance(held, dt) {
             self.press(press);
@@ -402,11 +409,13 @@ impl App {
             let controller = self.devices.controls().filter(|_| self.focused);
             self.game.advance(choose(self.keyboard.controls(), controller), dt);
             self.sound.hear(&self.game);
+            push = self.feel.watch(&self.game.car, dt);
             if self.radio.listen(&self.game, dt) {
                 self.sound.ring(Chime::Radio);
             }
             self.count(dt);
         }
+        self.shake(push);
         self.game.dress = self.menu.trying(&self.profile.wallet.dress());
         if self.menu.settings.scale == 0 && self.renderer.is_some() && self.focused {
             self.governor.watch(dt);
@@ -742,8 +751,19 @@ impl App {
         hit(Vec2::new(screen.config.width as f32, screen.config.height as f32), &self.menu, self.cursor)
     }
 
+    fn shake(&mut self, push: Push) {
+        let strength = if self.focused { self.menu.settings.force as f32 / 100.0 } else { 0.0 };
+        let way = if self.menu.settings.flipped { -1.0 } else { 1.0 };
+        self.plugs.shake(push.low * strength, push.high * strength);
+        self.force.push(push.turn * strength * way);
+    }
+
     fn poll(&mut self, dt: f32) {
-        for signal in self.plugs.poll() {
+        let signals = self.plugs.poll();
+        if let (true, Some(window)) = (signals.iter().any(|signal| matches!(signal, Signal::Connected { .. })), &self.window) {
+            self.force.find(window);
+        }
+        for signal in signals {
             let (before, unknown) = (self.devices.controls().is_some(), self.devices.unknown().is_some());
             let command = self.devices.apply(signal);
             if self.devices.unknown().is_some() && !unknown {

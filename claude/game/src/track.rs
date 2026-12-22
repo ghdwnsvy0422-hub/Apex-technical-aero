@@ -55,6 +55,12 @@ pub enum Surface {
     Grass,
 }
 
+pub const KERB_PITCH: f32 = 0.5;
+const KERB_RIDGE: f32 = 0.014;
+const ROAD_BUMPS: f32 = 0.006;
+const STREET_BUMPS: f32 = 0.013;
+const LOOSE_BUMPS: f32 = 0.035;
+
 impl Surface {
     pub fn grip(self) -> f32 {
         match self {
@@ -722,6 +728,17 @@ impl Track {
         let across = (right - left) / (2.0 * reach);
         let normal = (Vec3::Y - sample.right * across - sample.tangent * climb).normalize();
         (height, normal, surface, located)
+    }
+
+    pub fn bump(&self, at: &Located, surface: Surface) -> f32 {
+        let wave = |pitch: f32, seed: f32| value_noise(at.s / pitch, at.d * 0.6 + seed) - 0.5;
+        let road = if self.street { STREET_BUMPS } else { ROAD_BUMPS };
+        match surface {
+            Surface::Road => road * (wave(9.0, 0.0) + 0.5 * wave(2.2, 31.0)),
+            Surface::Asphalt => 1.5 * road * (wave(9.0, 0.0) + 0.5 * wave(2.2, 31.0)),
+            Surface::Kerb => KERB_RIDGE * 0.5 * (at.s / KERB_PITCH * std::f32::consts::TAU).sin(),
+            Surface::Gravel | Surface::Grass => LOOSE_BUMPS * (wave(5.0, 57.0) + 0.5 * wave(1.6, 83.0)),
+        }
     }
 
     pub fn terrain_height(&self, x: f32, z: f32) -> (f32, f32) {
