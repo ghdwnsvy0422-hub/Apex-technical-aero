@@ -15,6 +15,8 @@ from drive_window import GAME, Session, controls, quit_key
 WINE = os.environ.get("WINE", "/usr/lib/wine/wine64")
 KEPT = ["PATH", "LANG", "WGPU_BACKEND", "WGPU_DX12_COMPILER", "WINEDLLOVERRIDES", "LP_NUM_THREADS"]
 
+DRIVEN = ["--track=aurora_speedway", "--size=640x360", "--quality=low", "--cars=1"]
+
 RECORDS = {
     "profile.json": {
         "races": 12,
@@ -46,6 +48,7 @@ class Windows(Session):
             with zipfile.ZipFile(archive) as packed:
                 packed.extractall(self.folder.parent)
         self.output, self.frame, self.count, self.held, self.window = [], {}, 0, set(), ""
+        self.gaps, self.seen = [], time.monotonic()
         command = [WINE, "start", "/wait", "/unix", str(self.folder / "Apex.exe")] if clicked else [WINE, str(self.folder / "Apex.exe"), "--trace"]
         self.game = subprocess.Popen([*command, *options], cwd=home, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         threading.Thread(target=self.listen, daemon=True).start()
@@ -138,6 +141,8 @@ def main():
     parser.add_argument("--limit", type=float, default=600)
     parser.add_argument("options", nargs="*")
     found = parser.parse_args()
+    if found.check == "driven" and not found.options:
+        found.options = DRIVEN
     session = Windows(found.archive, found.options, found.check != "driven", found.check == "lost", RECORDS if found.check == "upgraded" else None)
     try:
         if found.check == "clicked":
