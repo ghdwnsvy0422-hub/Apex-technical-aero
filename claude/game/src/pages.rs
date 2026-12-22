@@ -115,11 +115,12 @@ fn heading(page: Page, mode: Mode) -> &'static str {
         Page::Confirm => "구매 확인",
         Page::Credits => "크레딧 충전",
         Page::Keys => "키 바꾸기",
+        Page::School => "연습",
         Page::Sound => "소리",
         Page::Aids => "운전 보조",
         Page::Records => "기록",
         Page::Result => "레이스 결과",
-        Page::Pause if mode == Mode::Free => "주행 멈춤",
+        Page::Pause if mode.is_alone() => "주행 멈춤",
         Page::Pause => "레이스 멈춤",
     }
 }
@@ -190,6 +191,12 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Keys => "키 바꾸기",
         Item::Key(action) => action_name(action),
         Item::Usual => "처음 키로 되돌리기",
+        Item::School if page == Page::Result => "다른 연습 고르기",
+        Item::School => "연습",
+        Item::Lesson(0) => "1. 운전 익히기",
+        Item::Lesson(1) => "2. 짧은 레이스",
+        Item::Lesson(2) => "3. 예선과 피트",
+        Item::Lesson(_) => "4. 차 세팅 만들기",
     }
 }
 
@@ -216,7 +223,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Units => "계기판의 속도를 표시하는 단위입니다.",
         Item::Frames => "오른쪽 위에 초당 화면 수를 보여 줍니다.",
         Item::Resume => "멈춘 곳에서 이어 달립니다.",
-        Item::Restart if mode == Mode::Free => "출발선에서 다시 달립니다.",
+        Item::Restart if mode.is_alone() => "출발선에서 다시 달립니다.",
         Item::Restart => "레이스를 처음부터 다시 시작합니다.",
         Item::Change => "서킷, 팀, 타이어를 다시 고릅니다.",
         Item::Leave if page == Page::Result => "결과는 저장되었습니다.",
@@ -249,6 +256,11 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Keys => "키보드로 달릴 때 쓰는 키를 고릅니다.",
         Item::Key(Action::Throttle | Action::Brake | Action::Left | Action::Right) => "화살표 키는 언제나 함께 쓸 수 있습니다.",
         Item::Key(_) => "Enter를 누른 뒤 새 키를 누르면 바뀝니다.",
+        Item::School => "화면의 안내를 따라 하나씩 배웁니다.",
+        Item::Lesson(0) => "혼자 달리며 출발, 코너, 부스트를 배웁니다.",
+        Item::Lesson(1) => "느린 상대 세 대와 두 바퀴를 겨룹니다.",
+        Item::Lesson(2) => "예선부터 타이어 교체까지 한 판을 모두 해 봅니다.",
+        Item::Lesson(_) => "몇 판 달려 본 뒤에 하면 좋습니다. 추천을 누르면 쉽습니다.",
         Item::Usual => "모든 키를 처음 상태로 되돌립니다.",
         Item::Records => "등급 점수와 서킷마다 가장 빠른 기록입니다.",
         Item::Ranked => "모르는 서킷에서 비슷한 상대와 점수를 겁니다.",
@@ -267,7 +279,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
 
 fn row(item: Item, page: Page) -> (f32, f32) {
     match page {
-        Page::Main => (74.0, 40.0),
+        Page::Main => (66.0, 37.0),
         Page::Pause | Page::Result => (84.0, 40.0),
         Page::Race if item == Item::Go => (70.0, 32.0),
         Page::Race | Page::Keys => (56.0, 25.0),
@@ -291,7 +303,7 @@ pub fn slots(size: Vec2, menu: &Menu) -> Vec<Slot> {
     let mut y = first_row(page);
     let mut made = Vec::new();
     for &item in menu.items() {
-        if matches!(item, Item::Go | Item::Ready) || (item == Item::Back && matches!(page, Page::Settings | Page::Sound | Page::Aids | Page::Shop | Page::Credits)) || matches!(item, Item::Deal | Item::Advise | Item::Usual) {
+        if matches!(item, Item::Go | Item::Ready) || (item == Item::Back && matches!(page, Page::Settings | Page::Sound | Page::Aids | Page::Shop | Page::Credits | Page::School)) || matches!(item, Item::Deal | Item::Advise | Item::Usual) {
             y += 22.0;
         }
         let height = row(item, page).0;
@@ -411,7 +423,7 @@ impl View<'_> {
         canvas.text(advice, grid.at(MARGIN, 960.0), Face::Text, 24.0 * u, 0.0, white);
         self.hints(canvas, page, grid, soft);
         match page {
-            Page::Main | Page::Settings | Page::Sound | Page::Aids | Page::Keys => self.entry(canvas, menu, grid, tint),
+            Page::Main | Page::Settings | Page::Sound | Page::Aids | Page::Keys | Page::School => self.entry(canvas, menu, grid, tint),
             Page::Garage => self.garage(canvas, menu, grid, tint),
             Page::Prepare => self.prepare(canvas, menu, grid, tint),
             Page::Records => self.records(canvas, grid, tint),
@@ -433,7 +445,7 @@ impl View<'_> {
 
     fn hints(&self, canvas: &mut Canvas, page: Page, grid: Grid, colour: Colour) {
         let keys = if self.pad { ["↑↓", "←→", "A", "B"] } else { ["↑↓", "←→", "Enter", "Esc"] };
-        let change = !matches!(page, Page::Main | Page::Pause | Page::Result | Page::Records | Page::Keys | Page::Confirm);
+        let change = !matches!(page, Page::Main | Page::Pause | Page::Result | Page::Records | Page::Keys | Page::Confirm | Page::School);
         let back = if page == Page::Pause { "계속" } else if page == Page::Result { "닫기" } else { "뒤로" };
         let u = grid.unit;
         let mut x = MARGIN * u;
@@ -475,6 +487,14 @@ impl View<'_> {
             let waiting = menu.asking() == Some(action);
             let name = if waiting { "..." } else { menu.settings.keys.name(action) };
             canvas.text(name, Vec2::new(area.x + area.w - inset, baseline), Face::Title, height * u, 1.0, if waiting { tint } else { white });
+        }
+        let tag = match slot.item {
+            Item::Lesson(number) if self.profile.lessons.contains(&number) => Some(("마침", hex(GOOD, 1.0))),
+            Item::School if page == Page::Main && self.profile.races == 0 && self.profile.lessons.is_empty() => Some(("처음이면 여기부터", tint)),
+            _ => None,
+        };
+        if let Some((words, colour)) = tag {
+            canvas.text(words, Vec2::new(area.x + area.w - inset, area.middle().y + 24.0 * u * 0.36), Face::Text, 24.0 * u, 1.0, colour);
         }
         let Some([left, right]) = slot.arrows else { return };
         let arrow = if focused { white } else { hex(SOFT, 0.45) };
@@ -853,6 +873,16 @@ impl View<'_> {
             let size = canvas.fit(line, face, size * u, room);
             canvas.text(line, grid.at(inset, y + 56.0 + k as f32 * 50.0), face, size, 0.0, white);
         }
+    }
+
+    pub fn teach(&self, canvas: &mut Canvas, words: &str) {
+        let grid = Grid::new(self.size);
+        let u = grid.unit;
+        let size = canvas.fit(words, Face::Title, 34.0 * u, self.size.x * 0.6 - 72.0 * u);
+        let wide = canvas.width(words, Face::Title, size) + 72.0 * u;
+        let area = Area::new((self.size.x - wide) * 0.5, 160.0 * u, wide, 84.0 * u);
+        canvas.fill(area, hex(NIGHT, PANEL));
+        canvas.text(words, Vec2::new(area.middle().x, area.middle().y + size * 0.36), Face::Title, size, 0.5, hex(WHITE, 1.0));
     }
 
     pub fn loading(&self, canvas: &mut Canvas, circuit: &Circuit, seconds: f32) {

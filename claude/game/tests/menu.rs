@@ -2,6 +2,7 @@ use apex::canvas::Canvas;
 use apex::course::BUNDLED;
 use apex::game::Game;
 use apex::input::{menu_key, Command, Keyboard};
+use apex::lesson::{CIRCUIT, LESSONS};
 use apex::menu::{circuits, Act, Item, Menu, Mode, Page, Press, Repeat, Settings};
 use apex::pads::{Devices, Part, Signal};
 use apex::pages::{hit, slots, stage, Standing, View};
@@ -17,8 +18,8 @@ use apex::track::Track;
 use glam::{Mat4, Vec2, Vec3};
 use serde_json::json;
 
-const PAGES: [Page; 15] = [
-    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits, Page::Keys,
+const PAGES: [Page; 16] = [
+    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits, Page::Keys, Page::School,
 ];
 const SIZES: [(f32, f32); 7] = [(1280.0, 720.0), (1920.0, 1080.0), (3840.0, 2160.0), (3440.0, 1440.0), (5120.0, 1440.0), (1024.0, 768.0), (800.0, 1200.0)];
 
@@ -73,7 +74,7 @@ fn summary() -> Summary {
 fn a_fresh_menu_starts_a_race_or_a_free_drive() {
     let mut menu = menu();
     assert_eq!(menu.page(), Some(Page::Main));
-    assert_eq!(menu.items(), [Item::Ranked, Item::Race, Item::Free, Item::Shop, Item::Records, Item::Settings, Item::Quit]);
+    assert_eq!(menu.items(), [Item::Ranked, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit]);
     assert_eq!(choose(&mut menu, Item::Race), None);
     assert_eq!(menu.page(), Some(Page::Race));
     assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(Mode::Race)));
@@ -658,4 +659,26 @@ fn a_key_is_changed_by_choosing_it_and_pressing_the_new_one() {
     assert_eq!(menu.said(), None);
     choose(&mut menu, Item::Usual);
     assert_eq!(menu.settings.keys, Keys::default());
+}
+
+#[test]
+fn lessons_start_on_their_own_circuit_and_lead_back_to_the_list() {
+    let mut menu = menu();
+    let chosen = menu.settings.clone();
+    choose(&mut menu, Item::School);
+    assert_eq!(menu.page(), Some(Page::School));
+    assert_eq!(choose(&mut menu, Item::Lesson(1)), Some(Act::Start(Mode::School(1))));
+    assert_eq!((menu.mode(), menu.circuit().id.as_str(), menu.is_open()), (Mode::School(1), CIRCUIT, false));
+    assert_eq!(menu.settings, chosen);
+    menu.pause();
+    assert_eq!(menu.items(), [Item::Resume, Item::Restart, Item::Settings, Item::Leave]);
+    menu.open(Page::Result);
+    choose(&mut menu, Item::School);
+    assert_eq!(choose(&mut menu, Item::Lesson(0)), Some(Act::Start(Mode::School(0))));
+    menu.pause();
+    assert_eq!(choose(&mut menu, Item::Leave), Some(Act::Leave));
+    assert_eq!(menu.circuit().id, chosen.circuit);
+    choose(&mut menu, Item::School);
+    assert_eq!(choose(&mut menu, Item::Lesson(LESSONS)), None);
+    assert_eq!(menu.page(), Some(Page::Garage));
 }

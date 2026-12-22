@@ -397,14 +397,14 @@ def menu(session, pictures):
                 session.send("Button", device=1, code=pad[part], down=down, part=part)
         session.wait(lambda: session.frame["page"] == to, 120, f"the {to} page after {parts}")
 
-    tap("Down", "Down", "Down", "Down", "Down", "Accept", to="Settings")
+    tap(*["Down"] * 6, "Accept", to="Settings")
     tap("Down", "Down", "Down", "Down", "Accept", to="Sound")
     tap("Right", "Back", to="Settings")
     tap("Back", to="Main")
     session.wait(lambda: saved(session).get("volume") == 85, 20, "the volume to be saved")
     tap("Up", "Accept", to="Records")
     tap("Back", to="Main")
-    tap("Up", "Up", "Accept", to="Free")
+    tap("Up", "Up", "Up", "Accept", to="Free")
     session.axis(1, 1, -1, "Along")
     session.axis(1, 1, 0, "Along")
     tap("Right", "Accept", "Accept", to="None")
@@ -414,8 +414,8 @@ def menu(session, pictures):
     tap("Pause", to="Pause")
     tap("Up", "Accept", to="Main")
     print("pad ok")
-    middle(session, 400, 510)
-    middle(session, 402, 512)
+    middle(session, 400, 482)
+    middle(session, 402, 484)
     session.xdo("click", 1)
     session.wait(lambda: session.frame["page"] == "Race", 20, "a click to open the race page")
     middle(session, 718, 442)
@@ -456,7 +456,7 @@ def shop(session):
         return json.loads(path.read_text())["wallet"] if path.exists() else {}
 
     session.frames(2)
-    page(session, "Down", "Down", "Down", "Return", to="Shop")
+    page(session, *["Down"] * 4, "Return", to="Shop")
     page(session, "Down", "Down", "Down", "Return", to="Credits")
     session.xdo("key", "Down", "Return")
     session.wait(lambda: wallet().get("credits") == 1000 and not wallet()["orders"], 20, "the test payment")
@@ -481,13 +481,13 @@ def shop(session):
 
 def keys(session):
     session.frames(2)
-    page(session, *["Down"] * 5, "Return", to="Settings")
+    page(session, *["Down"] * 6, "Return", to="Settings")
     page(session, *["Down"] * 6, "Return", to="Keys")
     session.xdo("key", "Return", "i")
     session.wait(lambda: saved(session).get("keys", {}).get("throttle") == "I", 20, "the new key to be saved")
     page(session, "Escape", to="Settings")
     page(session, "Escape", to="Main")
-    page(session, "Up", "Up", "Up", "Return", to="Free")
+    page(session, *["Up"] * 4, "Return", to="Free")
     page(session, *["Down"] * 6, "Return", to="None")
     session.hold({"w"})
     session.frames(5)
@@ -497,6 +497,31 @@ def keys(session):
     session.wait(lambda: float(session.frame["kph"]) > 40, 60, "the new key to drive")
     session.hold(set())
     print("keys ok")
+    page(session, "Escape", to="Pause")
+    page(session, "Up", "Return", to="Main")
+    session.xdo("key", "Up", "Return")
+    ended(session)
+
+
+def school(session, pictures):
+    session.frames(2)
+    page(session, *["Down"] * 3, "Return", to="School")
+    page(session, "Return", to="None")
+    if session.frame["track"] != "spielberg" or session.frame["cars"] != "1":
+        raise SystemExit(f"the lesson did not start: {session.frame}")
+    session.hold({"w"})
+    session.wait(lambda: float(session.frame["kph"]) > 110, 60, "speed")
+    session.frames(3)
+    if pictures:
+        session.picture(Path(pictures) / "school.png")
+    session.hold(set())
+    page(session, "Escape", to="Pause")
+    page(session, "Up", "Return", to="Main")
+    page(session, *["Down"] * 3, "Return", to="School")
+    page(session, "Down", "Return", to="None")
+    if session.frame["cars"] != "4" or session.frame["phase"] != "Grid":
+        raise SystemExit(f"the short race did not start: {session.frame}")
+    print("school ok")
     page(session, "Escape", to="Pause")
     page(session, "Up", "Return", to="Main")
     session.xdo("key", "Up", "Return")
@@ -517,14 +542,14 @@ def kept(session, wanted):
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu", "ranked", "shop", "keys"])
+    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu", "ranked", "shop", "keys", "school"])
     parser.add_argument("--pictures")
     parser.add_argument("--size", default="320x180")
     parser.add_argument("--limit", type=float, default=560)
     found = parser.parse_args()
     options = ["--quality=" + ("low" if found.check == "views" else "draft")] + (["--drop-device=1.5"] if found.check == "device" else [])
     options += ["--cars=8", "--laps=1"] if found.check == "race" else ["--cars=1"]
-    if found.check in ["menu", "ranked", "shop", "keys"]:
+    if found.check in ["menu", "ranked", "shop", "keys", "school"]:
         options = options[:1]
     session = Session(options, found.size)
     try:
@@ -544,6 +569,9 @@ def main():
             return
         elif found.check == "keys":
             keys(session)
+            return
+        elif found.check == "school":
+            school(session, found.pictures)
             return
         elif found.check == "ranked":
             ranked(session)

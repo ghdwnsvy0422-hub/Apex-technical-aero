@@ -7,7 +7,7 @@ use crate::rival::HARDEST;
 use crate::shop::Wallet;
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const FILE: &str = "profile.json";
 const REMEMBERED: usize = 6;
@@ -35,6 +35,7 @@ pub struct Profile {
     pub circuits: BTreeMap<String, Record>,
     pub recent: Vec<String>,
     pub wallet: Wallet,
+    pub lessons: BTreeSet<usize>,
 }
 
 #[derive(Clone, PartialEq, Debug)]

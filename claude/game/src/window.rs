@@ -6,6 +6,7 @@ use crate::game::{parade, Game, View};
 use crate::gpu::Gpu;
 use crate::hud::Status;
 use crate::assets::Sky;
+use crate::lesson::Lesson;
 use crate::input::{choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
@@ -84,7 +85,7 @@ impl Launch {
         game.set_aids(chosen.aids);
         game.shake = chosen.shake;
         game.pit_key = chosen.keys.name(Action::Pit);
-        if mode != Mode::Free && self.start.is_none() {
+        if !mode.is_alone() && self.start.is_none() {
             let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
             game.begin(chosen.cars, chosen.level, chosen.laps, seed, chosen.qualifying);
         }
@@ -143,6 +144,7 @@ struct App {
     profile: Profile,
     till: TestTill,
     summary: Option<Summary>,
+    lesson: Option<Lesson>,
     ended: Option<f32>,
     record: bool,
     notice: Option<(String, Instant)>,
@@ -189,6 +191,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         profile: Profile::load(&store),
         till: TestTill,
         summary: None,
+        lesson: None,
         ended: None,
         record: false,
         store,
@@ -416,7 +419,7 @@ impl App {
             if self.launch.hud && !open {
                 let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
                 let help = if self.devices.controls().is_some() { PAD_HELP.to_string() } else { help(&self.keyboard.keys) };
-                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && !game.autopilot).then_some(help.as_str()));
+                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && !game.autopilot && self.lesson.is_none()).then_some(help.as_str()));
                 let prompt = self.devices.prompt();
                 let board = game.board();
                 let status = Status {
@@ -458,7 +461,11 @@ impl App {
         } else if self.renderer.is_none() {
             pages.loading(&mut self.canvas, self.menu.circuit(), self.waited);
         }
-        if open || self.renderer.is_none() {
+        let taught = self.lesson.as_ref().filter(|_| !open && self.renderer.is_some()).and_then(|lesson| lesson.words(game, &self.keyboard.keys, self.devices.controls().is_some()));
+        if let Some(words) = &taught {
+            pages.teach(&mut self.canvas, words);
+        }
+        if open || self.renderer.is_none() || taught.is_some() {
             screen.overlay.draw(&target, size, &mut self.canvas, self.renderer.is_none());
         }
         self.window.as_ref().expect("window").pre_present_notify();
@@ -491,6 +498,7 @@ impl App {
         }
         if matches!(act, Some(Act::Restart | Act::Leave)) {
             self.forget();
+            self.lesson = self.lesson.take().filter(|_| act == Some(Act::Restart)).map(|lesson| Lesson::new(lesson.number));
         }
         match act {
             Some(Act::Start(mode)) => self.go_to(mode),
@@ -499,6 +507,7 @@ impl App {
                 let view = self.game.view;
                 self.game = self.launch.game(self.game.track.clone(), &self.raced(), Mode::Free);
                 self.game.view = view;
+                self.tune();
             }
             Some(Act::Leave) => {
                 self.launch.view = self.game.view;
@@ -562,6 +571,10 @@ impl App {
         let chosen = Settings { circuit: self.menu.circuit().id.clone(), ..self.menu.settings.clone() };
         match mode {
             Mode::Ranked => Settings { cars: RIVALS + 1, laps: RANKED_LAPS, level: self.profile.level(), qualifying: true, ..chosen },
+            Mode::School(number) => {
+                let plan = Lesson::new(number).plan();
+                Settings { cars: plan.cars, laps: plan.laps, level: plan.level, qualifying: plan.qualifying, aids: plan.aids, ..chosen }
+            }
             _ => chosen,
         }
     }
@@ -576,6 +589,7 @@ impl App {
                 self.launch.view = self.game.view;
                 self.launch.start = None;
                 self.game = self.launch.game(track, &agreed, mode);
+                self.lesson = if let Mode::School(number) = mode { Some(Lesson::new(number)) } else { None };
                 self.light();
                 if !same {
                     self.load();
@@ -617,7 +631,7 @@ impl App {
         let chosen = &self.menu.settings;
         let part = |value: u32| value as f32 / 100.0;
         self.sound.set_mix(Mix { master: part(chosen.volume), engine: part(chosen.engine), others: part(chosen.others), effects: part(chosen.effects), crowd: part(chosen.crowd) });
-        self.game.set_aids(self.menu.settings.aids);
+        self.game.set_aids(self.agreed(self.menu.mode()).aids);
         self.game.shake = self.menu.settings.shake;
         self.game.pit_key = self.menu.settings.keys.name(Action::Pit);
         self.keyboard.keys = self.menu.settings.keys.clone();
@@ -627,6 +641,12 @@ impl App {
     }
 
     fn count(&mut self, dt: f32) {
+        if let Some(lesson) = self.lesson.as_mut().filter(|lesson| !lesson.is_over()) {
+            lesson.watch(&self.game, dt);
+            if lesson.is_over() && self.profile.lessons.insert(lesson.number) {
+                self.keep_profile();
+            }
+        }
         if let Some(best) = self.game.fresh_best() {
             self.record |= self.profile.lap(&self.game.track.id, best);
             self.keep_profile();
@@ -734,6 +754,7 @@ impl App {
         let ranked = self.menu.mode() == Mode::Ranked;
         match command {
             Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if ranked => self.say("NOT IN A RANKED RACE"),
+            Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if self.lesson.is_some() => self.say("NOT DURING A LESSON"),
             Command::Press(Press::Accept) if self.devices.prompt().is_none() => self.go_on(),
             Command::Press(_) => {}
             Command::Pause => {

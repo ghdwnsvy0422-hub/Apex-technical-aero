@@ -1,6 +1,7 @@
 use crate::course::{Course, BUNDLED, SPACING};
 use crate::assist::Aids;
 use crate::input::{key_name, Action, Bound, Keys};
+use crate::lesson::{CIRCUIT, LESSONS};
 use crate::light::times;
 use crate::rival::{Course as Road, HARDEST};
 use crate::setup::{advise, Advice, Kit, Setup};
@@ -239,6 +240,13 @@ pub enum Mode {
     Ranked,
     Race,
     Free,
+    School(usize),
+}
+
+impl Mode {
+    pub fn is_alone(self) -> bool {
+        matches!(self, Mode::Free | Mode::School(0))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -258,6 +266,7 @@ pub enum Page {
     Confirm,
     Credits,
     Keys,
+    School,
 }
 
 impl Page {
@@ -278,7 +287,8 @@ impl Page {
             "confirm" => Ok(Page::Confirm),
             "credits" => Ok(Page::Credits),
             "keys" => Ok(Page::Keys),
-            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits, keys")),
+            "school" => Ok(Page::School),
+            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits, keys, school")),
         }
     }
 
@@ -286,8 +296,11 @@ impl Page {
         match self {
             Page::Pause if mode == Mode::Ranked => &[Item::Resume, Item::Settings, Item::Leave],
             Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Leave],
+            Page::Pause if matches!(mode, Mode::School(_)) => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
+            Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Leave],
+            Page::School => &[Item::Lesson(0), Item::Lesson(1), Item::Lesson(2), Item::Lesson(LESSONS), Item::Back],
             Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Ready, Item::Back],
-            Page::Main => &[Item::Ranked, Item::Race, Item::Free, Item::Shop, Item::Records, Item::Settings, Item::Quit],
+            Page::Main => &[Item::Ranked, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit],
             Page::Shop => &[Item::Kind, Item::Goods, Item::Deal, Item::Credits, Item::Back],
             Page::Confirm => &[Item::Back, Item::Pay],
             Page::Credits => &[Item::Pack, Item::Order, Item::Back],
@@ -374,6 +387,8 @@ pub enum Item {
     Keys,
     Key(Action),
     Usual,
+    School,
+    Lesson(usize),
 }
 
 const KEY_ROWS: [Item; Action::ALL.len() + 2] = {
@@ -662,6 +677,16 @@ impl Menu {
                 }
             }
             Item::Ranked => return Some(Act::Match),
+            Item::School => self.open(Page::School),
+            Item::Lesson(number) if number < LESSONS => {
+                self.matched = Some(Match { circuit: CIRCUIT.into(), left: PREPARING });
+                self.mode = Mode::School(number);
+                return self.close(Act::Start(self.mode));
+            }
+            Item::Lesson(_) => {
+                self.matched = None;
+                self.open(Page::Garage);
+            }
             Item::Keys => self.open(Page::Keys),
             Item::Key(action) => self.asking = Some(action),
             Item::Usual => self.settings.keys = Keys::default(),

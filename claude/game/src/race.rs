@@ -292,6 +292,10 @@ impl Race {
         }
     }
 
+    pub fn hold(&self) -> f32 {
+        self.hold
+    }
+
     pub fn waiting(&self) -> Option<f32> {
         Some(self.prepared - self.clock).filter(|left| *left > 0.0)
     }
