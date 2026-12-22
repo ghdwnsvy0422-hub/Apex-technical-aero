@@ -1117,6 +1117,8 @@ fn person(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   let side = select(floor(max(in.uv.y, 0.0) + 0.5), frame.viewport.w, in.uv.y > 89.5);
   var dress = team_tones(u32(side));
   let outfit = paint[OWN * HEADER + 16u];
+  let bright = dot(dress.back, vec3f(0.2126, 0.7152, 0.0722));
+  if (bright > 0.42 && dot(dress.ink, vec3f(0.2126, 0.7152, 0.0722)) < bright) { dress = Tones(dress.ink, dress.back); }
   if (abs(outfit.w - 1.0 - side) < 0.5) { dress.back = outfit.rgb; }
   let skin = mix(vec3f(0.40, 0.235, 0.165), vec3f(0.095, 0.050, 0.032), depth * depth);
   let hair = mix(vec3f(0.012, 0.009, 0.007), mix(vec3f(0.11, 0.065, 0.032), vec3f(0.22, 0.21, 0.20), step(0.93, depth)), step(0.72, depth));
@@ -1576,7 +1578,9 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let side = select(floor(max(in.uv.y, 0.0) + 0.5), frame.viewport.w, in.uv.y > 89.5);
       var dress = team_tones(u32(side));
       let outfit = paint[OWN * HEADER + 16u];
-      if (abs(outfit.w - 1.0 - side) < 0.5) { dress.back = outfit.rgb; }
+      let bright = dot(dress.back, vec3f(0.2126, 0.7152, 0.0722));
+  if (bright > 0.42 && dot(dress.ink, vec3f(0.2126, 0.7152, 0.0722)) < bright) { dress = Tones(dress.ink, dress.back); }
+  if (abs(outfit.w - 1.0 - side) < 0.5) { dress.back = outfit.rgb; }
       let shirt = select(shirt_colour(fract(tone * 7.31 + depth * 3.17), depth), mix(dress.back, dress.ink * 0.5, step(0.75, fract(tone * 5.3))), crew);
       let skin = mix(vec3f(0.36, 0.21, 0.145), vec3f(0.10, 0.052, 0.032), depth * depth);
       let hair = mix(vec3f(0.012, 0.009, 0.007), vec3f(0.10, 0.060, 0.030), step(0.75, depth));

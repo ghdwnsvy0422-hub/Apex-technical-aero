@@ -65,7 +65,7 @@ impl Kit<'_> {
         let half = units as f32 * wide * 0.5;
         self.mesh.block(frame, b(-0.36, 0.10, -half), b(0.36, 0.96, half), m::DARK);
         self.mesh.block(frame, b(-0.39, 0.96, -half - 0.02), b(0.38, 1.0, half + 0.02), m::STEEL);
-        self.painted(frame, b(-0.372, 0.86, -half), b(-0.361, 0.945, half));
+        self.painted(frame, b(-0.375, 0.86, 0.01 - half), b(-0.34, 0.945, half - 0.01));
         for unit in 0..units {
             let z = -half + unit as f32 * wide;
             for (y, tall) in [(0.13, 0.26), (0.41, 0.17), (0.60, 0.11), (0.73, 0.11)] {

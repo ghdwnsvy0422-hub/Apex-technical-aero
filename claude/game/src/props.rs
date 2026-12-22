@@ -1,5 +1,6 @@
 use crate::course::{Gate, House, Roof, Trim};
 use crate::light::Lamp;
+use crate::gear::Kit;
 use crate::people::{distant, fan, figure, Pose, Who};
 use crate::mesh::{material as m, Bounds, Frame, Mesh};
 use crate::track::{mix, value_noise, Sample, Track};
@@ -463,9 +464,29 @@ impl Props<'_> {
         let boom = 3.05;
         mesh.rod(frame.at(b(0.4, boom, 0.0)), frame.at(b(-6.4, boom + 0.15, 0.0)), 0.05, 8, m::DARK);
         mesh.rod(frame.at(b(-1.6, 4.3, 0.0)), frame.at(b(-5.2, boom + 0.12, 0.0)), 0.015, 5, m::STEEL);
-        for z in [-1.0, 1.0] {
-            mesh.rod(frame.at(b(-6.2, boom + 0.14, 0.0)), frame.at(b(-6.2, 1.3, z)), 0.012, 5, m::DARK);
+        for x in [-6.2, -2.4] {
+            mesh.block(frame, b(x - 0.09, boom + 0.02, -1.15), b(x + 0.09, boom + 0.16, 1.15), m::DARK);
         }
+        for (x, z) in [(-6.2, -1.05), (-6.2, 1.05), (-2.4, -1.05), (-2.4, 1.05)] {
+            let turn = |k: usize| {
+                let (s, c) = (k as f32 * 1.4).sin_cos();
+                frame.at(b(x + c * 0.05, boom + 0.02 - k as f32 * 0.062, z + s * 0.05))
+            };
+            for k in 0..22 {
+                mesh.rod(turn(k), turn(k + 1), 0.011, 4, m::DARK);
+            }
+            Kit { mesh: &mut *mesh, frame, team: team as f32 }.wheel_gun(frame, b(x, 1.62, z));
+        }
+        let mut kit = Kit { mesh, frame, team: team as f32 };
+        kit.cabinet(kit.at(b(8.4, 0.03, 0.2), 0.0), 2);
+        match slot {
+            0 => kit.tyre_trolley(kit.at(b(1.7, 0.03, 0.45 - half + 1.3), 1.45), 1.0),
+            1 => kit.jack(kit.at(b(1.3, 0.03, -0.3), 0.3)),
+            2 => kit.spare_nose(kit.at(b(2.4, 0.03, half - 1.7), 0.2)),
+            _ => kit.tyre_trolley(kit.at(b(1.7, 0.03, half - 1.3), -1.45), 0.0),
+        }
+        kit.extinguisher(kit.at(b(0.75, 0.03, half - 0.35), 0.0));
+        let mesh = self.bucket(s);
         for (k, [x, z, tone, turn]) in crew.into_iter().enumerate() {
             let at = if k == 3 { b(-0.3 - x * 0.9, 0.0, (z - 0.5) * 5.0) } else { b(1.2 + x * 6.0, 0.03, (z - 0.42) * 4.0) };
             bystander(mesh, turned(frame, at, turn * std::f32::consts::TAU), Vec2::new(6.0 + tone * 0.9, team as f32), tone);
@@ -592,7 +613,7 @@ impl Props<'_> {
         }
         mesh.block(stand, b(-0.8, 2.75, -2.7), b(1.4, 2.95, 2.7), m::WHITE);
         mesh.quad(
-            [b(1.42, 2.45, -2.7), b(1.42, 2.45, 2.7), b(1.42, 2.95, 2.7), b(1.42, 2.95, -2.7)].map(|c| stand.at(c)),
+            [b(1.42, 2.45, 2.7), b(1.42, 2.45, -2.7), b(1.42, 2.95, -2.7), b(1.42, 2.95, 2.7)].map(|c| stand.at(c)),
             [Vec2::new(0.25, row), Vec2::new(0.75, row), Vec2::new(0.75, row + 0.999), Vec2::new(0.25, row + 0.999)],
             material,
         );
