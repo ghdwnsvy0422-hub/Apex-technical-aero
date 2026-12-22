@@ -1,9 +1,12 @@
+use crate::light::Lamp;
 use crate::mesh::{material as m, Bounds, Frame, Mesh};
 use crate::track::{mix, value_noise, Sample, Track, PIT_WALL};
 use crate::world::{Chunk, Random};
 use glam::{Vec2, Vec3};
 
 pub const BOARD_COUNT: u32 = 16;
+const POST_GAP: f32 = 34.0;
+const MAST: f32 = 17.0;
 
 struct Props<'a> {
     track: &'a Track,
@@ -209,9 +212,7 @@ impl Props<'_> {
         let sign = if side == 0 { -1.0 } else { 1.0 };
         let bays = (length / 6.0).round() as usize;
         let bay = length / bays as f32;
-        let probes = 40;
-        let wall = (0..=probes).map(|k| track.at(s0 + length * k as f32 / probes as f32).barrier[side]).fold(0.0, f32::max);
-        let reach = sign * (wall + gap);
+        let reach = sign * stand_reach(track, s0, length, side, gap);
         let place = |s: f32, x: f32, y: f32| {
             let sample = track.at(s);
             let (height, _) = track.profile(&sample, reach);
@@ -223,7 +224,7 @@ impl Props<'_> {
         let front = 2.2;
         let top = front + rows as f32 * rise;
         let back = depth + 0.4;
-        let roof = top + 4.2;
+        let roof = stand_roof(rows);
         for i in 0..bays {
             let s = s0 + i as f32 * bay;
             let e = s + bay;
@@ -536,6 +537,60 @@ impl Props<'_> {
         mesh.block(frame, b(-0.4, -0.6, -4.4), b(2.8, 0.5, 4.4), m::CONCRETE);
     }
 
+    fn floodlights(&mut self) -> Vec<Lamp> {
+        let track = self.track;
+        let count = (track.length / POST_GAP).round() as usize;
+        let gap = track.length / count as f32;
+        let mut lamps = Vec::new();
+        for i in 0..count {
+            let s = (i as f32 + 0.5) * gap;
+            let sample = track.at(s);
+            let stand = STANDS.iter().find(|(start, length, ..)| (s - start).rem_euclid(track.length) < *length);
+            let side = match stand {
+                Some(_) => 0,
+                None if track.pit_share(&sample, 1) > 0.0 => 0,
+                None if track.pit_share(&sample, 0) > 0.0 => 1,
+                None => (sample.barrier[1] < sample.barrier[0]) as usize,
+            };
+            let sign = if side == 0 { -1.0 } else { 1.0 };
+            let head = match stand {
+                Some((start, length, gap, rows)) => {
+                    let reach = stand_reach(track, *start, *length, side, *gap);
+                    let (height, _) = track.profile(&sample, sign * reach);
+                    (sample.pos + sample.right * sign * (reach - 1.7)).with_y(height + stand_roof(*rows) + 1.5)
+                }
+                None => {
+                    let (foot, _) = self.wall_point(s, side, 2.1);
+                    let top = foot + Vec3::Y * MAST;
+                    let mesh = self.bucket(s);
+                    mesh.rod(foot - Vec3::Y * 0.6, foot + Vec3::Y * 0.5, 0.30, 10, m::CONCRETE);
+                    mesh.rod(foot, top, 0.14, 10, m::STEEL);
+                    top
+                }
+            };
+            let (height, _) = track.profile(&sample, 0.0);
+            let target = (sample.pos - sample.right * sign * 1.0).with_y(height);
+            let lamp = Lamp::new(head, target, 78.0, Vec3::new(1.03, 1.0, 0.95), 0.62);
+            let aim = Vec3::from(lamp.aim);
+            let along = aim.cross(Vec3::Y).normalize();
+            let lift = along.cross(aim);
+            let mesh = self.bucket(s);
+            mesh.rod(head - along * 1.9 - lift * 0.05, head + along * 1.9 - lift * 0.05, 0.05, 8, m::STEEL);
+            for k in 0..6 {
+                let (u, v) = ((k % 3) as f32 * 1.2 - 1.2, (k / 3) as f32 * 0.72 - 0.36);
+                let at = |x: f32, y: f32, z: f32| head + along * (u + x) + lift * (v + y) + aim * z;
+                mesh.solid([
+                    at(-0.5, -0.3, 0.02), at(0.5, -0.3, 0.02), at(0.5, 0.3, 0.02), at(-0.5, 0.3, 0.02),
+                    at(-0.4, -0.22, 0.24), at(0.4, -0.22, 0.24), at(0.4, 0.22, 0.24), at(-0.4, 0.22, 0.24),
+                ], m::DARK);
+                let corners = [at(-0.38, -0.2, 0.26), at(0.38, -0.2, 0.26), at(0.38, 0.2, 0.26), at(-0.38, 0.2, 0.26)];
+                mesh.quad(corners, [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y], m::FLOODLIGHT);
+            }
+            lamps.push(lamp);
+        }
+        lamps
+    }
+
     fn onlookers(&mut self) {
         let track = self.track;
         let count = (track.length / 9.0) as usize;
@@ -663,6 +718,16 @@ impl Props<'_> {
 
 pub const STANDS: [(f32, f32, f32, usize); 3] = [(-150.0, 330.0, 7.0, 20), (770.0, 90.0, 9.0, 14), (-330.0, 72.0, 9.0, 12)];
 
+fn stand_reach(track: &Track, start: f32, length: f32, side: usize, gap: f32) -> f32 {
+    let probes = 40;
+    let wall = (0..=probes).map(|k| track.at(start + length * k as f32 / probes as f32).barrier[side]).fold(0.0, f32::max);
+    wall + gap
+}
+
+fn stand_roof(rows: usize) -> f32 {
+    6.4 + rows as f32 * 0.44
+}
+
 pub fn in_front_of_stand(track: &Track, s: f32, side: usize) -> bool {
     side == 0
         && STANDS.iter().any(|(start, length, _, _)| (s - start).rem_euclid(track.length) < length + 20.0 || (start - s).rem_euclid(track.length) < 20.0)
@@ -708,7 +773,7 @@ fn tyre_stack(mesh: &mut Mesh, frame: Frame, at: Vec3, count: usize, compound: f
     }
 }
 
-pub fn build(track: &Track) -> Vec<Chunk<crate::mesh::Vertex>> {
+pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
     let mut props = Props {
         track,
         meshes: vec![Mesh::default(); (track.length / 60.0) as usize],
@@ -727,7 +792,8 @@ pub fn build(track: &Track) -> Vec<Chunk<crate::mesh::Vertex>> {
     props.big_screen(track.length - 420.0, 0, 9.0);
     props.big_screen(330.0, 1, 24.0);
     props.onlookers();
-    props
+    let lamps = props.floodlights();
+    let chunks = props
         .meshes
         .into_iter()
         .filter(|mesh| !mesh.indices.is_empty())
@@ -736,6 +802,7 @@ pub fn build(track: &Track) -> Vec<Chunk<crate::mesh::Vertex>> {
             vertices: mesh.vertices,
             indices: mesh.indices,
         })
-        .collect()
+        .collect();
+    (chunks, lamps)
 }
 

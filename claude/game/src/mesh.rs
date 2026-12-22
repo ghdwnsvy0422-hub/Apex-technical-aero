@@ -104,6 +104,7 @@ pub mod material {
     pub const PAVING: u32 = 54;
     pub const BIG_SCREEN: u32 = 55;
     pub const SKIN: u32 = 56;
+    pub const FLOODLIGHT: u32 = 57;
 }
 
 #[derive(Default, Clone)]

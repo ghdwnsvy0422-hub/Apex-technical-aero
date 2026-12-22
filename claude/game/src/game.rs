@@ -1,7 +1,7 @@
 use crate::cockpit;
 use crate::driver::{autopilot, LapTimer, Smoother};
 use crate::mesh::{update_particles, Particle};
-use crate::render::{Camera, CarView};
+use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
 use crate::track::{Surface, Track};
 use crate::world::Random;
@@ -48,6 +48,7 @@ pub struct Game {
     pub autopilot: bool,
     pub team: usize,
     pub driver: usize,
+    pub tyre: usize,
     pub view: View,
     pub time: f32,
     before: Car,
@@ -79,6 +80,7 @@ impl Game {
             autopilot: false,
             team: 0,
             driver: 0,
+            tyre: 0,
             view: View::Chase,
             time: 0.0,
             smoother: Smoother::default(),
@@ -198,7 +200,7 @@ impl Game {
             braking: if self.shown.controls.brake > 0.05 { 1.0 } else { 0.0 },
             team: self.team,
             driver: self.driver,
-            compound: 0.0,
+            compound: self.tyre as f32,
             turn: cockpit::turn(self.shown.wheels[0].steer),
             lights: cockpit::lights(self.shown.rpm),
         }
@@ -225,7 +227,12 @@ impl Game {
                     fov: (50.0 + speed * 0.13).to_radians(),
                 }
             }
-            View::Overhead => attached(Vec3::new(0.0, 1.04, -0.02), Vec3::new(0.0, 0.50, -4.0), 58.0),
+            View::Overhead => {
+                let buzz = Vec3::new((self.time * 97.0).sin(), (self.time * 121.0).sin(), 0.0) * (speed / 85.0).powi(2) * 0.0022;
+                let mut camera = attached(Vec3::new(0.0, 1.04, -0.02), Vec3::new(0.0, 0.50, -4.0), 58.0);
+                camera.eye += buzz;
+                camera
+            }
             View::Cockpit => {
                 let buzz = Vec3::new((self.time * 83.0).sin(), (self.time * 107.0).sin(), 0.0) * (speed / 85.0).powi(2) * 0.0008;
                 let mut camera = attached(cockpit::EYE, cockpit::LOOK, cockpit::FIELD);
@@ -245,6 +252,18 @@ impl Game {
                 let target = origin + Vec3::Y * 0.5;
                 let distance = eye.distance(target);
                 Camera { eye, target, up: Vec3::Y, fov: (2.0 * (4.2 / distance).atan()).clamp(0.09, 0.95) }
+            }
+        }
+    }
+
+    pub fn glass(&self) -> Glass {
+        match self.view {
+            View::Chase => Glass { flare: 0.7, ..Default::default() },
+            View::Overhead => Glass { flare: 1.0, ..Default::default() },
+            View::Cockpit => Glass { flare: 0.3, ..Default::default() },
+            View::Trackside => {
+                let camera = self.camera();
+                Glass { flare: 1.0, distance: camera.eye.distance(camera.target), blur: 7.0 }
             }
         }
     }

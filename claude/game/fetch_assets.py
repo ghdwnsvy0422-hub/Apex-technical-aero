@@ -33,7 +33,11 @@ TEXTURES = {
     "forest_ground_04": "2k",
 }
 MAPS = {"Diffuse": "diff", "nor_gl": "nor", "Rough": "rough"}
-SKY = ("kloofendal_48d_partly_cloudy_puresky", "4k")
+SKIES = {
+    "sky.hdr": "kloofendal_48d_partly_cloudy_puresky",
+    "sky_sunset.hdr": "qwantani_sunset_puresky",
+    "sky_night.hdr": "qwantani_moon_noon_puresky",
+}
 TREES = ["fir_tree_01", "jacaranda_tree", "tree_small_02", "island_tree_01", "searsia_burchellii", "searsia_lucida"]
 FONT_CSS = "https://fonts.googleapis.com/css2?family="
 FONTS = {
@@ -82,8 +86,9 @@ def main():
         for source, short in MAPS.items():
             entry = files[source][size]["jpg"]
             jobs.append((entry["url"], OUT / f"{asset}_{short}.jpg", entry["md5"]))
-    entry = listing(SKY[0])["hdri"][SKY[1]]["hdr"]
-    jobs.append((entry["url"], OUT / "sky.hdr", entry["md5"]))
+    for name, asset in SKIES.items():
+        entry = listing(asset)["hdri"]["4k"]["hdr"]
+        jobs.append((entry["url"], OUT / name, entry["md5"]))
     if "--trees" in sys.argv:
         for tree in TREES:
             files = listing(tree)

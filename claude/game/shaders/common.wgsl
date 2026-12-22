@@ -14,6 +14,14 @@ struct Frame {
   blob: vec4f,
   forward: vec4f,
   marks: vec4f,
+  lens: vec4f,
+  shades: array<mat4x4f, 4>,
+}
+
+struct Lamp {
+  place: vec4f,
+  aim: vec4f,
+  colour: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -42,6 +50,11 @@ struct Frame {
 @group(0) @binding(23) var leaf_colour: texture_2d<f32>;
 @group(0) @binding(24) var leaf_normal: texture_2d<f32>;
 
+@group(0) @binding(25) var<storage, read> lamp_cells: array<u32>;
+@group(0) @binding(26) var<storage, read> lamps: array<Lamp>;
+
+const LAMP_CELL: f32 = 12.0;
+const LAMP_STRIDE: u32 = 8u;
 const PI: f32 = 3.14159265;
 
 struct Surface {
@@ -118,11 +131,11 @@ fn sun_visibility(world: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || clip.z > 1.0) {
     return 1.0;
   }
-  let angle = hash21(floor(pixel)) * 2.0 * PI;
+  let angle = (hash21(floor(pixel)) + frame.blob.z * 0.618034) * 2.0 * PI;
   let turn = mat2x2f(cos(angle), sin(angle), -sin(angle), cos(angle));
   let size = f32(textureDimensions(shadow_maps).x);
   let radius = clamp(0.014 / texel, 1.1, 4.5) / size;
-  let bias = texel * 1.2 / (160.0 + texel * size);
+  let bias = texel * 1.2 / (frame.lens.z + texel * size);
   var total = 0.0;
   for (var i = 0; i < 12; i++) {
     let r = sqrt((f32(i) + 0.5) / 12.0);
@@ -169,6 +182,102 @@ fn reflected(direction: vec3f, roughness: f32, local: f32) -> vec3f {
   return mix(sky, textureSampleLevel(near_cube, clamped, direction, level).rgb, local);
 }
 
+fn lamp_cell(world: vec3f) -> u32 {
+  if (frame.lens.w <= 0.0) { return 0u; }
+  let origin = vec2f(bitcast<f32>(lamp_cells[0]), bitcast<f32>(lamp_cells[1]));
+  let at = floor((world.xz - origin) / LAMP_CELL);
+  let size = vec2f(f32(lamp_cells[2]), f32(lamp_cells[3]));
+  if (any(at < vec2f(0.0)) || any(at >= size)) { return 0u; }
+  return 4u + (u32(at.y) * lamp_cells[2] + u32(at.x)) * LAMP_STRIDE;
+}
+
+fn lamp_strength(lamp: Lamp, toward: vec3f, distance: f32) -> vec3f {
+  let beam = smoothstep(-0.05, 0.80, dot(-toward, lamp.aim.xyz));
+  let near = distance / lamp.place.w;
+  let window = max(1.0 - near * near * near * near, 0.0);
+  let far = distance / 22.0;
+  return lamp.colour.rgb * frame.lens.w * beam * window * window / (1.0 + far * far);
+}
+
+fn box_shade(p: vec3f, ray: vec3f, centre: vec3f, half_size: vec3f) -> f32 {
+  let inverse = 1.0 / (ray + select(vec3f(1e-4), vec3f(-1e-4), ray < vec3f(0.0)));
+  let middle = (centre - p) * inverse;
+  let extent = abs(inverse) * half_size;
+  let enter = max(max(middle.x - extent.x, middle.y - extent.y), middle.z - extent.z);
+  let leave = min(min(middle.x + extent.x, middle.y + extent.y), middle.z + extent.z);
+  if (leave < 0.0) { return 1.0; }
+  let soft = 0.10 + max(enter, 0.0) * 0.16;
+  return smoothstep(-soft, soft, enter - leave);
+}
+
+fn car_shade(world: vec3f, lamp: vec3f) -> f32 {
+  var clear = 1.0;
+  for (var i = 0; i < i32(frame.blob.y); i++) {
+    let p = (frame.shades[i] * vec4f(world, 1.0)).xyz;
+    let ray = normalize((frame.shades[i] * vec4f(lamp, 1.0)).xyz - p);
+    let middle = vec3f(0.0, 0.5, 0.0) - p;
+    let along = max(dot(middle, ray), 0.0);
+    if (distance(middle, ray * along) > 3.2) { continue; }
+    var own = box_shade(p, ray, vec3f(0.0, 0.42, -0.2), vec3f(0.34, 0.26, 2.45));
+    own = min(own, box_shade(p, ray, vec3f(0.0, 0.30, 0.35), vec3f(0.80, 0.22, 1.25)));
+    own = min(own, box_shade(p, ray, vec3f(0.0, 0.16, -2.55), vec3f(0.92, 0.07, 0.24)));
+    own = min(own, box_shade(p, ray, vec3f(0.0, 0.78, 2.35), vec3f(0.50, 0.10, 0.20)));
+    for (var k = 0; k < 4; k++) {
+      let side = f32(k & 1) * 2.0 - 1.0;
+      let back = f32(k >> 1);
+      own = min(own, box_shade(p, ray, vec3f(side * 0.80, 0.36, mix(-1.72, 1.68, back)), vec3f(mix(0.14, 0.18, back), 0.35, 0.34)));
+    }
+    clear *= own;
+  }
+  return clear;
+}
+
+fn lamp_light(s: Surface, world: vec3f, v: vec3f, f0: vec3f, diffuse_colour: vec3f, a: f32) -> vec3f {
+  let cell = lamp_cell(world);
+  if (cell == 0u) { return vec3f(0.0); }
+  let nv = max(dot(s.normal, v), 0.02);
+  let cnv = max(dot(s.coat_normal, v), 0.02);
+  let wide = min(a + 0.045, 1.0);
+  var light = vec3f(0.0);
+  for (var i = 0u; i < lamp_cells[cell]; i++) {
+    let lamp = lamps[lamp_cells[cell + 1u + i]];
+    let to = lamp.place.xyz - world;
+    let distance = length(to);
+    let l = to / distance;
+    let nl = dot(s.normal, l);
+    let cnl = dot(s.coat_normal, l);
+    if (nl <= 0.0 && s.translucency <= 0.0) { continue; }
+    var radiance = lamp_strength(lamp, l, distance);
+    if (max(radiance.x, radiance.z) < 0.002) { continue; }
+    if (s.local_reflection <= 0.0 && frame.blob.y > 0.0) { radiance *= car_shade(world, lamp.place.xyz); }
+    let h = normalize(l + v);
+    let vh = max(dot(v, h), 0.0);
+    let f = fresnel(f0, vh);
+    if (nl > 0.0) {
+      let shine = f * distribution(max(dot(s.normal, h), 0.0), wide) * visibility(nv, nl, wide) * (1.0 - s.translucency * 0.6);
+      light += (diffuse_colour * (1.0 - f) / PI + shine) * radiance * nl;
+    }
+    light += diffuse_colour * vec3f(1.05, 1.08, 0.6) * radiance * s.translucency * s.occlusion * max(0.25 - 0.15 * nl, 0.0) / PI;
+    if (s.coat > 0.0 && cnl > 0.0) {
+      light += radiance * cnl * s.coat * (0.04 + 0.96 * pow(1.0 - vh, 5.0)) * min(distribution(max(dot(s.coat_normal, h), 0.0), 0.05) * visibility(cnv, cnl, 0.05), 400.0);
+    }
+  }
+  return light;
+}
+
+fn lamp_glow(world: vec3f) -> vec3f {
+  let cell = lamp_cell(world);
+  var light = vec3f(0.0);
+  if (cell == 0u) { return light; }
+  for (var i = 0u; i < lamp_cells[cell]; i++) {
+    let lamp = lamps[lamp_cells[cell + 1u + i]];
+    let to = lamp.place.xyz - world;
+    let distance = length(to);
+    light += lamp_strength(lamp, to / distance, distance);
+  }
+  return light;
+}
+
 fn shade(s: Surface, world: vec3f, pixel: vec2f) -> vec3f {
   return shade_from(s, world, world, pixel);
 }
@@ -185,8 +294,8 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
   let a = roughness * roughness;
   let f0 = mix(vec3f(0.04) * (1.0 - s.translucency * 0.7), s.albedo, s.metallic);
   let diffuse_colour = s.albedo * (1.0 - s.metallic);
-  let screen_ao = textureLoad(occlusion, clamp(vec2i(pixel * frame.options.y), vec2i(0), vec2i(textureDimensions(occlusion)) - 1), 0).r;
-  let ao = min(s.occlusion, mix(1.0, screen_ao, frame.options.x));
+  let around = textureLoad(occlusion, clamp(vec2i(pixel * frame.options.y), vec2i(0), vec2i(textureDimensions(occlusion)) - 1), 0);
+  let ao = min(s.occlusion, mix(1.0, around.a, frame.options.x));
 
   var light = vec3f(0.0);
   var sun = 0.0;
@@ -213,7 +322,8 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
   let horizon = clamp(1.0 + 1.4 * dot(r, s.coat_normal), 0.0, 1.0);
   let specular_ao = clamp(pow(nv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
   let mirror = reflected(r, roughness, s.local_reflection) * environment_brdf(f0, roughness, nv) * horizon * horizon * (1.0 - s.translucency * 0.8);
-  light += bounce * ao + mirror * specular_ao;
+  light += bounce * ao + mirror * specular_ao + diffuse_colour * around.rgb;
+  light += lamp_light(s, world, v, f0, diffuse_colour, a) * mix(ao, 1.0, 0.4);
 
   if (s.coat > 0.0) {
     let cn = s.coat_normal;
@@ -239,7 +349,7 @@ fn haze(colour: vec3f, world: vec3f) -> vec3f {
   let to = world - frame.eye.xyz;
   let distance = length(to);
   let direction = to / max(distance, 1e-3);
-  let amount = 1.0 - exp(-distance * 0.000165 - max(distance - 900.0, 0.0) * 0.00012);
+  let amount = 1.0 - exp(-(distance * 0.000165 + max(distance - 900.0, 0.0) * 0.00012) * frame.sun_colour.w);
   let flat_direction = normalize(vec3f(direction.x, max(direction.y, 0.03), direction.z));
   let air = textureSampleLevel(sky_cube, clamped, flat_direction, 4.5).rgb;
   let glow = pow(max(dot(direction, frame.sun_direction.xyz), 0.0), 8.0);

@@ -9,7 +9,7 @@ fn encode_normal(n: vec3f) -> vec2f {
 }
 
 fn motion(now: vec4f, before: vec4f) -> vec2f {
-  return (now.xy / now.w - before.xy / max(before.w, 0.01)) * vec2f(0.5, -0.5);
+  return (now.xy / now.w - frame.lens.xy - before.xy / max(before.w, 0.01)) * vec2f(0.5, -0.5);
 }
 
 @fragment fn ground_thin(in: GroundOut) -> Thin {
@@ -50,6 +50,6 @@ struct SkyOut {
   let colour = textureSampleLevel(sky_map, tiled, uv, 0.0).rgb;
   let low = textureSampleLevel(sky_cube, clamped, normalize(vec3f(direction.x, max(direction.y, 0.03), direction.z)), 4.5).rgb;
   let horizon = 1.0 - smoothstep(-0.02, 0.10, direction.y);
-  let sun = smoothstep(0.99996, 0.999985, dot(direction, frame.sun_direction.xyz)) * 900.0;
-  return vec4f(mix(colour, low * vec3f(0.93, 0.98, 1.05), horizon * 0.85) + vec3f(1.0, 0.93, 0.82) * sun, 1.0);
+  let sun = smoothstep(0.99996, 0.999985, dot(direction, frame.sun_direction.xyz)) * frame.sun_direction.w;
+  return vec4f(mix(colour, low * vec3f(0.93, 0.98, 1.05), horizon * 0.85) + frame.sun_colour.rgb / max(frame.sun_colour.r, 0.001) * sun, 1.0);
 }

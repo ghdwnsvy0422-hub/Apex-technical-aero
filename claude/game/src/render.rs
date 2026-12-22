@@ -1,5 +1,6 @@
 use crate::assets::{self, Ink, Pixels, Sky};
 use crate::cockpit::{self, Layout};
+use crate::light::{jitter, Effects, LampGrid, Time};
 use crate::livery::Paintwork;
 use crate::hud::{Hud, HudVertex, PANEL_SIZE};
 use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
@@ -9,7 +10,7 @@ use crate::track::Track;
 use crate::world::{Chunk, Plant, PlantPatch, World};
 use bytemuck::{Pod, Zeroable};
 use crate::teams::Season;
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 use wgpu::*;
@@ -33,6 +34,8 @@ const MAX_HUD: u64 = 24_000;
 const MAX_PANEL: u64 = 2000;
 const NEAR: f32 = 0.1;
 const MAX_NEAR_TREES: usize = 2048;
+const SHADED_CARS: usize = 4;
+const TALLEST: f32 = 28.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Quality {
@@ -78,6 +81,8 @@ struct FrameData {
     blob: Vec4,
     forward: Vec4,
     marks: Vec4,
+    lens: Vec4,
+    shades: [Mat4; SHADED_CARS],
 }
 
 #[repr(C)]
@@ -96,6 +101,15 @@ struct PostData {
     size: Vec4,
     look: Vec4,
     extra: Vec4,
+    grade: Vec4,
+    focus: Vec4,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Glass {
+    pub flare: f32,
+    pub distance: f32,
+    pub blur: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -130,6 +144,7 @@ pub struct Scene<'a> {
     pub refresh_reflections: bool,
     pub own: bool,
     pub mirrors: bool,
+    pub glass: Glass,
 }
 
 struct Draw {
@@ -173,6 +188,9 @@ struct Targets {
     height: u32,
     colour: TextureView,
     resolved: TextureView,
+    steady: [TextureView; 2],
+    focused: TextureView,
+    level: [TextureView; 2],
     depth: TextureView,
     thin: TextureView,
     thin_depth: TextureView,
@@ -181,12 +199,15 @@ struct Targets {
     blurred: TextureView,
     bloom: Vec<TextureView>,
     main_group: BindGroup,
-    ao_group: BindGroup,
+    ao_group: [BindGroup; 2],
+    steady_group: [BindGroup; 2],
+    focus_group: [BindGroup; 2],
+    adapt_group: [BindGroup; 2],
     ao_blur_group: BindGroup,
     motion_group: BindGroup,
     shrink_groups: Vec<BindGroup>,
     grow_groups: Vec<BindGroup>,
-    compose_group: BindGroup,
+    compose_group: [BindGroup; 2],
 }
 
 struct Cube {
@@ -203,6 +224,9 @@ struct Shared {
     paint: Buffer,
     coats: [(Texture, TextureView); 2],
     white: TextureView,
+    open: TextureView,
+    lamp_cells: Buffer,
+    lamps: Buffer,
     blank_depth: TextureView,
     blank_shadow: TextureView,
     panel: TextureView,
@@ -243,6 +267,16 @@ pub struct Renderer {
     ao_pipeline: RenderPipeline,
     ao_blur_pipeline: RenderPipeline,
     motion_pipeline: RenderPipeline,
+    steady_pipeline: RenderPipeline,
+    focus_pipeline: RenderPipeline,
+    adapt_pipeline: RenderPipeline,
+    from_map: RenderPipeline,
+    sky_raw: Cube,
+    time: Time,
+    pub effects: Effects,
+    settled: usize,
+    frames: usize,
+    clock: f32,
     shrink_pipeline: RenderPipeline,
     grow_pipeline: RenderPipeline,
     compose_pipeline: RenderPipeline,
@@ -278,7 +312,6 @@ pub struct Renderer {
     targets: Option<Targets>,
     previous_view_proj: Mat4,
     previous_objects: Vec<Mat4>,
-    exposure: f32,
     grid_line: f32,
     half_width: f32,
     marks: Vec4,
@@ -592,6 +625,8 @@ fn shared_layout(device: &Device) -> BindGroupLayout {
         sampled(TextureViewDimension::D2Array, float),
         sampled(TextureViewDimension::D2, float),
         sampled(TextureViewDimension::D2, float),
+        BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+        BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
     ];
     let entries: Vec<BindGroupLayoutEntry> = kinds
         .into_iter()
@@ -644,6 +679,8 @@ fn shared_group(device: &Device, layout: &BindGroupLayout, shared: &Shared, v: V
         view(&shared.marks),
         view(&shared.textures[8]),
         view(&shared.textures[9]),
+        shared.lamp_cells.as_entire_binding(),
+        shared.lamps.as_entire_binding(),
     ];
     let entries: Vec<BindGroupEntry> = resources
         .into_iter()
@@ -691,7 +728,7 @@ fn draw_to(encoder: &mut CommandEncoder, target: &TextureView, pipeline: &Render
     pass.draw(0..3, 0..1);
 }
 
-fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout) -> Result<(Vec<TextureView>, Sky), String> {
+fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout, time: &Time) -> Result<(Vec<TextureView>, Sky), String> {
     let mut surfaces = Vec::new();
     let mut trees = (Err(String::new()), Err(String::new()));
     let mut sky = Err(String::new());
@@ -705,7 +742,7 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(&work)).collect();
         let tree_job = scope.spawn(|| (assets::atlas("trees"), assets::atlas("leaves")));
-        let sky_job = scope.spawn(Sky::load);
+        let sky_job = scope.spawn(|| Sky::load(time));
         surfaces = jobs.into_iter().flat_map(|job| job.join().unwrap()).collect();
         trees = tree_job.join().unwrap();
         sky = sky_job.join().unwrap();
@@ -776,11 +813,11 @@ fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &assets::Sheet
 }
 
 impl Renderer {
-    pub fn new(device: Device, queue: Queue, output: TextureFormat, world: &World, track: &Track, quality: Quality) -> Result<Renderer, String> {
+    pub fn new(device: Device, queue: Queue, output: TextureFormat, world: &World, track: &Track, quality: Quality, time: &Time) -> Result<Renderer, String> {
         let season = Season::load()?;
         let panel_layout = Layout::load()?;
         let paintwork = Paintwork::build(&season)?;
-        let (textures, sky) = load_textures(&device, &queue, &paintwork.ink, &panel_layout)?;
+        let (textures, sky) = load_textures(&device, &queue, &paintwork.ink, &panel_layout, time)?;
         let paint = device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("paint"),
             contents: bytemuck::cast_slice(&paintwork.data),
@@ -818,7 +855,7 @@ impl Renderer {
                 })
             })
             .collect();
-        let white = device.create_texture_with_data(
+        let dot = |bytes: [u8; 4]| device.create_texture_with_data(
             &queue,
             &TextureDescriptor {
                 label: None,
@@ -831,8 +868,8 @@ impl Renderer {
                 view_formats: &[],
             },
             Default::default(),
-            &[255; 4],
-        );
+            &bytes,
+        ).create_view(&Default::default());
         let blank = texture(&device, 1, 1, 1, 1, 1, DEPTH, bound | drawn);
         let array_view = TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() };
         let (panel_width, panel_height) = (PANEL_SIZE.x as u32, PANEL_SIZE.y as u32);
@@ -844,6 +881,8 @@ impl Renderer {
         let mirrors = texture(&device, quality.mirror_size * 2, mirror_height, 1, 1, 1, HDR, bound | drawn);
         let mirror_depth = texture(&device, quality.mirror_size * 2, mirror_height, 1, 1, 1, DEPTH, drawn);
         let marks = marks_texture(&device, &queue, &world.marks);
+        let (grid, lamps) = (LampGrid::new(&world.lamps), &world.lamps[..]);
+        let fixed = |contents: &[u8]| device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage: BufferUsages::STORAGE });
         let shared = Shared {
             marks: marks.create_view(&array_view),
             panel: panel.create_view(&Default::default()),
@@ -856,7 +895,10 @@ impl Renderer {
             textures,
             paint,
             coats: COATS.map(|(_, width, height, levels)| coat_array(&device, width, height, season.teams.len() as u32 * 2, levels)),
-            white: white.create_view(&Default::default()),
+            white: dot([255; 4]),
+            open: dot([0, 0, 0, 255]),
+            lamp_cells: fixed(bytemuck::cast_slice(&grid.packed())),
+            lamps: fixed(if lamps.is_empty() { &[0; 48] } else { bytemuck::cast_slice(lamps) }),
             blank_depth: blank.create_view(&Default::default()),
             blank_shadow: blank.create_view(&array_view),
         };
@@ -964,7 +1006,7 @@ impl Renderer {
             pipeline(&device, Recipe { layout: None, module, vertex, fragment: Some(fragment), buffers: &[], target: Some(target), depth: None, samples: 1, ..base() })
         };
         let post = |fragment, target| screen(&post_module, "screen_vertex", fragment, target);
-        let ao_format = TextureFormat::R8Unorm;
+        let ao_format = HDR;
         let from_map = screen(&cube_module, "cube_vertex", "from_map", HDR);
         let shrink_cube = screen(&cube_module, "cube_vertex", "shrink_cube", HDR);
         let soften_cube = screen(&cube_module, "cube_vertex", "soften_cube", HDR);
@@ -989,19 +1031,6 @@ impl Renderer {
         let sky_cube = cube(&device, SKY_SIZE, CUBE_LEVELS);
         let near_raw = cube(&device, quality.capture_size, CUBE_LEVELS);
         let near_cube = cube(&device, quality.capture_size, CUBE_LEVELS);
-        let mut encoder = device.create_command_encoder(&Default::default());
-        for face in 0..6 {
-            let g = sky.ground;
-            let buffer = cube_uniform(&device, face, [sky.turn, g.x, g.y, g.z]);
-            let binding = group(&device, &from_map, &[
-                (0, buffer.as_entire_binding()),
-                (1, BindingResource::Sampler(&shared.clamped)),
-                (2, BindingResource::TextureView(&shared.textures[5])),
-            ]);
-            draw_to(&mut encoder, &sky_raw.levels[0][face], &from_map, &binding);
-        }
-        filter_cube(&device, &mut encoder, &shrink_cube, &soften_cube, &shared.clamped, &sky_raw, &sky_cube, SKY_SIZE, 160.0);
-        queue.submit([encoder.finish()]);
 
         let frame_size = std::mem::size_of::<FrameData>() as u64;
         let frame_buffer = uniform(&device, frame_size);
@@ -1013,7 +1042,7 @@ impl Renderer {
                 shadow,
                 sky: &sky_cube.whole,
                 near: &sky_cube.whole,
-                ao: &shared.white,
+                ao: &shared.open,
                 depth: &shared.blank_depth,
                 mirrors: &shared.white,
             })
@@ -1068,7 +1097,7 @@ impl Renderer {
                     shadow: &shared.shadow_all,
                     sky: &sky_cube.whole,
                     near: &near_cube.whole,
-                    ao: &shared.white,
+                    ao: &shared.open,
                     depth: &shared.blank_depth,
                     mirrors: &shared.white,
                 })
@@ -1081,9 +1110,7 @@ impl Renderer {
         let car_spans = car_spans.map(|(k, part)| (k, mesh_span(&device, part))).collect();
         let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
         let capture_depth = texture(&device, quality.capture_size, quality.capture_size, 1, 1, 1, DEPTH, drawn);
-        let light = sky.sun_colour.dot(Vec3::new(0.2126, 0.7152, 0.0722)) * sky.sun_direction.y;
-
-        Ok(Renderer {
+        let renderer = Renderer {
             thin_ground: thin("ground_vertex", "ground_thin", &ground_buffers),
             thin_object: thin("object_vertex", "object_thin", &object_buffers),
             thin_tree: thin("tree_vertex", "tree_thin", &plant_buffers),
@@ -1111,6 +1138,9 @@ impl Renderer {
             ao_pipeline: post("occlusion_fragment", ao_format),
             ao_blur_pipeline: post("occlusion_blur_fragment", ao_format),
             motion_pipeline: post("motion_fragment", HDR),
+            steady_pipeline: post("steady_fragment", HDR),
+            focus_pipeline: post("focus_fragment", HDR),
+            adapt_pipeline: post("adapt_fragment", HDR),
             shrink_pipeline,
             grow_pipeline: pipeline(&device, Recipe {
                 layout: None,
@@ -1154,7 +1184,13 @@ impl Renderer {
             targets: None,
             previous_view_proj: Mat4::ZERO,
             previous_objects: Vec::new(),
-            exposure: 6.8 / light,
+            from_map,
+            sky_raw,
+            time: time.clone(),
+            effects: Effects::default(),
+            settled: 0,
+            frames: 0,
+            clock: 0.0,
             grid_line: track.length,
             half_width: track.half_width,
             marks: Vec4::new(world.marks.layers as f32, track.length / world.marks.layers as f32, HALF_SPAN, 0.0),
@@ -1181,7 +1217,37 @@ impl Renderer {
             sky_cube,
             near_raw,
             near_cube,
-        })
+        };
+        renderer.pour_sky();
+        Ok(renderer)
+    }
+
+    pub fn time(&self) -> &Time {
+        &self.time
+    }
+
+    pub fn set_sky(&mut self, time: &Time, sky: Sky) {
+        write_level(&self.queue, self.shared.textures[5].texture(), 0, 0, sky.width, sky.height, 4, bytemuck::cast_slice(&sky.packed));
+        self.sky = sky;
+        self.time = time.clone();
+        self.pour_sky();
+        self.forget();
+    }
+
+    fn pour_sky(&self) {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        for face in 0..6 {
+            let g = self.sky.ground;
+            let buffer = cube_uniform(&self.device, face, [self.sky.turn, g.x, g.y, g.z]);
+            let binding = group(&self.device, &self.from_map, &[
+                (0, buffer.as_entire_binding()),
+                (1, BindingResource::Sampler(&self.shared.clamped)),
+                (2, BindingResource::TextureView(&self.shared.textures[5])),
+            ]);
+            draw_to(&mut encoder, &self.sky_raw.levels[0][face], &self.from_map, &binding);
+        }
+        filter_cube(&self.device, &mut encoder, &self.shrink_cube, &self.soften_cube, &self.shared.clamped, &self.sky_raw, &self.sky_cube, SKY_SIZE, 160.0);
+        self.queue.submit([encoder.finish()]);
     }
 
     pub fn device(&self) -> &Device {
@@ -1201,6 +1267,7 @@ impl Renderer {
         self.previous_objects.clear();
         self.near_ready = false;
         self.next_face = 0;
+        self.settled = 0;
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -1214,8 +1281,11 @@ impl Renderer {
         };
         let thin = make(w, h, 1, HDR);
         let thin_depth = make(w, h, 1, DEPTH);
-        let ao_raw = make(w, h, 1, TextureFormat::R8Unorm);
-        let ao = make(w, h, 1, TextureFormat::R8Unorm);
+        let ao_raw = make(w, h, 1, HDR);
+        let ao = make(w, h, 1, HDR);
+        let steady = [(); 2].map(|_| make(w, h, 1, HDR));
+        let level = [(); 2].map(|_| make(1, 1, 1, HDR));
+        let focused = make(w, h, 1, HDR);
         let resolved = make(w, h, 1, HDR);
         let blurred = make(w, h, 1, HDR);
         let bloom: Vec<TextureView> = (1..=BLOOM_LEVELS).map(|k| make((w >> k).max(1), (h >> k).max(1), 1, HDR)).collect();
@@ -1245,13 +1315,19 @@ impl Renderer {
             height: h,
             colour: make(w, h, 4, HDR),
             depth: make(w, h, 4, DEPTH),
-            ao_group: group(device, &self.ao_pipeline, &[(0, post.clone()), (2, view(&thin)), (4, view(&thin_depth))]),
+            ao_group: [1, 0].map(|k| group(device, &self.ao_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
+            steady_group: [1, 0].map(|k| group(device, &self.steady_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&resolved)), (3, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
+            focus_group: [0, 1].map(|k| group(device, &self.focus_pipeline, &[(0, post.clone()), (2, view(&steady[k])), (4, view(&thin_depth))])),
+            adapt_group: [1, 0].map(|k| group(device, &self.adapt_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&bloom[BLOOM_LEVELS - 1])), (3, view(&level[k]))])),
             ao_blur_group: group(device, &self.ao_blur_pipeline, &[(2, view(&ao_raw)), (4, view(&thin_depth))]),
-            motion_group: group(device, &self.motion_pipeline, &[(0, post.clone()), (2, view(&resolved)), (3, view(&thin)), (4, view(&thin_depth))]),
-            compose_group: group(device, &self.compose_pipeline, &[(0, post), (1, soft.clone()), (2, view(&blurred)), (3, view(&bloom[0]))]),
+            motion_group: group(device, &self.motion_pipeline, &[(0, post.clone()), (2, view(&focused)), (3, view(&thin)), (4, view(&thin_depth))]),
+            compose_group: [0, 1].map(|k| group(device, &self.compose_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&blurred)), (3, view(&bloom[0])), (5, view(&level[k]))])),
             shrink_groups,
             grow_groups,
             main_group,
+            steady,
+            focused,
+            level,
             resolved,
             thin,
             thin_depth,
@@ -1260,6 +1336,11 @@ impl Renderer {
             blurred,
             bloom,
         });
+        self.settled = 0;
+    }
+
+    fn shadow_depth(&self) -> f32 {
+        (TALLEST / self.sky.sun_direction.y.max(0.05)).clamp(160.0, 420.0)
     }
 
     fn cascades(&self, camera: &Camera, aspect: f32, car: Vec3) -> ([Mat4; 4], [f32; 4]) {
@@ -1285,7 +1366,7 @@ impl Renderer {
             place.x = (place.x / texel).round() * texel;
             place.y = (place.y / texel).round() * texel;
             let project = Mat4::orthographic_rh(
-                place.x - radius, place.x + radius, place.y - radius, place.y + radius, -place.z - radius - 160.0, -place.z + radius,
+                place.x - radius, place.x + radius, place.y - radius, place.y + radius, -place.z - radius - self.shadow_depth(), -place.z + radius,
             );
             matrices[k] = project * view;
             texels[k] = texel;
@@ -1458,9 +1539,20 @@ impl Renderer {
         let camera = scene.camera;
         let forward = (camera.target - camera.eye).normalize();
         let project = Mat4::perspective_infinite_reverse_rh(camera.fov, aspect, NEAR);
-        let view_proj = project * Mat4::look_to_rh(camera.eye, forward, camera.up);
+        let still = project * Mat4::look_to_rh(camera.eye, forward, camera.up);
         if self.previous_view_proj == Mat4::ZERO {
-            self.previous_view_proj = view_proj;
+            self.previous_view_proj = still;
+        }
+        let smooth = self.effects.has("smooth");
+        let nudge = if smooth { jitter(self.frames) * 2.0 / Vec2::new(width as f32, height as f32) } else { Vec2::ZERO };
+        let view_proj = Mat4::from_translation(nudge.extend(0.0)) * still;
+        let phase = if smooth { (self.frames % 8) as f32 } else { 0.0 };
+        let shaded = scene.cars.iter().filter(|_| self.time.lamps > 0.0).filter(|car| car.body.w_axis.truncate().distance(camera.eye) < 90.0);
+        let mut shades = [Mat4::IDENTITY; SHADED_CARS];
+        let mut shade_count = 0;
+        for (slot, car) in shades.iter_mut().zip(shaded) {
+            *slot = car.body.inverse();
+            shade_count += 1;
         }
         let car = scene.cars.first().map_or(camera.target, |car| car.body.transform_point3(Vec3::new(0.0, 0.45, -0.3)));
         let (cascades, texels) = self.cascades(&camera, aspect, car);
@@ -1472,14 +1564,16 @@ impl Renderer {
             cascade_ends: CASCADE_ENDS,
             cascade_texels: texels,
             eye: camera.eye.extend(self.sky.turn),
-            sun_direction: self.sky.sun_direction.extend(0.0),
-            sun_colour: self.sky.sun_colour.extend(0.0),
+            sun_direction: self.sky.sun_direction.extend(self.time.disc),
+            sun_colour: self.sky.sun_colour.extend(self.time.haze),
             irradiance: self.sky.irradiance,
             viewport: Vec4::new(width as f32, height as f32, self.quality.tree_distance, 0.0),
             options: Vec4::new(1.0, 1.0, scene.time, scene.start_lights),
-            blob: Vec4::new(self.half_width, 0.0, 0.0, self.grid_line),
+            blob: Vec4::new(self.half_width, shade_count as f32, phase, self.grid_line),
             forward: forward.extend(0.0),
             marks: self.marks,
+            lens: Vec4::new(nudge.x, nudge.y, self.shadow_depth(), self.time.lamps),
+            shades,
         };
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&data));
         for (buffer, matrix) in self.cascade_buffers.iter().zip(cascades) {
@@ -1488,9 +1582,11 @@ impl Renderer {
         let post = PostData {
             inverse_view_proj: view_proj.inverse(),
             view_proj: self.previous_view_proj,
-            size: Vec4::new(width as f32, height as f32, 0.0, 0.0),
-            look: Vec4::new(scene.shutter, self.exposure, scene.time.fract(), 0.0),
-            extra: Vec4::new(height as f32 * 0.5 / (camera.fov * 0.5).tan(), 0.0, 0.0, 0.0),
+            size: Vec4::new(width as f32, height as f32, nudge.x * 0.5, nudge.y * -0.5),
+            look: Vec4::new(scene.shutter, self.time.exposure, scene.time.fract(), scene.glass.flare),
+            extra: Vec4::new(height as f32 * 0.5 / (camera.fov * 0.5).tan(), 1.0 / (self.settled + 1) as f32, self.effects.bits() as f32, phase),
+            grade: Vec4::new(self.time.contrast, self.time.saturation, self.time.shimmer, scene.time % 64.0),
+            focus: Vec4::new(scene.glass.distance, scene.glass.blur, 1.0 - (-(scene.time - self.clock).clamp(0.0, 0.1) * 2.2).exp(), 0.0),
         };
         self.queue.write_buffer(&self.post_buffer, 0, bytemuck::bytes_of(&post));
         let particles = &scene.particles[..scene.particles.len().min(MAX_PARTICLES as usize)];
@@ -1518,7 +1614,10 @@ impl Renderer {
         self.scene_passes(&mut encoder, &view_proj, &draws, camera.eye, particles.len() as u32);
         self.post_passes(&mut encoder, output, hud_count as u32);
         self.queue.submit([encoder.finish()]);
-        self.previous_view_proj = view_proj;
+        self.previous_view_proj = still;
+        self.clock = scene.time;
+        self.settled += 1;
+        self.frames += 1;
     }
 
     fn shadow_passes(&self, encoder: &mut CommandEncoder, cascades: &[Mat4; 4], draws: &[Draw], eye: Vec3) {
@@ -1552,6 +1651,7 @@ impl Renderer {
                 eye: eye.extend(self.sky.turn),
                 options: Vec4::new(0.0, 0.0, data.options.z, data.options.w),
                 viewport: Vec4::ZERO,
+                lens: data.lens * Vec4::new(0.0, 0.0, 1.0, 1.0),
                 ..*data
             };
             self.queue.write_buffer(&self.face_buffers[face], 0, bytemuck::bytes_of(&face_data));
@@ -1610,6 +1710,7 @@ impl Renderer {
                 eye: eye.extend(self.sky.turn),
                 options: Vec4::new(0.0, 0.0, data.options.z, data.options.w),
                 viewport: Vec4::ZERO,
+                lens: data.lens * Vec4::new(0.0, 0.0, 1.0, 1.0),
                 forward: body.transform_vector3(Vec3::Z).extend(0.0),
                 ..*data
             }));
@@ -1673,7 +1774,7 @@ impl Renderer {
             pass.set_pipeline(&self.thin_near_tree);
             self.draw_near_trees(&mut pass);
         }
-        draw_to(encoder, &targets.ao_raw, &self.ao_pipeline, &targets.ao_group);
+        draw_to(encoder, &targets.ao_raw, &self.ao_pipeline, &targets.ao_group[self.frames % 2]);
         draw_to(encoder, &targets.ao, &self.ao_blur_pipeline, &targets.ao_blur_group);
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             color_attachments: &[Some(RenderPassColorAttachment {
@@ -1707,10 +1808,14 @@ impl Renderer {
 
     fn post_passes(&self, encoder: &mut CommandEncoder, output: &TextureView, hud_vertices: u32) {
         let targets = self.targets.as_ref().unwrap();
+        let k = self.frames % 2;
+        draw_to(encoder, &targets.steady[k], &self.steady_pipeline, &targets.steady_group[k]);
+        draw_to(encoder, &targets.focused, &self.focus_pipeline, &targets.focus_group[k]);
         draw_to(encoder, &targets.blurred, &self.motion_pipeline, &targets.motion_group);
         for (view, group) in targets.bloom.iter().zip(&targets.shrink_groups) {
             draw_to(encoder, view, &self.shrink_pipeline, group);
         }
+        draw_to(encoder, &targets.level[k], &self.adapt_pipeline, &targets.adapt_group[k]);
         for k in (0..BLOOM_LEVELS - 1).rev() {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
@@ -1725,7 +1830,7 @@ impl Renderer {
             pass.set_bind_group(0, &targets.grow_groups[k], &[]);
             pass.draw(0..3, 0..1);
         }
-        draw_to(encoder, output, &self.compose_pipeline, &targets.compose_group);
+        draw_to(encoder, output, &self.compose_pipeline, &targets.compose_group[k]);
         if hud_vertices > 0 {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {

@@ -4,13 +4,34 @@ struct Post {
   size: vec4f,
   look: vec4f,
   extra: vec4f,
+  grade: vec4f,
+  focus: vec4f,
 }
+
+const SMOOTH: u32 = 1u;
+const BOUNCE: u32 = 2u;
+const BLUR: u32 = 4u;
+const BLOOM: u32 = 8u;
+const LENS: u32 = 16u;
+const GRAIN: u32 = 32u;
+const FOCUS: u32 = 64u;
+const ADAPT: u32 = 128u;
+const GREY: f32 = 0.42;
 
 @group(0) @binding(0) var<uniform> post: Post;
 @group(0) @binding(1) var smooth_sampler: sampler;
 @group(0) @binding(2) var first: texture_2d<f32>;
 @group(0) @binding(3) var second: texture_2d<f32>;
 @group(0) @binding(4) var scene_depth: texture_depth_2d;
+@group(0) @binding(5) var earlier: texture_2d<f32>;
+
+fn has(effect: u32) -> bool {
+  return (u32(post.extra.z) & effect) != 0u;
+}
+
+fn luminance(c: vec3f) -> f32 {
+  return dot(c, vec3f(0.2126, 0.7152, 0.0722));
+}
 
 struct Screen {
   @builtin(position) clip: vec4f,
@@ -44,13 +65,13 @@ fn interleaved(p: vec2f) -> f32 {
   let size = vec2i(textureDimensions(scene_depth));
   let pixel = vec2i(in.clip.xy);
   let depth = textureLoad(scene_depth, pixel, 0);
-  if (depth <= 0.00002) { return vec4f(1.0); }
+  if (depth <= 0.00002) { return vec4f(0.0, 0.0, 0.0, 1.0); }
   let p = world_at(in.uv, depth);
   let n = decode_normal(textureLoad(first, pixel, 0).zw);
   let distance = 0.1 / depth;
   let reach = 0.95;
   let radius = clamp(reach * post.extra.x / distance, 3.0, 110.0);
-  let start = interleaved(in.clip.xy) * 6.28318;
+  let start = fract(interleaved(in.clip.xy) + post.extra.w * 0.618034) * 6.28318;
   var total = 0.0;
   let count = 16;
   for (var i = 0; i < count; i++) {
@@ -66,25 +87,180 @@ fn interleaved(p: vec2f) -> f32 {
     total += max(dot(v, n) - 0.004 - distance * 0.0006, 0.0) / (square + 0.012) * falloff * mix(0.12, 1.0, t);
   }
   let ao = pow(clamp(1.0 - total * 2.0 * 0.62 / f32(count), 0.0, 1.0), 1.5);
-  return vec4f(ao, 0.0, 0.0, 1.0);
+  if (!has(BOUNCE) || post.extra.y >= 1.0) { return vec4f(0.0, 0.0, 0.0, ao); }
+  var gathered = vec3f(0.0);
+  let wide = 3.2;
+  let span = clamp(wide * post.extra.x / distance, 6.0, 260.0);
+  let ring = span * distance / post.extra.x;
+  let most = 5.0 / post.look.y;
+  for (var i = 0; i < 14; i++) {
+    let t = (f32(i) + 0.5) / 14.0;
+    let angle = start + 1.7 + f32(i) * 2.399963;
+    let at = pixel + vec2i(vec2f(cos(angle), sin(angle)) * span * t);
+    if (any(at < vec2i(0)) || any(at >= size)) { continue; }
+    let other = textureLoad(scene_depth, at, 0);
+    if (other <= 0.00002) { continue; }
+    let uv = (vec2f(at) + 0.5) / vec2f(size);
+    let v = world_at(uv, other) - p;
+    let square = dot(v, v) + 0.02;
+    let direction = v / sqrt(square);
+    let thin = textureLoad(first, at, 0);
+    let facing = max(dot(direction, n), 0.0) * max(dot(-direction, decode_normal(thin.zw)), 0.0);
+    if (facing <= 0.0) { continue; }
+    let area = 6.28318 * t * ring * ring / 14.0;
+    let seen = textureSampleLevel(earlier, smooth_sampler, uv - thin.xy, 0.0).rgb;
+    let bright = luminance(seen);
+    gathered += seen * min(1.0, most / max(bright, 1e-4)) * min(facing * area / square, 0.5) / 3.14159;
+  }
+  return vec4f(gathered, ao);
 }
 
 @fragment fn occlusion_blur_fragment(in: Screen) -> @location(0) vec4f {
   let pixel = vec2i(in.clip.xy);
   let size = vec2i(textureDimensions(scene_depth));
   let centre = 1.0 / max(textureLoad(scene_depth, pixel, 0), 1e-6);
-  var total = 0.0;
+  var total = vec4f(0.0);
   var weight = 0.0;
   for (var y = -2; y <= 2; y++) {
     for (var x = -2; x <= 2; x++) {
       let at = clamp(pixel + vec2i(x, y), vec2i(0), size - 1);
       let other = 1.0 / max(textureLoad(scene_depth, at, 0), 1e-6);
       let w = exp(-abs(other - centre) / (centre * 0.02 + 0.2));
-      total += textureLoad(first, at, 0).r * w;
+      total += textureLoad(first, at, 0) * w;
       weight += w;
     }
   }
-  return vec4f(total / weight, 0.0, 0.0, 1.0);
+  return total / weight;
+}
+
+fn sky_motion(uv: vec2f) -> vec2f {
+  let before = post.view_proj * vec4f(world_at(uv, 0.00002), 1.0);
+  return uv - post.size.zw - (before.xy / before.w * vec2f(0.5, -0.5) + 0.5);
+}
+
+fn squeeze(c: vec3f) -> vec3f {
+  let e = c * post.look.y;
+  let s = e / (1.0 + luminance(e));
+  return vec3f(dot(s, vec3f(0.25, 0.5, 0.25)), dot(s, vec3f(0.5, 0.0, -0.5)), dot(s, vec3f(-0.25, 0.5, -0.25)));
+}
+
+fn release(c: vec3f) -> vec3f {
+  let s = max(vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z), vec3f(0.0));
+  return s / max(1.0 - luminance(s), 0.002) / post.look.y;
+}
+
+fn sharp_earlier(uv: vec2f) -> vec3f {
+  let size = vec2f(textureDimensions(earlier));
+  let place = uv * size;
+  let centre = floor(place - 0.5) + 0.5;
+  let f = place - centre;
+  let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+  let w3 = f * f * (-0.5 + 0.5 * f);
+  let w12 = w1 + w2;
+  let p0 = (centre - 1.0) / size;
+  let p12 = (centre + w2 / w12) / size;
+  let p3 = (centre + 2.0) / size;
+  var total = textureSampleLevel(earlier, smooth_sampler, p12, 0.0).rgb * w12.x * w12.y;
+  total += textureSampleLevel(earlier, smooth_sampler, vec2f(p0.x, p12.y), 0.0).rgb * w0.x * w12.y;
+  total += textureSampleLevel(earlier, smooth_sampler, vec2f(p3.x, p12.y), 0.0).rgb * w3.x * w12.y;
+  total += textureSampleLevel(earlier, smooth_sampler, vec2f(p12.x, p0.y), 0.0).rgb * w12.x * w0.y;
+  total += textureSampleLevel(earlier, smooth_sampler, vec2f(p12.x, p3.y), 0.0).rgb * w12.x * w3.y;
+  let weight = w12.x * w12.y + (w0.x + w3.x) * w12.y + w12.x * (w0.y + w3.y);
+  return max(total / weight, vec3f(0.0));
+}
+
+@fragment fn steady_fragment(in: Screen) -> @location(0) vec4f {
+  let pixel = vec2i(in.clip.xy);
+  let limit = vec2i(textureDimensions(first)) - 1;
+  let own = textureLoad(first, pixel, 0).rgb;
+  if (!has(SMOOTH) || post.extra.y >= 1.0) { return vec4f(own, 1.0); }
+  var mean = vec3f(0.0);
+  var square = vec3f(0.0);
+  var nearest = -1.0;
+  var place = pixel;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let at = clamp(pixel + vec2i(x, y), vec2i(0), limit);
+      let c = squeeze(textureLoad(first, at, 0).rgb);
+      mean += c / 9.0;
+      square += c * c / 9.0;
+      let depth = textureLoad(scene_depth, at, 0);
+      if (depth > nearest) { nearest = depth; place = at; }
+    }
+  }
+  var velocity = textureLoad(second, place, 0).xy;
+  if (nearest <= 0.0) { velocity = sky_motion(in.uv); }
+  let uv = in.uv - velocity;
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(own, 1.0); }
+  let spread = sqrt(max(square - mean * mean, vec3f(0.0))) * 1.25 + vec3f(0.0015);
+  let before = squeeze(sharp_earlier(uv));
+  let offset = before - mean;
+  let over = max(max(abs(offset.x) / spread.x, abs(offset.y) / spread.y), abs(offset.z) / spread.z);
+  let kept = mean + offset / max(over, 1.0);
+  let speed = length(velocity * vec2f(textureDimensions(first)));
+  let share = max(post.extra.y, mix(0.10, 0.22, smoothstep(4.0, 40.0, speed)));
+  return vec4f(release(mix(kept, squeeze(own), share)), 1.0);
+}
+
+fn confusion(depth: f32) -> f32 {
+  let distance = 0.1 / max(depth, 1e-6);
+  return min(post.focus.y * abs(distance - post.focus.x) / distance, 14.0) * f32(textureDimensions(first).y) / 1080.0;
+}
+
+fn shimmer(pixel: vec2i, uv: vec2f) -> vec2i {
+  if (!has(LENS) || post.grade.z <= 0.0) { return pixel; }
+  let depth = textureLoad(scene_depth, pixel, 0);
+  if (depth <= 0.0) { return pixel; }
+  let far = smoothstep(70.0, 260.0, 0.1 / depth) * post.grade.z;
+  let t = post.grade.w;
+  let rows = uv.y * 900.0;
+  let wave = sin(rows * 0.61 - t * 9.0 + sin(uv.x * 90.0 + t * 3.0) * 2.0) + sin(rows * 1.13 - t * 13.0 + uv.x * 140.0) * 0.6;
+  let size = vec2i(textureDimensions(scene_depth));
+  let moved = vec2f(wave * 0.5, wave) * far * f32(size.y) / 900.0;
+  return clamp(pixel + vec2i(round(moved)), vec2i(0), size - 1);
+}
+
+@fragment fn focus_fragment(in: Screen) -> @location(0) vec4f {
+  let pixel = shimmer(vec2i(in.clip.xy), in.uv);
+  let centre = textureLoad(first, pixel, 0).rgb;
+  if (!has(FOCUS) || post.focus.y <= 0.0) { return vec4f(centre, 1.0); }
+  let limit = vec2i(textureDimensions(first)) - 1;
+  let own_depth = textureLoad(scene_depth, pixel, 0);
+  let own = confusion(own_depth);
+  let widest = 14.0 * f32(limit.y) / 1080.0;
+  let start = interleaved(in.clip.xy) * 6.28318;
+  var total = centre;
+  var weight = 1.0;
+  for (var i = 0; i < 40; i++) {
+    let r = sqrt((f32(i) + 0.5) / 40.0) * widest;
+    let angle = start + f32(i) * 2.399963;
+    let at = clamp(pixel + vec2i(round(vec2f(cos(angle), sin(angle)) * r)), vec2i(0), limit);
+    let depth = textureLoad(scene_depth, at, 0);
+    var spread = confusion(depth);
+    if (depth < own_depth) { spread = min(spread, own * 1.5); }
+    let w = smoothstep(r - 1.0, r + 0.5, spread);
+    total += min(textureLoad(first, at, 0).rgb, vec3f(12.0 / post.look.y)) * w;
+    weight += w;
+  }
+  return vec4f(total / weight, 1.0);
+}
+
+@fragment fn adapt_fragment(in: Screen) -> @location(0) vec4f {
+  var total = 0.0;
+  var weight = 0.0;
+  for (var y = 0; y < 8; y++) {
+    for (var x = 0; x < 8; x++) {
+      let uv = vec2f(f32(x) + 0.5, f32(y) + 0.5) / 8.0;
+      let w = exp(-dot((uv - vec2f(0.5, 0.6)) * vec2f(1.6, 2.6), (uv - vec2f(0.5, 0.6)) * vec2f(1.6, 2.6)));
+      total += log2(max(luminance(textureSampleLevel(first, smooth_sampler, uv, 0.0).rgb) * post.look.y, 1e-4)) * w;
+      weight += w;
+    }
+  }
+  let now = total / weight;
+  let before = textureLoad(second, vec2i(0), 0).r;
+  return vec4f(select(mix(before, now, post.focus.z), now, post.extra.y >= 1.0), 0.0, 0.0, 1.0);
 }
 
 @fragment fn motion_fragment(in: Screen) -> @location(0) vec4f {
@@ -94,10 +270,8 @@ fn interleaved(p: vec2f) -> f32 {
   let centre = textureLoad(first, pixel, 0).rgb;
   let own_depth = textureLoad(scene_depth, pixel, 0);
   var velocity = textureLoad(second, pixel, 0).xy;
-  if (own_depth <= 0.0) {
-    let before = post.view_proj * vec4f(world_at(in.uv, 0.00002), 1.0);
-    velocity = in.uv - (before.xy / before.w * vec2f(0.5, -0.5) + 0.5);
-  }
+  if (!has(BLUR)) { return vec4f(centre, 1.0); }
+  if (own_depth <= 0.0) { velocity = sky_motion(in.uv); }
   velocity *= post.look.x;
   let extent = length(velocity * size);
   if (extent < 0.75) { return vec4f(centre, 1.0); }
@@ -171,19 +345,50 @@ fn exposed(uv: vec2f) -> vec3f {
   return textureSampleLevel(first, smooth_sampler, uv, 0.0).rgb;
 }
 
+fn ghosts(uv: vec2f) -> vec3f {
+  let across = 0.5 - uv;
+  var total = vec3f(0.0);
+  let tints = array<vec3f, 4>(vec3f(0.9, 0.55, 0.3), vec3f(0.35, 0.7, 0.9), vec3f(0.5, 0.85, 0.45), vec3f(0.8, 0.5, 0.9));
+  let reach = array<f32, 4>(0.45, 0.8, 1.35, 1.75);
+  for (var i = 0; i < 4; i++) {
+    let at = uv + across * reach[i];
+    let edge = smoothstep(0.75, 0.2, length(at - 0.5));
+    let c = textureSampleLevel(second, smooth_sampler, at, 0.0).rgb / 6.0 * post.look.y;
+    total += max(c - 2.5, vec3f(0.0)) * tints[i] * edge;
+  }
+  let ring = uv + normalize(across + 1e-5) * 0.42;
+  let halo = textureSampleLevel(second, smooth_sampler, ring, 0.0).rgb / 6.0 * post.look.y;
+  total += max(halo - 3.0, vec3f(0.0)) * vec3f(0.7, 0.8, 1.0) * smoothstep(0.7, 0.3, length(ring - 0.5)) * 0.6;
+  return min(total * 0.007, vec3f(0.16)) / post.look.y;
+}
+
 @fragment fn compose_fragment(in: Screen) -> @location(0) vec4f {
   let t = 1.0 / vec2f(textureDimensions(first));
   let centred = in.uv - 0.5;
-  let shift = centred * dot(centred, centred) * 0.0016;
-  var colour = vec3f(exposed(in.uv - shift).r, exposed(in.uv).g, exposed(in.uv + shift).b);
+  var colour = exposed(in.uv);
   let around = (exposed(in.uv + vec2f(t.x, 0.0)) + exposed(in.uv - vec2f(t.x, 0.0)) + exposed(in.uv + vec2f(0.0, t.y)) + exposed(in.uv - vec2f(0.0, t.y))) * 0.25;
+  if (has(LENS)) {
+    let shift = centred * dot(centred, centred) * 0.0016;
+    colour = vec3f(exposed(in.uv - shift).r, colour.g, exposed(in.uv + shift).b);
+  }
   let limit = colour * 0.35 + 0.02;
-  colour = max(colour + clamp((colour - around) * 0.28, -limit, limit), vec3f(0.0));
-  let bloom = textureSampleLevel(second, smooth_sampler, in.uv, 0.0).rgb;
-  colour = mix(colour, bloom / 6.0, 0.075);
-  let vignette = 1.0 - 0.18 * smoothstep(0.25, 0.95, length(centred * vec2f(1.15, 1.0)) * 1.25);
-  colour = film(colour * post.look.y * vignette);
-  let grain = interleaved(in.clip.xy + vec2f(post.look.z * 37.0, post.look.z * 17.0)) - 0.5;
-  colour = max(colour + grain * 0.0045 * sqrt(colour + 0.002), vec3f(0.0));
+  colour = max(colour + clamp((colour - around) * select(0.28, 0.42, has(SMOOTH)), -limit, limit), vec3f(0.0));
+  if (has(BLOOM)) {
+    let bloom = textureSampleLevel(second, smooth_sampler, in.uv, 0.0).rgb;
+    colour = mix(colour, bloom / 6.0, 0.075);
+  }
+  if (has(LENS)) {
+    if (post.look.w > 0.0) { colour += ghosts(in.uv) * post.look.w; }
+    colour *= 1.0 - 0.18 * smoothstep(0.25, 0.95, length(centred * vec2f(1.15, 1.0)) * 1.25);
+  }
+  var gain = post.look.y;
+  if (has(ADAPT)) { gain *= pow(clamp(GREY / exp2(textureLoad(earlier, vec2i(0), 0).r), 0.2, 5.0), 0.55); }
+  colour = film(colour * gain);
+  colour = mix(vec3f(luminance(colour)), colour, post.grade.y);
+  colour = max(mix(vec3f(0.18), colour, post.grade.x), vec3f(0.0));
+  if (has(GRAIN)) {
+    let grain = interleaved(in.clip.xy + vec2f(post.look.z * 37.0, post.look.z * 17.0)) - 0.5;
+    colour = max(colour + grain * 0.0045 * sqrt(colour + 0.002), vec3f(0.0));
+  }
   return vec4f(colour, 1.0);
 }

@@ -5,6 +5,7 @@ pub mod game;
 pub mod gpu;
 pub mod hud;
 pub mod input;
+pub mod light;
 pub mod livery;
 pub mod marks;
 pub mod mesh;

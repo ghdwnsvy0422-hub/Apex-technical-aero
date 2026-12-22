@@ -34,6 +34,7 @@ pub struct World {
     pub props: Vec<Chunk<crate::mesh::Vertex>>,
     pub trees: Vec<PlantPatch>,
     pub grass: Vec<PlantPatch>,
+    pub lamps: Vec<crate::light::Lamp>,
 }
 
 pub struct Random(u64);
@@ -60,10 +61,12 @@ impl World {
     pub fn build(track: &Track) -> World {
         let mut ground = road_strip(track);
         ground.extend(terrain(track));
+        let (props, lamps) = crate::props::build(track);
         World {
             marks: Marks::build(track),
             ground,
-            props: crate::props::build(track),
+            props,
+            lamps,
             trees: trees(track),
             grass: grass(track),
         }

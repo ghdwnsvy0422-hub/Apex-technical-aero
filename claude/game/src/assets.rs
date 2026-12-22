@@ -1,3 +1,4 @@
+use crate::light::Time;
 use glam::{Vec2, Vec3};
 use std::path::{Path, PathBuf};
 
@@ -227,10 +228,11 @@ fn luma(c: Vec3) -> f32 {
 }
 
 impl Sky {
-    pub fn load() -> Result<Sky, String> {
-        let image = open("sky.hdr")?.into_rgb32f();
+    pub fn load(time: &Time) -> Result<Sky, String> {
+        let image = open(&time.sky)?.into_rgb32f();
         let (width, height) = image.dimensions();
-        let texels: Vec<Vec3> = image.pixels().map(|p| Vec3::from(p.0)).collect();
+        let texels: Vec<Vec3> = image.pixels().map(|p| Vec3::from(p.0) * time.scale).collect();
+        let glare = 45.0 * time.scale;
         let at = |x: u32, y: u32| texels[(y * width + x % width) as usize];
         let brightest = (0..texels.len())
             .max_by(|a, b| luma(texels[*a]).total_cmp(&luma(texels[*b])))
@@ -266,7 +268,7 @@ impl Sky {
                 let v = (y as f32 + 0.5) / height as f32;
                 let d = sky_direction((x as f32 + 0.5) / width as f32, v, turn);
                 if d.dot(sun_direction) > 0.9995 {
-                    let excess = (at(x, y) - Vec3::splat(45.0)).max(Vec3::ZERO);
+                    let excess = (at(x, y) - Vec3::splat(glare)).max(Vec3::ZERO);
                     sun += excess * step * step * (v * std::f32::consts::PI).sin();
                 }
             }
@@ -279,7 +281,7 @@ impl Sky {
             for x in (0..width).step_by(skip as usize) {
                 let d = sky_direction((x as f32 + 0.5) / width as f32, v, turn);
                 if d.y > 0.0 {
-                    let c = at(x, y).min(Vec3::splat(45.0));
+                    let c = at(x, y).min(Vec3::splat(glare));
                     upward += c * weight * d.y;
                     rows.push((d, c * weight));
                 } else {
@@ -288,10 +290,10 @@ impl Sky {
             }
         }
         let measured = luma(sun) * sun_direction.y;
-        let warm = Vec3::new(1.0, 0.95, 0.875);
-        let strength = (luma(upward) * 4.6).max(measured.min(luma(upward) * 7.0)) / sun_direction.y / luma(warm);
+        let warm = Vec3::from(time.tint);
+        let strength = (luma(upward) * time.balance).max(measured.min(luma(upward) * time.ceiling)) / sun_direction.y / luma(warm);
         let sun_colour = warm * strength;
-        let ground = (upward + sun_colour * sun_direction.y * 0.8) * Vec3::new(0.095, 0.105, 0.075) / std::f32::consts::PI;
+        let ground = (upward + sun_colour * sun_direction.y * 0.8 + Vec3::splat(time.lamps * 0.6)) * Vec3::new(0.095, 0.105, 0.075) / std::f32::consts::PI;
         for (d, c) in rows {
             let light = if d.y > 0.0 { c } else { ground * -c.x };
             for (k, value) in basis(d).into_iter().enumerate() {

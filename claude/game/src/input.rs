@@ -9,6 +9,7 @@ pub enum Command {
     Quit,
     Setup,
     Skip,
+    NextTime,
 }
 
 #[derive(Default)]
@@ -26,6 +27,7 @@ impl Keyboard {
             KeyCode::KeyR => Some(Command::Reset),
             KeyCode::Escape => Some(Command::Quit),
             KeyCode::F2 => Some(Command::Setup),
+            KeyCode::KeyT => Some(Command::NextTime),
             KeyCode::Enter => Some(Command::Skip),
             _ => None,
         }

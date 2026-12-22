@@ -360,6 +360,42 @@ fn scrapes(uv: vec2f, low: f32, high: f32) -> vec2f {
   return vec2f(rubber, scratch) * zone * height;
 }
 
+fn ring_noise(round: f32, x: f32, cells: f32, scale: f32) -> f32 {
+  let at = vec2f(round * cells, x * scale + 200.0);
+  let i = floor(at);
+  let f = fract(at);
+  let u = f * f * (3.0 - 2.0 * f);
+  let left = i.x - cells * floor(i.x / cells);
+  let next = (left + 1.0) - cells * floor((left + 1.0) / cells);
+  let low = mix(hash21(vec2f(left, i.y)), hash21(vec2f(next, i.y)), u.x);
+  let high = mix(hash21(vec2f(left, i.y + 1.0)), hash21(vec2f(next, i.y + 1.0)), u.x);
+  return mix(low, high, u.y);
+}
+
+fn tyre_wear(round: f32, x: f32, shoulder: f32, spin: f32, texel: f32) -> vec3f {
+  let sharp = 1.0 - spin;
+  let fine = (1.0 - smoothstep(0.0004, 0.0016, texel)) * sharp;
+  let medium = (1.0 - smoothstep(0.0015, 0.0050, texel)) * sharp;
+  let coarse = 1.0 - smoothstep(0.0025, 0.0080, texel);
+  let grit = ring_noise(round, x, 1600.0, 720.0);
+  let pebble = ring_noise(round, x, 520.0, 230.0);
+  let patches = ring_noise(round, x, 9.0, 11.0) * 0.6 + ring_noise(round, x, 34.0, 26.0) * 0.4;
+  let ripple = ring_noise(round + x * 0.05 + (pebble - 0.5) * 0.0010, x, 380.0, 44.0) * 0.7 + ring_noise(round - x * 0.09, x, 610.0, 96.0) * 0.3;
+  let torn = smoothstep(0.42, 0.88, ripple) * smoothstep(0.34, 0.80, patches + shoulder * 0.26);
+  let crumb_noise = ring_noise(round, x, 230.0, 105.0);
+  let crumbs = smoothstep(0.80 - shoulder * 0.10, 0.90 - shoulder * 0.08, crumb_noise);
+  let lines = noise(vec2f(x * 620.0 + 300.0, 7.0)) * 0.6 + noise(vec2f(x * 240.0 + 90.0, 3.0)) * 0.4;
+  let bands = noise(vec2f(x * 46.0 + 40.0, 11.0));
+  let smear = ring_noise(round, x, 7.0, 60.0);
+  var height = (grit - 0.5) * 0.00035 * fine + (pebble - 0.5) * 0.0008 * medium;
+  height += (torn * 0.0010 + crumbs * 0.0011) * medium + (lines - 0.5) * 0.0005 * coarse * mix(0.35, 1.0, spin);
+  var pale = 0.26 + (bands - 0.5) * 0.42 + (lines - 0.5) * 0.50 * coarse + shoulder * 0.16;
+  pale += mix((patches - 0.5) * 0.55 + (pebble - 0.5) * 0.40 * medium + (grit - 0.5) * 0.35 * fine, (smear - 0.5) * 0.22, spin);
+  pale += torn * 0.24 * sharp - crumbs * 0.45 * sharp;
+  let polish = clamp(bands * 0.7 + (lines - 0.5) * 0.6 + crumbs * 0.6 * sharp - torn * 0.5 * sharp, 0.0, 1.0);
+  return vec3f(height, clamp(pale, 0.0, 1.0), polish);
+}
+
 struct Shaded {
   surface: Surface,
   alpha: f32,
@@ -391,11 +427,21 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let spin = object.params.x;
       let wall = smoothstep(0.47, 0.60, across);
       let radius = length(p.yz);
-      let angle = in.uv.x;
-      s.albedo = mix(vec3f(0.021, 0.020, 0.020), vec3f(0.016), wall);
-      let graining = noise(vec2f(angle * 260.0, in.uv.y * 150.0)) * 0.5 + noise(vec2f(angle * 40.0, in.uv.y * 420.0)) * 0.5;
-      s.albedo *= mix(mix(0.75, 1.35, graining), 1.0, max(wall, spin));
-      s.roughness = mix(0.80, 0.60, wall);
+      let round = atan2(p.z, p.y) / (2.0 * PI) + 0.5;
+      let shoulder = smoothstep(0.20, 0.40, across);
+      let texel = max(length(fwidth(p)), 1e-5);
+      let wear = tyre_wear(round, p.x, shoulder, spin, texel);
+      let right = tyre_wear(round, p.x + 0.0006, shoulder, spin, texel);
+      let ahead = tyre_wear(round + 0.0006 / 2.23, p.x, shoulder, spin, texel);
+      let around = normalize(cross(vec3f(1.0, 0.0, 0.0), ln));
+      let slope = vec2f(right.x - wear.x, ahead.x - wear.x) / 0.0006 * (1.0 - wall);
+      let bent = normalize(ln - vec3f(1.0, 0.0, 0.0) * slope.x + around * slope.y);
+      s.normal = normalize((object.model * vec4f(bent, 0.0)).xyz);
+      let unworn = band(across, 0.405, 0.50, 0.012);
+      let rubber = mix(vec3f(0.017, 0.0165, 0.016), vec3f(0.060, 0.056, 0.051), wear.y);
+      s.albedo = mix(mix(rubber, vec3f(0.013), unworn * 0.75), vec3f(0.016), wall);
+      s.roughness = mix(mix(mix(0.98, 0.74, wear.z), 0.60, unworn * 0.8), 0.60, wall);
+      s.occlusion *= mix(1.0, 0.72 + 0.28 * smoothstep(-0.0009, 0.0003, wear.x), 1.0 - wall);
       let pw = max(fwidth(radius), 0.0003);
       let text = coat_strip(p, vec4f(900.0, 848.0, 2048.0, 128.0), 0.2493, 0.3522, spin, pw).r * wall * step(0.2493, radius);
       let compound = select(select(vec3f(0.72, 0.72, 0.70), vec3f(0.80, 0.52, 0.010), object.params.z < 1.5), vec3f(0.66, 0.018, 0.014), object.params.z < 0.5);
@@ -733,7 +779,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo *= mix(0.72, 1.0, smoothstep(0.0, 0.16, abs(rib - 0.5) * 2.0));
     }
     case 43u: { s.albedo = vec3f(0.06, 0.004, 0.004); s.roughness = 0.2; s.coat = 0.8; s.emission = vec3f(24.0, 0.7, 0.3) * frame.options.w; }
-    case 44u: { s.albedo = vec3f(0.24, 0.25, 0.27); s.roughness = 0.7; s.emission = vec3f(0.13, 0.135, 0.145) * mix(0.35, 1.0, smoothstep(0.0, 3.0, in.uv.y)) * mix(0.7, 1.0, noise(in.uv * 1.3)); }
+    case 44u: { s.albedo = vec3f(0.24, 0.25, 0.27); s.roughness = 0.7; s.emission = vec3f(0.13, 0.135, 0.145) * (1.0 + frame.lens.w * 1.6) * mix(0.35, 1.0, smoothstep(0.0, 3.0, in.uv.y)) * mix(0.7, 1.0, noise(in.uv * 1.3)); }
     case 45u: {
       let cell = floor(in.uv * vec2f(2.2, 5.0));
       s.albedo = vec3f(0.01);
@@ -752,7 +798,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo = mix(s.albedo, vec3f(0.11, 0.10, 0.08), stains(in.world, 0.7) * 0.35);
       s.roughness = 0.4;
     }
-    case 50u: { s.albedo = vec3f(0.5); s.emission = vec3f(3.2, 3.25, 3.3) * step(0.72, fract(in.uv.x * 0.7)) * step(0.3, fract(in.uv.y * 0.45)); }
+    case 50u: { s.albedo = vec3f(0.5); s.emission = vec3f(3.2, 3.25, 3.3) * (1.0 + frame.lens.w * 0.8) * step(0.72, fract(in.uv.x * 0.7)) * step(0.3, fract(in.uv.y * 0.45)); }
     case 51u: {
       let team = floor(in.uv.y + 0.0005);
       let tones = team_tones(u32(team));
@@ -802,6 +848,14 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 56u: {
       s.albedo = mix(vec3f(0.36, 0.21, 0.145), vec3f(0.10, 0.052, 0.032), step(0.7, hash21(floor(in.world.xz * 1.5))));
       s.roughness = 0.8;
+    }
+    case 57u: {
+      let cell = fract(in.uv * vec2f(8.0, 4.0)) - 0.5;
+      let far = smoothstep(0.02, 0.10, fwidth(in.uv.x));
+      let bead = mix(smoothstep(0.42, 0.22, length(cell)) * 2.6, 1.0, far);
+      s.albedo = mix(vec3f(0.05), vec3f(0.42, 0.42, 0.38), bead * 0.3);
+      s.roughness = 0.15;
+      s.emission = vec3f(1.0, 0.97, 0.91) * bead * frame.lens.w * 34.0;
     }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }
   }

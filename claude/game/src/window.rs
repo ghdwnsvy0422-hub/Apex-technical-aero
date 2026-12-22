@@ -2,7 +2,9 @@ use crate::driver::autopilot;
 use crate::game::{parade, Game, View};
 use crate::gpu::Gpu;
 use crate::hud::Status;
+use crate::assets::Sky;
 use crate::input::{choose, Command, Keyboard};
+use crate::light::{Effects, Time};
 use crate::pads::Devices;
 use crate::plugs::Plugs;
 use crate::render::{Quality, Renderer, Scene};
@@ -23,7 +25,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-const HELP: &str = "W S A D   C  VIEW   R  RESET   ESC  QUIT";
+const HELP: &str = "W S A D   C  VIEW   T  TIME   R  RESET   ESC  QUIT";
 const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   Y  VIEW   BACK  RESET";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
 const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
@@ -45,9 +47,16 @@ pub struct Launch {
     pub autopilot: bool,
     pub team: usize,
     pub driver: usize,
+    pub tyre: usize,
     pub trace: bool,
     pub drop_device: Option<f32>,
     pub pads: Option<String>,
+    pub time: Time,
+    pub effects: Effects,
+}
+
+fn renderer_time(renderer: &Option<Renderer>) -> &str {
+    renderer.as_ref().map_or("none", |renderer| &renderer.time().name)
 }
 
 struct Screen {
@@ -77,6 +86,7 @@ struct App {
     window: Option<Arc<Window>>,
     screen: Option<Screen>,
     loading: Option<Receiver<Result<Renderer, String>>>,
+    dawn: Option<Receiver<Result<(Time, Sky), String>>>,
     renderer: Option<Renderer>,
     last: Instant,
     rate: Rate,
@@ -93,6 +103,7 @@ pub fn run(launch: Launch) -> Result<(), String> {
     game.autopilot = launch.autopilot;
     game.team = launch.team;
     game.driver = launch.driver;
+    game.tyre = launch.tyre;
     let store = Store::open();
     let binding = store.load(BINDING).unwrap_or_else(|error| {
         eprintln!("{error}");
@@ -110,6 +121,7 @@ pub fn run(launch: Launch) -> Result<(), String> {
         window: None,
         screen: None,
         loading: None,
+        dawn: None,
         renderer: None,
         last: Instant::now(),
         rate: Rate { since: Instant::now(), frames: 0, shown: None },
@@ -208,12 +220,12 @@ impl App {
         self.screen = None;
         let screen = Screen::open(window)?;
         let (device, queue, format) = (screen.device.clone(), screen.queue.clone(), screen.config.format);
-        let (quality, track) = (self.launch.quality, self.game.track.clone());
+        let (quality, track, time) = (self.launch.quality, self.game.track.clone(), self.launch.time.clone());
         let cars = parade(&self.game, self.launch.grid);
         let (send, receive) = channel();
         thread::spawn(move || {
             let world = World::build(&track);
-            let made = Renderer::new(device, queue, format, &world, &track, quality).map(|mut renderer| {
+            let made = Renderer::new(device, queue, format, &world, &track, quality, &time).map(|mut renderer| {
                 renderer.load_bodies(&cars);
                 renderer
             });
@@ -236,6 +248,7 @@ impl App {
         self.loading = None;
         let mut renderer = made?;
         let screen = self.screen.as_ref().expect("screen");
+        renderer.effects = self.launch.effects;
         renderer.resize(screen.config.width, screen.config.height);
         self.renderer = Some(renderer);
         self.last = Instant::now();
@@ -266,6 +279,11 @@ impl App {
         }
         self.rate.count();
         let (Some(screen), Some(renderer)) = (&mut self.screen, &mut self.renderer) else { return Ok(()) };
+        if let Some(made) = self.dawn.as_ref().and_then(|made| made.try_recv().ok()) {
+            let (time, sky) = made?;
+            renderer.set_sky(&time, sky);
+            self.dawn = None;
+        }
         let Some(frame) = screen.frame()? else { return Ok(()) };
         let size = (screen.config.width, screen.config.height);
         let game = &self.game;
@@ -297,6 +315,7 @@ impl App {
             own: game.view == View::Cockpit,
             mirrors: matches!(game.view, View::Cockpit | View::Overhead),
             refresh_reflections: true,
+            glass: game.glass(),
         });
         self.window.as_ref().expect("window").pre_present_notify();
         frame.present();
@@ -346,6 +365,15 @@ impl App {
 
     fn obey(&mut self, command: Command) {
         match command {
+            Command::NextTime => {
+                let time = self.launch.time.next();
+                self.launch.time = time.clone();
+                let (send, receive) = channel();
+                thread::spawn(move || {
+                    let _ = send.send(Sky::load(&time).map(|sky| (time, sky)));
+                });
+                self.dawn = Some(receive);
+            }
             Command::NextView => self.game.view = self.game.view.next(),
             Command::Reset => self.game.reset(),
             Command::Setup => {
@@ -372,8 +400,8 @@ impl App {
             .map(|ahead| (game.track.at(found.s + ahead).speed.powi(2) + 24.0 * ahead).sqrt())
             .fold(f32::MAX, f32::min);
         println!(
-            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} device={:?} setup={} size={}x{} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2}",
-            game.time, found.s, found.d, car.speed_kph(), pace * 3.6, game.timer.lap, game.timer.last.unwrap_or(0.0), game.view,
+            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} sky={} device={:?} setup={} size={}x{} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2}",
+            game.time, found.s, found.d, car.speed_kph(), pace * 3.6, game.timer.lap, game.timer.last.unwrap_or(0.0), game.view, renderer_time(&self.renderer),
             held.device, self.devices.prompt().map_or(0, |prompt| prompt.step),
             self.screen.as_ref().map_or(0, |s| s.config.width), self.screen.as_ref().map_or(0, |s| s.config.height),
             held.throttle, wanted.throttle, held.brake, wanted.brake, held.steer, wanted.steer,

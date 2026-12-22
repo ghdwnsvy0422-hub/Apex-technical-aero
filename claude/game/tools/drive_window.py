@@ -167,6 +167,16 @@ def views(session, pictures):
     if len(set(seen)) != 4 or seen[-1] != first:
         raise SystemExit(f"views do not cycle: {seen}")
     print("views ok", seen)
+    skies = [session.frame["sky"]]
+    for _ in range(3):
+        before = session.frame["sky"]
+        session.xdo("key", "t")
+        session.wait(lambda: session.frame["sky"] != before, 60, "a new time of day")
+        session.frames(2)
+        skies.append(session.frame["sky"])
+    if len(set(skies)) != 3 or skies[-1] != skies[0]:
+        raise SystemExit(f"times of day do not cycle: {skies}")
+    print("times ok", skies)
 
 
 def sizes(session):

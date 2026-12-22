@@ -58,6 +58,6 @@ struct PuffOut {
   if (density < 0.003) { discard; }
   let albedo = select(vec3f(0.30, 0.25, 0.18), vec3f(0.62), in.look.w < 0.5);
   let up = vec3f(0.0, 1.0, 0.0);
-  let light = sky_irradiance(up) / PI + frame.sun_colour.rgb * sun_visibility(in.world, up, in.clip.xy) * 0.30 / PI * (1.0 + texture_noise);
+  let light = sky_irradiance(up) / PI + frame.sun_colour.rgb * sun_visibility(in.world, up, in.clip.xy) * 0.30 / PI * (1.0 + texture_noise) + lamp_glow(in.world) * 0.35 / PI;
   return vec4f(haze(albedo * light, in.world) * density, density);
 }

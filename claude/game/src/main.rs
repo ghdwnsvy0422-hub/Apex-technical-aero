@@ -1,7 +1,9 @@
+use apex::assets::Sky;
 use apex::game::{parade, Game, View};
 use apex::gpu::Gpu;
 use apex::hud::Status;
-use apex::render::{Quality, Renderer, Scene};
+use apex::light::{Effects, Time};
+use apex::render::{Glass, Quality, Renderer, Scene};
 use apex::sim::Controls;
 use apex::window::{run, Launch};
 use apex::world::World;
@@ -29,6 +31,10 @@ struct Options {
     trace: bool,
     drop_device: Option<f32>,
     pads: Option<String>,
+    time: String,
+    without: String,
+    settle: usize,
+    tyre: usize,
 }
 
 fn defaults() -> Options {
@@ -49,6 +55,10 @@ fn defaults() -> Options {
         trace: false,
         drop_device: None,
         pads: None,
+        time: "day".into(),
+        without: String::new(),
+        settle: 3,
+        tyre: 0,
     }
 }
 
@@ -75,6 +85,13 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--trace" => options.trace = true,
             "--drop-device" => options.drop_device = value.parse().ok(),
             "--pads" => options.pads = Some(value.into()),
+            "--time" => options.time = value.into(),
+            "--without" => options.without = value.into(),
+            "--tyre" => match ["soft", "medium", "hard"].iter().position(|name| *name == value) {
+                Some(tyre) => options.tyre = tyre,
+                None => eprintln!("unknown tyre {value}"),
+            },
+            "--settle" => options.settle = value.parse().unwrap_or(3).max(1),
             "--autopilot" => options.autopilot = true,
             _ => eprintln!("unknown option {key}"),
         }
@@ -96,7 +113,7 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
     let world = World::build(&game.track);
     println!("world {:?}", clock.elapsed());
     let quality = Quality::named(&first.quality);
-    let mut renderer = Renderer::new(device, queue, FORMAT, &world, &game.track, quality)?;
+    let mut renderer = Renderer::new(device, queue, FORMAT, &world, &game.track, quality, &Time::named(&first.time)?)?;
     println!("renderer {:?} {}", clock.elapsed(), renderer.describe_light());
     for options in shots {
         shot(&mut renderer, options, &clock)?;
@@ -106,10 +123,16 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
 
 fn shot(renderer: &mut Renderer, options: &Options, clock: &Instant) -> Result<(), String> {
     let path = options.shot.as_deref().ok_or("a shot needs --shot=path")?;
+    let time = Time::named(&options.time)?;
+    if *renderer.time() != time {
+        renderer.set_sky(&time, Sky::load(&time)?);
+    }
+    renderer.effects = Effects::without(&options.without)?;
     let mut game = Game::new(options.start);
     game.view = options.view;
     game.autopilot = true;
     game.driver = options.driver;
+    game.tyre = options.tyre;
     let (width, height) = options.size;
     renderer.resize(width, height);
     renderer.forget();
@@ -129,13 +152,13 @@ fn shot(renderer: &mut Renderer, options: &Options, clock: &Instant) -> Result<(
         view_formats: &[],
     });
     let view = target.create_view(&Default::default());
-    let passes = if options.run > 0.0 { 2 } else { 1 };
+    let passes = options.settle;
     let started = game.time;
     for team in &options.teams {
         game.team = *team;
         let path = &path.replace("{}", &team.to_string());
         for pass in 0..passes {
-            if pass > 0 {
+            if pass > 0 && options.run > 0.0 {
                 game.advance(Controls::default(), frame);
             }
             let camera = match &options.orbit {
@@ -162,6 +185,7 @@ fn shot(renderer: &mut Renderer, options: &Options, clock: &Instant) -> Result<(
                 own: game.view == View::Cockpit && options.orbit.is_none(),
                 mirrors: options.orbit.is_none() && matches!(game.view, View::Cockpit | View::Overhead),
                 refresh_reflections: pass == 0 && game.time == started,
+                glass: if options.orbit.is_some() { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
             });
         }
         let device = renderer.device();
@@ -196,11 +220,10 @@ fn shot(renderer: &mut Renderer, options: &Options, clock: &Instant) -> Result<(
     Ok(())
 }
 
-fn main() {
-    let options = read(defaults(), std::env::args().skip(1));
-    let result = match (&options.tour, &options.shot) {
-        (Some(path), _) => tour(&options, path).and_then(|shots| shoot(&shots)),
-        (None, Some(_)) => shoot(std::slice::from_ref(&options)),
+fn start(options: &Options) -> Result<(), String> {
+    match (&options.tour, &options.shot) {
+        (Some(path), _) => tour(options, path).and_then(|shots| shoot(&shots)),
+        (None, Some(_)) => shoot(std::slice::from_ref(options)),
         (None, None) => run(Launch {
             size: options.size,
             start: options.start,
@@ -211,12 +234,19 @@ fn main() {
             autopilot: options.autopilot,
             team: options.teams.first().copied().unwrap_or(0).min(10),
             driver: options.driver.min(1),
+            tyre: options.tyre,
             trace: options.trace,
             drop_device: options.drop_device,
-            pads: options.pads,
+            pads: options.pads.clone(),
+            time: Time::named(&options.time)?,
+            effects: Effects::without(&options.without)?,
         }),
-    };
-    if let Err(error) = result {
+    }
+}
+
+fn main() {
+    let options = read(defaults(), std::env::args().skip(1));
+    if let Err(error) = start(&options) {
         eprintln!("{error}");
         std::process::exit(1);
     }
