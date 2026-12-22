@@ -81,7 +81,7 @@ fn sectors_are_compared_with_the_others() {
 }
 
 fn outcome(place: usize) -> Outcome {
-    Outcome { circuit: "monza".into(), place, of: 8, best: Some(84.0 + place as f32), level: 60.0 }
+    Outcome { circuit: "monza".into(), place, of: 8, best: Some(84.0 + place as f32), level: 60.0, beaten: None }
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn a_finished_race_is_counted_once() {
     assert_eq!(seen.len(), 1);
     assert_eq!((seen[0].circuit.as_str(), seen[0].of, seen[0].level), ("aurora_speedway", 2, 0.0));
     assert!(seen[0].best.is_some() && (1..=2).contains(&seen[0].place));
-    let summary = Summary::of(&game, None, false).unwrap();
+    let summary = Summary::of(&game, None, 60, false).unwrap();
     assert_eq!(summary.rows.len(), 2);
     assert!(summary.rows[seen[0].place - 1].player && summary.ahead.is_some());
     assert!(summary.rows[1].time.starts_with('+'));
@@ -196,4 +196,25 @@ fn leaving_early_counts_as_last_but_a_finished_race_keeps_its_place() {
     let player = race.player.unwrap();
     race.racers[player].finish = Some(1.0);
     assert_eq!(game.abandoned(4).place, 1);
+}
+
+#[test]
+fn the_opponent_closest_in_skill_is_the_nemesis_and_beating_one_pays() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.begin(8, 60.0, 1, 5, false);
+    let race = game.race.as_ref().unwrap();
+    let chosen = race.nemesis().unwrap();
+    let away = |k: usize| (race.racers[k].rival.as_ref().unwrap().pace.difficulty - 60.0).abs();
+    let player = race.player.unwrap();
+    assert_ne!(chosen, player);
+    (0..8).filter(|k| *k != player).for_each(|k| assert!(away(chosen) <= away(k)));
+    let board = game.board().unwrap();
+    assert_eq!(board.rows.iter().filter(|row| row.nemesis).count(), 1);
+    game.proceed();
+    let race = game.race.as_mut().unwrap();
+    race.racers[player].finish = Some(1.0);
+    assert_eq!(game.abandoned(8).beaten, Some(true));
+    let paid = |beaten| Profile::reward(&Outcome { beaten, ..outcome(4) }, true);
+    assert!(paid(Some(true)) > paid(Some(false)));
+    assert_eq!(paid(Some(false)), paid(None));
 }

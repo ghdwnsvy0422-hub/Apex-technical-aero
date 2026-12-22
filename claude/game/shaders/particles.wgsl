@@ -49,7 +49,9 @@ struct PuffOut {
   if (kind == 2u) {
     let heat = 1.0 - life;
     let body = smoothstep(1.0, 0.2, abs(in.uv.x)) * smoothstep(1.0, 0.5, abs(in.uv.y));
-    return vec4f(mix(vec3f(26.0, 5.0, 0.6), vec3f(90.0, 48.0, 16.0), heat * heat) * (0.25 + heat) * body, 0.0);
+    let chosen = paint[OWN * HEADER + 14u];
+    let glow = mix(mix(vec3f(26.0, 5.0, 0.6), vec3f(90.0, 48.0, 16.0), heat * heat), chosen.rgb * 60.0 * (0.4 + heat), chosen.w);
+    return vec4f(glow * (0.25 + heat) * body, 0.0);
   }
   if (kind == 5u) {
     let body = smoothstep(1.0, 0.1, radius + (noise(in.uv * 3.0 + in.look.z * 40.0) - 0.5) * 0.7) * (1.0 - life);
@@ -72,7 +74,8 @@ struct PuffOut {
   let behind = 0.1 / max(depth, 1e-5) - 0.1 / max(in.clip.z, 1e-5);
   density *= clamp(behind / 0.5, 0.0, 1.0);
   if (density < 0.003) { discard; }
-  let albedo = select(vec3f(0.36, 0.30, 0.22), vec3f(0.66), in.look.w < 0.5);
+  let tinted = paint[OWN * HEADER + 15u];
+  let albedo = select(vec3f(0.36, 0.30, 0.22), mix(vec3f(0.66), tinted.rgb, tinted.w), in.look.w < 0.5);
   let up = vec3f(0.0, 1.0, 0.0);
   let toward = normalize(in.world - frame.eye.xyz);
   let side = normalize(cross(toward, up));

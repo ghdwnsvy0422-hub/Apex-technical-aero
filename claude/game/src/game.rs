@@ -9,6 +9,7 @@ use crate::setup::Setup;
 use crate::rival::Ladder;
 use crate::skids::{Mark, Skids};
 use crate::teams::Season;
+use crate::shop::Dress;
 use crate::spray::Spray;
 use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
@@ -85,6 +86,7 @@ pub struct Game {
     lag: Vec3,
     spray: Spray,
     pub skids: Skids,
+    pub dress: Dress,
 }
 
 impl Game {
@@ -127,6 +129,7 @@ impl Game {
             leftover: 0.0,
             spray: Spray::default(),
             skids: Skids::default(),
+            dress: Dress::default(),
         }
     }
 
@@ -168,7 +171,7 @@ impl Game {
         }
         let player = race.player?;
         let place = race.order().iter().position(|k| *k == player)? + 1;
-        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best, level: self.level })
+        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best, level: self.level, beaten: race.beaten() })
     }
 
     pub fn abandoned(&self, of: usize) -> Outcome {
@@ -177,7 +180,7 @@ impl Game {
             race.racers[player].finish?;
             race.order().iter().position(|k| *k == player)
         });
-        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best, level: self.level }
+        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best, level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten) }
     }
 
     pub fn fresh_best(&mut self) -> Option<f32> {
@@ -316,7 +319,7 @@ impl Game {
                     _ => (first.distance - racer.distance).max(0.0) / racer.car.velocity.length().max(25.0),
                 };
                 let pitting = self.track.lane.is_some_and(|lane| lane.encloses(racer.s, racer.d));
-                Row { code, colour, gap, compound: Some(racer.car.tyres.compound).filter(|_| Some(k) == race.player || race.phase() != Phase::Grid), time: racer.finish.map(|time| time + racer.conduct.penalty), penalty: racer.conduct.penalty, pitting, place: Vec2::new(racer.car.position.x, racer.car.position.z), player: Some(k) == race.player, finished: racer.finish.is_some() }
+                Row { nemesis: race.kind == Kind::Race && race.nemesis() == Some(k), code, colour, gap, compound: Some(racer.car.tyres.compound).filter(|_| Some(k) == race.player || race.phase() != Phase::Grid), time: racer.finish.map(|time| time + racer.conduct.penalty), penalty: racer.conduct.penalty, pitting, place: Vec2::new(racer.car.position.x, racer.car.position.z), player: Some(k) == race.player, finished: racer.finish.is_some() }
             })
             .collect::<Vec<_>>();
         let mut held = 0.0f32;

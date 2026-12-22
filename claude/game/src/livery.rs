@@ -1,8 +1,10 @@
 use crate::assets::{self, Ink};
+use crate::shop::{Dress, Goods, Kind};
 use crate::teams::{Layer, Season, Stamp, Team};
 use std::collections::HashMap;
 
-pub const HEADER: usize = 12;
+pub const HEADER: usize = 17;
+const USED: usize = 12;
 const SHEET: u32 = 4096;
 const ROW: u32 = 160;
 const CAPS: f32 = 96.0;
@@ -164,7 +166,7 @@ fn pack_car(team: &Team, driver: usize, sheet: &mut Sheet, tail: &mut Vec<[f32; 
 impl Paintwork {
     pub fn build(season: &Season) -> Result<Paintwork, String> {
         let mut sheet = Sheet::new()?;
-        let base = season.teams.len() * 2 * HEADER;
+        let base = (season.teams.len() * 2 + 1) * HEADER;
         let (mut data, mut tail) = (Vec::new(), Vec::new());
         for team in &season.teams {
             if team.drivers.len() != 2 {
@@ -172,11 +174,45 @@ impl Paintwork {
             }
             for driver in 0..2 {
                 let head = pack_car(team, driver, &mut sheet, &mut tail, base).map_err(|e| format!("{}: {e}", team.name))?;
-                assert_eq!(head.len(), HEADER);
+                assert_eq!(head.len(), USED);
                 data.extend(head);
+                data.extend([[0.0; 4]; HEADER - USED]);
             }
         }
+        data.extend([[0.0; 4]; HEADER]);
         data.extend(tail);
         Ok(Paintwork { ink: sheet.ink, data })
     }
+}
+
+pub fn dressed(paint: &Paintwork, seat: usize, dress: &Dress) -> [[f32; 4]; HEADER] {
+    let mut head: [[f32; 4]; HEADER] = std::array::from_fn(|k| paint.data[seat * HEADER + k]);
+    let tone = |goods: &Goods, k: usize| goods.colours.get(k).and_then(|hex| colour(hex).ok()).unwrap_or_default();
+    if let Some(goods) = dress.get(Kind::Finish) {
+        let old = head[0];
+        let ground: [f32; 3] = std::array::from_fn(|k| old[k] + (tone(goods, 0)[k] - old[k]) * goods.strength);
+        head[0] = with(ground, goods.metal);
+        head[1][0] = goods.coat;
+        head[USED] = with(tone(goods, 0), goods.strength);
+        head[USED + 1] = [goods.metal, goods.rough, goods.coat, 1.0];
+    }
+    if let Some(goods) = dress.get(Kind::Helmet) {
+        (0..4).for_each(|k| head[7 + k] = with(tone(goods, k), 0.0));
+    }
+    if let Some(goods) = dress.get(Kind::Suit) {
+        head[6] = with(tone(goods, 0), 0.0);
+    }
+    if let Some(goods) = dress.get(Kind::Wheels) {
+        head[5] = with(tone(goods, 0), 0.0);
+        head[11] = with(tone(goods, 0), 1.0);
+    }
+    for (kind, slot) in [(Kind::Sparks, USED + 2), (Kind::Smoke, USED + 3)] {
+        if let Some(goods) = dress.get(kind) {
+            head[slot] = with(tone(goods, 0), 1.0);
+        }
+    }
+    if let Some(goods) = dress.get(Kind::Crew) {
+        head[USED + 4] = with(tone(goods, 0), (seat / 2) as f32 + 1.0);
+    }
+    head
 }

@@ -11,6 +11,7 @@ use apex::menu::{Asked, Menu, Mode, Page, Settings};
 use apex::overlay::Overlay;
 use apex::profile::{Profile, Summary};
 use apex::assist::Aids;
+use apex::shop::catalogue;
 use apex::pages::{stage, Standing, View as Pages};
 use apex::render::{Glass, Quality, Renderer, Scene};
 use apex::sim::Controls;
@@ -39,6 +40,7 @@ struct Options {
     quality: String,
     autopilot: bool,
     line: bool,
+    wear: Vec<String>,
     teams: Vec<usize>,
     driver: usize,
     trace: bool,
@@ -75,6 +77,7 @@ fn defaults() -> Options {
         quality: "high".into(),
         autopilot: false,
         line: false,
+        wear: Vec::new(),
         teams: vec![0],
         driver: 0,
         trace: false,
@@ -155,6 +158,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--laps" => options.laps = value.parse().unwrap_or(5).max(1),
             "--level" => options.level = value.parse().ok(),
             "--autopilot" => options.autopilot = true,
+            "--wear" => options.wear = value.split(',').map(String::from).collect(),
             "--line" => options.line = true,
             "--menu" => options.menu = Some(value.into()),
             "--pad-hints" => options.pad = true,
@@ -229,11 +233,15 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         game.team = options.teams.first().copied().unwrap_or(0);
         game.line_up(cars.min(22), options.level.unwrap_or(60.0), options.laps, 1);
     }
+    options.wear.iter().filter_map(|id| catalogue().find(id)).for_each(|goods| game.dress.put(goods));
     game.set_aids(Aids { line: options.line, ..game.aids });
     let (width, height) = options.size;
     renderer.resize(width, height);
     renderer.forget();
     let mut shown = shown(options, track, renderer)?;
+    if let Some(shown) = &shown {
+        game.dress = shown.menu.trying(&game.dress);
+    }
     let staged = shown.as_ref().is_some_and(|shown| !shown.menu.is_paused());
     let frame = 1.0 / 60.0;
     let steps = if staged { 0 } else { (options.run / frame) as usize };
@@ -293,6 +301,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 particles: &game.particles,
                 skids: &game.skids,
                 guide: &guide,
+                dress: &game.dress,
                 time: game.time,
                 shutter: 0.5,
                 start_lights: if moving { 0.0 } else { 1.0 },
@@ -305,7 +314,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         if let Some(Shown { menu, canvas, overlay, season }) = &mut shown {
             canvas.begin();
             let standing = Standing::of(&game);
-            let summary = Summary::of(&game, Some(12.0), false);
+            let summary = Summary::of(&game, Some(12.0), 108, false);
             Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile::default(), summary: summary.as_ref() }.draw(canvas, menu);
             overlay.draw(&view, options.size, canvas, false);
         }

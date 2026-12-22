@@ -36,6 +36,7 @@ pub mod setup;
 pub mod ship;
 pub mod shore;
 pub mod sim;
+pub mod shop;
 pub mod skids;
 pub mod sound;
 pub mod spray;

@@ -18,6 +18,7 @@ use crate::render::{Glass, Quality, Renderer, Scene};
 use crate::rival::HARDEST;
 use crate::race::{Kind, Phase};
 use crate::sound::{Mix, Sound};
+use crate::shop::{catalogue, TestTill, Till};
 use crate::store::Store;
 use crate::teams::Season;
 use crate::track::Track;
@@ -132,6 +133,7 @@ struct App {
     devices: Devices,
     store: Store,
     profile: Profile,
+    till: TestTill,
     summary: Option<Summary>,
     ended: Option<f32>,
     record: bool,
@@ -177,6 +179,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         plugs: Plugs::open(launch.pads.as_deref()),
         devices: Devices::new(binding),
         profile: Profile::load(&store),
+        till: TestTill,
         summary: None,
         ended: None,
         record: false,
@@ -378,6 +381,7 @@ impl App {
             self.sound.hear(&self.game);
             self.count(dt);
         }
+        self.game.dress = self.menu.trying(&self.profile.wallet.dress());
         self.rate.count();
         self.paint()
     }
@@ -428,6 +432,7 @@ impl App {
                 particles: &game.particles,
                 skids: &game.skids,
                 guide: &guide,
+                dress: &game.dress,
                 time: game.time,
                 shutter: if staged { 0.0 } else { 0.5 },
                 start_lights: game.race.as_ref().map_or(0.0, |race| (race.lights() > 0.0) as u8 as f32),
@@ -478,7 +483,7 @@ impl App {
         }
         if act == Some(Act::Leave) && self.menu.mode() == Mode::Ranked && self.summary.is_none() {
             let lost = self.game.abandoned(RIVALS + 1);
-            self.profile.finish(&lost, true);
+            self.profile.forfeit(&lost);
             self.keep_profile();
         }
         if matches!(act, Some(Act::Restart | Act::Leave)) {
@@ -495,6 +500,25 @@ impl App {
             Some(Act::Leave) => {
                 self.launch.view = self.game.view;
                 self.game = self.launch.game(self.game.track.clone(), &self.menu.settings, Mode::Free);
+            }
+            Some(Act::Deal(id)) if self.profile.wallet.owns(id) => {
+                self.profile.wallet.wear(id);
+                self.keep_profile();
+            }
+            Some(Act::Deal(id)) if catalogue().find(id).is_some_and(|goods| goods.price <= self.profile.wallet.credits) => self.menu.open(Page::Confirm),
+            Some(Act::Deal(_)) => {}
+            Some(Act::Buy(id)) => {
+                if self.profile.wallet.buy(id).is_ok() {
+                    self.profile.wallet.wear(id);
+                    self.keep_profile();
+                }
+            }
+            Some(Act::Order(pack)) => {
+                if let Some(order) = self.profile.wallet.order(pack) {
+                    self.keep_profile();
+                    self.profile.wallet.settle(order, self.till.ask(order));
+                    self.keep_profile();
+                }
             }
             Some(Act::Match) => self.find_match(),
             Some(Act::Quit) => self.over = true,
@@ -593,9 +617,10 @@ impl App {
             self.keep_profile();
         }
         if let Some(outcome) = self.game.outcome() {
-            let gained = self.profile.finish(&outcome, self.menu.mode() == Mode::Ranked);
+            let ranked = self.menu.mode() == Mode::Ranked;
+            let gained = self.profile.finish(&outcome, ranked);
             self.keep_profile();
-            self.summary = Summary::of(&self.game, gained, self.record);
+            self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked), self.record);
             self.ended = Some(0.0);
         }
         if let Some(since) = &mut self.ended {

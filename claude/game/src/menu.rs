@@ -3,6 +3,7 @@ use crate::assist::Aids;
 use crate::light::times;
 use crate::rival::{Course as Road, HARDEST};
 use crate::setup::{advise, Advice, Kit, Setup};
+use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
 use crate::track::Track;
 use glam::Vec2;
@@ -247,6 +248,9 @@ pub enum Page {
     Records,
     Result,
     Prepare,
+    Shop,
+    Confirm,
+    Credits,
 }
 
 impl Page {
@@ -263,7 +267,10 @@ impl Page {
             "records" => Ok(Page::Records),
             "result" => Ok(Page::Result),
             "prepare" => Ok(Page::Prepare),
-            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare")),
+            "shop" => Ok(Page::Shop),
+            "confirm" => Ok(Page::Confirm),
+            "credits" => Ok(Page::Credits),
+            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits")),
         }
     }
 
@@ -272,7 +279,10 @@ impl Page {
             Page::Pause if mode == Mode::Ranked => &[Item::Resume, Item::Settings, Item::Leave],
             Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Leave],
             Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Ready, Item::Back],
-            Page::Main => &[Item::Ranked, Item::Race, Item::Free, Item::Records, Item::Settings, Item::Quit],
+            Page::Main => &[Item::Ranked, Item::Race, Item::Free, Item::Shop, Item::Records, Item::Settings, Item::Quit],
+            Page::Shop => &[Item::Kind, Item::Goods, Item::Deal, Item::Credits, Item::Back],
+            Page::Confirm => &[Item::Back, Item::Pay],
+            Page::Credits => &[Item::Pack, Item::Order, Item::Back],
             Page::Race => &[
                 Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Level, Item::Cars, Item::Laps, Item::Time, Item::Qualifying,
                 Item::Garage, Item::Go, Item::Back,
@@ -343,6 +353,14 @@ pub enum Item {
     Again,
     Ranked,
     Ready,
+    Shop,
+    Kind,
+    Goods,
+    Deal,
+    Pay,
+    Credits,
+    Pack,
+    Order,
 }
 
 impl Item {
@@ -350,19 +368,22 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack
         )
     }
 
     fn is_option(self) -> bool {
         use Item::*;
-        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Qualifying)
+        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Qualifying | Kind | Goods | Pack)
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Act {
     Match,
+    Deal(&'static str),
+    Buy(&'static str),
+    Order(&'static str),
     Start(Mode),
     Resume,
     Restart,
@@ -376,6 +397,9 @@ pub struct Menu {
     pages: Vec<(Page, usize)>,
     advice: Option<Advice>,
     matched: Option<Match>,
+    kind: usize,
+    shelves: [usize; Kind::ALL.len()],
+    pack: usize,
 }
 
 struct Match {
@@ -405,11 +429,11 @@ fn stepped(value: usize, by: i32, (low, high): (usize, usize)) -> usize {
 
 impl Menu {
     pub fn new(settings: Settings) -> Menu {
-        Menu { settings, mode: Mode::Race, pages: vec![(Page::Main, 0)], advice: None, matched: None }
+        Menu { settings, mode: Mode::Race, pages: vec![(Page::Main, 0)], advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0 }
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None }
+        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0 }
     }
 
     pub fn page(&self) -> Option<Page> {
@@ -444,6 +468,26 @@ impl Menu {
         if matches!(page, Page::Garage | Page::Prepare) {
             self.consult();
         }
+    }
+
+    pub fn kind(&self) -> Kind {
+        Kind::ALL[self.kind]
+    }
+
+    pub fn goods(&self) -> Option<&'static Goods> {
+        catalogue().of(self.kind()).nth(self.shelves[self.kind])
+    }
+
+    pub fn pack(&self) -> &'static Pack {
+        &catalogue().packs[self.pack]
+    }
+
+    pub fn trying(&self, worn: &Dress) -> Dress {
+        let mut dress = worn.clone();
+        if let Some(goods) = self.goods().filter(|_| matches!(self.page(), Some(Page::Shop | Page::Confirm))) {
+            dress.put(goods);
+        }
+        dress
     }
 
     pub fn reveal(&mut self, circuit: &str) {
@@ -549,6 +593,16 @@ impl Menu {
                 }
             }
             Item::Ranked => return Some(Act::Match),
+            Item::Shop => self.open(Page::Shop),
+            Item::Credits => self.open(Page::Credits),
+            Item::Deal => return self.goods().map(|goods| Act::Deal(&goods.id)),
+            Item::Pay => {
+                self.back();
+                return self.goods().map(|goods| Act::Buy(&goods.id));
+            }
+            Item::Order => return Some(Act::Order(&self.pack().id)),
+            Item::Kind | Item::Goods => self.point(Item::Deal),
+            Item::Pack => self.point(Item::Order),
             Item::Ready => return self.close(Act::Start(Mode::Ranked)),
             Item::Leave => {
                 self.matched = None;
@@ -567,6 +621,12 @@ impl Menu {
     }
 
     fn change(&mut self, item: Item, by: i32) {
+        match item {
+            Item::Kind => self.kind = turned(self.kind, Kind::ALL.len(), by),
+            Item::Goods => self.shelves[self.kind] = turned(self.shelves[self.kind], catalogue().of(self.kind()).count(), by),
+            Item::Pack => self.pack = turned(self.pack, catalogue().packs.len(), by),
+            _ => {}
+        }
         let chosen = &mut self.settings;
         let louder = |value: &mut u32| *value = stepped(*value as usize, by * STEP as i32, (0, LOUDEST as usize)) as u32;
         let part = |value: &mut usize| *value = turned(*value, 3, by);

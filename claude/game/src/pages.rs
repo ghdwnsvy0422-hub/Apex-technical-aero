@@ -3,6 +3,7 @@ use crate::game::Game;
 use crate::hud::clock;
 use crate::menu::{circuits, Circuit, Item, Menu, Mode, Page, Press, PRESETS};
 use crate::profile::{Profile, Summary};
+use crate::shop::Kind;
 use crate::rating::{artificial, PLACEMENTS};
 use crate::render::Camera;
 use crate::teams::Season;
@@ -24,6 +25,7 @@ const PARTS: [[&str; 3]; 4] = [
 ];
 const STATS: [&str; 5] = ["최고 속도", "가속", "코너", "안정감", "타이어 절약"];
 const RANKS: [&str; 7] = ["브론즈", "실버", "골드", "플래티넘", "다이아몬드", "마스터", "그랜드 챔피언"];
+const KINDS: [&str; 7] = ["차체 도색", "헬멧", "레이싱 슈트", "휠", "불꽃", "타이어 연기", "피트 크루"];
 const SWITCH: [&str; 2] = ["끔", "켬"];
 const GOOD: u32 = 0x4fd08a;
 const BAD: u32 = 0xff7a70;
@@ -108,6 +110,9 @@ fn heading(page: Page, mode: Mode) -> &'static str {
         Page::Settings => "설정",
         Page::Garage => "차 세팅",
         Page::Prepare => "경쟁전 준비",
+        Page::Shop => "상점",
+        Page::Confirm => "구매 확인",
+        Page::Credits => "크레딧 충전",
         Page::Sound => "소리",
         Page::Aids => "운전 보조",
         Page::Records => "기록",
@@ -171,6 +176,14 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Ranked if page == Page::Result => "다음 경쟁전",
         Item::Ranked => "경쟁전",
         Item::Ready => "준비 끝",
+        Item::Shop => "상점",
+        Item::Kind => "종류",
+        Item::Goods => "물건",
+        Item::Deal => "사기",
+        Item::Pay => "사기",
+        Item::Credits => "크레딧 충전",
+        Item::Pack => "묶음",
+        Item::Order => "시험 결제하기",
     }
 }
 
@@ -229,13 +242,21 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Records => "등급 점수와 서킷마다 가장 빠른 기록입니다.",
         Item::Ranked => "모르는 서킷에서 비슷한 상대와 점수를 겁니다.",
         Item::Ready => "바로 예선을 시작합니다.",
+        Item::Shop => "차와 드라이버를 꾸밉니다. 빨라지지는 않습니다.",
+        Item::Kind => "내 차에 바로 입혀서 보여 줍니다.",
+        Item::Goods => "불꽃과 연기는 달릴 때 나타납니다.",
+        Item::Deal => "산 물건은 쓰거나 벗을 수 있습니다.",
+        Item::Pay => "크레딧이 바로 빠집니다.",
+        Item::Credits => "레이스를 마쳐도 크레딧을 받습니다.",
+        Item::Pack => "담긴 크레딧과 값을 모두 보여 줍니다.",
+        Item::Order => "시험 결제라서 실제 돈은 나가지 않습니다.",
         Item::Again => "예선부터 새 레이스를 시작합니다.",
     }
 }
 
 fn row(item: Item, page: Page) -> (f32, f32) {
     match page {
-        Page::Main => (86.0, 45.0),
+        Page::Main => (74.0, 40.0),
         Page::Pause | Page::Result => (84.0, 40.0),
         Page::Race if item == Item::Go => (70.0, 32.0),
         Page::Race => (56.0, 25.0),
@@ -246,7 +267,7 @@ fn row(item: Item, page: Page) -> (f32, f32) {
 
 fn first_row(page: Page) -> f32 {
     match page {
-        Page::Main => 400.0,
+        Page::Main => 384.0,
         Page::Pause | Page::Result => 300.0,
         Page::Records => 850.0,
         _ => 190.0,
@@ -259,7 +280,7 @@ pub fn slots(size: Vec2, menu: &Menu) -> Vec<Slot> {
     let mut y = first_row(page);
     let mut made = Vec::new();
     for &item in menu.items() {
-        if matches!(item, Item::Go | Item::Ready) || (item == Item::Back && matches!(page, Page::Settings | Page::Sound | Page::Aids)) || item == Item::Advise {
+        if matches!(item, Item::Go | Item::Ready) || (item == Item::Back && matches!(page, Page::Settings | Page::Sound | Page::Aids | Page::Shop | Page::Credits)) || item == Item::Deal || item == Item::Advise {
             y += 22.0;
         }
         let height = row(item, page).0;
@@ -313,6 +334,18 @@ fn inside(game: &Game, from: Vec3, to: Vec3) -> f32 {
         return 1.0;
     }
     (1.0 - (far.d.abs() - wall) / sway).clamp(0.4, 1.0)
+}
+
+fn grouped(value: u32) -> String {
+    let digits = value.to_string();
+    let mut shown = String::new();
+    for (k, digit) in digits.chars().enumerate() {
+        if k > 0 && (digits.len() - k) % 3 == 0 {
+            shown.push(',');
+        }
+        shown.push(digit);
+    }
+    shown
 }
 
 fn named<'a>(list: &[(&str, &'a str)], name: &str) -> &'a str {
@@ -370,6 +403,8 @@ impl View<'_> {
             Page::Garage => self.garage(canvas, menu, grid, tint),
             Page::Prepare => self.prepare(canvas, menu, grid, tint),
             Page::Records => self.records(canvas, grid, tint),
+            Page::Shop | Page::Confirm => self.shop(canvas, menu, grid),
+            Page::Credits => self.credits(canvas, menu, grid),
             Page::Result => {
                 if let Some(summary) = self.summary {
                     self.result(canvas, summary, grid, tint);
@@ -422,7 +457,8 @@ impl View<'_> {
         let face = if slot.item.is_choice() { Face::Text } else { Face::Title };
         let colour = if focused || !slot.item.is_choice() { white } else { soft };
         let shown = if slot.item.is_choice() { height * 0.92 } else { height };
-        canvas.text(label(slot.item, menu.mode(), page), Vec2::new(area.x + inset, baseline), face, shown * u, 0.0, colour);
+        let words = if slot.item == Item::Deal { self.deal(menu) } else { label(slot.item, menu.mode(), page) };
+        canvas.text(words, Vec2::new(area.x + inset, baseline), face, shown * u, 0.0, colour);
         let Some([left, right]) = slot.arrows else { return };
         let arrow = if focused { white } else { hex(SOFT, 0.45) };
         for (at, sign) in [(left, "‹"), (right, "›")] {
@@ -456,6 +492,9 @@ impl View<'_> {
             Item::Gears => plain(["수동", "자동"][chosen.aids.gears as usize]),
             Item::Preset => plain(PRESETS.iter().find(|(_, aids)| aids() == chosen.aids).map_or("직접 고름", |(name, _)| name)),
             Item::Slot => plain(&format!("{}번", chosen.slot + 1)),
+            Item::Kind => plain(KINDS[Kind::ALL.iter().position(|kind| *kind == menu.kind()).unwrap_or(0)]),
+            Item::Goods => plain(menu.goods().map_or("", |goods| &goods.name)),
+            Item::Pack => plain(&menu.pack().name),
             Item::Aero => plain(PARTS[0][chosen.setup().aero]),
             Item::Gearbox => plain(PARTS[1][chosen.setup().gearbox]),
             Item::Suspension => plain(PARTS[2][chosen.setup().suspension]),
@@ -588,6 +627,62 @@ impl View<'_> {
         }
     }
 
+    fn deal(&self, menu: &Menu) -> &'static str {
+        let wallet = &self.profile.wallet;
+        match menu.goods() {
+            Some(goods) if wallet.wears(&goods.id) => "벗기",
+            Some(goods) if wallet.owns(&goods.id) => "쓰기",
+            _ => "사기",
+        }
+    }
+
+    fn purse(&self, canvas: &mut Canvas, grid: Grid) {
+        let u = grid.unit;
+        let right = grid.from_right(MARGIN);
+        canvas.fill(grid.area(right - 330.0, 72.0, 330.0, 92.0), hex(NIGHT, PANEL));
+        canvas.text("크레딧", grid.at(right - 302.0, 128.0), Face::Text, 24.0 * u, 0.0, hex(SOFT, 1.0));
+        canvas.text(&grouped(self.profile.wallet.credits), grid.at(right - 28.0, 132.0), Face::Number, 44.0 * u, 1.0, hex(WHITE, 1.0));
+    }
+
+    fn shop(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid) {
+        let u = grid.unit;
+        self.purse(canvas, grid);
+        let Some(goods) = menu.goods() else { return };
+        let wallet = &self.profile.wallet;
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        let y = if menu.page() == Some(Page::Confirm) { 400.0 } else { 620.0 };
+        canvas.text(&goods.name, grid.at(MARGIN, y), Face::Title, 44.0 * u, 0.0, white);
+        for (k, colour) in goods.colours.iter().enumerate() {
+            let [r, g, b] = crate::livery::colour(colour).unwrap_or([0.5; 3]);
+            canvas.fill(grid.area(MARGIN + ROW - 46.0 * (goods.colours.len() - k) as f32, y - 36.0, 38.0, 38.0), [r, g, b, 1.0]);
+        }
+        let (words, tone) = if wallet.wears(&goods.id) {
+            ("지금 쓰는 중".to_string(), hex(GOOD, 1.0))
+        } else if wallet.owns(&goods.id) {
+            ("가지고 있음".to_string(), white)
+        } else {
+            (format!("{} 크레딧", grouped(goods.price)), if wallet.credits < goods.price { hex(BAD, 1.0) } else { white })
+        };
+        canvas.text(&words, grid.at(MARGIN, y + 58.0), Face::Title, 32.0 * u, 0.0, tone);
+        if !wallet.owns(&goods.id) {
+            let left = wallet.credits as i64 - goods.price as i64;
+            let words = if left < 0 { format!("{} 크레딧이 모자랍니다", grouped(-left as u32)) } else { format!("사고 나면 {} 크레딧이 남습니다", grouped(left as u32)) };
+            canvas.text(&words, grid.at(MARGIN, y + 104.0), Face::Text, 24.0 * u, 0.0, soft);
+        }
+    }
+
+    fn credits(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid) {
+        let u = grid.unit;
+        self.purse(canvas, grid);
+        let pack = menu.pack();
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        canvas.text(&grouped(pack.credits), grid.at(MARGIN, 640.0), Face::Number, 100.0 * u, 0.0, white);
+        let wide = canvas.width(&grouped(pack.credits), Face::Number, 100.0 * u) / u;
+        canvas.text("크레딧", grid.at(MARGIN + wide + 16.0, 636.0), Face::Text, 28.0 * u, 0.0, soft);
+        canvas.text(&format!("{}원", grouped(pack.won)), grid.at(MARGIN, 700.0), Face::Title, 38.0 * u, 0.0, white);
+        canvas.text("시험용 상점입니다. 카드나 계좌와 연결되어 있지 않습니다.", grid.at(MARGIN, 756.0), Face::Text, 24.0 * u, 0.0, soft);
+    }
+
     fn prepare(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
         let u = grid.unit;
         self.garage(canvas, menu, grid, tint);
@@ -713,6 +808,19 @@ impl View<'_> {
             canvas.text(&format!("{:.0}", self.profile.rating.value), grid.at(end - used - 22.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
             y += 110.0;
         }
+        if let (Some(beaten), Some(rival)) = (summary.beaten, summary.rows.iter().find(|row| row.nemesis)) {
+            canvas.fill(grid.area(x, y, w, 90.0), hex(NIGHT, PANEL));
+            canvas.text("라이벌", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
+            let words = if beaten { "이겼습니다" } else { "졌습니다" };
+            let end = x + w - 32.0;
+            let used = canvas.text(words, grid.at(end, y + 57.0), Face::Title, 28.0 * u, 1.0, hex(if beaten { GOOD } else { BAD }, 1.0)) / u;
+            canvas.text(&rival.code, grid.at(end - used - 22.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
+            y += 110.0;
+        }
+        canvas.fill(grid.area(x, y, w, 90.0), hex(NIGHT, PANEL));
+        canvas.text("받은 크레딧", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
+        canvas.text(&format!("+{}", grouped(summary.credits)), grid.at(x + w - 32.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
+        y += 110.0;
         canvas.fill(grid.area(x, y, w, 196.0), hex(NIGHT, PANEL));
         let ahead = summary.ahead.as_deref().unwrap_or("-");
         let lines = match &report.worst {

@@ -2,7 +2,8 @@ use crate::assets::{self, Ink, Pixels, Sky};
 use crate::cockpit::{self, Layout};
 use crate::detail;
 use crate::light::{jitter, Effects, LampGrid, Time};
-use crate::livery::Paintwork;
+use crate::livery::{dressed, Paintwork, HEADER};
+use crate::shop::Dress;
 use crate::hud::{Hud, HudVertex, PANEL_SIZE};
 use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
@@ -147,6 +148,7 @@ pub struct Scene<'a> {
     pub particles: &'a [Particle],
     pub skids: &'a Skids,
     pub guide: &'a [Mark],
+    pub dress: &'a Dress,
     pub time: f32,
     pub shutter: f32,
     pub start_lights: f32,
@@ -280,6 +282,8 @@ pub struct Renderer {
     skid_count: u32,
     guide_buffer: Buffer,
     guide_count: u32,
+    paintwork: Paintwork,
+    dressed: Option<(usize, Dress)>,
     ao_pipeline: RenderPipeline,
     ao_blur_pipeline: RenderPipeline,
     motion_pipeline: RenderPipeline,
@@ -853,7 +857,7 @@ impl Renderer {
         let paint = device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("paint"),
             contents: bytemuck::cast_slice(&paintwork.data),
-            usage: BufferUsages::STORAGE,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
         });
         let sampler = |address, filter, anisotropy| {
             device.create_sampler(&SamplerDescriptor {
@@ -1187,6 +1191,8 @@ impl Renderer {
             skid_count: 0,
             guide_buffer: vertex_buffer((GUIDES * std::mem::size_of::<Mark>()) as u64),
             guide_count: 0,
+            paintwork,
+            dressed: None,
             ao_pipeline: post("occlusion_fragment", ao_format),
             ao_blur_pipeline: post("occlusion_blur_fragment", ao_format),
             motion_pipeline: post("motion_fragment", HDR),
@@ -1504,8 +1510,8 @@ impl Renderer {
             let old_body = self.previous_objects.get(matrices.len()).copied().unwrap_or(car.body);
             let centre = car.body.transform_point3(Vec3::new(0.0, 0.5, 0.0));
             let bounds = Bounds { low: centre - Vec3::splat(3.6), high: centre + Vec3::splat(3.6) };
-            let paint = (car.team * 2 + car.driver) as f32;
             let first = index == 0;
+            let paint = (car.team * 2 + car.driver) as f32 + if first { 100.0 } else { 0.0 };
             let own = first && scene.own;
             let live = if first && scene.mirrors { 1.0 } else { 0.0 };
             let back = old_body * car.body.inverse();
@@ -1673,6 +1679,14 @@ impl Renderer {
         let particles = &scene.particles[..scene.particles.len().min(MAX_PARTICLES as usize)];
         self.queue.write_buffer(&self.particle_buffer, 0, bytemuck::cast_slice(particles));
         self.upload_skids(scene.skids);
+        if let Some(own) = scene.cars.first() {
+            let seat = own.team * 2 + own.driver;
+            if self.dressed.as_ref().is_none_or(|(old, dress)| *old != seat || dress != scene.dress) {
+                let place = self.season.teams.len() * 2 * HEADER * 16;
+                self.queue.write_buffer(&self.shared.paint, place as u64, bytemuck::cast_slice(&dressed(&self.paintwork, seat, scene.dress)));
+                self.dressed = Some((seat, scene.dress.clone()));
+            }
+        }
         let guide = &scene.guide[..scene.guide.len().min(GUIDES)];
         self.guide_count = guide.len() as u32;
         self.queue.write_buffer(&self.guide_buffer, 0, bytemuck::cast_slice(guide));

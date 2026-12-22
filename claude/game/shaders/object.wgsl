@@ -106,7 +106,8 @@ fn woven(p: vec3f, ln: vec3f, pitch: f32) -> f32 {
   return sin(q.x) * sin(q.y);
 }
 
-const HEADER: u32 = 12u;
+const HEADER: u32 = 17u;
+const OWN: u32 = 22u;
 const COAT_SIZE: vec2f = vec2f(3392.0, 1008.0);
 
 fn coat_at(p: vec3f) -> vec2f {
@@ -115,7 +116,7 @@ fn coat_at(p: vec3f) -> vec2f {
 }
 
 fn coat_layer(side: f32) -> i32 {
-  return i32(object.params.w * 0.5 + 0.01) * 2 + select(1, 0, side > 0.0);
+  return i32((object.params.w % 100.0) * 0.5 + 0.01) * 2 + select(1, 0, side > 0.0);
 }
 
 fn coat_sample(px: vec2f, side: f32, inked: f32, dx: vec2f, dy: vec2f, limit: f32) -> vec4f {
@@ -123,7 +124,12 @@ fn coat_sample(px: vec2f, side: f32, inked: f32, dx: vec2f, dy: vec2f, limit: f3
   let layer = coat_layer(side);
   let full = textureSampleGrad(coats, clamped, px / COAT_SIZE, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE);
   let plain = textureSampleGrad(grounds, clamped, px / COAT_SIZE, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE);
-  return mix(plain, full, inked);
+  let finish = paint_slot(12u);
+  if (finish.w <= 0.0) { return mix(plain, full, inked); }
+  let light = dot(plain.rgb, vec3f(0.3, 0.6, 0.1));
+  let ground = mix(plain.rgb, finish.rgb * (0.86 + 0.28 * smoothstep(0.02, 0.45, light)), finish.w);
+  let mark = smoothstep(0.03, 0.12, distance(full.rgb, plain.rgb));
+  return vec4f(mix(ground, mix(ground, full.rgb, mark), inked), mix(plain.a, full.a, inked));
 }
 
 fn coat_strip(p: vec3f, box: vec4f, inner: f32, outer: f32, spin: f32, pw: f32) -> vec4f {
@@ -143,7 +149,7 @@ fn coat_strip(p: vec3f, box: vec4f, inner: f32, outer: f32, spin: f32, pw: f32) 
 }
 
 fn paint_slot(slot: u32) -> vec4f {
-  return paint[u32(object.params.w + 0.5) * HEADER + slot];
+  return paint[select(u32(object.params.w + 0.5), OWN, object.params.w > 99.0) * HEADER + slot];
 }
 
 fn word(uv: vec2f, cell: vec4f, metres: f32, pw: f32) -> f32 {
@@ -194,7 +200,7 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
     let side = select(sign(n.x), sign(p.x), abs(p.x) > 0.03);
     let coat = coat_sample(px, side, smoothstep(0.10, 0.28, n.x * side), dx, dy, 64.0);
     colour = coat.rgb;
-    metal *= 1.0 - smoothstep(0.02, 0.09, distance(colour, head.rgb));
+    metal *= 1.0 - smoothstep(0.02, select(0.09, 0.30, paint_slot(13u).w > 0.5), distance(colour, head.rgb));
     bare = 1.0 - smoothstep(0.35, 0.65, coat.a);
   }
   let first = u32(info.y);
@@ -214,7 +220,12 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
     }
     let soft = pw * 0.5;
     let cover = band(d, limits.x, high, soft) * band(x, box.x, box.y, soft) * band(p.y, box.z, box.w, soft) * band(p.z, tail.x, tail.y, soft);
-    let ink = paint[at];
+    var ink = paint[at];
+    let own = paint_slot(12u);
+    if (own.w > 0.0) {
+      let light = dot(ink.rgb, vec3f(0.3, 0.6, 0.1));
+      ink = vec4f(mix(ink.rgb, own.rgb * (0.72 + 0.42 * smoothstep(0.02, 0.45, light)), own.w), mix(ink.w, paint_slot(13u).x, own.w));
+    }
     colour = mix(colour, ink.rgb, cover);
     metal = mix(metal, ink.w, cover);
     bare *= 1.0 - cover;
@@ -259,9 +270,11 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
   (*s).albedo = colour;
   (*s).metallic = metal;
   (*s).roughness = mix(0.52, 0.36, info.x);
+  let finish = paint_slot(13u);
+  if (finish.w > 0.5) { (*s).roughness = mix(0.45, finish.y, clamp(metal * 2.0 + 1.0 - finish.x, 0.0, 1.0)); }
   (*s).coat = info.x;
   if (part > 0.5) {
-    (*s).roughness = 0.52;
+    (*s).roughness = max((*s).roughness, 0.52);
     (*s).coat *= 0.45;
   }
   if (bare > 0.01) {
@@ -949,7 +962,9 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let kind = floor(in.uv.x * 0.5) - select(0.0, 3.0, crew);
       let tone = fract(in.uv.x);
       let depth = select(in.uv.y, fract(tone * 23.7), crew);
-      let dress = team_tones(u32(max(in.uv.y, 0.0) + 0.5));
+      var dress = team_tones(u32(max(in.uv.y, 0.0) + 0.5));
+      let outfit = paint[OWN * HEADER + 16u];
+      if (abs(outfit.w - 1.0 - floor(max(in.uv.y, 0.0) + 0.5)) < 0.5) { dress.back = outfit.rgb; }
       let shirt = select(shirt_colour(fract(tone * 7.31 + depth * 3.17), depth), mix(dress.back, dress.ink * 0.5, step(0.75, fract(tone * 5.3))), crew);
       let skin = mix(vec3f(0.36, 0.21, 0.145), vec3f(0.10, 0.052, 0.032), depth * depth);
       let hair = mix(vec3f(0.012, 0.009, 0.007), vec3f(0.10, 0.060, 0.030), step(0.75, depth));

@@ -8,6 +8,7 @@ use apex::pages::{hit, slots, stage, Standing, View};
 use apex::profile::{Line, Outcome, Profile, Summary};
 use apex::report::{Loss, Report, Tip};
 use apex::setup::Setup;
+use apex::shop::{catalogue, Kind, Wallet};
 use apex::store::Store;
 use apex::teams::Season;
 use apex::track::Track;
@@ -15,8 +16,8 @@ use glam::{Mat4, Vec2, Vec3};
 use serde_json::json;
 use winit::keyboard::KeyCode;
 
-const PAGES: [Page; 11] = [
-    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare,
+const PAGES: [Page; 14] = [
+    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits,
 ];
 const SIZES: [(f32, f32); 7] = [(1280.0, 720.0), (1920.0, 1080.0), (3840.0, 2160.0), (3440.0, 1440.0), (5120.0, 1440.0), (1024.0, 768.0), (800.0, 1200.0)];
 
@@ -47,7 +48,7 @@ fn raced() -> Profile {
     let mut profile = Profile::default();
     for (id, _) in BUNDLED {
         for place in [21, 22] {
-            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0 }, true);
+            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, beaten: Some(true) }, true);
         }
     }
     profile.rating.value = 2088.0;
@@ -55,12 +56,14 @@ fn raced() -> Profile {
 }
 
 fn summary() -> Summary {
-    let line = |k: usize| Line { code: "HUL".into(), colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21 };
+    let line = |k: usize| Line { code: "HUL".into(), colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21, nemesis: k == 3 };
     Summary {
         report: Report { place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { turn: 18, seconds: 0.88, tip: Tip::BrakeEarlier }) },
         rows: (0..22).map(line).collect(),
         ahead: Some("HUL".into()),
         gained: Some(-28.4),
+        credits: 180,
+        beaten: Some(false),
         record: true,
     }
 }
@@ -69,7 +72,7 @@ fn summary() -> Summary {
 fn a_fresh_menu_starts_a_race_or_a_free_drive() {
     let mut menu = menu();
     assert_eq!(menu.page(), Some(Page::Main));
-    assert_eq!(menu.items(), [Item::Ranked, Item::Race, Item::Free, Item::Records, Item::Settings, Item::Quit]);
+    assert_eq!(menu.items(), [Item::Ranked, Item::Race, Item::Free, Item::Shop, Item::Records, Item::Settings, Item::Quit]);
     assert_eq!(choose(&mut menu, Item::Race), None);
     assert_eq!(menu.page(), Some(Page::Race));
     assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(Mode::Race)));
@@ -586,4 +589,46 @@ fn a_ranked_match_can_be_left_but_not_restarted() {
     choose(&mut menu, Item::Ready);
     menu.open(Page::Result);
     assert_eq!(choose(&mut menu, Item::Ranked), Some(Act::Match));
+}
+
+#[test]
+fn the_shop_shows_goods_on_the_car_and_asks_before_it_takes_credits() {
+    let mut wallet = Wallet::default();
+    wallet.earn(5000);
+    let mut menu = menu();
+    choose(&mut menu, Item::Shop);
+    assert_eq!(menu.page(), Some(Page::Shop));
+    let first = menu.goods().unwrap();
+    assert_eq!(menu.trying(&wallet.dress()).get(Kind::Finish), Some(first));
+    to(&mut menu, Item::Goods);
+    menu.press(Press::Right);
+    let second = menu.goods().unwrap();
+    assert_ne!(first, second);
+    to(&mut menu, Item::Kind);
+    menu.press(Press::Right);
+    assert_eq!(menu.goods().unwrap().kind, Kind::Helmet);
+    menu.press(Press::Left);
+    assert_eq!(menu.goods(), Some(second));
+    assert_eq!(choose(&mut menu, Item::Deal), Some(Act::Deal(&second.id)));
+    menu.open(Page::Confirm);
+    assert_eq!(menu.item(), Some(Item::Back));
+    assert_eq!(choose(&mut menu, Item::Pay), Some(Act::Buy(&second.id)));
+    assert_eq!(menu.page(), Some(Page::Shop));
+    wallet.buy(&second.id).unwrap();
+    menu.press(Press::Back);
+    assert_eq!(menu.trying(&wallet.dress()), wallet.dress());
+}
+
+#[test]
+fn a_pack_of_credits_is_ordered_from_its_page() {
+    let mut menu = menu();
+    choose(&mut menu, Item::Shop);
+    choose(&mut menu, Item::Credits);
+    assert_eq!(menu.page(), Some(Page::Credits));
+    to(&mut menu, Item::Pack);
+    menu.press(Press::Right);
+    let pack = menu.pack();
+    assert_eq!(pack.id, catalogue().packs[1].id);
+    assert_eq!(choose(&mut menu, Item::Order), Some(Act::Order(&pack.id)));
+    assert_eq!(menu.page(), Some(Page::Credits));
 }

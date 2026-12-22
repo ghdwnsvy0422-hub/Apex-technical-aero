@@ -74,6 +74,7 @@ pub struct Row {
     pub gap: f32,
     pub place: Vec2,
     pub player: bool,
+    pub nemesis: bool,
     pub finished: bool,
     pub compound: Option<Compound>,
     pub time: Option<f32>,
@@ -261,6 +262,9 @@ impl Hud {
             let base = top + 25.0 * u;
             if entry.player {
                 self.rect(x, top, w, row, [0.16, 0.17, 0.20, 0.85]);
+            }
+            if entry.nemesis {
+                self.rect(x, top + 2.0 * u, 4.0 * u, row - 4.0 * u, AMBER);
             }
             let [r, g, b] = entry.colour;
             self.text(&format!("{}", k + 1), x + 42.0 * u, base, 0, 24.0 * u, 1.0, WHITE);

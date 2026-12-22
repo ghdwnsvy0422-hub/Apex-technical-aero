@@ -314,6 +314,22 @@ impl Race {
         }
     }
 
+    pub fn nemesis(&self) -> Option<usize> {
+        self.player?;
+        let away = |racer: &Racer| racer.rival.as_ref().map(|rival| (rival.pace.difficulty - self.difficulty).abs());
+        (0..self.racers.len())
+            .filter(|k| Some(*k) != self.player)
+            .filter_map(|k| away(&self.racers[k]).map(|away| (k, away)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k)
+    }
+
+    pub fn beaten(&self) -> Option<bool> {
+        let (player, nemesis) = (self.player?, self.nemesis()?);
+        self.racers[player].finish?;
+        self.order().into_iter().find(|k| *k == player || *k == nemesis).map(|k| k == player)
+    }
+
     pub fn set_difficulty(&mut self, difficulty: f32) {
         self.difficulty = difficulty;
         let paces = paces(&self.ladder, difficulty, self.racers.len());

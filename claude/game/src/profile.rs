@@ -4,6 +4,7 @@ use crate::hud::clock;
 use crate::rating::{artificial, Rating};
 use crate::report::{report, Report};
 use crate::rival::HARDEST;
+use crate::shop::Wallet;
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -11,6 +12,10 @@ use std::collections::BTreeMap;
 pub const FILE: &str = "profile.json";
 const REMEMBERED: usize = 6;
 const RARE: f32 = 0.08;
+const SHOWING_UP: u32 = 60;
+const PER_RIVAL: u32 = 12;
+const WINNING: u32 = 36;
+const NEMESIS: u32 = 30;
 
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -29,6 +34,7 @@ pub struct Profile {
     pub podiums: u32,
     pub circuits: BTreeMap<String, Record>,
     pub recent: Vec<String>,
+    pub wallet: Wallet,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -38,6 +44,7 @@ pub struct Outcome {
     pub of: usize,
     pub best: Option<f32>,
     pub level: f32,
+    pub beaten: Option<bool>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -46,6 +53,7 @@ pub struct Line {
     pub colour: [f32; 3],
     pub time: String,
     pub player: bool,
+    pub nemesis: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -54,11 +62,13 @@ pub struct Summary {
     pub rows: Vec<Line>,
     pub ahead: Option<String>,
     pub gained: Option<f32>,
+    pub credits: u32,
+    pub beaten: Option<bool>,
     pub record: bool,
 }
 
 impl Summary {
-    pub fn of(game: &Game, gained: Option<f32>, record: bool) -> Option<Summary> {
+    pub fn of(game: &Game, gained: Option<f32>, credits: u32, record: bool) -> Option<Summary> {
         let race = game.race.as_ref()?;
         let board = game.board()?;
         let report = report(race)?;
@@ -72,8 +82,9 @@ impl Summary {
                 None => format!("+{:.3}", row.gap),
             },
             player: row.player,
+            nemesis: row.nemesis,
         };
-        Some(Summary { report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, record })
+        Some(Summary { report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record })
     }
 }
 
@@ -114,7 +125,22 @@ impl Profile {
         circuit
     }
 
+    pub fn reward(outcome: &Outcome, ranked: bool) -> u32 {
+        let beaten = outcome.of.saturating_sub(outcome.place) as u32;
+        let usual = SHOWING_UP + beaten * PER_RIVAL + if outcome.place == 1 { WINNING } else { 0 } + if outcome.beaten == Some(true) { NEMESIS } else { 0 };
+        if ranked { usual } else { usual / 2 }
+    }
+
     pub fn finish(&mut self, outcome: &Outcome, ranked: bool) -> Option<f32> {
+        self.wallet.earn(Profile::reward(outcome, ranked));
+        self.count(outcome, ranked)
+    }
+
+    pub fn forfeit(&mut self, outcome: &Outcome) {
+        self.count(outcome, true);
+    }
+
+    fn count(&mut self, outcome: &Outcome, ranked: bool) -> Option<f32> {
         self.races += 1;
         self.wins += (outcome.place == 1) as u32;
         self.podiums += (outcome.place <= 3) as u32;

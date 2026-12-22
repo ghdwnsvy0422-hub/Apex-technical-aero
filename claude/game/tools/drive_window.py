@@ -397,14 +397,14 @@ def menu(session, pictures):
                 session.send("Button", device=1, code=pad[part], down=down, part=part)
         session.wait(lambda: session.frame["page"] == to, 120, f"the {to} page after {parts}")
 
-    tap("Down", "Down", "Down", "Down", "Accept", to="Settings")
+    tap("Down", "Down", "Down", "Down", "Down", "Accept", to="Settings")
     tap("Down", "Down", "Down", "Accept", to="Sound")
     tap("Right", "Back", to="Settings")
     tap("Back", to="Main")
     session.wait(lambda: saved(session).get("volume") == 85, 20, "the volume to be saved")
     tap("Up", "Accept", to="Records")
     tap("Back", to="Main")
-    tap("Up", "Accept", to="Free")
+    tap("Up", "Up", "Accept", to="Free")
     session.axis(1, 1, -1, "Along")
     session.axis(1, 1, 0, "Along")
     tap("Right", "Accept", "Accept", to="None")
@@ -414,8 +414,8 @@ def menu(session, pictures):
     tap("Pause", to="Pause")
     tap("Up", "Accept", to="Main")
     print("pad ok")
-    middle(session, 400, 530)
-    middle(session, 402, 532)
+    middle(session, 400, 510)
+    middle(session, 402, 512)
     session.xdo("click", 1)
     session.wait(lambda: session.frame["page"] == "Race", 20, "a click to open the race page")
     middle(session, 718, 442)
@@ -450,6 +450,35 @@ def ranked(session):
     ended(session)
 
 
+def shop(session):
+    def wallet():
+        path = Path(session.home.name) / "profile.json"
+        return json.loads(path.read_text())["wallet"] if path.exists() else {}
+
+    session.frames(2)
+    page(session, "Down", "Down", "Down", "Return", to="Shop")
+    page(session, "Down", "Down", "Down", "Return", to="Credits")
+    session.xdo("key", "Down", "Return")
+    session.wait(lambda: wallet().get("credits") == 1000 and not wallet()["orders"], 20, "the test payment")
+    page(session, "Escape", to="Shop")
+    page(session, "Up", "Return", to="Confirm")
+    page(session, "Return", to="Shop")
+    if wallet()["credits"] != 1000 or wallet()["owned"]:
+        raise SystemExit(f"backing out still cost something: {wallet()}")
+    page(session, "Return", to="Confirm")
+    page(session, "Down", "Return", to="Shop")
+    session.wait(lambda: wallet()["credits"] == 100 and wallet()["owned"] == ["finish_matte_black"], 20, "the purchase")
+    if wallet()["worn"] != {"finish": "finish_matte_black"}:
+        raise SystemExit(f"the new paint is not used: {wallet()}")
+    session.xdo("key", "Return")
+    session.wait(lambda: not wallet()["worn"], 20, "the paint to come off")
+    print("shop ok")
+    page(session, "Escape", to="Main")
+    session.xdo("key", "Escape")
+    session.xdo("key", "Return")
+    ended(session)
+
+
 def kept(session, wanted):
     session.frames(2)
     now = saved(session)
@@ -464,14 +493,14 @@ def kept(session, wanted):
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu", "ranked"])
+    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu", "ranked", "shop"])
     parser.add_argument("--pictures")
     parser.add_argument("--size", default="320x180")
     parser.add_argument("--limit", type=float, default=560)
     found = parser.parse_args()
     options = ["--quality=" + ("low" if found.check == "views" else "draft")] + (["--drop-device=1.5"] if found.check == "device" else [])
     options += ["--cars=8", "--laps=1"] if found.check == "race" else ["--cars=1"]
-    if found.check in ["menu", "ranked"]:
+    if found.check in ["menu", "ranked", "shop"]:
         options = options[:1]
     session = Session(options, found.size)
     try:
@@ -486,6 +515,9 @@ def main():
             sizes(session)
         elif found.check == "race":
             race(session)
+        elif found.check == "shop":
+            shop(session)
+            return
         elif found.check == "ranked":
             ranked(session)
             return
