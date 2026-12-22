@@ -138,6 +138,7 @@ struct App {
     cursor: Vec2,
     clicked: Option<Press>,
     waited: f32,
+    parked: Option<(usize, usize)>,
     changed: Instant,
     quality: String,
     time: Time,
@@ -223,6 +224,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         cursor: Vec2::ZERO,
         clicked: None,
         waited: 0.0,
+        parked: None,
         changed: Instant::now(),
         time,
         over: false,
@@ -470,7 +472,15 @@ impl App {
                 };
                 renderer.hud.build(room, &status);
             }
-            let (camera, cars) = if staged { scene(game, &self.menu, room, self.waited, self.launch.grid) } else { (game.camera(), parade(game, self.launch.grid)) };
+            let (camera, mut cars) = if staged { scene(game, &self.menu, room, self.waited, self.launch.grid) } else { (game.camera(), parade(game, self.launch.grid)) };
+            if staged {
+                renderer.fetch_bodies(&cars);
+                if let (Some((team, driver)), false) = (self.parked, renderer.has_bodies(&cars[..1])) {
+                    (cars[0].team, cars[0].driver) = (team, driver);
+                }
+                cars.retain(|car| renderer.has_bodies(&[*car]));
+                self.parked = cars.first().map(|car| (car.team, car.driver));
+            }
             let guide = if staged { Vec::new() } else { game.guide() };
             renderer.hud.display(&game.car, &game.timer);
             renderer.render(&target, size, &Scene {
@@ -889,12 +899,12 @@ impl App {
             format!("phase={:?} place={place} level={:.0} leader={:.0}", race.phase(), game.level, race.racers[order[0]].distance)
         });
         println!(
-            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} kind={} waiting={:.0} rating={:.0} page={} team={} cars={} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2} {race}",
+            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} kind={} waiting={:.0} rating={:.0} page={} team={} parked={} cars={} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2} {race}",
             game.time, found.s, found.d, car.speed_kph(), pace * 3.6, game.timer.lap, game.timer.last.unwrap_or(0.0), game.view, game.track.id, renderer_time(&self.renderer),
             held.device, self.devices.prompt().map_or(0, |prompt| prompt.step),
             self.screen.as_ref().map_or(0, |s| s.config.width), self.screen.as_ref().map_or(0, |s| s.config.height),
             game.race.as_ref().map_or("None".into(), |race| format!("{:?}", race.kind)), game.race.as_ref().and_then(|race| race.waiting()).unwrap_or(0.0), self.profile.rating.value,
-            self.menu.page().map_or("None".into(), |page| format!("{page:?}")), game.team, parade(game, self.launch.grid).len(),
+            self.menu.page().map_or("None".into(), |page| format!("{page:?}")), game.team, self.parked.map_or("None".into(), |(team, _)| team.to_string()), parade(game, self.launch.grid).len(),
             held.throttle, wanted.throttle, held.brake, wanted.brake, held.steer, wanted.steer,
         );
         let _ = std::io::stdout().flush();

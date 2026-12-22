@@ -39,6 +39,7 @@ class Session:
         self.game = subprocess.Popen(
             [binary, "--trace", f"--size={size}", f"--pads={self.script}", *options], cwd=GAME, env=self.env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.gaps, self.seen = [], time.monotonic()
         threading.Thread(target=self.listen, daemon=True).start()
         self.held = set()
         self.window = ""
@@ -57,6 +58,8 @@ class Session:
             if line.startswith("frame "):
                 self.frame = dict(FIELDS.findall(line))
                 self.count += 1
+                self.gaps.append(time.monotonic() - self.seen)
+                self.seen = time.monotonic()
             else:
                 self.output.append(line.rstrip())
 
@@ -479,6 +482,23 @@ def shop(session):
     ended(session)
 
 
+def teams(session, pictures):
+    page(session, "Down", "Return", to="Race")
+    session.xdo("key", "Down")
+    session.frames(8)
+    calm = max(session.gaps[-6:])
+    session.gaps.clear()
+    for team in range(1, 11):
+        session.xdo("key", "Right")
+        session.wait(lambda: saved(session).get("team") == team and session.frame["parked"] == str(team), 120, f"the car of team {team}")
+    print(f"longest frame {max(session.gaps):.2f} s while changing teams, {calm:.2f} s before", flush=True)
+    if pictures:
+        session.picture(Path(pictures) / "teams.png")
+    if max(session.gaps) > calm * 2.0 + 0.15:
+        raise SystemExit("the picture stopped while a car was fetched")
+    print("teams ok")
+
+
 def keys(session):
     session.frames(2)
     page(session, *["Down"] * 6, "Return", to="Settings")
@@ -542,14 +562,14 @@ def kept(session, wanted):
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu", "ranked", "shop", "keys", "school"])
+    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu", "ranked", "shop", "keys", "school", "teams"])
     parser.add_argument("--pictures")
     parser.add_argument("--size", default="320x180")
     parser.add_argument("--limit", type=float, default=560)
     found = parser.parse_args()
-    options = ["--quality=" + ("low" if found.check == "views" else "draft")] + (["--drop-device=1.5"] if found.check == "device" else [])
+    options = ["--quality=" + ("low" if found.check in ["views", "teams"] else "draft")] + (["--drop-device=1.5"] if found.check == "device" else [])
     options += ["--cars=8", "--laps=1"] if found.check == "race" else ["--cars=1"]
-    if found.check in ["menu", "ranked", "shop", "keys", "school"]:
+    if found.check in ["menu", "ranked", "shop", "keys", "school", "teams"]:
         options = options[:1]
     session = Session(options, found.size)
     try:
@@ -569,6 +589,9 @@ def main():
             return
         elif found.check == "keys":
             keys(session)
+            return
+        elif found.check == "teams":
+            teams(session, found.pictures)
             return
         elif found.check == "school":
             school(session, found.pictures)

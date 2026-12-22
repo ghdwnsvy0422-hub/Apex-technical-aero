@@ -13,9 +13,10 @@ use crate::sim::wheel_centre;
 use crate::assist::GUIDES;
 use crate::skids::{Mark, Skids, CAPACITY};
 use crate::track::Track;
+use crate::workshop::Workshop;
 use crate::world::{Chunk, Plant, PlantPatch, World};
 use bytemuck::{Pod, Zeroable};
-use crate::teams::Season;
+use crate::teams::{Season, Team};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
@@ -321,7 +322,8 @@ pub struct Renderer {
     ground_spans: Vec<Span>,
     prop_spans: Vec<Span>,
     car_spans: HashMap<usize, Span>,
-    wheels: Vec<Mesh>,
+    workshop: Workshop<Vec<(usize, Span)>>,
+    spoiled: Vec<usize>,
     season: Season,
     trees: Plants,
     grass_plants: Plants,
@@ -856,6 +858,46 @@ fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &assets::Sheet
     }
 }
 
+fn load_coat(device: &Device, queue: &Queue, coats: &[Texture; 2], team: usize, name: &str) -> Result<(), String> {
+    let packed = coat_packed(device);
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = COATS
+            .iter()
+            .enumerate()
+            .flat_map(|(kind, coat)| ["right", "left"].into_iter().enumerate().map(move |(side, hand)| (kind, coat, side, hand)))
+            .map(|(kind, &(suffix, width, height, levels), side, hand)| {
+                let job = scope.spawn(move || assets::sheet(&format!("{name}_{hand}{suffix}"), levels, packed));
+                (job, kind, side, (width, height))
+            })
+            .collect();
+        for (job, kind, side, size) in jobs {
+            let sheet = joined(job)?;
+            if (sheet.width, sheet.height) != size {
+                return Err(format!("livery {name}: expected {size:?}"));
+            }
+            write_coat(queue, &coats[kind], (team * 2 + side) as u32, &sheet);
+        }
+        Ok(())
+    })
+}
+
+fn body_workshop(device: Device, queue: Queue, coats: [Texture; 2], teams: Vec<Team>, wheels: Vec<Mesh>, cell: f32) -> Workshop<Vec<(usize, Span)>> {
+    Workshop::new(move |team| {
+        let folder = assets::folder().join("cache");
+        let (shape, slot) = (&teams[team].shape, 4 + team);
+        let body = Mesh::body(&folder, shape, cell, &wheels);
+        let simpler = detail::cached(&folder, &detail::name(shape, cell), &body);
+        if let Err(error) = load_coat(&device, &queue, &coats, team, &teams[team].sheet) {
+            eprintln!("{error}");
+        }
+        std::iter::once(&body).chain(&simpler).enumerate().map(|(level, mesh)| (slot + level * SIMPLER, car_span(&device, mesh))).collect()
+    })
+}
+
+fn joined<T>(handle: std::thread::ScopedJoinHandle<T>) -> T {
+    handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 impl Renderer {
     pub fn new(device: Device, queue: Queue, output: TextureFormat, world: &World, track: &Track, quality: Quality, time: &Time) -> Result<Renderer, String> {
         let season = Season::load()?;
@@ -1027,14 +1069,31 @@ impl Renderer {
             mirrored: false,
             bias: (0, 0.0),
         };
-        let family = |samples: u32, mirrored: bool| Pipelines {
-            ground: pipeline(&device, Recipe { samples, mirrored, ..base() }),
-            object: pipeline(&device, Recipe { samples, mirrored, vertex: "object_vertex", fragment: Some("object_fragment"), buffers: &object_buffers, ..base() }),
-            tree: pipeline(&device, Recipe { samples, mirrored, cutout: samples > 1, vertex: "tree_vertex", fragment: Some("tree_fragment"), buffers: &plant_buffers, ..base() }),
-            sky: pipeline(&device, Recipe { samples, vertex: "sky_vertex", fragment: Some("sky_fragment"), buffers: &[], depth: Some((CompareFunction::GreaterEqual, false)), ..base() }),
+        let family = |samples: u32, mirrored: bool| {
+            std::thread::scope(|scope| {
+                let ground = scope.spawn(|| pipeline(&device, Recipe { samples, mirrored, ..base() }));
+                let object = scope.spawn(|| pipeline(&device, Recipe { samples, mirrored, vertex: "object_vertex", fragment: Some("object_fragment"), buffers: &object_buffers, ..base() }));
+                let tree = scope.spawn(|| pipeline(&device, Recipe { samples, mirrored, cutout: samples > 1, vertex: "tree_vertex", fragment: Some("tree_fragment"), buffers: &plant_buffers, ..base() }));
+                let sky = pipeline(&device, Recipe { samples, vertex: "sky_vertex", fragment: Some("sky_fragment"), buffers: &[], depth: Some((CompareFunction::GreaterEqual, false)), ..base() });
+                Pipelines { ground: joined(ground), object: joined(object), tree: joined(tree), sky }
+            })
         };
-        let main = family(4, false);
-        let capture = family(1, true);
+        let premultiplied = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let (main, capture, near_tree, blended, grass) = std::thread::scope(|scope| {
+            let main = scope.spawn(|| family(4, false));
+            let capture = scope.spawn(|| family(1, true));
+            let near_tree = scope.spawn(|| pipeline(&device, Recipe { cutout: true, vertex: "near_tree_vertex", fragment: Some("near_tree_fragment"), buffers: &leaf_buffers, ..base() }));
+            let blended = scope.spawn(|| pipeline(&device, Recipe {
+                vertex: "object_vertex",
+                fragment: Some("object_blended"),
+                buffers: &object_buffers,
+                blend: premultiplied,
+                depth: Some((CompareFunction::Greater, false)),
+                ..base()
+            }));
+            let grass = pipeline(&device, Recipe { vertex: "grass_vertex", fragment: Some("grass_fragment"), buffers: &plant_buffers, ..base() });
+            (joined(main), joined(capture), joined(near_tree), joined(blended), grass)
+        });
         let thin = |vertex, fragment, buffers| pipeline(&device, Recipe { samples: 1, vertex, fragment: Some(fragment), buffers, ..base() });
         let shadow_recipe = |vertex, fragment, buffers| {
             pipeline(&device, Recipe {
@@ -1048,7 +1107,6 @@ impl Renderer {
                 ..base()
             })
         };
-        let premultiplied = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let screen = |module, vertex, fragment, target| {
             pipeline(&device, Recipe { layout: None, module, vertex, fragment: Some(fragment), buffers: &[], target: Some(target), depth: None, samples: 1, ..base() })
         };
@@ -1161,24 +1219,19 @@ impl Renderer {
             }
         }
         let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
+        let coats = [shared.coats[0].0.clone(), shared.coats[1].0.clone()];
+        let workshop = body_workshop(device.clone(), queue.clone(), coats, season.teams.clone(), wheels, quality.body_cell);
         let capture_depth = texture(&device, quality.capture_size, quality.capture_size, 1, 1, 1, DEPTH, drawn);
         let renderer = Renderer {
             thin_ground: thin("ground_vertex", "ground_thin", &ground_buffers),
             thin_object: thin("object_vertex", "object_thin", &object_buffers),
             thin_tree: thin("tree_vertex", "tree_thin", &plant_buffers),
             thin_near_tree: thin("near_tree_vertex", "near_tree_thin", &leaf_buffers),
-            near_tree: pipeline(&device, Recipe { cutout: true, vertex: "near_tree_vertex", fragment: Some("near_tree_fragment"), buffers: &leaf_buffers, ..base() }),
+            near_tree,
             shadow_object: shadow_recipe("object_vertex", None, &object_buffers),
             shadow_tree: shadow_recipe("tree_shadow_vertex", Some("tree_shadow_fragment"), &plant_buffers),
-            blended: pipeline(&device, Recipe {
-                vertex: "object_vertex",
-                fragment: Some("object_blended"),
-                buffers: &object_buffers,
-                blend: premultiplied,
-                depth: Some((CompareFunction::Greater, false)),
-                ..base()
-            }),
-            grass: pipeline(&device, Recipe { vertex: "grass_vertex", fragment: Some("grass_fragment"), buffers: &plant_buffers, ..base() }),
+            blended,
+            grass,
             puff: pipeline(&device, Recipe {
                 vertex: "puff_vertex",
                 fragment: Some("puff_fragment"),
@@ -1235,7 +1288,8 @@ impl Renderer {
             ground_spans: world.ground.iter().map(|chunk| ground_span(&device, chunk)).collect(),
             prop_spans: world.props.iter().chain([&world.hall.0]).filter(|_| !quality.bare).map(|c| Span { reach: c.reach, ..object_span(&device, &c.vertices, &c.indices, c.bounds) }).collect(),
             car_spans,
-            wheels,
+            workshop,
+            spoiled: Vec::new(),
             season,
             trees: plants(&device, &world.trees),
             near_trees: near_trees(&device, &world.trees)?,
@@ -1449,49 +1503,26 @@ impl Renderer {
         (matrices, texels)
     }
 
-    fn load_coat(&self, team: usize) -> Result<(), String> {
-        let packed = coat_packed(&self.device);
-        let name = &self.season.teams[team].sheet;
-        std::thread::scope(|scope| {
-            let jobs: Vec<_> = COATS
-                .iter()
-                .enumerate()
-                .flat_map(|(kind, coat)| ["right", "left"].into_iter().enumerate().map(move |(side, hand)| (kind, coat, side, hand)))
-                .map(|(kind, &(suffix, width, height, levels), side, hand)| {
-                    let job = scope.spawn(move || assets::sheet(&format!("{name}_{hand}{suffix}"), levels, packed));
-                    (job, kind, side, (width, height))
-                })
-                .collect();
-            for (job, kind, side, size) in jobs {
-                let sheet = job.join().unwrap()?;
-                if (sheet.width, sheet.height) != size {
-                    return Err(format!("livery {name}: expected {size:?}"));
-                }
-                write_coat(&self.queue, &self.shared.coats[kind].0, (team * 2 + side) as u32, &sheet);
-            }
-            Ok(())
-        })
-    }
-
     pub fn has_bodies(&self, cars: &[CarView]) -> bool {
         self.quality.bare || cars.iter().all(|car| self.car_spans.contains_key(&(4 + car.team)))
     }
 
     pub fn load_bodies(&mut self, cars: &[CarView]) {
-        let folder = assets::folder().join("cache");
-        for car in cars.iter().filter(|_| !self.quality.bare) {
-            let slot = 4 + car.team;
-            if !self.car_spans.contains_key(&slot) {
-                let shape = self.season.teams[car.team].shape;
-                let body = Mesh::body(&folder, &shape, self.quality.body_cell, &self.wheels);
-                self.car_spans.insert(slot, car_span(&self.device, &body));
-                for (level, mesh) in detail::cached(&folder, &detail::name(&shape, self.quality.body_cell), &body).iter().enumerate() {
-                    self.car_spans.insert(slot + (level + 1) * SIMPLER, car_span(&self.device, mesh));
-                }
-                if let Err(error) = self.load_coat(car.team) {
-                    eprintln!("{error}");
-                }
+        for car in cars {
+            if !self.has_bodies(&[*car]) {
+                self.car_spans.extend(self.workshop.make(car.team));
             }
+        }
+    }
+
+    pub fn fetch_bodies(&mut self, cars: &[CarView]) {
+        match self.workshop.take() {
+            Some((_, Some(spans))) => self.car_spans.extend(spans),
+            Some((team, None)) => self.spoiled.push(team),
+            None => {}
+        }
+        if let Some(car) = cars.iter().find(|car| !self.has_bodies(&[**car]) && !self.spoiled.contains(&car.team)) {
+            self.workshop.ask(car.team);
         }
     }
 
