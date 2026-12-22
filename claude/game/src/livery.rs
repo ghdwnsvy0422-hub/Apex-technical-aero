@@ -1,4 +1,5 @@
 use crate::assets::{self, Ink};
+use crate::lids::{Lids, Trim, WORD};
 use crate::shop::{Dress, Goods, Kind};
 use crate::teams::{Layer, Season, Stamp, Team};
 use std::collections::HashMap;
@@ -118,6 +119,32 @@ fn pack_stamp(stamp: &Stamp, number: u32, sheet: &mut Sheet) -> Result<[[f32; 4]
     ])
 }
 
+fn pack_trim(trim: &Trim, sheet: &mut Sheet) -> Result<[[f32; 4]; 5], String> {
+    let kind = trim.kind().ok_or(format!("unknown helmet shape {}", trim.kind))?;
+    let [y, z] = [trim.y, trim.z].map(|range| range.unwrap_or(OPEN));
+    let (sin, cos) = trim.tilt.to_radians().sin_cos();
+    let (mut cell, mut size) = ([0; 4], trim.size);
+    if kind == WORD {
+        cell = sheet.word(trim.text.as_deref().unwrap_or(""), trim.font.as_deref().unwrap_or("bold"), 1.0)?;
+        let half = trim.size[1] * ROW as f32 / CAPS * 0.5;
+        size = [half * cell[2] as f32 / ROW as f32, half];
+    }
+    let shape = if kind < 2 { with(trim.dir, if trim.mirror { 1.0 } else { 0.0 }) } else { [trim.at[0], trim.at[1], cos, sin] };
+    let extent = if kind < 2 { trim.wave } else { size };
+    Ok([
+        with(colour(&trim.colour)?, (kind * 10 + trim.view()) as f32),
+        shape,
+        [trim.range[0], trim.range[1], extent[0], extent[1]],
+        [y[0], y[1], z[0], z[1]],
+        cell.map(|v| v as f32),
+    ])
+}
+
+fn visor_name(name: &str) -> Trim {
+    let height = 0.0105 * (9.0 / name.len() as f32).min(1.0);
+    Trim { kind: "word".into(), colour: "#f2f3f4".into(), view: "front".into(), at: [0.0, 0.0405], size: [0.0, height], text: Some(name.to_uppercase()), font: Some("wide".into()), ..Default::default() }
+}
+
 fn halo_name(name: &str, side: f32) -> Stamp {
     Stamp {
         text: name.to_uppercase(),
@@ -133,7 +160,7 @@ fn halo_name(name: &str, side: f32) -> Stamp {
     }
 }
 
-fn pack_car(team: &Team, driver: usize, sheet: &mut Sheet, tail: &mut Vec<[f32; 4]>, base: usize) -> Result<Vec<[f32; 4]>, String> {
+fn pack_car(team: &Team, driver: usize, lids: &Lids, sheet: &mut Sheet, tail: &mut Vec<[f32; 4]>, base: usize) -> Result<Vec<[f32; 4]>, String> {
     let paint = &team.paint;
     let first_layer = base + tail.len();
     for layer in &paint.layers {
@@ -144,10 +171,15 @@ fn pack_car(team: &Team, driver: usize, sheet: &mut Sheet, tail: &mut Vec<[f32; 
     for stamp in &decals {
         tail.extend(pack_stamp(stamp, team.drivers[driver].number, sheet)?);
     }
+    let first_trim = base + tail.len();
+    let trims = lids.of(&team.drivers[driver].code);
+    for trim in trims.iter().chain([&visor_name(&team.short)]) {
+        tail.extend(pack_trim(trim, sheet)?);
+    }
     let mut head = vec![
         with(colour(&paint.base)?, paint.metal),
         [paint.coat, first_layer as f32, paint.layers.len() as f32, first_stamp as f32],
-        [decals.len() as f32, driver as f32, 0.0, 0.0],
+        [decals.len() as f32, driver as f32, first_trim as f32, (trims.len() + 1) as f32],
         with(colour(&paint.mirror)?, 0.0),
         with(colour(&paint.accent)?, 0.0),
         with(colour(&paint.nut)?, 0.0),
@@ -166,6 +198,7 @@ fn pack_car(team: &Team, driver: usize, sheet: &mut Sheet, tail: &mut Vec<[f32; 
 impl Paintwork {
     pub fn build(season: &Season) -> Result<Paintwork, String> {
         let mut sheet = Sheet::new()?;
+        let lids = Lids::load()?;
         let base = (season.teams.len() * 2 + 1) * HEADER;
         let (mut data, mut tail) = (Vec::new(), Vec::new());
         for team in &season.teams {
@@ -173,7 +206,7 @@ impl Paintwork {
                 return Err(format!("{} needs two drivers", team.name));
             }
             for driver in 0..2 {
-                let head = pack_car(team, driver, &mut sheet, &mut tail, base).map_err(|e| format!("{}: {e}", team.name))?;
+                let head = pack_car(team, driver, &lids, &mut sheet, &mut tail, base).map_err(|e| format!("{}: {e}", team.name))?;
                 assert_eq!(head.len(), USED);
                 data.extend(head);
                 data.extend([[0.0; 4]; HEADER - USED]);
@@ -198,6 +231,7 @@ pub fn dressed(paint: &Paintwork, seat: usize, dress: &Dress) -> [[f32; 4]; HEAD
     }
     if let Some(goods) = dress.get(Kind::Helmet) {
         (0..4).for_each(|k| head[7 + k] = with(tone(goods, k), 0.0));
+        head[2][3] = 0.0;
     }
     if let Some(goods) = dress.get(Kind::Suit) {
         head[6] = with(tone(goods, 0), 0.0);

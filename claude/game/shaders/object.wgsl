@@ -478,6 +478,200 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
   }
 }
 
+fn star(q: vec2f, r: f32) -> f32 {
+  let turn = atan2(q.x, q.y);
+  let slice = 2.0 * PI / 5.0;
+  let a = abs(turn - slice * round(turn / slice));
+  let at = length(q) * vec2f(cos(a), sin(a));
+  let tip = vec2f(r, 0.0);
+  let notch = r * 0.40 * vec2f(cos(slice * 0.5), sin(slice * 0.5));
+  let edge = notch - tip;
+  return dot(at - tip, normalize(vec2f(-edge.y, edge.x))) * -1.0;
+}
+
+fn lid_mark(kind: u32, uv: vec2f, soft: f32) -> f32 {
+  let u = abs(uv.x);
+  let v = uv.y;
+  if (kind == 5u) { return 1.0 - smoothstep(1.0 - soft, 1.0 + soft, length(uv)); }
+  if (kind == 6u) {
+    var ink = 0.0;
+    for (var i = 0; i < 4; i++) {
+      let k = f32(i);
+      let reach = 1.0 - k * 0.17;
+      let middle = 0.75 - k * 0.44 - 0.35 * u * u + 0.10 * k * u;
+      let wide = 0.17 * sqrt(max(1.0 - u / reach, 0.0));
+      ink = max(ink, (1.0 - smoothstep(wide - soft, wide + soft, abs(v - middle))) * smoothstep(0.08 - soft, 0.08 + soft, u) * step(u, reach));
+    }
+    return ink;
+  }
+  if (kind == 7u) {
+    let along = uv.x;
+    let bend = 0.25 * along * along - 0.12;
+    let away = abs(v - bend);
+    let grown = (1.0 - along * 0.9) * 0.42 * smoothstep(-1.0, -0.72, along);
+    let leaf = smoothstep(0.20 - soft, 0.20 + soft, abs(fract(along * 5.5 - away * 1.6) - 0.5));
+    let stem = 1.0 - smoothstep(0.035 - soft, 0.035 + soft, away);
+    return max(stem * step(abs(along), 1.0), leaf * (1.0 - smoothstep(grown - soft, grown + soft, away)) * step(abs(along), 1.0));
+  }
+  if (kind == 8u) {
+    let down = clamp(0.5 - v * 0.5, 0.0, 1.0);
+    let wide = 0.035 + 0.92 * pow(down, 2.4);
+    var ink = 1.0 - smoothstep(wide - soft, wide + soft, u);
+    let arch = 0.50 * sqrt(clamp((down - 0.76) / 0.24, 0.0, 1.0));
+    ink *= smoothstep(arch - soft, arch + soft, u + step(down, 0.76));
+    let gap = band(down, 0.52, 0.66, soft) * (1.0 - smoothstep(wide * 0.45 - soft, wide * 0.45 + soft, u));
+    return ink * (1.0 - gap) * step(abs(v), 1.0);
+  }
+  if (kind == 9u) {
+    let x = uv.x;
+    let body = 0.36 * sqrt(clamp((x + 0.78) / 0.35, 0.0, 1.0)) * pow(clamp((1.0 - x) / 1.4, 0.0, 1.0), 0.8);
+    let away = abs(v - 0.40 * x * x + 0.15);
+    let stem = band(x, -1.0, -0.70, soft) * (1.0 - smoothstep(0.08 - soft, 0.08 + soft, abs(v - 0.10 + (x + 0.7) * 0.8)));
+    return max((1.0 - smoothstep(body - soft, body + soft, away)) * step(0.001, body), stem);
+  }
+  return max(1.0 - smoothstep(0.26 - soft, 0.26 + soft, u), 1.0 - smoothstep(0.20 - soft, 0.20 + soft, abs(v - 0.25))) * step(u, 1.0) * step(abs(v), 1.0);
+}
+
+fn lid_trim(at: u32, q: vec3f, n: vec3f, pw: f32) -> f32 {
+  let kind = u32(paint[at].w) / 10u;
+  let view = u32(paint[at].w) % 10u;
+  let a = paint[at + 1u];
+  let b = paint[at + 2u];
+  let limits = paint[at + 3u];
+  let soft = pw * 0.6;
+  let inside = band(q.y, limits.x, limits.y, soft) * band(q.z, limits.z, limits.w, soft);
+  if (inside <= 0.0) { return 0.0; }
+  let around = atan2(q.x, -q.z);
+  if (kind < 2u) {
+    let along = select(q.z / 0.125, around, abs(a.y) > 0.6);
+    let phase = along * b.w;
+    let sway = select(sin(phase), abs(fract(phase / (2.0 * PI)) - 0.5) * 4.0 - 1.0, kind == 1u);
+    let d = dot(vec3f(select(q.x, abs(q.x), a.w > 0.5), q.y, q.z), a.xyz) + b.z * sway;
+    return band(d, b.x, b.y, soft) * inside;
+  }
+  if (kind == 2u) {
+    let step_size = 2.0 * PI / b.w;
+    let turn = around - radians(a.y);
+    let near = turn - step_size * round(turn / step_size);
+    let spot = vec2f(near * length(q.xz), (q.y - a.x) / max(length(vec2f(n.x, n.z)), 0.4));
+    if (b.w < 1.5 && abs(near) > 1.0) { return 0.0; }
+    return (1.0 - smoothstep(-soft, soft, star(spot, b.z))) * inside;
+  }
+  if (kind == 3u) {
+    let place = q.xz / b.z;
+    let skew = vec2f(place.x - place.y * 0.57735, place.y * 1.1547);
+    let f = fract(skew);
+    let half_side = step(1.0, f.x + f.y);
+    return step(hash21(floor(skew) * 2.0 + vec2f(half_side, a.x * 3.0)), b.w) * inside;
+  }
+  if (kind == 11u) {
+    let flow = q / 0.125;
+    let twist = noise(vec2f(flow.y * 1.1 + a.x, flow.z * 1.2 + abs(flow.x) * 0.6)) * b.w;
+    let value = sin((flow.y * 0.6 + flow.z * 0.35) * b.z * 0.16 + twist * 3.0 + a.x) * 0.5 + 0.5;
+    return band(value, b.x, b.y + step(0.999, b.y), max(fwidth(value), 0.004)) * inside;
+  }
+  var spot = vec2f(0.0);
+  var facing = 0.0;
+  if (view == 0u) {
+    let hand = sign(q.x);
+    spot = vec2f((a.x - q.z) * hand, q.y - a.y);
+    facing = n.x * hand;
+  } else if (view == 1u) {
+    spot = vec2f(q.x - a.x, a.y - q.z);
+    facing = n.y;
+  } else if (view == 2u) {
+    spot = vec2f(q.x - a.x, q.y - a.y);
+    facing = n.z;
+  } else {
+    spot = vec2f(a.x - q.x, q.y - a.y);
+    facing = -n.z;
+  }
+  if (facing < 0.25) { return 0.0; }
+  spot = vec2f(spot.x * a.z + spot.y * a.w, spot.y * a.z - spot.x * a.w);
+  let uv = spot / b.zw;
+  if (kind == 4u) { return word(vec2f(uv.x, -uv.y) * 0.5 + 0.5, paint[at + 4u], b.w * 2.0, pw) * inside; }
+  if (any(abs(uv) > vec2f(1.05))) { return 0.0; }
+  return lid_mark(kind, uv, pw * 0.7 / min(b.z, b.w)) * inside;
+}
+
+fn lid(s: ptr<function, Surface>, p: vec3f, n: vec3f, world: vec3f, pixel: f32, concealed: f32) {
+  let q = p - vec3f(0.0, 0.748, -0.300);
+  let pw = max(pixel, 0.0003);
+  let more = paint_slot(2u);
+  let first = u32(more.z);
+  let count = u32(more.w);
+  let fourth = paint_slot(10u).rgb;
+  if (concealed > 0.5) {
+    let strip = smoothstep(0.029 - pw, 0.029 + pw, q.y - q.z * 0.02);
+    (*s).albedo = mix(vec3f(0.006, 0.006, 0.009), vec3f(0.010, 0.011, 0.013), strip);
+    (*s).roughness = 0.08;
+    (*s).coat = 1.0;
+    if (count > 0u) {
+      let at = first + (count - 1u) * 5u;
+      (*s).albedo = mix((*s).albedo, paint[at].rgb, lid_trim(at, q, n, pw));
+    }
+    let tab = band(length(vec2f(q.y - 0.010, q.z + 0.012)), 0.0, 0.0085, pw) * step(0.06, abs(q.x));
+    let screw = band(length(vec2f(q.y - 0.010, q.z + 0.012)), 0.0, 0.0045, pw) * step(0.06, abs(q.x));
+    (*s).albedo = mix((*s).albedo, vec3f(0.05), tab);
+    (*s).albedo = mix((*s).albedo, vec3f(0.45), screw);
+    (*s).metallic = screw;
+    (*s).roughness = mix((*s).roughness, 0.35, tab);
+    return;
+  }
+  var colour = paint_slot(7u).rgb;
+  if (count > 0u) {
+    for (var i = 0u; i + 1u < count; i++) {
+      let at = first + i * 5u;
+      let cover = lid_trim(at, q, n, pw);
+      colour = mix(colour, paint[at].rgb, cover);
+      sticker = max(sticker, cover * 0.5);
+    }
+  } else {
+    let second = paint_slot(8u).rgb;
+    let third = paint_slot(9u).rgb;
+    let style = step(0.5, more.y);
+    let sweep = q.z * mix(0.90, 0.60, style) - q.y * mix(0.55, 0.95, style) + abs(q.x) * mix(0.30, 0.65, style);
+    colour = mix(colour, second, band(sweep, -0.020, 0.045, pw));
+    colour = mix(colour, fourth, band(sweep, 0.045, 0.053, pw));
+    colour = mix(colour, third, smoothstep(0.075 - pw, 0.075 + pw, sweep));
+    colour = mix(colour, second, band(abs(q.x), 0.012, 0.030, pw) * step(0.03, q.y) * style);
+    colour = mix(colour, fourth, band(q.y, -0.072, -0.066, pw));
+    colour = mix(colour, third, 1.0 - smoothstep(-0.072 - pw, -0.072 + pw, q.y));
+  }
+  let rim = smoothstep(-0.108 + pw, -0.108 - pw, q.y);
+  (*s).albedo = mix(colour, vec3f(0.012), rim);
+  (*s).roughness = mix(0.4, 0.8, rim);
+  (*s).coat = 1.0 - rim;
+  lacquered(s, p, n, world, pw);
+}
+
+fn overall(s: ptr<function, Surface>, p: vec3f, n: vec3f, world: vec3f, pw: f32) {
+  let accent = paint_slot(4u).rgb;
+  let side = abs(p.x);
+  var colour = paint_slot(6u).rgb * 0.85;
+  colour = mix(colour, accent, band(side, 0.205, 0.222, pw));
+  let weave = woven(p, n, 0.0011);
+  let creased = layered_noise(vec2f(p.x * 14.0 + p.y * 9.0, p.z * 16.0 - p.y * 11.0));
+  colour *= mix(0.72, 1.12, creased);
+  (*s).roughness = 0.90;
+  var height = creased * 0.0035;
+  let lap = step(-0.62, p.z) * step(p.z, -0.33);
+  let over = p.z + 0.40 + side * 0.22;
+  let strap = band(over, -0.0255, 0.0255, pw) * lap;
+  let webbing = 0.88 + 0.12 * sin(over * 2600.0) * (1.0 - smoothstep(0.0003, 0.0010, pw));
+  let sewn = stitches(abs(over) - 0.0205, p.x, pw);
+  let sewn_ink = mix(vec3f(0.016, 0.017, 0.020) * webbing, vec3f(0.30), sewn);
+  colour = mix(colour, sewn_ink, strap);
+  height += strap * 0.0022;
+  let buckle = length(vec3f(p.x, p.y - 0.43, p.z + 0.345));
+  colour = mix(colour, vec3f(0.42, 0.03, 0.02), 1.0 - smoothstep(0.026 - pw, 0.026 + pw, buckle));
+  let collar = smoothstep(0.592 - pw, 0.592 + pw, p.y) * step(side, 0.12);
+  colour = mix(colour, vec3f(0.020), collar);
+  (*s).albedo = colour * mix(0.86, 1.10, weave);
+  (*s).roughness = mix((*s).roughness, 0.62, strap);
+  (*s).normal = bump((*s).normal, world, height * (1.0 - smoothstep(0.002, 0.008, pw)));
+}
+
 fn plate(s: ptr<function, Surface>, p: vec3f, n: vec3f, shift: vec2f) {
   let side = sign(p.x);
   let px = coat_at(p) + shift;
@@ -930,37 +1124,9 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.coat = 0.35;
     }
     case 19u: { s.albedo = vec3f(0.004, 0.005, 0.009); s.roughness = 0.05; s.coat = 1.0; }
-    case 4u: {
-      let q = p - vec3f(0.0, 0.748, -0.300);
-      let pw = max(length(fwidth(q)), 0.0003);
-      let base = paint_slot(7u).rgb;
-      let second = paint_slot(8u).rgb;
-      let third = paint_slot(9u).rgb;
-      let fourth = paint_slot(10u).rgb;
-      let style = step(0.5, paint_slot(2u).y);
-      let sweep = q.z * mix(0.90, 0.60, style) - q.y * mix(0.55, 0.95, style) + abs(q.x) * mix(0.30, 0.65, style);
-      var colour = base;
-      colour = mix(colour, second, band(sweep, -0.020, 0.045, pw));
-      colour = mix(colour, fourth, band(sweep, 0.045, 0.053, pw));
-      colour = mix(colour, third, smoothstep(0.075 - pw, 0.075 + pw, sweep));
-      colour = mix(colour, second, band(abs(q.x), 0.012, 0.030, pw) * step(0.03, q.y) * style);
-      colour = mix(colour, fourth, band(q.y, -0.072, -0.066, pw));
-      colour = mix(colour, third, 1.0 - smoothstep(-0.072 - pw, -0.072 + pw, q.y));
-      s.albedo = colour;
-      s.roughness = 0.4;
-      s.coat = 1.0;
-      if (concealed > 0.5) {
-        s.albedo = mix(vec3f(0.006, 0.006, 0.009), fourth, band(q.y, 0.036, 0.048, pw) * 0.9);
-        s.roughness = 0.08;
-      }
-    }
+    case 4u: { lid(&s, p, ln, in.world, pixel, concealed); }
     case 5u: { s.albedo = vec3f(0.012); s.roughness = 0.82; }
-    case 6u: {
-      s.albedo = paint_slot(6u).rgb * 0.85;
-      let pw = max(fwidth(p.x), 0.0005);
-      s.albedo = mix(s.albedo, paint_slot(4u).rgb, band(abs(p.x), 0.205, 0.222, pw));
-      s.roughness = 0.88;
-    }
+    case 6u: { overall(&s, p, ln, in.world, pixel); }
     case 7u: { s.albedo = vec3f(0.006, 0.006, 0.009); s.roughness = 0.08; s.coat = 1.0; }
     case 8u: {
       let cell = length(fract(p.xy * 90.0) - 0.5);

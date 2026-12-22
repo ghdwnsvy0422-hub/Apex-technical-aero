@@ -1,0 +1,220 @@
+{
+  "NOR": [
+    {"kind": "swirl", "colour": "#0c0d10", "size": [34, 2.6], "at": [9, 0], "range": [0.62, 1]},
+    {"kind": "swirl", "colour": "#7fb800", "size": [34, 2.6], "at": [9, 0], "range": [0.5, 0.56]},
+    {"kind": "band", "colour": "#0c0d10", "dir": [0, 1, 0], "range": [-0.2, -0.085]},
+    {"kind": "stars", "colour": "#e0b040", "at": [-0.062, 180], "size": [0.013, 1]},
+    {"kind": "word", "colour": "#0c0d10", "view": "top", "at": [0, 0.035], "size": [0, 0.055], "text": "1", "font": "wide"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.072, 0.004], "size": [0, 0.036], "text": "1", "font": "wide"}
+  ],
+  "PIA": [
+    {"kind": "band", "colour": "#f2c500", "dir": [0, 0.6, -0.8], "range": [0.03, 0.052], "wave": [0.01, 2]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 0.6, -0.8], "range": [0.052, 0.2], "wave": [0.01, 2]},
+    {"kind": "band", "colour": "#f2c500", "dir": [0, 0.6, -0.8], "range": [-0.075, -0.062], "wave": [0.01, 2]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 0.6, -0.8], "range": [-0.2, -0.075], "wave": [0.01, 2]},
+    {"kind": "stars", "colour": "#f4f5f6", "at": [0.052, 140], "size": [0.012, 5]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "top", "at": [0, 0.045], "size": [0, 0.046], "text": "81", "font": "slant"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.085, -0.03], "size": [0, 0.038], "text": "81", "font": "slant"}
+  ],
+  "RUS": [
+    {"kind": "jag", "colour": "#0c0d10", "dir": [0, 0.62, -0.78], "range": [0.066, 0.092], "wave": [0.006, 3]},
+    {"kind": "jag", "colour": "#0c0d10", "dir": [0, 0.62, -0.78], "range": [0.099, 0.104], "wave": [0.006, 3]},
+    {"kind": "jag", "colour": "#0c0d10", "dir": [0, -0.55, 0.83], "range": [0.07, 0.105], "wave": [0.006, 3]},
+    {"kind": "band", "colour": "#0c0d10", "dir": [0, 1, 0], "range": [-0.2, -0.08]},
+    {"kind": "band", "colour": "#c9ccd0", "dir": [0, 1, 0], "range": [-0.08, -0.076]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "back", "at": [0, 0.04], "size": [0, 0.042], "text": "63", "font": "slant"},
+    {"kind": "word", "colour": "#0c0d10", "view": "side", "at": [0.078, 0.004], "size": [0, 0.036], "text": "63", "font": "slant"},
+    {"kind": "band", "colour": "#c9ccd0", "dir": [1, 0, 0], "range": [-0.004, 0.004], "y": [0.07, 0.2], "z": [-0.06, 0.16]}
+  ],
+  "ANT": [
+    {"kind": "band", "colour": "#6fd0f4", "dir": [0, 0.661, -0.75], "range": [0.02, 0.2], "wave": [0.012, 2]},
+    {"kind": "band", "colour": "#0c9a4a", "dir": [1, 0, 0], "range": [0.021, 0.047], "mirror": true, "y": [0.02, 0.2]},
+    {"kind": "band", "colour": "#f4f5f6", "dir": [1, 0, 0], "range": [0.011, 0.025], "mirror": true, "y": [0.02, 0.2]},
+    {"kind": "band", "colour": "#d8202c", "dir": [1, 0, 0], "range": [-0.011, 0.011], "y": [0.02, 0.2]},
+    {"kind": "band", "colour": "#0c9a4a", "dir": [0, 1, 0], "range": [-0.092, -0.08]},
+    {"kind": "band", "colour": "#f4f5f6", "dir": [0, 1, 0], "range": [-0.08, -0.07]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 1, 0], "range": [-0.07, -0.058]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.08, 0.005], "size": [0, 0.04], "text": "12", "font": "slant"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "back", "at": [0, -0.01], "size": [0, 0.038], "text": "12", "font": "slant"}
+  ],
+  "VER": [
+    {"kind": "band", "colour": "#15307c", "dir": [0, 1, 0], "range": [-0.075, -0.03], "wave": [0.006, 2]},
+    {"kind": "band", "colour": "#c8142c", "dir": [0, 1, 0], "range": [-0.2, -0.075], "wave": [0.006, 2]},
+    {"kind": "band", "colour": "#c8142c", "dir": [1, 0, 0], "range": [0.056, 0.086], "mirror": true, "y": [0.0, 0.2]},
+    {"kind": "band", "colour": "#c8142c", "dir": [1, 0, 0], "range": [-0.016, 0.016], "y": [0.02, 0.2]},
+    {"kind": "spot", "colour": "#dcaa3c", "view": "top", "at": [0, 0.02], "size": [0.05, 0.056]},
+    {"kind": "spot", "colour": "#a8741c", "view": "top", "at": [0, 0.02], "size": [0.034, 0.042]},
+    {"kind": "feathers", "colour": "#f6dc94", "view": "top", "at": [0, 0.018], "size": [0.046, 0.03]},
+    {"kind": "word", "colour": "#15307c", "view": "side", "at": [0.085, 0.036], "size": [0, 0.036], "text": "3", "font": "wide"},
+    {"kind": "word", "colour": "#c8142c", "view": "back", "at": [0, 0.03], "size": [0, 0.04], "text": "3", "font": "wide"},
+    {"kind": "band", "colour": "#dcaa3c", "dir": [0, 1, 0], "range": [-0.03, -0.026], "wave": [0.006, 2]}
+  ],
+  "HAD": [
+    {"kind": "band", "colour": "#4b1f8c", "dir": [0, 0.835, -0.55], "range": [-0.02, 0.018]},
+    {"kind": "band", "colour": "#0c0d10", "dir": [0, 0.835, -0.55], "range": [0.018, 0.024]},
+    {"kind": "band", "colour": "#0c0d10", "dir": [0, 0.835, -0.55], "range": [-0.026, -0.02]},
+    {"kind": "band", "colour": "#4b1f8c", "dir": [0, 1, 0], "range": [-0.2, -0.082]},
+    {"kind": "band", "colour": "#0c0d10", "dir": [0, 1, 0], "range": [-0.082, -0.077]},
+    {"kind": "word", "colour": "#0c0d10", "view": "back", "at": [0, 0.05], "size": [0, 0.011], "text": "v = v0 + at", "font": "narrow"},
+    {"kind": "word", "colour": "#0c0d10", "view": "top", "at": [0, 0.04], "size": [0, 0.05], "text": "6", "font": "wide"},
+    {"kind": "word", "colour": "#c8142c", "view": "side", "at": [0.07, 0.045], "size": [0, 0.016], "text": "RED BULL", "font": "round"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "back", "at": [0, 0.004], "size": [0, 0.03], "text": "6", "font": "wide"}
+  ],
+  "LEC": [
+    {"kind": "band", "colour": "#d3101c", "dir": [0, 0.6, -0.8], "range": [0.012, 0.2]},
+    {"kind": "band", "colour": "#8fc8f0", "dir": [0, 0.6, -0.8], "range": [0.004, 0.012]},
+    {"kind": "band", "colour": "#d3101c", "dir": [0, 1, 0], "range": [-0.2, -0.078]},
+    {"kind": "band", "colour": "#8fc8f0", "dir": [0, 1, 0], "range": [-0.078, -0.072]},
+    {"kind": "band", "colour": "#f4f5f6", "dir": [1, 0, 0], "range": [-0.018, 0.018], "y": [0.04, 0.2]},
+    {"kind": "band", "colour": "#8fc8f0", "dir": [1, 0, 0], "range": [0.019, 0.024], "mirror": true, "y": [0.04, 0.2]},
+    {"kind": "word", "colour": "#d3101c", "view": "top", "at": [0, 0.05], "size": [0, 0.026], "text": "16", "font": "bold"},
+    {"kind": "word", "colour": "#d3101c", "view": "side", "at": [0.085, 0.005], "size": [0, 0.04], "text": "16", "font": "bold"}
+  ],
+  "HAM": [
+    {"kind": "band", "colour": "#d3101c", "dir": [0, 0.626, -0.78], "range": [0.086, 0.102], "wave": [0.008, 2]},
+    {"kind": "band", "colour": "#d3101c", "dir": [0, 0.626, -0.78], "range": [0.108, 0.113], "wave": [0.008, 2]},
+    {"kind": "band", "colour": "#d3101c", "dir": [0, 1, 0], "range": [-0.2, -0.086]},
+    {"kind": "band", "colour": "#d3101c", "dir": [1, 0, 0], "range": [0.036, 0.056], "mirror": true, "y": [0.05, 0.2], "z": [-0.02, 0.2]},
+    {"kind": "stars", "colour": "#d3101c", "at": [-0.036, 180], "size": [0.012, 7]},
+    {"kind": "word", "colour": "#0c0d10", "view": "top", "at": [0, 0.05], "size": [0, 0.05], "text": "44", "font": "slant"},
+    {"kind": "word", "colour": "#0c0d10", "view": "side", "at": [0.085, 0.022], "size": [0, 0.04], "text": "44", "font": "slant"}
+  ],
+  "ALB": [
+    {"kind": "band", "colour": "#0b3fd0", "dir": [0, 0.95, 0.3], "range": [0.088, 0.3], "wave": [0.006, 4]},
+    {"kind": "band", "colour": "#a6adb6", "dir": [0, 0.95, 0.3], "range": [0.074, 0.082], "wave": [0.006, 4]},
+    {"kind": "band", "colour": "#a6adb6", "dir": [0, 0.714, -0.7], "range": [-0.06, -0.04], "wave": [0.01, 3]},
+    {"kind": "band", "colour": "#8d95a0", "dir": [0, 0.714, -0.7], "range": [-0.09, -0.066], "wave": [0.01, 3]},
+    {"kind": "band", "colour": "#0b3fd0", "dir": [0, 1, 0], "range": [-0.2, -0.086]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "top", "at": [0, 0.02], "size": [0, 0.046], "text": "23", "font": "slant"},
+    {"kind": "word", "colour": "#0b3fd0", "view": "side", "at": [0.08, 0.012], "size": [0, 0.038], "text": "23", "font": "slant"}
+  ],
+  "SAI": [
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 0.694, -0.72], "range": [0.03, 0.05]},
+    {"kind": "band", "colour": "#f8c600", "dir": [0, 0.694, -0.72], "range": [0.05, 0.078]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 0.694, -0.72], "range": [0.078, 0.098]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 1, 0], "range": [-0.2, -0.096]},
+    {"kind": "band", "colour": "#f8c600", "dir": [0, 1, 0], "range": [-0.096, -0.08]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 1, 0], "range": [-0.08, -0.072]},
+    {"kind": "chilli", "colour": "#e01a22", "view": "top", "at": [0, -0.005], "size": [0.042, 0.024], "tilt": 25},
+    {"kind": "word", "colour": "#f4f5f6", "view": "top", "at": [0, 0.068], "size": [0, 0.034], "text": "55", "font": "slant"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.085, -0.01], "size": [0, 0.04], "text": "55", "font": "slant"}
+  ],
+  "LAW": [
+    {"kind": "band", "colour": "#ee5fa4", "dir": [0, 0.626, -0.78], "range": [0.04, 0.2], "wave": [0.012, 3]},
+    {"kind": "band", "colour": "#c9ccd0", "dir": [0, 0.626, -0.78], "range": [0.03, 0.036], "wave": [0.012, 3]},
+    {"kind": "band", "colour": "#ee5fa4", "dir": [0, 1, 0], "range": [-0.2, -0.076], "wave": [0.006, 3]},
+    {"kind": "fern", "colour": "#b9bec6", "view": "side", "at": [0.07, -0.03], "size": [0.056, 0.026], "tilt": 12},
+    {"kind": "fern", "colour": "#b9bec6", "view": "top", "at": [0, 0.03], "size": [0.06, 0.026], "tilt": 90},
+    {"kind": "word", "colour": "#c8142c", "view": "side", "at": [0.082, 0.028], "size": [0, 0.015], "text": "RED BULL", "font": "round"},
+    {"kind": "word", "colour": "#0c0d10", "view": "back", "at": [0, 0.03], "size": [0, 0.04], "text": "30", "font": "wide"}
+  ],
+  "LIN": [
+    {"kind": "swirl", "colour": "#3fb8f0", "size": [26, 2.2], "at": [4, 0], "range": [0.55, 0.8]},
+    {"kind": "swirl", "colour": "#8df02a", "size": [26, 2.2], "at": [4, 0], "range": [0.8, 1]},
+    {"kind": "swirl", "colour": "#d8202c", "size": [26, 2.2], "at": [4, 0], "range": [0, 0.13]},
+    {"kind": "band", "colour": "#8df02a", "dir": [0, 1, 0], "range": [-0.2, -0.084]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.076, 0.044], "size": [0, 0.016], "text": "RED BULL", "font": "round"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "top", "at": [0, 0.035], "size": [0, 0.052], "text": "41", "font": "slant"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.085, -0.02], "size": [0, 0.04], "text": "41", "font": "slant"}
+  ],
+  "ALO": [
+    {"kind": "band", "colour": "#f8d000", "dir": [0, 0.714, -0.7], "range": [0.02, 0.075]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 0.714, -0.7], "range": [0.075, 0.2]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 0.714, -0.7], "range": [0.008, 0.02]},
+    {"kind": "band", "colour": "#f8d000", "dir": [0, 1, 0], "range": [-0.092, -0.072]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 1, 0], "range": [-0.2, -0.092]},
+    {"kind": "cross", "colour": "#f8d000", "view": "back", "at": [0, -0.03], "size": [0.018, 0.026]},
+    {"kind": "band", "colour": "#f8d000", "dir": [1, 0, 0], "range": [-0.006, 0.006], "y": [0.05, 0.2], "z": [-0.12, 0.02]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "back", "at": [0, 0.032], "size": [0, 0.04], "text": "14", "font": "bold"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.09, -0.006], "size": [0, 0.036], "text": "14", "font": "bold"}
+  ],
+  "STR": [
+    {"kind": "feathers", "colour": "#43474d", "view": "side", "at": [0.05, 0.0], "size": [0.085, 0.04]},
+    {"kind": "feathers", "colour": "#565b63", "view": "top", "at": [0, 0.03], "size": [0.075, 0.034]},
+    {"kind": "band", "colour": "#00594f", "dir": [0, 1, 0], "range": [-0.2, -0.092]},
+    {"kind": "band", "colour": "#c9e000", "dir": [0, 1, 0], "range": [-0.092, -0.089]},
+    {"kind": "band", "colour": "#c9e000", "dir": [1, 0, 0], "range": [0.0734, 0.0766], "mirror": true, "y": [0.02, 0.2]},
+    {"kind": "word", "colour": "#c9e000", "view": "back", "at": [0, 0.03], "size": [0, 0.038], "text": "18", "font": "narrow"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.09, -0.062], "size": [0, 0.024], "text": "18", "font": "narrow"}
+  ],
+  "OCO": [
+    {"kind": "band", "colour": "#a80c16", "dir": [0, 0.8, -0.6], "range": [-0.06, -0.03], "wave": [0.01, 3]},
+    {"kind": "band", "colour": "#a80c16", "dir": [0, 0.8, -0.6], "range": [-0.1, -0.07], "wave": [0.01, 3]},
+    {"kind": "tower", "colour": "#f4f5f6", "view": "top", "at": [0, 0.022], "size": [0.034, 0.066]},
+    {"kind": "band", "colour": "#f4f5f6", "dir": [0, 1, 0], "range": [-0.09, -0.085]},
+    {"kind": "band", "colour": "#0b2f8f", "dir": [0, 1, 0], "range": [-0.2, -0.09]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "back", "at": [0, -0.012], "size": [0, 0.036], "text": "31", "font": "bold"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.085, 0.008], "size": [0, 0.04], "text": "31", "font": "bold"}
+  ],
+  "BEA": [
+    {"kind": "band", "colour": "#f4f5f6", "dir": [0, 0.65, -0.76], "range": [0.034, 0.056], "wave": [0.008, 2]},
+    {"kind": "band", "colour": "#d6f52a", "dir": [0, 0.65, -0.76], "range": [0.06, 0.066], "wave": [0.008, 2]},
+    {"kind": "band", "colour": "#0c2470", "dir": [0, 0.65, -0.76], "range": [0.066, 0.2], "wave": [0.008, 2]},
+    {"kind": "band", "colour": "#f4f5f6", "dir": [0, 1, 0], "range": [-0.088, -0.08]},
+    {"kind": "band", "colour": "#d6f52a", "dir": [0, 1, 0], "range": [-0.2, -0.088]},
+    {"kind": "stars", "colour": "#f4f5f6", "at": [0.075, 180], "size": [0.008, 6]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "top", "at": [0, -0.03], "size": [0, 0.034], "text": "87", "font": "slant"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.085, -0.012], "size": [0, 0.04], "text": "87", "font": "slant"}
+  ],
+  "HUL": [
+    {"kind": "band", "colour": "#b9bdc2", "dir": [1, 0, 0], "range": [-0.04, 0.04]},
+    {"kind": "band", "colour": "#ff5a1e", "dir": [1, 0, 0], "range": [0.04, 0.046], "mirror": true},
+    {"kind": "stars", "colour": "#ff5a1e", "at": [0.052, 0], "size": [0.01, 8]},
+    {"kind": "stars", "colour": "#0c0d10", "at": [-0.07, 0], "size": [0.009, 12]},
+    {"kind": "band", "colour": "#f50537", "dir": [0, 1, 0], "range": [-0.2, -0.088]},
+    {"kind": "word", "colour": "#0c0d10", "view": "side", "at": [0.082, 0.022], "size": [0, 0.0125], "text": "HULKENBERG", "font": "wide"},
+    {"kind": "word", "colour": "#0c0d10", "view": "top", "at": [0, 0.03], "size": [0, 0.048], "text": "27", "font": "wide"},
+    {"kind": "word", "colour": "#0c0d10", "view": "back", "at": [0, 0.004], "size": [0, 0.036], "text": "27", "font": "wide"}
+  ],
+  "BOR": [
+    {"kind": "band", "colour": "#f4f5f6", "dir": [0, 1, 0], "range": [-0.06, -0.03], "wave": [0.01, 2]},
+    {"kind": "band", "colour": "#f8d400", "dir": [0, 1, 0], "range": [-0.2, -0.06], "wave": [0.01, 2]},
+    {"kind": "band", "colour": "#f8d400", "dir": [0, 0.785, -0.62], "range": [0.098, 0.114]},
+    {"kind": "feathers", "colour": "#e2b33c", "view": "top", "at": [0, -0.004], "size": [0.08, 0.034]},
+    {"kind": "spot", "colour": "#f8d400", "view": "top", "at": [0, 0.066], "size": [0.038, 0.024]},
+    {"kind": "spot", "colour": "#12327c", "view": "top", "at": [0, 0.066], "size": [0.013, 0.013]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "back", "at": [0, 0.02], "size": [0, 0.042], "text": "5", "font": "wide"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.092, 0.012], "size": [0, 0.036], "text": "5", "font": "wide"}
+  ],
+  "GAS": [
+    {"kind": "band", "colour": "#0a1f66", "dir": [1, 0, 0], "range": [-0.03, 0.03]},
+    {"kind": "band", "colour": "#f4f5f6", "dir": [1, 0, 0], "range": [-0.017, 0.017]},
+    {"kind": "band", "colour": "#d8202c", "dir": [1, 0, 0], "range": [-0.006, 0.006]},
+    {"kind": "band", "colour": "#0a1f66", "dir": [0, 1, 0], "range": [-0.2, -0.086]},
+    {"kind": "band", "colour": "#f4f5f6", "dir": [0, 1, 0], "range": [-0.086, -0.082]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 1, 0], "range": [-0.082, -0.078]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.08, 0.01], "size": [0, 0.044], "text": "10", "font": "slant"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.08, -0.045], "size": [0, 0.015], "text": "GASLY", "font": "slant"}
+  ],
+  "COL": [
+    {"kind": "band", "colour": "#f4f5f6", "dir": [0, 1, 0], "range": [-0.022, 0.036]},
+    {"kind": "spot", "colour": "#f0b020", "view": "back", "at": [0, 0.008], "size": [0.02, 0.02]},
+    {"kind": "triangles", "colour": "#f07898", "size": [0.03, 0.34], "at": [3, 0], "y": [0.064, 0.3]},
+    {"kind": "triangles", "colour": "#f8d400", "size": [0.03, 0.24], "at": [5, 0], "y": [0.064, 0.3]},
+    {"kind": "triangles", "colour": "#0c9a8a", "size": [0.03, 0.2], "at": [8, 0], "y": [0.064, 0.3]},
+    {"kind": "triangles", "colour": "#0c0d10", "size": [0.03, 0.18], "at": [11, 0], "y": [0.064, 0.3]},
+    {"kind": "jag", "colour": "#e86a78", "dir": [0, 1, 0], "range": [-0.076, -0.064], "wave": [0.01, 10]},
+    {"kind": "jag", "colour": "#0c0d10", "dir": [0, 1, 0], "range": [-0.2, -0.076], "wave": [0.01, 10]},
+    {"kind": "word", "colour": "#0c0d10", "view": "side", "at": [0.084, 0.006], "size": [0, 0.038], "text": "43", "font": "narrow"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "back", "at": [0, -0.044], "size": [0, 0.026], "text": "43", "font": "narrow"}
+  ],
+  "PER": [
+    {"kind": "band", "colour": "#0a7a40", "dir": [0, 0.9, -0.44], "range": [0.092, 0.106]},
+    {"kind": "band", "colour": "#f4f5f6", "dir": [0, 0.9, -0.44], "range": [0.106, 0.118]},
+    {"kind": "band", "colour": "#d8202c", "dir": [0, 0.9, -0.44], "range": [0.118, 0.132]},
+    {"kind": "jag", "colour": "#0c0d10", "dir": [0, 0.8, -0.6], "range": [-0.05, -0.018], "wave": [0.014, 3]},
+    {"kind": "jag", "colour": "#0c0d10", "dir": [0, 0.8, -0.6], "range": [-0.074, -0.06], "wave": [0.014, 3]},
+    {"kind": "band", "colour": "#0c0d10", "dir": [0, 1, 0], "range": [-0.2, -0.086]},
+    {"kind": "word", "colour": "#0c0d10", "view": "side", "at": [0.085, 0.044], "size": [0, 0.03], "text": "11", "font": "slant"},
+    {"kind": "word", "colour": "#0c0d10", "view": "back", "at": [0, 0.045], "size": [0, 0.04], "text": "11", "font": "slant"}
+  ],
+  "BOT": [
+    {"kind": "swirl", "colour": "#5a616a", "size": [30, 3.0], "at": [7, 0], "range": [0.28, 0.46]},
+    {"kind": "swirl", "colour": "#aab1ba", "size": [30, 3.0], "at": [7, 0], "range": [0.46, 0.6]},
+    {"kind": "swirl", "colour": "#2f7fe0", "size": [30, 3.0], "at": [7, 0], "range": [0.66, 0.9]},
+    {"kind": "spot", "colour": "#e8e2d4", "view": "back", "at": [0, -0.074], "size": [0.007, 0.014]},
+    {"kind": "spot", "colour": "#d8202c", "view": "back", "at": [0, -0.062], "size": [0.017, 0.009]},
+    {"kind": "word", "colour": "#f4f5f6", "view": "top", "at": [0, 0.035], "size": [0, 0.05], "text": "77", "font": "wide"},
+    {"kind": "word", "colour": "#f4f5f6", "view": "side", "at": [0.085, -0.006], "size": [0, 0.038], "text": "77", "font": "wide"}
+  ]
+}

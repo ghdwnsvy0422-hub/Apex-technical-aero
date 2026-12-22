@@ -18,6 +18,7 @@ pub mod hall;
 pub mod hud;
 pub mod input;
 pub mod lesson;
+pub mod lids;
 pub mod light;
 pub mod livery;
 pub mod marks;
