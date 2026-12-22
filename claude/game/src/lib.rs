@@ -3,6 +3,7 @@ pub mod bustle;
 pub mod cockpit;
 pub mod city;
 pub mod course;
+pub mod detail;
 pub mod driver;
 pub mod game;
 pub mod gpu;

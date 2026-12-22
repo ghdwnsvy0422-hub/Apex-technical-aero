@@ -1,5 +1,6 @@
 use crate::assets::{self, Ink, Pixels, Sky};
 use crate::cockpit::{self, Layout};
+use crate::detail;
 use crate::light::{jitter, Effects, LampGrid, Time};
 use crate::livery::Paintwork;
 use crate::hud::{Hud, HudVertex, PANEL_SIZE};
@@ -28,6 +29,7 @@ const OBJECT_STRIDE: u64 = 256;
 const MAX_OBJECTS: u64 = 256;
 const PARTS_PER_CAR: usize = 10;
 const COCKPIT: usize = 1000;
+const SIMPLER: usize = 10000;
 const COCKPIT_DISTANCE: f32 = 40.0;
 const PANEL_LEVELS: u32 = 4;
 const MAX_PARTICLES: u64 = 4096;
@@ -1135,7 +1137,12 @@ impl Renderer {
         let wheels = Mesh::wheels(&cache);
         let inside = Mesh::cockpit(&cache, &panel_layout.fittings()?);
         let car_spans = wheels.iter().enumerate().chain(inside.iter().enumerate().map(|(k, part)| (COCKPIT + k, part)));
-        let car_spans = car_spans.map(|(k, part)| (k, mesh_span(&device, part))).collect();
+        let mut car_spans: HashMap<usize, Span> = car_spans.map(|(k, part)| (k, mesh_span(&device, part))).collect();
+        for (k, wheel) in wheels.iter().enumerate() {
+            for (level, mesh) in detail::cached(&cache, &format!("simpler_wheel_{k}"), wheel).iter().enumerate() {
+                car_spans.insert(k + (level + 1) * SIMPLER, mesh_span(&device, mesh));
+            }
+        }
         let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
         let capture_depth = texture(&device, quality.capture_size, quality.capture_size, 1, 1, 1, DEPTH, drawn);
         let renderer = Renderer {
@@ -1448,6 +1455,9 @@ impl Renderer {
                 let shape = self.season.teams[car.team].shape;
                 let body = Mesh::body(&folder, &shape, self.quality.body_cell, &self.wheels);
                 self.car_spans.insert(slot, car_span(&self.device, &body));
+                for (level, mesh) in detail::cached(&folder, &detail::name(&shape, self.quality.body_cell), &body).iter().enumerate() {
+                    self.car_spans.insert(slot + (level + 1) * SIMPLER, car_span(&self.device, mesh));
+                }
                 if let Err(error) = self.load_coat(car.team) {
                     eprintln!("{error}");
                 }
@@ -1489,6 +1499,7 @@ impl Renderer {
             let own = first && scene.own;
             let live = if first && scene.mirrors { 1.0 } else { 0.0 };
             let back = old_body * car.body.inverse();
+            let level = if first { 0 } else { detail::choose(centre.distance(scene.camera.eye), scene.camera.fov) * SIMPLER };
             let mut place = |part: usize, model: Mat4, params: Vec4, shown: bool| {
                 let slot = matrices.len();
                 write(slot, model, back * model, params);
@@ -1497,10 +1508,10 @@ impl Renderer {
                     draws.push(Draw { part, offset: (slot as u64 * OBJECT_STRIDE) as u32, bounds, own });
                 }
             };
-            place(4 + car.team, car.body, Vec4::new(live, 0.0, car.braking, paint), true);
+            place(4 + car.team + level, car.body, Vec4::new(live, 0.0, car.braking, paint), true);
             for (k, wheel) in car.wheels.iter().enumerate() {
                 let spin = if car.spin > 45.0 { 1.0 } else { 0.0 };
-                place(k, *wheel, Vec4::new(spin, car.heat, car.compound, paint), true);
+                place(k + level, *wheel, Vec4::new(spin, car.heat, car.compound, paint), true);
             }
             let near = centre.distance(scene.camera.eye) < COCKPIT_DISTANCE;
             let pose = cockpit::pose(car.turn);

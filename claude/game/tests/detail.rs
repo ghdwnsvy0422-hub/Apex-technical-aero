@@ -1,0 +1,115 @@
+use apex::detail::{choose, levels, thinned, LEVELS};
+use apex::mesh::{Bounds, Mesh, Vertex};
+use apex::teams::Season;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::OnceLock;
+
+struct Built {
+    body: Vec<Mesh>,
+    wheels: Vec<Vec<Mesh>>,
+}
+
+fn built() -> &'static Built {
+    static BUILT: OnceLock<Built> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/cache");
+        let wheels = Mesh::wheels(&folder);
+        let season = Season::load().unwrap();
+        let body = Mesh::body(&folder, &season.teams[0].shape, 0.016, &wheels);
+        let spread = |mesh: Mesh| std::iter::once(mesh.clone()).chain(levels(&mesh)).collect::<Vec<_>>();
+        Built { body: spread(body), wheels: wheels.into_iter().map(spread).collect() }
+    })
+}
+
+fn area(mesh: &Mesh) -> BTreeMap<u32, f32> {
+    let mut sums = BTreeMap::new();
+    for t in mesh.indices.chunks(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| glam::Vec3::from(mesh.vertices[i as usize].pos));
+        *sums.entry(mesh.vertices[t[0] as usize].material & 255).or_insert(0.0) += (b - a).cross(c - a).length() * 0.5;
+    }
+    sums
+}
+
+#[test]
+fn a_flat_sheet_stays_flat_and_whole() {
+    let mut sheet = Mesh::default();
+    for i in 0..=100u32 {
+        for k in 0..=100u32 {
+            sheet.vertices.push(Vertex { pos: [i as f32 * 0.01, 0.5, k as f32 * 0.01], normal: [0.0, 1.0, 0.0], uv: [i as f32, k as f32], material: 7 });
+        }
+    }
+    for i in 0..100u32 {
+        for k in 0..100u32 {
+            let a = i * 101 + k;
+            sheet.indices.extend([a, a + 1, a + 101, a + 1, a + 102, a + 101]);
+        }
+    }
+    let thin = thinned(&sheet, 0.05);
+    assert!(thin.indices.len() * 15 < sheet.indices.len(), "{}", thin.indices.len());
+    assert!(thin.vertices.iter().all(|v| v.pos[1] == 0.5 && v.normal == [0.0, 1.0, 0.0] && v.material == 7));
+    let total: f32 = area(&thin).values().sum();
+    assert!((0.88..=1.001).contains(&total), "{total}");
+}
+
+#[test]
+fn simpler_cars_keep_their_outline_and_colours() {
+    let shapes = std::iter::once(&built().body).chain(&built().wheels);
+    for shape in shapes {
+        let full = Bounds::around(shape[0].vertices.iter().map(|v| &v.pos));
+        let whole = area(&shape[0]);
+        let total: f32 = whole.values().sum();
+        for (level, mesh) in shape.iter().enumerate().skip(1) {
+            let cell = LEVELS[level - 1].cell;
+            let own = Bounds::around(mesh.vertices.iter().map(|v| &v.pos));
+            assert!((own.low - full.low).abs().max_element() < cell && (own.high - full.high).abs().max_element() < cell);
+            for (material, size) in area(mesh) {
+                let was = whole[&material];
+                assert!((size - was).abs() < total * 0.12, "level {level} material {material}: {was} became {size}");
+            }
+            for (material, was) in &whole {
+                let kept = area(mesh).get(material).copied().unwrap_or(0.0);
+                assert!(kept > was * 0.5 || *was < 0.006, "level {level} lost material {material}: {was} became {kept}");
+            }
+            assert!(mesh.vertices.iter().all(|v| (glam::Vec3::from(v.normal).length() - 1.0).abs() < 0.01));
+        }
+    }
+}
+
+#[test]
+fn cars_close_by_are_drawn_in_full() {
+    assert_eq!(choose(0.0, 1.0), 0);
+    assert_eq!(choose(12.0, 1.0), 0);
+    assert!(choose(30.0, 1.0) > 0);
+    assert_eq!(choose(400.0, 1.0), LEVELS.len());
+}
+
+#[test]
+fn a_long_lens_asks_for_more_detail() {
+    assert!(choose(60.0, 0.15) < choose(60.0, 1.0));
+}
+
+#[test]
+fn no_simplification_is_larger_than_a_pixel() {
+    for wide in [0.2f32, 0.6, 1.0, 1.3] {
+        for metres in 1..500 {
+            let metres = metres as f32;
+            let level = choose(metres, wide);
+            if level > 0 {
+                let pixel = 2.0 * metres * (wide * 0.5).tan() / 1080.0;
+                assert!(LEVELS[level - 1].cell * 0.5 <= pixel, "{metres} m through {wide}");
+            }
+        }
+    }
+}
+
+#[test]
+fn twenty_two_cars_cost_a_fifth_of_the_full_models() {
+    let car = |level: usize| (built().body[level].indices.len() + built().wheels.iter().map(|w| w[level].indices.len()).sum::<usize>()) / 3;
+    let distances = |gap: f32| (0..22).map(move |k| 6.0 + k as f32 * gap);
+    println!("{:?}", (0..=LEVELS.len()).map(car).collect::<Vec<_>>());
+    for gap in [8.0, 20.0] {
+        let drawn: usize = distances(gap).map(|d| car(choose(d, 1.0))).sum();
+        assert!(drawn * 5 <= car(0) * 22, "{gap} m apart: {drawn} of {}", car(0) * 22);
+    }
+}
