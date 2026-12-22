@@ -1,0 +1,111 @@
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from collections import Counter
+from pathlib import Path
+
+GAME = Path(__file__).resolve().parent.parent
+TARGET = "x86_64-pc-windows-gnu"
+NAME = "Apex"
+LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+IMPORT = re.compile(r"DLL Name: (\S+)")
+GROUPS = {
+    "cache/body_": "차체",
+    "cache/simpler_": "멀리 있는 차",
+    "cache/surface_": "바닥과 벽 표면",
+    "cache/": "운전석과 바퀴",
+    "livery/": "차 무늬",
+    "sky": "하늘",
+    "font_": "글꼴",
+}
+OWN_LIBRARIES = ("libstdc++", "libgcc", "libwinpthread")
+
+
+def run(*command):
+    print("+", *command, flush=True)
+    subprocess.run(command, cwd=GAME, check=True)
+
+
+def output(*command):
+    return subprocess.run(command, cwd=GAME, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def kind(name):
+    return next((label for start, label in GROUPS.items() if name.startswith(start)), "나무")
+
+
+def alone(program):
+    libraries = IMPORT.findall(output("x86_64-w64-mingw32-objdump", "-p", str(program)))
+    extra = [name for name in libraries if name.lower().startswith(OWN_LIBRARIES)]
+    if extra:
+        raise SystemExit(f"함께 넣어야 하는 DLL이 있습니다: {', '.join(extra)}")
+    print("윈도우 DLL만 씁니다:", " ".join(sorted({name.lower() for name in libraries})))
+
+
+def credits():
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in (GAME / "data/SOURCES.md").read_text(encoding="utf-8").split("\n") if line.startswith("|")]
+    entries = [f"{what}\n  출처: {source}\n  조건: {terms}\n" for what, _, source, terms in rows[2:]]
+    return "쓴 자료의 출처\n\n" + "\n".join(LINK.sub(r"\1 (\2)", entry) for entry in entries).replace("`", "")
+
+
+def windows_text(text, target):
+    target.write_bytes(text.replace("\n", "\r\n").encode("utf-8-sig"))
+
+
+def stage(folder, program, names):
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    shutil.copyfile(program, folder / f"{NAME}.exe")
+    windows_text((GAME / "data/windows/readme.txt").read_text(encoding="utf-8"), folder / "읽어보기.txt")
+    windows_text(credits(), folder / "자료 출처.txt")
+    for name in names:
+        target = folder / "assets" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(GAME / "assets" / name, target)
+
+
+def pack(folder, target):
+    fresh = target.with_suffix(".new")
+    with zipfile.ZipFile(fresh, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                archive.write(path, f"{NAME}/{path.relative_to(folder).as_posix()}")
+    fresh.replace(target)
+
+
+def report(target):
+    plain, packed = Counter(), Counter()
+    prefix = f"{NAME}/assets/"
+    with zipfile.ZipFile(target) as archive:
+        for entry in archive.infolist():
+            group = kind(entry.filename.removeprefix(prefix)) if entry.filename.startswith(prefix) else "프로그램과 글"
+            plain[group] += entry.file_size
+            packed[group] += entry.compress_size
+    for group, size in packed.most_common():
+        print(f"{size / 1e6:7.1f} MB  (풀면 {plain[group] / 1e6:6.1f} MB)  {group}")
+    print(f"{target}: {target.stat().st_size / 1e6:.1f} MB, 풀면 {sum(plain.values()) / 1e6:.1f} MB")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="윈도우에서 압축만 풀면 실행되는 파일을 만듭니다")
+    parser.add_argument("--quality", nargs="+", default=["high"], help="차체를 미리 만들어 둘 화질")
+    parser.add_argument("--jobs", default="2")
+    found = parser.parse_args()
+    run("cargo", "build", "--release", "--target", TARGET, "--bin", "apex", "-j", found.jobs)
+    run("cargo", "build", "--example", "ship", "-j", found.jobs)
+    names = output("target/debug/examples/ship", *found.quality).split("\n")[:-1]
+    program = GAME / "target" / TARGET / "release/apex.exe"
+    alone(program)
+    folder = GAME / "dist" / NAME
+    target = GAME / "dist/apex-windows.zip"
+    stage(folder, program, names)
+    pack(folder, target)
+    report(target)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

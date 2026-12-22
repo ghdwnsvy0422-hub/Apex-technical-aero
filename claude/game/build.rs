@@ -22,7 +22,21 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         build.cpp_link_stdlib(None);
         println!("cargo:rustc-link-arg=-static");
-        println!("cargo:rustc-link-arg=-lstdc++");
+        for part in ["-Wl,--start-group", "-l:libstdc++.a", "-lgcc_eh", "-lgcc", "-lmingwex", "-lmsvcrt", "-lkernel32", "-Wl,--end-group"] {
+            println!("cargo:rustc-link-arg={part}");
+        }
+        dress();
     }
     build.compile("apex_native");
+}
+
+fn dress() {
+    println!("cargo:rerun-if-changed=data/windows");
+    let made = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("dress.o");
+    let make = |tool: &str| std::process::Command::new(tool).args(["-I", "data/windows", "data/windows/apex.rc", "-O", "coff", "-o"]).arg(&made).status().is_ok_and(|status| status.success());
+    if make("x86_64-w64-mingw32-windres") || make("windres") {
+        println!("cargo:rustc-link-arg-bins={}", made.display());
+    } else {
+        println!("cargo:warning=windres is missing; the program gets no icon");
+    }
 }

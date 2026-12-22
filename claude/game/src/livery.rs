@@ -6,7 +6,7 @@ pub const HEADER: usize = 12;
 const SHEET: u32 = 4096;
 const ROW: u32 = 160;
 const CAPS: f32 = 96.0;
-const FONTS: [&str; 5] = ["bold", "wide", "slant", "narrow", "round"];
+pub const FONTS: [&str; 5] = ["bold", "wide", "slant", "narrow", "round"];
 const OPEN: [f32; 2] = [-9.0, 9.0];
 
 pub struct Paintwork {

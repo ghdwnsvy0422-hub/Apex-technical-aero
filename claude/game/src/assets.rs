@@ -29,18 +29,16 @@ pub struct Sky {
 }
 
 pub fn folder() -> PathBuf {
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|p| p.join("assets")))
-        .filter(|p| p.join("sky.hdr").exists());
-    beside.unwrap_or_else(|| {
-        let local = PathBuf::from("assets");
-        if local.join("sky.hdr").exists() {
-            local
-        } else {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("assets")
-        }
-    })
+    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("assets")));
+    let places = [beside.clone(), Some("assets".into()), (!cfg!(windows)).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"))];
+    places.into_iter().flatten().find(|p| p.join("sky.hdr").exists()).or(beside).unwrap_or_else(|| "assets".into())
+}
+
+pub fn check(folder: &Path) -> Result<(), String> {
+    if folder.join("sky.hdr").is_file() {
+        return Ok(());
+    }
+    Err(format!("게임 자료를 찾지 못했습니다: {}\n압축 파일을 모두 푼 다음, 푼 폴더 안에서 실행해 주세요.", folder.display()))
 }
 
 fn open(name: &str) -> Result<image::DynamicImage, String> {

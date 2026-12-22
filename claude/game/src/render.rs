@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 use wgpu::*;
 
-const COATS: [(&str, u32, u32, u32); 2] = [("", 3392, 1008, 8), ("_ground", 848, 252, 6)];
+pub const COATS: [(&str, u32, u32, u32); 2] = [("", 3392, 1008, 8), ("_ground", 848, 252, 6)];
 const HDR: TextureFormat = TextureFormat::Rgba16Float;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 const SKY_SIZE: u32 = 256;
