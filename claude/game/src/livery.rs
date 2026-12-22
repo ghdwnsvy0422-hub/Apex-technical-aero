@@ -194,7 +194,7 @@ fn pack_car(team: &Team, driver: usize, lids: &Lids, sheet: &mut Sheet, tail: &m
         with(colour(&paint.base)?, paint.metal),
         [paint.coat, first_layer as f32, paint.layers.len() as f32, first_stamp as f32],
         [decals.len() as f32, driver as f32, first_trim as f32, (trims.len() + 1) as f32],
-        with(colour(&paint.mirror)?, 0.0),
+        with(colour(&paint.mirror)?, paint.depth),
         with(colour(&paint.accent)?, 0.0),
         with(colour(&paint.nut)?, 0.0),
         with(colour(&paint.suit)?, 0.0),

@@ -162,8 +162,18 @@ fn visibility(nv: f32, nl: f32, a: f32) -> f32 {
   return 0.5 / max(v + l, 1e-5);
 }
 
+fn under_lacquer(f0: vec3f, coat: f32) -> vec3f {
+  let root = sqrt(f0);
+  let sunk = (1.0 - 5.0 * root) / (5.0 - root);
+  return mix(f0, sunk * sunk, coat);
+}
+
+fn grazing(f0: vec3f) -> f32 {
+  return clamp(dot(f0, vec3f(16.5)), 0.0, 1.0);
+}
+
 fn fresnel(f0: vec3f, vh: f32) -> vec3f {
-  return f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+  return f0 + (grazing(f0) - f0) * pow(1.0 - vh, 5.0);
 }
 
 fn environment_brdf(f0: vec3f, roughness: f32, nv: f32) -> vec3f {
@@ -172,7 +182,7 @@ fn environment_brdf(f0: vec3f, roughness: f32, nv: f32) -> vec3f {
   let r = roughness * c0 + c1;
   let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
   let ab = vec2f(-1.04, 1.04) * a004 + r.zw;
-  return f0 * ab.x + ab.y;
+  return f0 * ab.x + ab.y * grazing(f0);
 }
 
 fn reflected(direction: vec3f, roughness: f32, local: f32) -> vec3f {
@@ -326,7 +336,7 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
   let spread = min(dot(variance, vec3f(1.0)) * 0.5, 0.18);
   let roughness = clamp(sqrt(sqrt(pow(s.roughness, 4.0) + spread)), 0.045, 1.0);
   let a = roughness * roughness;
-  let f0 = mix(vec3f(0.04) * (1.0 - s.translucency * 0.7), s.albedo, s.metallic);
+  let f0 = under_lacquer(mix(vec3f(0.04) * (1.0 - s.translucency * 0.7), s.albedo, s.metallic), s.coat);
   let diffuse_colour = s.albedo * (1.0 - s.metallic);
   let around = textureLoad(occlusion, clamp(vec2i(pixel * frame.options.y), vec2i(0), vec2i(textureDimensions(occlusion)) - 1), 0);
   let ao = min(s.occlusion, mix(1.0, around.a, frame.options.x)) * sheltered(world);

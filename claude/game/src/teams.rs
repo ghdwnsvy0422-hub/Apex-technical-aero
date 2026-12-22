@@ -119,6 +119,8 @@ pub struct Stamp {
 pub struct Paint {
     pub base: String,
     #[serde(default)]
+    pub depth: f32,
+    #[serde(default)]
     pub metal: f32,
     pub coat: f32,
     pub mirror: String,

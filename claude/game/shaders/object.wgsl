@@ -237,6 +237,11 @@ fn coat_layer(side: f32) -> i32 {
   return i32((object.params.w % 100.0) * 0.5 + 0.01) * 2 + select(1, 0, side > 0.0);
 }
 
+fn deepened(colour: vec3f) -> vec3f {
+  let blue = smoothstep(0.25, 0.70, 1.0 - max(colour.r, colour.g) / max(colour.b, 0.001));
+  return colour * (1.0 - paint_slot(3u).w * blue);
+}
+
 fn coat_sample(px: vec2f, side: f32, inked: f32, lying: f32, dx: vec2f, dy: vec2f, limit: f32) -> vec4f {
   let shrink = min(1.0, limit / max(max(length(dx), length(dy)), 0.001));
   let layer = coat_layer(side);
@@ -251,7 +256,10 @@ fn coat_sample(px: vec2f, side: f32, inked: f32, lying: f32, dx: vec2f, dy: vec2
   }
   sticker = smoothstep(0.02, 0.16, distance(full.rgb, plain.rgb)) * inked;
   let finish = paint_slot(12u);
-  if (finish.w <= 0.0) { return mix(plain, full, inked); }
+  if (finish.w <= 0.0) {
+    let flat_colour = mix(plain, full, inked);
+    return vec4f(deepened(flat_colour.rgb), flat_colour.a);
+  }
   let light = dot(plain.rgb, vec3f(0.3, 0.6, 0.1));
   let ground = mix(plain.rgb, finish.rgb * (0.86 + 0.28 * smoothstep(0.02, 0.45, light)), finish.w);
   let mark = smoothstep(0.03, 0.12, distance(full.rgb, plain.rgb));
