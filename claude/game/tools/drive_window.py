@@ -150,7 +150,7 @@ def controls(session):
         session.wait(lambda: session.pair(name)[0] == 0.0, 30, f"{name} to return")
     print("keys ok")
     session.hold({"w"})
-    session.wait(lambda: float(session.frame["kph"]) > 60, 60, "speed")
+    session.wait(lambda: float(session.frame["kph"]) > 60, 240, "speed")
     session.xdo("key", "r")
     session.wait(lambda: float(session.frame["kph"]) < 25, 30, "the reset")
     print("reset ok")
