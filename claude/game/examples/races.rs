@@ -10,6 +10,7 @@ fn main() {
     let (from, to) = (values[0], values[1]);
     let next = AtomicUsize::new(from);
     let (finished, started) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let (poles, stopless) = (AtomicUsize::new(0), AtomicUsize::new(0));
     std::thread::scope(|scope| {
         for _ in 0..values.get(2).copied().unwrap_or(2) {
             scope.spawn(|| loop {
@@ -26,11 +27,15 @@ fn main() {
                 }
                 let timed = race.racers.iter().filter(|r| r.finish.is_some()).count();
                 let mut race = race.grid(&track, 5);
+                let pole = race.order()[0];
                 let mut hardest = 0.0f32;
                 while race.phase() != Phase::Over && race.clock < 2000.0 {
                     race.step(&track, Controls::default());
                     hardest = hardest.max(race.bump);
                 }
+                let won = race.order()[0];
+                poles.fetch_add((won == pole) as usize, Ordering::Relaxed);
+                stopless.fetch_add((race.racers[won].stops == 0) as usize, Ordering::Relaxed);
                 let home = race.racers.iter().filter(|r| r.finish.is_some()).count();
                 finished.fetch_add(home, Ordering::Relaxed);
                 started.fetch_add(8, Ordering::Relaxed);
@@ -39,9 +44,10 @@ fn main() {
                 let rescues: usize = race.racers.iter().map(|r| r.rescues).sum();
                 let stops: u32 = race.racers.iter().map(|r| r.stops).sum();
                 let penalties: f32 = race.racers.iter().map(|r| r.conduct.penalty).sum();
-                println!("{k} {} level {level:.0} timed {timed} home {home} spread {:.1} rescues {rescues} stops {stops} penalties {penalties:.0} hardest {hardest:.1} in {:.0?}", track.id, last - best, clock.elapsed());
+                println!("{k} {} level {level:.0} timed {timed} home {home} spread {:.1} rescues {rescues} stops {stops} penalties {penalties:.0} hardest {hardest:.1} clock {:.0} in {:.0?}", track.id, last - best, race.clock, clock.elapsed());
             });
         }
     });
     println!("{} of {} finished", finished.into_inner(), started.into_inner());
+    println!("pole won {} and no stop won {} of {}", poles.into_inner(), stopless.into_inner(), to - from);
 }

@@ -182,3 +182,40 @@ fn a_player_calls_the_crew_with_one_key() {
     game.reset();
     assert_eq!(game.car.tyres.compound, Compound::Hard);
 }
+
+fn rival_at_rest(track: &Track, along: f32, d: f32, seconds: f32) -> Race {
+    let lane = track.lane.unwrap();
+    let mut race = Race::new(track, 1, None, 70.0, 5, 1);
+    while race.phase() == Phase::Grid {
+        race.step(track, Controls::default());
+    }
+    let racer = &mut race.racers[0];
+    let s = lane.at(along);
+    racer.put(track, s, d);
+    (racer.s, racer.d, racer.distance) = (s, d, track.length + s);
+    racer.plan = vec![(1, Compound::Soft)];
+    (racer.pitting, racer.stall) = (true, 10);
+    for _ in 0..(seconds / TICK) as usize {
+        race.step(track, Controls::default());
+    }
+    race
+}
+
+#[test]
+fn a_rival_held_up_in_front_of_its_stall_is_served_where_it_stands() {
+    let track = Track::named("budapest").unwrap();
+    let lane = track.lane.unwrap();
+    let (place, d) = lane.stall(10);
+    let race = rival_at_rest(&track, place, d - lane.sign() * 3.0, 9.0);
+    assert_eq!((race.racers[0].stops, race.racers[0].rescues), (1, 0));
+}
+
+#[test]
+fn a_rival_put_back_on_the_road_forgets_the_pits() {
+    let track = Track::named("budapest").unwrap();
+    let place = track.lane.unwrap().stall(10).0;
+    let race = rival_at_rest(&track, place, track.at(track.lane.unwrap().at(place)).line, 6.0);
+    let racer = &race.racers[0];
+    assert!(racer.car.velocity.length() > 30.0, "{}", racer.car.velocity.length());
+    assert_eq!(racer.rescues, 0);
+}

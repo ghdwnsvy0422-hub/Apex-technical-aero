@@ -91,7 +91,7 @@ impl Racer {
         let speed = self.car.velocity.length();
         let (place, d) = lane.stall(self.stall);
         let miss = (along - place).abs();
-        if !self.served && self.service.is_none() && speed < 0.6 && miss < REACH && (self.d - d).abs() < ASTRAY {
+        if !self.served && self.service.is_none() && speed < 0.6 && miss < REACH && ((self.d - d).abs() < ASTRAY || self.rival.is_some()) {
             self.service = Some(SERVICE + self.car.damage.repair() + (miss - TOLERANCE).max(0.0) * CARELESS);
         }
         if let Some(left) = &mut self.service {
@@ -404,7 +404,7 @@ impl Race {
                 let along = lane.along(racer.s);
                 let due = racer.car.damage.is_serious() && racer.lap(length) < self.laps || racer.plan.first().is_some_and(|(lap, _)| racer.lap(length) >= *lap);
                 racer.pitting = match racer.pitting {
-                    true => along < lane.end + AWAY,
+                    true => along < lane.end + AWAY && (!lane.is_walled(along) || lane.encloses(racer.s, racer.d)),
                     false => due && !grid && along < -COMMITTED && along > -CALLED && racer.finish.is_none(),
                 };
             }
