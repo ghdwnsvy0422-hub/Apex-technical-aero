@@ -18,6 +18,7 @@ impl Gpu {
         }))
         .map_err(|e| e.to_string())?;
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+            required_limits: Limits { max_sampled_textures_per_shader_stage: 20, ..Default::default() },
             required_features: adapter.features() & Features::TEXTURE_COMPRESSION_BC,
             ..Default::default()
         }))

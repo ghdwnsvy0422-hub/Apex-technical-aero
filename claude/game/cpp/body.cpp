@@ -156,8 +156,8 @@ float rail_distance(const Rail& rail, V3 p, float wide, float tall) {
 }
 
 const Rail& halo_hoop() {
-  static const V3 points[] = {{0.000f, 0.846f, -0.908f}, {0.090f, 0.853f, -0.882f}, {0.186f, 0.860f, -0.782f},
-                              {0.260f, 0.838f, -0.610f}, {0.298f, 0.806f, -0.410f}, {0.306f, 0.780f, -0.230f},
+  static const V3 points[] = {{0.000f, 0.880f, -0.908f}, {0.090f, 0.886f, -0.882f}, {0.186f, 0.888f, -0.782f},
+                              {0.260f, 0.860f, -0.610f}, {0.298f, 0.818f, -0.410f}, {0.306f, 0.780f, -0.230f},
                               {0.296f, 0.756f, -0.080f}, {0.260f, 0.720f, 0.060f}};
   static const Rail rail = make_rail(points, 8);
   return rail;
@@ -165,13 +165,13 @@ const Rail& halo_hoop() {
 
 float halo_distance(V3 p) {
   V3 q{std::fabs(p.x), p.y, p.z};
-  V3 off{std::fmax(q.x - 0.340f, 0.0f), std::fmax(std::fmax(0.58f - q.y, q.y - 0.93f), 0.0f),
+  V3 off{std::fmax(q.x - 0.340f, 0.0f), std::fmax(std::fmax(0.58f - q.y, q.y - 0.96f), 0.0f),
          std::fmax(std::fmax(-1.27f - q.z, q.z - 0.10f), 0.0f)};
   float away = length(off);
   if (away > 0.06f) return away;
   float hoop = rail_distance(halo_hoop(), q, 0.0320f, 0.0290f);
   V3 s{q.x * 1.9f, q.y, q.z};
-  float pillar = capsule_distance(s, {0, 0.640f, -1.165f}, {0, 0.838f, -0.925f}, 0.050f, 0.040f) * 0.62f;
+  float pillar = capsule_distance(s, {0, 0.640f, -1.165f}, {0, 0.872f, -0.925f}, 0.050f, 0.040f) * 0.62f;
   return smooth_min(hoop, pillar, 0.050f);
 }
 
@@ -292,7 +292,7 @@ float body_mask(V3 p) {
   float inside = std::fmin(std::fmax(inlet_distance(p), kPodFront + 0.015f - pod_point(p).z), std::fmax(airbox_distance(p), kBoxFront + 0.012f - p.z));
   if (g_shape.horns > 0.5f) inside = std::fmin(inside, std::fmax(horn_hole(p), 0.030f - p.z));
   float hidden = 0.004f - inside;
-  float pit = 0.004f - std::fmax(cockpit_distance(p), p.y - 0.640f);
+  float pit = 0.004f - std::fmax(cockpit_distance(p), p.y - 0.810f);
   float tail = std::fmax(p.z - kCoverEnd + 0.008f, 0.004f - exit_distance(p));
   float skirt = mixf(0.200f, 0.115f, smooth(-0.75f, 0.35f, p.z)) - p.y;
   if (p.z < -1.00f) skirt = -1.0f;
@@ -322,26 +322,15 @@ float helmet_mask(V3 p) {
 
 float driver_field(V3 p) {
   V3 q{std::fabs(p.x), p.y, p.z + 0.110f};
-  float chest = ellipsoid_distance(q, {0, 0.440f, -0.140f}, {0.190f, 0.165f, 0.120f});
-  float shoulder = ellipsoid_distance(q, {0.165f, 0.520f, -0.130f}, {0.072f, 0.070f, 0.082f});
-  float upper = capsule_distance(q, {0.180f, 0.510f, -0.150f}, {0.200f, 0.440f, -0.345f}, 0.053f, 0.044f);
-  float lower = capsule_distance(q, {0.200f, 0.440f, -0.345f}, {0.150f, 0.545f, -0.540f}, 0.044f, 0.031f);
+  float chest = ellipsoid_distance(q, {0, 0.440f, -0.130f}, {0.185f, 0.165f, 0.110f});
+  float shoulder = ellipsoid_distance(q, {0.160f, 0.505f, -0.060f}, {0.074f, 0.070f, 0.080f});
   float collar = capsule_distance(q, {0.0f, 0.590f, -0.140f}, {0.075f, 0.585f, -0.150f}, 0.038f, 0.034f);
-  float d = smooth_min(chest, shoulder, 0.060f);
-  d = smooth_min(d, upper, 0.035f);
-  d = smooth_min(d, lower, 0.020f);
-  d = smooth_min(d, collar, 0.030f);
-  float palm = ellipsoid_distance(q, {0.142f, 0.562f, -0.572f}, {0.024f, 0.042f, 0.036f});
-  float hand = palm;
-  for (int i = 0; i < 4; i++) {
-    float y = 0.592f - 0.019f * float(i);
-    float finger = capsule_distance(q, {0.150f, y, -0.596f}, {0.122f, y - 0.003f, -0.608f}, 0.0098f, 0.0092f);
-    hand = smooth_min(hand, finger, 0.008f);
-  }
-  float thumb = capsule_distance(q, {0.140f, 0.596f, -0.560f}, {0.116f, 0.606f, -0.574f}, 0.0115f, 0.0095f);
-  hand = smooth_min(hand, thumb, 0.010f);
+  float d = smooth_min(smooth_min(chest, shoulder, 0.060f), collar, 0.030f);
+  float thigh = capsule_distance(q, {0.080f, 0.285f, -0.090f}, {0.092f, 0.375f, -0.560f}, 0.082f, 0.062f);
+  float shin = capsule_distance(q, {0.092f, 0.375f, -0.560f}, {0.080f, 0.330f, -0.880f}, 0.062f, 0.050f);
+  d = smooth_min(d, smooth_min(thigh, shin, 0.030f), 0.040f);
   float fold = std::sin(q.z * 160.0f + q.y * 60.0f) * std::sin(q.x * 90.0f + q.y * 40.0f) * 0.0012f;
-  return smooth_min(d + fold, hand, 0.012f);
+  return d + fold;
 }
 
 float pod_middle(float z, float across) {

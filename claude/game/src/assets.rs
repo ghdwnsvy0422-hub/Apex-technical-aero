@@ -95,6 +95,10 @@ fn mip_chain(base: Vec<u8>, width: u32, height: u32, srgb: bool, cutout: bool, l
     Pixels { width, height, levels }
 }
 
+pub fn chain(base: Vec<u8>, width: u32, height: u32, limit: usize) -> Pixels {
+    mip_chain(base, width, height, true, true, limit)
+}
+
 extern "C" {
     fn apex_sheet_size(width: u32, height: u32, levels: u32, packed: u32) -> u64;
     fn apex_sheet(rgba: *const u8, width: u32, height: u32, levels: u32, packed: u32, out: *mut u8);

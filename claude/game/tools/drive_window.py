@@ -203,6 +203,7 @@ def pads(session, pictures):
 
     session.send("Connected", device=1, key="wheel", name="Some Wheel", standard=False)
     picture("unknown")
+    session.frames(3)
     session.xdo("key", "F2")
     session.wait(lambda: session.frame["setup"] == "1", 20, "the setup")
     clock = session.frame["time"]

@@ -281,10 +281,12 @@ impl App {
                 fps: self.rate.shown,
                 note: note.filter(|_| prompt.is_none()),
                 prompt: prompt.as_ref(),
+                inside: game.view == View::Cockpit,
             };
             renderer.hud.build(Vec2::new(size.0 as f32, size.1 as f32), &status);
         }
         let cars = parade(game, self.launch.grid);
+        renderer.hud.display(&game.car, &game.timer);
         renderer.render(&frame.texture.create_view(&Default::default()), size, &Scene {
             camera: game.camera(),
             cars: &cars,
@@ -292,6 +294,8 @@ impl App {
             time: game.time,
             shutter: 0.5,
             start_lights: 0.0,
+            own: game.view == View::Cockpit,
+            mirrors: matches!(game.view, View::Cockpit | View::Overhead),
             refresh_reflections: true,
         });
         self.window.as_ref().expect("window").pre_present_notify();

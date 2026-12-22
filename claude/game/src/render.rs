@@ -1,6 +1,7 @@
 use crate::assets::{self, Ink, Pixels, Sky};
+use crate::cockpit::{self, Layout};
 use crate::livery::Paintwork;
-use crate::hud::{Hud, HudVertex};
+use crate::hud::{Hud, HudVertex, PANEL_SIZE};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
 use crate::sim::wheel_centre;
 use crate::world::{Chunk, Plant, PlantPatch, World};
@@ -20,14 +21,20 @@ const BLOOM_LEVELS: usize = 6;
 const CASCADE_ENDS: [f32; 4] = [0.0, 26.0, 130.0, 520.0];
 const CAR_RADIUS: f32 = 3.1;
 const OBJECT_STRIDE: u64 = 256;
-const MAX_OBJECTS: u64 = 128;
+const MAX_OBJECTS: u64 = 256;
+const PARTS_PER_CAR: usize = 10;
+const COCKPIT: usize = 1000;
+const COCKPIT_DISTANCE: f32 = 40.0;
+const PANEL_LEVELS: u32 = 4;
 const MAX_PARTICLES: u64 = 4096;
 const MAX_HUD: u64 = 24_000;
+const MAX_PANEL: u64 = 2000;
 const NEAR: f32 = 0.1;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Quality {
     pub shadow_size: u32,
+    pub mirror_size: u32,
     pub scale: f32,
     pub capture_size: u32,
     pub capture_faces: u32,
@@ -40,11 +47,11 @@ pub struct Quality {
 impl Quality {
     pub fn named(name: &str) -> Quality {
         match name {
-            "draft" => Quality { shadow_size: 256, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, bare: true, body_cell: 0.05 },
-            "low" => Quality { shadow_size: 1024, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, bare: false, body_cell: 0.016 },
-            "medium" => Quality { shadow_size: 2048, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, bare: false, body_cell: 0.011 },
-            "ultra" => Quality { shadow_size: 4096, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, bare: false, body_cell: 0.0075 },
-            _ => Quality { shadow_size: 2048, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, bare: false, body_cell: 0.0075 },
+            "draft" => Quality { shadow_size: 256, mirror_size: 96, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, bare: true, body_cell: 0.05 },
+            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, bare: false, body_cell: 0.016 },
+            "medium" => Quality { shadow_size: 2048, mirror_size: 360, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, bare: false, body_cell: 0.011 },
+            "ultra" => Quality { shadow_size: 4096, mirror_size: 800, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, bare: false, body_cell: 0.0075 },
+            _ => Quality { shadow_size: 2048, mirror_size: 560, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, bare: false, body_cell: 0.0075 },
         }
     }
 }
@@ -104,6 +111,8 @@ pub struct CarView {
     pub team: usize,
     pub driver: usize,
     pub compound: f32,
+    pub turn: f32,
+    pub lights: f32,
 }
 
 pub struct Scene<'a> {
@@ -114,6 +123,15 @@ pub struct Scene<'a> {
     pub shutter: f32,
     pub start_lights: f32,
     pub refresh_reflections: bool,
+    pub own: bool,
+    pub mirrors: bool,
+}
+
+struct Draw {
+    part: usize,
+    offset: u32,
+    bounds: Bounds,
+    own: bool,
 }
 
 struct Span {
@@ -173,6 +191,9 @@ struct Shared {
     white: TextureView,
     blank_depth: TextureView,
     blank_shadow: TextureView,
+    panel: TextureView,
+    panel_levels: Vec<TextureView>,
+    mirrors: TextureView,
 }
 
 pub struct Renderer {
@@ -228,6 +249,13 @@ pub struct Renderer {
     overlay_buffer: Buffer,
     overlay_uniform: Buffer,
     overlay_group: BindGroup,
+    mirror_buffers: Vec<Buffer>,
+    mirror_groups: Vec<BindGroup>,
+    mirror_depth: TextureView,
+    panel_pipeline: RenderPipeline,
+    panel_buffer: Buffer,
+    panel_group: BindGroup,
+    panel_shrink: Vec<BindGroup>,
     pub hud: Hud,
     targets: Option<Targets>,
     previous_view_proj: Mat4,
@@ -375,6 +403,15 @@ fn ground_span(device: &Device, chunk: &Chunk<GroundVertex>) -> Span {
     span(device, bytemuck::cast_slice(&chunk.vertices), &chunk.indices, chunk.indices.len() as u32, chunk.bounds)
 }
 
+fn car_span(device: &Device, mesh: &Mesh) -> Span {
+    let helmet = |t: &&[u32]| mesh.vertices[t[0] as usize].material & 255 == material::HELMET;
+    let mut ordered: Vec<u32> = mesh.indices.chunks(3).filter(|t| !helmet(t)).flatten().copied().collect();
+    let solid = ordered.len() as u32;
+    ordered.extend(mesh.indices.chunks(3).filter(helmet).flatten());
+    let bounds = Bounds::around(mesh.vertices.iter().map(|v| &v.pos));
+    span(device, bytemuck::cast_slice(&mesh.vertices), &ordered, solid, bounds)
+}
+
 fn mesh_span(device: &Device, mesh: &Mesh) -> Span {
     object_span(device, &mesh.vertices, &mesh.indices, Bounds::around(mesh.vertices.iter().map(|v| &v.pos)))
 }
@@ -495,6 +532,9 @@ fn shared_layout(device: &Device) -> BindGroupLayout {
         BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
         sampled(TextureViewDimension::D2Array, float),
         sampled(TextureViewDimension::D2Array, float),
+        sampled(TextureViewDimension::D2, float),
+        sampled(TextureViewDimension::D2, float),
+        sampled(TextureViewDimension::D2, float),
     ];
     let entries: Vec<BindGroupLayoutEntry> = kinds
         .into_iter()
@@ -516,6 +556,7 @@ struct Variable<'a> {
     near: &'a TextureView,
     ao: &'a TextureView,
     depth: &'a TextureView,
+    mirrors: &'a TextureView,
 }
 
 fn shared_group(device: &Device, layout: &BindGroupLayout, shared: &Shared, v: Variable) -> BindGroup {
@@ -540,6 +581,9 @@ fn shared_group(device: &Device, layout: &BindGroupLayout, shared: &Shared, v: V
         shared.paint.as_entire_binding(),
         view(&shared.coats[0].1),
         view(&shared.coats[1].1),
+        view(&shared.textures[7]),
+        view(&shared.panel),
+        view(v.mirrors),
     ];
     let entries: Vec<BindGroupEntry> = resources
         .into_iter()
@@ -587,7 +631,7 @@ fn draw_to(encoder: &mut CommandEncoder, target: &TextureView, pipeline: &Render
     pass.draw(0..3, 0..1);
 }
 
-fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink) -> Result<(Vec<TextureView>, Sky), String> {
+fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout) -> Result<(Vec<TextureView>, Sky), String> {
     let mut surfaces = Vec::new();
     let mut trees = Err(String::new());
     let mut sky = Err(String::new());
@@ -616,6 +660,7 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink) -> Result<(Vec
             upload(device, queue, &[&tree_normal], TextureFormat::Rgba8Unorm, false),
             sky_map.create_view(&Default::default()),
             upload_ink(device, queue, paint_ink),
+            upload(device, queue, &[&layout.legend()?], TextureFormat::Rgba8UnormSrgb, false),
         ],
         sky,
     ))
@@ -654,8 +699,9 @@ fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &assets::Sheet
 impl Renderer {
     pub fn new(device: Device, queue: Queue, output: TextureFormat, world: &World, track_length: f32, quality: Quality) -> Result<Renderer, String> {
         let season = Season::load()?;
+        let panel_layout = Layout::load()?;
         let paintwork = Paintwork::build(&season)?;
-        let (textures, sky) = load_textures(&device, &queue, &paintwork.ink)?;
+        let (textures, sky) = load_textures(&device, &queue, &paintwork.ink, &panel_layout)?;
         let paint = device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("paint"),
             contents: bytemuck::cast_slice(&paintwork.data),
@@ -710,7 +756,18 @@ impl Renderer {
         );
         let blank = texture(&device, 1, 1, 1, 1, 1, DEPTH, bound | drawn);
         let array_view = TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() };
+        let (panel_width, panel_height) = (PANEL_SIZE.x as u32, PANEL_SIZE.y as u32);
+        let panel = texture(&device, panel_width, panel_height, 1, PANEL_LEVELS, 1, HDR, bound | drawn);
+        let panel_levels = (0..PANEL_LEVELS)
+            .map(|level| panel.create_view(&TextureViewDescriptor { base_mip_level: level, mip_level_count: Some(1), ..Default::default() }))
+            .collect();
+        let mirror_height = quality.mirror_size / 3;
+        let mirrors = texture(&device, quality.mirror_size * 2, mirror_height, 1, 1, 1, HDR, bound | drawn);
+        let mirror_depth = texture(&device, quality.mirror_size * 2, mirror_height, 1, 1, 1, DEPTH, drawn);
         let shared = Shared {
+            panel: panel.create_view(&Default::default()),
+            panel_levels,
+            mirrors: mirrors.create_view(&Default::default()),
             shadow_all: shadow.create_view(&array_view),
             shadow_sampler,
             tiled,
@@ -810,18 +867,22 @@ impl Renderer {
         let from_map = screen(&cube_module, "cube_vertex", "from_map", HDR);
         let shrink_cube = screen(&cube_module, "cube_vertex", "shrink_cube", HDR);
         let soften_cube = screen(&cube_module, "cube_vertex", "soften_cube", HDR);
-        let overlay_pipeline = pipeline(&device, Recipe {
-            layout: None,
-            module: &overlay_module,
-            vertex: "overlay_vertex",
-            fragment: Some("overlay_fragment"),
-            buffers: &hud_buffers,
-            target: Some(output),
-            blend: Some(BlendState::ALPHA_BLENDING),
-            depth: None,
-            samples: 1,
-            ..base()
-        });
+        let overlay = |target| {
+            pipeline(&device, Recipe {
+                layout: None,
+                module: &overlay_module,
+                vertex: "overlay_vertex",
+                fragment: Some("overlay_fragment"),
+                buffers: &hud_buffers,
+                target: Some(target),
+                blend: Some(BlendState::ALPHA_BLENDING),
+                depth: None,
+                samples: 1,
+                ..base()
+            })
+        };
+        let (overlay_pipeline, panel_pipeline) = (overlay(output), overlay(HDR));
+        let shrink_pipeline = post("shrink_fragment", HDR);
 
         let sky_raw = cube(&device, SKY_SIZE, CUBE_LEVELS);
         let sky_cube = cube(&device, SKY_SIZE, CUBE_LEVELS);
@@ -853,6 +914,7 @@ impl Renderer {
                 near: &sky_cube.whole,
                 ao: &shared.white,
                 depth: &shared.blank_depth,
+                mirrors: &shared.white,
             })
         };
         let cascade_groups = cascade_buffers.iter().map(|b| quiet(b, &shared.blank_shadow)).collect();
@@ -882,8 +944,40 @@ impl Renderer {
             (1, BindingResource::TextureView(&glyph_view)),
             (2, BindingResource::Sampler(&shared.clamped)),
         ]);
-        let wheels = Mesh::wheels(&assets::folder().join("cache"));
-        let car_spans = wheels.iter().enumerate().map(|(k, wheel)| (k, mesh_span(&device, wheel))).collect();
+        let panel_uniform = device.create_buffer_init(&util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&[PANEL_SIZE.x, PANEL_SIZE.y, 0.0, 0.0]),
+            usage: BufferUsages::UNIFORM,
+        });
+        let panel_group = group(&device, &panel_pipeline, &[
+            (0, panel_uniform.as_entire_binding()),
+            (1, BindingResource::TextureView(&glyph_view)),
+            (2, BindingResource::Sampler(&shared.clamped)),
+        ]);
+        let panel_shrink = shared.panel_levels[..PANEL_LEVELS as usize - 1]
+            .iter()
+            .map(|level| group(&device, &shrink_pipeline, &[(1, BindingResource::Sampler(&shared.clamped)), (2, BindingResource::TextureView(level))]))
+            .collect();
+        let mirror_buffers: Vec<Buffer> = (0..2).map(|_| uniform(&device, frame_size)).collect();
+        let mirror_groups = mirror_buffers
+            .iter()
+            .map(|frame| {
+                shared_group(&device, &layout, &shared, Variable {
+                    frame,
+                    shadow: &shared.shadow_all,
+                    sky: &sky_cube.whole,
+                    near: &near_cube.whole,
+                    ao: &shared.white,
+                    depth: &shared.blank_depth,
+                    mirrors: &shared.white,
+                })
+            })
+            .collect();
+        let cache = assets::folder().join("cache");
+        let wheels = Mesh::wheels(&cache);
+        let inside = Mesh::cockpit(&cache, &panel_layout.fittings()?);
+        let car_spans = wheels.iter().enumerate().chain(inside.iter().enumerate().map(|(k, part)| (COCKPIT + k, part)));
+        let car_spans = car_spans.map(|(k, part)| (k, mesh_span(&device, part))).collect();
         let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
         let capture_depth = texture(&device, quality.capture_size, quality.capture_size, 1, 1, 1, DEPTH, drawn);
         let light = sky.sun_colour.dot(Vec3::new(0.2126, 0.7152, 0.0722)) * sky.sun_direction.y;
@@ -914,7 +1008,7 @@ impl Renderer {
             ao_pipeline: post("occlusion_fragment", ao_format),
             ao_blur_pipeline: post("occlusion_blur_fragment", ao_format),
             motion_pipeline: post("motion_fragment", HDR),
-            shrink_pipeline: post("shrink_fragment", HDR),
+            shrink_pipeline,
             grow_pipeline: pipeline(&device, Recipe {
                 layout: None,
                 module: &post_module,
@@ -945,6 +1039,13 @@ impl Renderer {
             overlay_buffer: vertex_buffer(MAX_HUD * std::mem::size_of::<HudVertex>() as u64),
             overlay_uniform,
             overlay_group,
+            mirror_buffers,
+            mirror_groups,
+            mirror_depth: mirror_depth.create_view(&Default::default()),
+            panel_pipeline,
+            panel_buffer: vertex_buffer(MAX_PANEL * std::mem::size_of::<HudVertex>() as u64),
+            panel_group,
+            panel_shrink,
             hud: Hud::new(tables),
             targets: None,
             previous_view_proj: Mat4::ZERO,
@@ -1012,6 +1113,7 @@ impl Renderer {
             near: &self.near_cube.whole,
             ao: &ao,
             depth: &thin_depth,
+            mirrors: &self.shared.mirrors,
         });
         let view = |v| BindingResource::TextureView(v);
         let soft = BindingResource::Sampler(&self.shared.clamped);
@@ -1110,7 +1212,7 @@ impl Renderer {
             if !self.car_spans.contains_key(&slot) {
                 let shape = self.season.teams[car.team].shape;
                 let body = Mesh::body(&folder, &shape, self.quality.body_cell, &self.wheels);
-                self.car_spans.insert(slot, mesh_span(&self.device, &body));
+                self.car_spans.insert(slot, car_span(&self.device, &body));
                 if let Err(error) = self.load_coat(car.team) {
                     eprintln!("{error}");
                 }
@@ -1118,7 +1220,7 @@ impl Renderer {
         }
     }
 
-    fn upload_objects(&mut self, cars: &[CarView]) -> Vec<(usize, u32, Bounds)> {
+    fn upload_objects(&mut self, scene: &Scene, cars: &[CarView]) -> Vec<Draw> {
         let mut data = vec![0u8; (OBJECT_STRIDE * MAX_OBJECTS) as usize];
         let mut matrices = vec![Mat4::IDENTITY];
         let mut draws = Vec::new();
@@ -1128,21 +1230,33 @@ impl Renderer {
             data[at..at + std::mem::size_of::<ObjectData>()].copy_from_slice(bytemuck::bytes_of(&object));
         };
         write(0, Mat4::IDENTITY, Mat4::IDENTITY, Vec4::ZERO);
-        for car in cars.iter().take((MAX_OBJECTS as usize - 1) / 5) {
-            let body_slot = matrices.len();
-            let old_body = self.previous_objects.get(body_slot).copied().unwrap_or(car.body);
+        for (index, car) in cars.iter().take((MAX_OBJECTS as usize - 1) / PARTS_PER_CAR).enumerate() {
+            let old_body = self.previous_objects.get(matrices.len()).copied().unwrap_or(car.body);
             let centre = car.body.transform_point3(Vec3::new(0.0, 0.5, 0.0));
             let bounds = Bounds { low: centre - Vec3::splat(3.6), high: centre + Vec3::splat(3.6) };
-            write(body_slot, car.body, old_body, Vec4::new(0.0, 0.0, car.braking, (car.team * 2 + car.driver) as f32));
-            matrices.push(car.body);
-            draws.push((4 + car.team, (body_slot as u64 * OBJECT_STRIDE) as u32, bounds));
-            for (k, wheel) in car.wheels.iter().enumerate() {
+            let paint = (car.team * 2 + car.driver) as f32;
+            let first = index == 0;
+            let own = first && scene.own;
+            let live = if first && scene.mirrors { 1.0 } else { 0.0 };
+            let back = old_body * car.body.inverse();
+            let mut place = |part: usize, model: Mat4, params: Vec4, shown: bool| {
                 let slot = matrices.len();
-                let previous = old_body * car.body.inverse() * *wheel;
+                write(slot, model, back * model, params);
+                matrices.push(model);
+                if shown {
+                    draws.push(Draw { part, offset: (slot as u64 * OBJECT_STRIDE) as u32, bounds, own });
+                }
+            };
+            place(4 + car.team, car.body, Vec4::new(live, 0.0, car.braking, paint), true);
+            for (k, wheel) in car.wheels.iter().enumerate() {
                 let spin = if car.spin > 45.0 { 1.0 } else { 0.0 };
-                write(slot, *wheel, previous, Vec4::new(spin, car.heat, car.compound, (car.team * 2 + car.driver) as f32));
-                matrices.push(*wheel);
-                draws.push((k, (slot as u64 * OBJECT_STRIDE) as u32, bounds));
+                place(k, *wheel, Vec4::new(spin, car.heat, car.compound, paint), true);
+            }
+            let near = centre.distance(scene.camera.eye) < COCKPIT_DISTANCE;
+            let pose = cockpit::pose(car.turn);
+            place(COCKPIT, car.body * pose.wheel, Vec4::new(car.lights, if first { 1.0 } else { 0.0 }, 0.0, paint), near);
+            for (k, arm) in pose.arms.iter().enumerate() {
+                place(COCKPIT + 1 + k % 2, car.body * *arm, Vec4::new(0.0, 0.0, 0.0, paint), near);
             }
         }
         self.queue.write_buffer(&self.object_buffer, 0, &data);
@@ -1163,16 +1277,16 @@ impl Renderer {
         }
     }
 
-    fn draw_cars<'a>(&'a self, pass: &mut RenderPass<'a>, draws: &[(usize, u32, Bounds)], matrix: &Mat4) {
-        for (part, offset, bounds) in draws {
-            if !bounds.touches(matrix) {
+    fn draw_cars<'a>(&'a self, pass: &mut RenderPass<'a>, draws: &[Draw], matrix: &Mat4, inside: bool) {
+        for draw in draws {
+            if !draw.bounds.touches(matrix) {
                 continue;
             }
-            let span = &self.car_spans[part];
-            pass.set_bind_group(1, &self.object_group, &[*offset]);
+            let span = &self.car_spans[&draw.part];
+            pass.set_bind_group(1, &self.object_group, &[draw.offset]);
             pass.set_vertex_buffer(0, span.vertices.slice(..));
             pass.set_index_buffer(span.indices.slice(..), IndexFormat::Uint32);
-            pass.draw_indexed(0..span.count, 0, 0..1);
+            pass.draw_indexed(0..if inside && draw.own { span.solid } else { span.count }, 0, 0..1);
         }
         pass.set_bind_group(1, &self.object_group, &[0]);
     }
@@ -1238,12 +1352,18 @@ impl Renderer {
         self.queue.write_buffer(&self.overlay_uniform, 0, bytemuck::cast_slice(&canvas));
         self.load_bodies(scene.cars);
         let cars = if self.quality.bare { &[] } else { scene.cars };
-        let draws = self.upload_objects(cars);
+        let draws = self.upload_objects(scene, cars);
+        let panel_count = self.hud.panel.len().min(MAX_PANEL as usize);
+        self.queue.write_buffer(&self.panel_buffer, 0, bytemuck::cast_slice(&self.hud.panel[..panel_count]));
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.shadow_passes(&mut encoder, &cascades, &draws, camera.eye);
         if scene.refresh_reflections && !scene.cars.is_empty() && !(self.quality.bare && self.near_ready) {
             self.reflection_passes(&mut encoder, &data, scene.cars[0].body);
+        }
+        self.panel_passes(&mut encoder, panel_count as u32);
+        if scene.mirrors && !draws.is_empty() {
+            self.mirror_pass(&mut encoder, &data, scene.cars[0].body, &draws);
         }
         self.scene_passes(&mut encoder, &view_proj, &draws, camera.eye, particles.len() as u32);
         self.post_passes(&mut encoder, output, hud_count as u32);
@@ -1251,7 +1371,7 @@ impl Renderer {
         self.previous_view_proj = view_proj;
     }
 
-    fn shadow_passes(&self, encoder: &mut CommandEncoder, cascades: &[Mat4; 4], draws: &[(usize, u32, Bounds)], eye: Vec3) {
+    fn shadow_passes(&self, encoder: &mut CommandEncoder, cascades: &[Mat4; 4], draws: &[Draw], eye: Vec3) {
         for (k, matrix) in cascades.iter().enumerate() {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 depth_stencil_attachment: Some(depth_attachment(&self.cascade_views[k], 1.0)),
@@ -1261,7 +1381,7 @@ impl Renderer {
             pass.set_bind_group(1, &self.object_group, &[0]);
             pass.set_pipeline(&self.shadow_object);
             self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, false);
-            self.draw_cars(&mut pass, draws, matrix);
+            self.draw_cars(&mut pass, draws, matrix, false);
             if k > 0 {
                 pass.set_pipeline(&self.shadow_tree);
                 self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 700.0);
@@ -1305,6 +1425,66 @@ impl Renderer {
         self.near_ready = true;
     }
 
+    fn panel_passes(&self, encoder: &mut CommandEncoder, count: u32) {
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &self.shared.panel_levels[0],
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.panel_pipeline);
+            pass.set_bind_group(0, &self.panel_group, &[]);
+            pass.set_vertex_buffer(0, self.panel_buffer.slice(..));
+            pass.draw(0..count, 0..1);
+        }
+        for (view, group) in self.shared.panel_levels[1..].iter().zip(&self.panel_shrink) {
+            draw_to(encoder, view, &self.shrink_pipeline, group);
+        }
+    }
+
+    fn mirror_pass(&self, encoder: &mut CommandEncoder, data: &FrameData, body: Mat4, draws: &[Draw]) {
+        let views = [-1.0, 1.0].map(|side| {
+            let (matrix, eye) = cockpit::mirror(side);
+            (matrix * body.inverse(), body.transform_point3(eye))
+        });
+        for (buffer, (matrix, eye)) in self.mirror_buffers.iter().zip(views) {
+            self.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&FrameData {
+                view_proj: matrix,
+                previous_view_proj: matrix,
+                inverse_view_proj: matrix.inverse(),
+                eye: eye.extend(self.sky.turn),
+                options: Vec4::new(0.0, 0.0, data.options.z, data.options.w),
+                forward: body.transform_vector3(Vec3::Z).extend(0.0),
+                ..*data
+            }));
+        }
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &self.shared.mirrors,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(depth_attachment(&self.mirror_depth, 0.0)),
+            ..Default::default()
+        });
+        let (width, height) = (self.quality.mirror_size as f32, (self.quality.mirror_size / 3) as f32);
+        for (k, (matrix, eye)) in views.iter().enumerate() {
+            pass.set_viewport(width * k as f32, 0.0, width, height, 0.0, 1.0);
+            pass.set_bind_group(0, &self.mirror_groups[k], &[]);
+            pass.set_bind_group(1, &self.object_group, &[0]);
+            pass.set_pipeline(&self.capture.object);
+            self.draw_cars(&mut pass, draws, matrix, false);
+            self.draw_world(&mut pass, &self.capture, matrix, *eye);
+            pass.set_pipeline(&self.capture.sky);
+            pass.draw(0..3, 0..1);
+        }
+    }
+
     fn draw_world<'a>(&'a self, pass: &mut RenderPass<'a>, pipelines: &'a Pipelines, matrix: &Mat4, eye: Vec3) {
         pass.set_pipeline(&pipelines.object);
         self.draw_spans(pass, &self.prop_spans, matrix, eye, false);
@@ -1314,7 +1494,7 @@ impl Renderer {
         self.draw_plants(pass, &self.trees, 6, matrix, eye, 4000.0);
     }
 
-    fn scene_passes(&self, encoder: &mut CommandEncoder, matrix: &Mat4, draws: &[(usize, u32, Bounds)], eye: Vec3, particles: u32) {
+    fn scene_passes(&self, encoder: &mut CommandEncoder, matrix: &Mat4, draws: &[Draw], eye: Vec3, particles: u32) {
         let targets = self.targets.as_ref().unwrap();
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -1330,7 +1510,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.thin_group, &[]);
             pass.set_bind_group(1, &self.object_group, &[0]);
             pass.set_pipeline(&self.thin_object);
-            self.draw_cars(&mut pass, draws, matrix);
+            self.draw_cars(&mut pass, draws, matrix, true);
             self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, false);
             if !self.quality.bare {
                 pass.set_pipeline(&self.thin_ground);
@@ -1354,7 +1534,7 @@ impl Renderer {
         pass.set_bind_group(0, &targets.main_group, &[]);
         pass.set_bind_group(1, &self.object_group, &[0]);
         pass.set_pipeline(&self.main.object);
-        self.draw_cars(&mut pass, draws, matrix);
+        self.draw_cars(&mut pass, draws, matrix, true);
         self.draw_world(&mut pass, &self.main, matrix, eye);
         pass.set_pipeline(&self.grass);
         self.draw_plants(&mut pass, &self.grass_plants, 27, matrix, eye, self.quality.grass_distance);

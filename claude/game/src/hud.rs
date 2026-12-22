@@ -1,7 +1,8 @@
+use crate::cockpit::{lights, Readout};
 use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
 use crate::pads::Prompt;
-use crate::sim::{Car, MAX_RPM};
+use crate::sim::{Car, BRAKE_BALANCE, MAX_RPM};
 use crate::track::Track;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
@@ -14,8 +15,11 @@ pub struct HudVertex {
     pub colour: [f32; 4],
 }
 
+pub const PANEL_SIZE: Vec2 = Vec2::new(832.0, 480.0);
+
 pub struct Hud {
     pub vertices: Vec<HudVertex>,
+    pub panel: Vec<HudVertex>,
     tables: Vec<Vec<Glyph>>,
     size: Vec2,
     unit: f32,
@@ -27,6 +31,7 @@ const PANEL: [f32; 4] = [0.004, 0.006, 0.010, 0.72];
 const SIGNAL: [f32; 4] = [0.85, 0.07, 0.02, 1.0];
 const GREEN: [f32; 4] = [0.05, 0.62, 0.20, 1.0];
 const AMBER: [f32; 4] = [0.85, 0.42, 0.02, 1.0];
+const PURPLE: [f32; 4] = [0.55, 0.16, 0.95, 1.0];
 const BLUE: [f32; 4] = [0.08, 0.20, 0.90, 1.0];
 
 pub fn clock(seconds: f32) -> String {
@@ -41,11 +46,12 @@ pub struct Status<'a> {
     pub fps: Option<f32>,
     pub note: Option<&'a str>,
     pub prompt: Option<&'a Prompt>,
+    pub inside: bool,
 }
 
 impl Hud {
     pub fn new(tables: Vec<Vec<Glyph>>) -> Hud {
-        Hud { vertices: Vec::new(), tables, size: Vec2::ONE, unit: 1.0 }
+        Hud { vertices: Vec::new(), panel: Vec::new(), tables, size: Vec2::ONE, unit: 1.0 }
     }
 
     fn quad(&mut self, corners: [Vec2; 4], uv: [Vec2; 4], colour: [f32; 4]) {
@@ -88,7 +94,9 @@ impl Hud {
         self.size = size;
         self.unit = size.y / 1080.0;
         self.timing(status);
-        self.dash(status.car);
+        if !status.inside {
+            self.dash(status.car);
+        }
         self.map(status);
         let u = self.unit;
         if let Some(fps) = status.fps {
@@ -100,6 +108,41 @@ impl Hud {
         if let Some(prompt) = status.prompt {
             self.setup(prompt);
         }
+    }
+
+    pub fn display(&mut self, car: &Car, timer: &LapTimer) {
+        let kept = std::mem::take(&mut self.vertices);
+        let read = Readout::new(car, timer);
+        let (w, h) = PANEL_SIZE.into();
+        let line = [0.10, 0.11, 0.13, 1.0];
+        let shift = lights(car.rpm) >= 1.0;
+        self.rect(0.0, 0.0, w, h, [0.002, 0.002, 0.003, 1.0]);
+        self.rect(0.0, 0.0, w, 74.0, [0.012, 0.014, 0.018, 1.0]);
+        self.text(&read.lap, 20.0, 55.0, 2, 50.0, 0.0, WHITE);
+        let colour = if timer.valid || timer.lap == 0 { WHITE } else { AMBER };
+        self.text(&read.current, w - 20.0, 56.0, 2, 54.0, 1.0, colour);
+        self.rect(0.0, 74.0, w, 3.0, line);
+        self.rect(296.0, 77.0, 240.0, 266.0, if shift { SIGNAL } else { [0.030, 0.033, 0.040, 1.0] });
+        self.text(&read.gear, w * 0.5, 306.0, 2, 290.0, 0.5, WHITE);
+        self.text(&read.speed, 272.0, 184.0, 2, 118.0, 1.0, WHITE);
+        self.text("KM/H", 272.0, 228.0, 1, 34.0, 1.0, MUTED);
+        self.text(&read.rpm, 560.0, 178.0, 2, 98.0, 0.0, WHITE);
+        self.text("RPM", 560.0, 228.0, 1, 34.0, 0.0, MUTED);
+        for (k, (value, colour)) in [(car.controls.throttle, GREEN), (car.controls.brake, SIGNAL)].into_iter().enumerate() {
+            let x = 24.0 + k as f32 * 536.0;
+            self.rect(x, 262.0, 248.0, 34.0, line);
+            self.rect(x, 262.0, 248.0 * value.clamp(0.0, 1.0), 34.0, colour);
+            self.text(["THR", "BRK"][k], x, 334.0, 1, 30.0, 0.0, MUTED);
+        }
+        self.text(&format!("BB {:.1}", BRAKE_BALANCE * 100.0), 808.0, 334.0, 1, 34.0, 1.0, AMBER);
+        self.rect(0.0, 343.0, w, 3.0, line);
+        for (k, (label, value, colour)) in [("LAST", &read.last, WHITE), ("BEST", &read.best, PURPLE)].into_iter().enumerate() {
+            let x = k as f32 * w * 0.5;
+            self.text(label, x + 24.0, 388.0, 1, 34.0, 0.0, MUTED);
+            self.text(value, x + 392.0, 450.0, 2, 74.0, 1.0, colour);
+        }
+        self.rect(w * 0.5 - 1.0, 346.0, 3.0, h - 346.0, line);
+        self.panel = std::mem::replace(&mut self.vertices, kept);
     }
 
     fn setup(&mut self, prompt: &Prompt) {

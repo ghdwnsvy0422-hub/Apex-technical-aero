@@ -101,6 +101,7 @@ fn pack_stamp(stamp: &Stamp, number: u32, sheet: &mut Sheet) -> Result<[[f32; 4]
         "top" => 1.0,
         "front" => 2.0,
         "back" => 3.0,
+        "inside" => 4.0,
         other => return Err(format!("unknown view {other}")),
     };
     let half = stamp.height * ROW as f32 / CAPS * 0.5;
@@ -115,6 +116,21 @@ fn pack_stamp(stamp: &Stamp, number: u32, sheet: &mut Sheet) -> Result<[[f32; 4]
     ])
 }
 
+fn halo_name(name: &str, side: f32) -> Stamp {
+    Stamp {
+        text: name.to_uppercase(),
+        font: "wide".into(),
+        view: "inside".into(),
+        at: [side * 0.148, 0.8865],
+        height: 0.0148 * (8.0 / name.len() as f32).min(1.0),
+        colour: "#f2f3f4".into(),
+        tilt: 0.0,
+        squeeze: 1.06,
+        x: None,
+        z: Some([-0.95, -0.55]),
+    }
+}
+
 fn pack_car(team: &Team, driver: usize, sheet: &mut Sheet, tail: &mut Vec<[f32; 4]>, base: usize) -> Result<Vec<[f32; 4]>, String> {
     let paint = &team.paint;
     let first_layer = base + tail.len();
@@ -122,13 +138,14 @@ fn pack_car(team: &Team, driver: usize, sheet: &mut Sheet, tail: &mut Vec<[f32; 
         tail.extend(pack_layer(layer)?);
     }
     let first_stamp = base + tail.len();
-    for stamp in &paint.decals {
+    let decals: Vec<Stamp> = paint.decals.iter().cloned().chain([-1.0, 1.0].map(|side| halo_name(&team.short, side))).collect();
+    for stamp in &decals {
         tail.extend(pack_stamp(stamp, team.drivers[driver].number, sheet)?);
     }
     let mut head = vec![
         with(colour(&paint.base)?, paint.metal),
         [paint.coat, first_layer as f32, paint.layers.len() as f32, first_stamp as f32],
-        [paint.decals.len() as f32, driver as f32, 0.0, 0.0],
+        [decals.len() as f32, driver as f32, 0.0, 0.0],
         with(colour(&paint.mirror)?, 0.0),
         with(colour(&paint.accent)?, 0.0),
         with(colour(&paint.nut)?, 0.0),

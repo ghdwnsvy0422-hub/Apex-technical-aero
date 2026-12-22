@@ -61,7 +61,7 @@ fn planar(local: vec3f, normal: vec3f) -> vec2f {
 }
 
 fn carbon(s: ptr<function, Surface>, local: vec3f, normal: vec3f, gloss: f32) {
-  let uv = planar(local, normal) * 230.0;
+  let uv = planar(local, normal) * 620.0;
   let footprint = max(length(fwidth(uv)), 1e-4);
   let visible = 1.0 - smoothstep(0.25, 0.9, footprint);
   let cell = floor(uv);
@@ -71,6 +71,39 @@ fn carbon(s: ptr<function, Surface>, local: vec3f, normal: vec3f, gloss: f32) {
   (*s).albedo = vec3f(0.011, 0.0115, 0.0125) * mix(1.0, mix(0.55, 1.7, over) * (0.6 + 0.5 * bulge), visible);
   (*s).roughness = mix(0.42, mix(0.30, 0.50, over), visible);
   (*s).coat = gloss;
+}
+
+fn bump(n: vec3f, world: vec3f, height: f32) -> vec3f {
+  let dx = dpdx(world);
+  let dy = dpdy(world);
+  let a = cross(dy, n);
+  let b = cross(n, dx);
+  let area = dot(dx, a);
+  let slope = (a * dpdx(height) + b * dpdy(height)) * sign(area);
+  return normalize(abs(area) * n - slope);
+}
+
+fn unpack_colour(packed: f32) -> vec3f {
+  let whole = u32(max(packed, 0.0) + 0.5);
+  let c = vec3f(f32((whole >> 16u) & 255u), f32((whole >> 8u) & 255u), f32(whole & 255u)) / 255.0;
+  return pow(c, vec3f(2.2));
+}
+
+fn legend_at(p: vec3f, dx: vec3f, dy: vec3f) -> vec4f {
+  let scale = vec2f(1.0 / 0.300, -1.0 / 0.160);
+  let ink = textureSampleGrad(legend, clamped, p.xy * scale + 0.5, dx.xy * scale * 0.6, dy.xy * scale * 0.6);
+  return vec4f(ink.rgb, ink.a);
+}
+
+fn stitches(edge: f32, along: f32, pw: f32) -> f32 {
+  let thread = band(abs(edge), 0.0, 0.00045, max(pw * 0.6, 0.0001));
+  let gap = smoothstep(0.18, 0.30, abs(fract(along / 0.0030) - 0.5) * 2.0);
+  return thread * mix(1.0, gap, 1.0 - smoothstep(0.0004, 0.0012, pw));
+}
+
+fn woven(p: vec3f, ln: vec3f, pitch: f32) -> f32 {
+  let q = planar(p, ln) / pitch * 6.2831853;
+  return sin(q.x) * sin(q.y);
 }
 
 const HEADER: u32 = 12u;
@@ -215,7 +248,8 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
     if (x < turn.z || x > turn.w || p.z < depth.x || p.z > depth.y) { continue; }
     let uv = vec2f(q.x / place.z, -q.y / place.w) * 0.5 + 0.5;
     let cover = word(uv, paint[at + 4u], place.w * 2.0, pw);
-    colour = mix(colour, ink.rgb, cover);
+    let clear = select(ink.rgb, vec3f(0.012), ink.w > 3.5 && dot(colour, vec3f(0.33)) > 0.22);
+    colour = mix(colour, clear, cover);
     metal *= 1.0 - cover;
     bare *= 1.0 - cover;
   }
@@ -388,12 +422,21 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.metallic = 0.9;
       s.roughness = 0.28;
     }
-    case 16u: { s.albedo = vec3f(0.016, 0.017, 0.019); s.roughness = 0.78; }
+    case 16u: {
+      let pw = max(length(fwidth(p)), 0.0001);
+      let grain = noise(planar(p, ln) * 900.0) + noise(planar(p, ln) * 1900.0) * 0.5;
+      let near = 1.0 - smoothstep(0.0004, 0.0014, pw);
+      s.albedo = vec3f(0.017, 0.0175, 0.019);
+      s.roughness = 0.62;
+      let line = stitches(p.y - 0.640 - 0.075 * smoothstep(-0.46, -0.14, p.z), p.z, pw);
+      s.albedo = mix(s.albedo, paint_slot(4u).rgb * 0.8, line);
+      s.normal = bump(n, in.world, grain * 0.00010 * near);
+    }
     case 18u: {
-      let pick = hash21(floor(p.xy * 60.0));
-      s.albedo = mix(mix(vec3f(0.5, 0.02, 0.01), vec3f(0.02, 0.25, 0.05), step(0.33, pick)), vec3f(0.6, 0.4, 0.02), step(0.66, pick));
-      s.roughness = 0.35;
-      s.coat = 0.5;
+      let ink = legend_at(p, dpdx(p), dpdy(p));
+      s.albedo = mix(unpack_colour(in.uv.x) * 0.9, ink.rgb, ink.a * step(0.5, ln.z));
+      s.roughness = 0.38;
+      s.coat = 0.35;
     }
     case 19u: { s.albedo = vec3f(0.004, 0.005, 0.009); s.roughness = 0.05; s.coat = 1.0; }
     case 4u: {
@@ -424,7 +467,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 6u: {
       s.albedo = paint_slot(6u).rgb * 0.85;
       let pw = max(fwidth(p.x), 0.0005);
-      s.albedo = mix(s.albedo, paint_slot(4u).rgb, band(abs(p.x), 0.235, 0.252, pw));
+      s.albedo = mix(s.albedo, paint_slot(4u).rgb, band(abs(p.x), 0.205, 0.222, pw));
       s.roughness = 0.88;
     }
     case 7u: { s.albedo = vec3f(0.006, 0.006, 0.009); s.roughness = 0.08; s.coat = 1.0; }
@@ -443,7 +486,22 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.emission = vec3f(9.0, 1.55, 0.14) * heat * heat;
     }
     case 10u: { s.albedo = vec3f(0.46, 0.43, 0.40); s.metallic = 1.0; s.roughness = 0.28; }
-    case 11u: { s.albedo = vec3f(0.86); s.metallic = 1.0; s.roughness = 0.05; }
+    case 11u: {
+      s.albedo = vec3f(0.86);
+      s.metallic = 1.0;
+      s.roughness = 0.05;
+      if (object.params.x > 0.5 && ln.z > 0.5) {
+        let uv = vec2f((p.x - 0.585 * sign(p.x)) / 0.196 + 0.5, 0.5 - (p.y - 0.722) / 0.060);
+        let inset = vec2f(0.5 / f32(textureDimensions(mirrors).x), 0.0);
+        let at = vec2f((clamp(uv.x, 0.0, 1.0) + select(0.0, 1.0, p.x > 0.0)) * 0.5, uv.y);
+        let half_cell = select(vec2f(0.0, 0.5), vec2f(0.5, 1.0), p.x > 0.0);
+        let shown = textureSampleLevel(mirrors, clamped, vec2f(clamp(at.x, half_cell.x + inset.x, half_cell.y - inset.x), at.y), 0.0).rgb;
+        s.albedo = vec3f(0.0);
+        s.metallic = 0.0;
+        s.roughness = 0.2;
+        s.emission = shown * vec3f(0.84, 0.87, 0.88);
+      }
+    }
     case 12u: {
       s.albedo = paint_slot(4u).rgb;
       if (p.y > 0.9) { s.albedo = select(vec3f(0.012), vec3f(0.62, 0.72, 0.02), paint_slot(2u).y > 0.5); }
@@ -451,11 +509,78 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.coat = 1.0;
     }
     case 13u: {
-      s.albedo = vec3f(0.01);
-      s.roughness = 0.2;
-      let bar = step(0.78, in.uv.y) * step(in.uv.x, 0.8) * step(0.25, fract(in.uv.x * 16.0));
-      let digit = band(in.uv.x, 0.42, 0.58, 0.01) * band(in.uv.y, 0.25, 0.66, 0.01);
-      s.emission = vec3f(0.2, 1.4, 0.35) * bar + vec3f(1.2) * digit * 0.8;
+      let uv = in.uv;
+      let shown = textureSampleGrad(panel, clamped, uv, dpdx(uv) * 0.6, dpdy(uv) * 0.6).rgb;
+      let edge = smoothstep(0.0, 0.012, min(min(uv.x, 1.0 - uv.x) * 1.73, min(uv.y, 1.0 - uv.y)));
+      s.albedo = vec3f(0.004);
+      s.roughness = 0.12;
+      s.coat = 0.7;
+      s.emission = (shown + vec3f(0.0015, 0.0018, 0.0024)) * 1.5 * edge * object.params.y;
+    }
+    case 26u: {
+      carbon(&s, p, ln, 0.55);
+      let ink = legend_at(p, dpdx(p), dpdy(p));
+      let cover = ink.a * smoothstep(0.80, 0.92, ln.z);
+      s.albedo = mix(s.albedo, ink.rgb * 0.85, cover);
+      s.roughness = mix(s.roughness, 0.5, cover);
+      s.coat *= 1.0 - cover * 0.6;
+    }
+    case 27u: {
+      let pw = max(length(fwidth(p)), 0.0001);
+      let near = 1.0 - smoothstep(0.0004, 0.0013, pw);
+      let q = vec2f(atan2(p.z, abs(p.x) - 0.120) * 0.016, p.y) / 0.0030;
+      let row = floor(q.y);
+      let cell = vec2f(fract(q.x + 0.5 * (row - 2.0 * floor(row * 0.5))) - 0.5, fract(q.y) - 0.5);
+      let stud = smoothstep(0.42, 0.24, length(cell));
+      s.albedo = vec3f(0.020, 0.0205, 0.022) * mix(1.0, mix(0.75, 1.2, stud), near);
+      s.roughness = 0.70;
+      s.normal = bump(n, in.world, stud * 0.00028 * near);
+    }
+    case 28u: {
+      let pw = max(length(fwidth(p)), 0.0001);
+      let near = 1.0 - smoothstep(0.0003, 0.0011, pw);
+      let knit = woven(p, ln, 0.0013);
+      let suede = noise(planar(p, ln) * 1500.0);
+      let trim = paint_slot(4u).rgb;
+      let base = mix(vec3f(0.016, 0.0165, 0.018), vec3f(0.024), suede * near);
+      s.albedo = mix(base, trim * mix(0.86, 1.06, 0.5 + 0.5 * knit * near), concealed);
+      s.roughness = mix(0.86, 0.60, concealed);
+      let away = -hidden;
+      let thread = max(stitches(away - 0.0016, p.y * 0.8 + p.z * 0.6, pw), stitches(away + 0.0016, p.y * 0.8 + p.z * 0.6, pw));
+      s.albedo = mix(s.albedo, vec3f(0.42), thread * 0.75);
+      let raised = smoothstep(-0.0007, 0.0004, hidden) * 0.00055;
+      s.normal = bump(n, in.world, raised + (knit * 0.00005 * concealed + suede * 0.00010 * (1.0 - concealed)) * near);
+    }
+    case 29u: {
+      let index = u32(in.uv.x + 0.5);
+      let colour = select(select(vec3f(0.10, 0.16, 1.0), vec3f(1.0, 0.030, 0.012), index < 10u), vec3f(0.03, 1.0, 0.09), index < 5u);
+      let share = object.params.x * 15.0 - f32(index);
+      let flash = select(1.0, step(0.5, fract(frame.options.z * 11.0)), object.params.x >= 1.0);
+      let lit = clamp(share, 0.0, 1.0) * flash;
+      s.albedo = mix(vec3f(0.10), colour, 0.35) * 0.35;
+      s.roughness = 0.22;
+      s.coat = 0.8;
+      s.emission = colour * lit * mix(1.1, 2.4, smoothstep(0.2, 1.0, ln.z));
+    }
+    case 30u: {
+      let pointer = step(in.uv.x, -0.5);
+      s.albedo = mix(unpack_colour(in.uv.x) * 0.85, vec3f(0.80), pointer);
+      let rim = smoothstep(0.35, 0.75, ln.z);
+      s.albedo = mix(s.albedo * mix(0.10, 1.0, pointer), s.albedo, rim);
+      s.roughness = 0.45;
+      s.coat = 0.25;
+    }
+    case 31u: {
+      let pw = max(length(fwidth(p)), 0.0001);
+      let near = 1.0 - smoothstep(0.0004, 0.0014, pw);
+      let cloth = woven(p, ln, 0.0008);
+      s.albedo = mix(paint_slot(6u).rgb * 0.85, paint_slot(4u).rgb, concealed);
+      s.albedo *= mix(1.0, mix(0.88, 1.06, 0.5 + 0.5 * cloth), near);
+      let seam_line = stitches(abs(hidden) - 0.0022, p.z, pw);
+      s.albedo = mix(s.albedo, s.albedo * 0.45 + 0.02, seam_line);
+      s.roughness = 0.90;
+      let fold = layered_noise(vec2f(atan2(p.y, p.x) * 1.6, p.z * 26.0)) * 0.0022;
+      s.normal = bump(n, in.world, cloth * 0.00002 * near + fold);
     }
     case 32u: {
       let concrete = textureSample(surface_colour, tiled, in.uv * vec2f(0.33, 0.33), 3);

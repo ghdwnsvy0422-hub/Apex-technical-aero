@@ -1,0 +1,26 @@
+{
+  "face": [300.0, 160.0],
+  "screen": [0.0, 19.0, 52.0, 30.0],
+  "lights": {"count": 15, "y": 57.0, "from": -49.0, "to": 49.0, "size": 2.4},
+  "controls": [
+    {"kind": "button", "at": [-72.0, 45.0], "size": 6.4, "colour": "#1f8a3a", "cap": "N", "label": "NEUTRAL"},
+    {"kind": "button", "at": [72.0, 45.0], "size": 6.4, "colour": "#d8d9db", "cap": "PIT", "label": "LIMIT"},
+    {"kind": "button", "at": [-72.0, 23.0], "size": 6.4, "colour": "#e0b400", "cap": "X", "label": "AERO"},
+    {"kind": "button", "at": [72.0, 23.0], "size": 6.4, "colour": "#c81e1e", "cap": "OT", "label": "BOOST"},
+    {"kind": "button", "at": [-72.0, 1.0], "size": 6.4, "colour": "#1c56c4", "cap": "BB-", "label": "REAR"},
+    {"kind": "button", "at": [72.0, 1.0], "size": 6.4, "colour": "#1c56c4", "cap": "BB+", "label": "FRONT"},
+    {"kind": "button", "at": [-94.0, 56.0], "size": 6.4, "colour": "#d8d9db", "cap": "RAD", "label": ""},
+    {"kind": "button", "at": [94.0, 56.0], "size": 6.4, "colour": "#e06a10", "cap": "BOX", "label": ""},
+    {"kind": "encoder", "at": [-73.0, -23.0], "size": 8.6, "colour": "#e0b400", "cap": "", "label": "ENTRY"},
+    {"kind": "encoder", "at": [73.0, -23.0], "size": 8.6, "colour": "#c81e1e", "cap": "", "label": "EXIT"},
+    {"kind": "dial", "at": [-41.0, -36.0], "size": 11.5, "colour": "#1c56c4", "cap": "", "label": "DIFF"},
+    {"kind": "dial", "at": [0.0, -36.0], "size": 13.0, "colour": "#e0b400", "cap": "", "label": "STRAT"},
+    {"kind": "dial", "at": [41.0, -36.0], "size": 11.5, "colour": "#c81e1e", "cap": "", "label": "TYRE"},
+    {"kind": "button", "at": [-21.0, -58.5], "size": 5.0, "colour": "#1f8a3a", "cap": "OK", "label": ""},
+    {"kind": "button", "at": [21.0, -58.5], "size": 5.0, "colour": "#7a2fb0", "cap": "SC", "label": ""},
+    {"kind": "button", "at": [-66.0, -51.0], "size": 6.2, "colour": "#23b0c4", "cap": "DRK", "label": ""},
+    {"kind": "button", "at": [66.0, -51.0], "size": 6.2, "colour": "#e06a10", "cap": "MAP", "label": ""},
+    {"kind": "button", "at": [-21.0, -19.0], "size": 3.6, "colour": "#d8d9db", "cap": "", "label": ""},
+    {"kind": "button", "at": [21.0, -19.0], "size": 3.6, "colour": "#d8d9db", "cap": "", "label": ""}
+  ]
+}

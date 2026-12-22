@@ -1,3 +1,4 @@
+use crate::cockpit;
 use crate::driver::{autopilot, LapTimer, Smoother};
 use crate::mesh::{update_particles, Particle};
 use crate::render::{Camera, CarView};
@@ -7,6 +8,8 @@ use crate::world::Random;
 use glam::{Mat4, Quat, Vec3};
 
 const START_BACK: f32 = 12.0;
+const HEAD_LEAN: f32 = 0.06;
+const LONGEST_LEAN: f32 = 0.03;
 const LONGEST_FRAME: f32 = 0.1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -196,6 +199,8 @@ impl Game {
             team: self.team,
             driver: self.driver,
             compound: 0.0,
+            turn: cockpit::turn(self.shown.wheels[0].steer),
+            lights: cockpit::lights(self.shown.rpm),
         }
     }
 
@@ -221,7 +226,12 @@ impl Game {
                 }
             }
             View::Overhead => attached(Vec3::new(0.0, 1.04, -0.02), Vec3::new(0.0, 0.50, -4.0), 58.0),
-            View::Cockpit => attached(Vec3::new(0.0, 0.79, -0.52), Vec3::new(0.0, 0.66, -3.0), 66.0),
+            View::Cockpit => {
+                let buzz = Vec3::new((self.time * 83.0).sin(), (self.time * 107.0).sin(), 0.0) * (speed / 85.0).powi(2) * 0.0008;
+                let mut camera = attached(cockpit::EYE, cockpit::LOOK, cockpit::FIELD);
+                camera.eye += buzz - (self.lag * HEAD_LEAN).clamp_length_max(LONGEST_LEAN);
+                camera
+            }
             View::Trackside => {
                 let located = self.track.locate(self.shown.position.x, self.shown.position.z, Some(self.shown.track_index()));
                 let post = ((located.s + 40.0) / 170.0).floor() * 170.0 + 60.0;
@@ -269,6 +279,8 @@ pub fn parade(game: &Game, count: usize) -> Vec<CarView> {
             team: (game.team + k / 2 + k % 2) % 11,
             driver: k % 2,
             compound: (k % 5 % 3) as f32,
+            turn: 0.0,
+            lights: 0.0,
         });
     }
     cars

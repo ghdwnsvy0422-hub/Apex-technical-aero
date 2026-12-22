@@ -3,6 +3,7 @@ use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
+use crate::cockpit::{Fitting, FORE_ARM, UPPER_ARM};
 use crate::teams::Shape;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -64,6 +65,7 @@ extern "C" {
     fn apex_form(shape: *const Shape);
     fn apex_piece_count() -> u32;
     fn apex_sculpt(piece: u32, cell: f32, slab: u32, slabs: u32) -> *mut NativeMesh;
+    fn apex_cockpit(job: u32, fittings: *const Fitting, count: u32, length: f32) -> *mut NativeMesh;
     fn apex_free_mesh(mesh: *mut NativeMesh);
     fn apex_optimize_vertex_cache(indices: *mut u32, index_count: u32, vertex_count: u32);
     fn apex_update_particles(particles: *mut Particle, count: u32, wind: *const [f32; 3], dt: f32) -> u32;
@@ -76,6 +78,7 @@ pub fn update_particles(particles: &mut Vec<Particle>, wind: Vec3, dt: f32) {
 }
 
 pub mod material {
+    pub const HELMET: u32 = 4;
     pub const CONCRETE: u32 = 32;
     pub const GALVANISED: u32 = 33;
     pub const STEEL: u32 = 34;
@@ -101,6 +104,10 @@ pub mod material {
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+}
+
+fn fingerprint(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3))
 }
 
 impl Mesh {
@@ -221,8 +228,30 @@ impl Mesh {
         })
     }
 
+    pub fn cockpit(folder: &Path, fittings: &[Fitting]) -> Vec<Mesh> {
+        let key = fingerprint(bytemuck::cast_slice(fittings));
+        Mesh::cached(folder, &format!("cockpit_{key:016x}"), || {
+            let build = |job: u32| {
+                let length = if job == 8 { FORE_ARM } else { UPPER_ARM };
+                Mesh::adopt(unsafe { apex_cockpit(job, fittings.as_ptr(), fittings.len() as u32, length) })
+            };
+            let pieces: Vec<Mesh> = std::thread::scope(|scope| {
+                let jobs: Vec<_> = (0..9).map(|job| scope.spawn(move || build(job))).collect();
+                jobs.into_iter().map(|job| job.join().unwrap()).collect()
+            });
+            let mut wheel = Mesh::default();
+            pieces[..7].iter().for_each(|piece| wheel.append(piece));
+            let mut parts = vec![wheel, pieces[7].clone(), pieces[8].clone()];
+            for part in &mut parts {
+                part.optimize();
+                part.bake_occlusion(&[], false);
+            }
+            parts
+        })
+    }
+
     pub fn body(folder: &Path, shape: &Shape, cell: f32, wheels: &[Mesh]) -> Mesh {
-        let key = bytemuck::bytes_of(shape).iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3));
+        let key = fingerprint(bytemuck::bytes_of(shape));
         let name = format!("body_{key:016x}_{:.1}", cell * 1000.0);
         let parts = Mesh::cached(folder, &name, || {
             static FORMING: Mutex<()> = Mutex::new(());

@@ -121,8 +121,9 @@ fn shot(options: &Options, path: &str) -> Result<(), String> {
                 _ => game.camera(),
             };
             let cars = parade(&game, options.grid);
+            renderer.hud.display(&game.car, &game.timer);
             if options.hud {
-                let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None, prompt: None };
+                let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit };
                 renderer.hud.build(Vec2::new(width as f32, height as f32), &status);
             }
             renderer.render(&view, options.size, &Scene {
@@ -132,6 +133,8 @@ fn shot(options: &Options, path: &str) -> Result<(), String> {
                 time: game.time,
                 shutter: 0.5,
                 start_lights: if options.run > 0.0 { 0.0 } else { 1.0 },
+                own: game.view == View::Cockpit && options.orbit.is_none(),
+                mirrors: options.orbit.is_none() && matches!(game.view, View::Cockpit | View::Overhead),
                 refresh_reflections: pass == 0 && game.time == started,
             });
         }
