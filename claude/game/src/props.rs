@@ -1,0 +1,741 @@
+use crate::mesh::{material as m, Bounds, Frame, Mesh};
+use crate::track::{mix, value_noise, Sample, Track, PIT_WALL};
+use crate::world::{Chunk, Random};
+use glam::{Vec2, Vec3};
+
+pub const BOARD_COUNT: u32 = 16;
+
+struct Props<'a> {
+    track: &'a Track,
+    meshes: Vec<Mesh>,
+    random: Random,
+}
+
+impl Props<'_> {
+    fn bucket(&mut self, s: f32) -> &mut Mesh {
+        let size = self.track.length / self.meshes.len() as f32;
+        let index = (s.rem_euclid(self.track.length) / size) as usize;
+        let last = self.meshes.len() - 1;
+        &mut self.meshes[index.min(last)]
+    }
+
+    fn frame(&self, s: f32, d: f32) -> Frame {
+        let sample = self.track.at(s);
+        let (height, _) = self.track.profile(&sample, d);
+        let mut origin = sample.pos + sample.right * d;
+        origin.y = height + 0.02;
+        Frame { origin, right: sample.right, back: -sample.tangent }
+    }
+
+    fn wall_point(&self, s: f32, side: usize, extra: f32) -> (Vec3, Sample) {
+        let sample = self.track.at(s);
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let d = sign * (sample.barrier[side] + extra);
+        let (height, _) = self.track.profile(&sample, d);
+        let mut p = sample.pos + sample.right * d;
+        p.y = height;
+        (p, sample)
+    }
+
+    fn ribbon(&mut self, s0: f32, s1: f32, side: usize, profile: &[(f32, f32)], material: u32, u: f32) {
+        let (a, first) = self.wall_point(s0, side, 0.0);
+        let (b, second) = self.wall_point(s1, side, 0.0);
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let length = a.distance(b);
+        let mesh = self.bucket(s0);
+        let mut v = 0.0;
+        for pair in profile.windows(2) {
+            let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+            let place = |p: Vec3, sample: &Sample, x: f32, y: f32| p + sample.right * sign * x + Vec3::Y * y;
+            let step = (x1 - x0).hypot(y1 - y0);
+            let mut corners = [
+                place(a, &first, x0, y0),
+                place(b, &second, x0, y0),
+                place(b, &second, x1, y1),
+                place(a, &first, x1, y1),
+            ];
+            let mut uv = [
+                Vec2::new(u, v),
+                Vec2::new(u + length, v),
+                Vec2::new(u + length, v + step),
+                Vec2::new(u, v + step),
+            ];
+            if side == 0 {
+                corners.reverse();
+                uv.reverse();
+            }
+            mesh.quad(corners, uv, material);
+            v += step;
+        }
+    }
+
+    fn barriers(&mut self) {
+        let step = 4.0;
+        let count = (self.track.length / step) as usize;
+        let step = self.track.length / count as f32;
+        for side in 0..2 {
+            let sign = if side == 0 { -1.0 } else { 1.0 };
+            for i in 0..count {
+                let s = i as f32 * step;
+                let sample = self.track.at(s);
+                let pit = self.track.pit_share(&sample, side) > 0.5;
+                let straight = !(900.0..=self.track.length - 260.0).contains(&s);
+                let u = s;
+                if sample.runoff[side] > 0.55 {
+                    let belt = [(0.0, 0.0), (-0.02, 0.5), (0.0, 1.0), (0.10, 1.06), (0.9, 1.06), (0.98, 0.0)];
+                    self.ribbon(s, s + step, side, &belt, m::BELT, u);
+                    self.fence_section(s, step, side, 1.6, u);
+                } else if straight || pit {
+                    let wall = [(0.0, 0.0), (0.02, 0.30), (0.10, 0.42), (0.14, 1.05), (0.36, 1.05), (0.40, 0.0)];
+                    self.ribbon(s, s + step, side, &wall, m::CONCRETE, u);
+                    if pit {
+                        self.pit_rail(s, step, u);
+                    } else {
+                        self.fence_section(s, step, side, 0.25, u);
+                    }
+                } else {
+                    for level in 0..3 {
+                        let y = 0.16 + level as f32 * 0.32;
+                        let beam = [
+                            (0.02, y), (-0.035, y + 0.035), (-0.055, y + 0.075), (-0.035, y + 0.115), (0.015, y + 0.135),
+                            (0.015, y + 0.165), (-0.035, y + 0.185), (-0.055, y + 0.225), (-0.035, y + 0.265), (0.02, y + 0.30),
+                        ];
+                        self.ribbon(s, s + step, side, &beam, m::GALVANISED, u);
+                    }
+                    for k in 0..2 {
+                        let at = s + k as f32 * step * 0.5;
+                        let (p, sample) = self.wall_point(at, side, 0.07);
+                        let frame = Frame { origin: p, right: sample.right * sign, back: -sample.tangent };
+                        self.bucket(at).block(frame, Vec3::new(-0.025, -0.3, -0.05), Vec3::new(0.06, 1.16, 0.05), m::STEEL);
+                    }
+                    let near = (0..30).any(|k| {
+                        let probe = self.track.at(s + (k as f32 - 15.0) * 6.0);
+                        probe.runoff[side] > 0.55
+                    });
+                    if near {
+                        self.fence_section(s, step, side, 0.5, u);
+                    }
+                }
+            }
+        }
+    }
+
+    fn fence_section(&mut self, s: f32, step: f32, side: usize, back: f32, u: f32) {
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let (a, first) = self.wall_point(s, side, back);
+        let (b, second) = self.wall_point(s + step, side, back);
+        let (low, high) = (0.9, 3.7);
+        let bend = 0.65;
+        let mesh = self.bucket(s);
+        let top_a = a + Vec3::Y * high;
+        let top_b = b + Vec3::Y * high;
+        let lean_a = top_a - first.right * sign * bend + Vec3::Y * 0.55;
+        let lean_b = top_b - second.right * sign * bend + Vec3::Y * 0.55;
+        let length = a.distance(b);
+        let toward = |p: Vec3, sample: &Sample| p - sample.right * sign * 0.05;
+        let uv = |v0: f32, v1: f32| [Vec2::new(u, v0), Vec2::new(u + length, v0), Vec2::new(u + length, v1), Vec2::new(u, v1)];
+        mesh.quad([toward(a + Vec3::Y * low, &first), toward(b + Vec3::Y * low, &second), toward(top_b, &second), toward(top_a, &first)], uv(low, high), m::FENCE);
+        mesh.quad([toward(top_a, &first), toward(top_b, &second), toward(lean_b, &second), toward(lean_a, &first)], uv(high, high + 0.85), m::FENCE);
+        mesh.rod(a - Vec3::Y * 0.4, top_a, 0.045, 6, m::STEEL);
+        mesh.rod(top_a, lean_a, 0.04, 6, m::STEEL);
+        for y in [1.3, 2.1, 2.9, 3.7] {
+            mesh.rod(a + Vec3::Y * y, b + Vec3::Y * y, 0.011, 4, m::STEEL);
+        }
+        mesh.rod(lean_a, lean_b, 0.011, 4, m::STEEL);
+    }
+
+    fn pit_rail(&mut self, s: f32, step: f32, u: f32) {
+        let (a, first) = self.wall_point(s, 1, 0.25);
+        let (b, second) = self.wall_point(s + step, 1, 0.25);
+        let mesh = self.bucket(s);
+        let length = a.distance(b);
+        let uv = [Vec2::new(u, 1.0), Vec2::new(u + length, 1.0), Vec2::new(u + length, 2.0), Vec2::new(u, 2.0)];
+        let (near, far) = (a - first.right * 0.05, b - second.right * 0.05);
+        mesh.quad([near + Vec3::Y * 1.05, far + Vec3::Y * 1.05, far + Vec3::Y * 2.0, near + Vec3::Y * 2.0], uv, m::FENCE);
+        mesh.rod(a + Vec3::Y * 1.0, a + Vec3::Y * 2.0, 0.03, 6, m::STEEL);
+        mesh.rod(a + Vec3::Y * 2.0, b + Vec3::Y * 2.0, 0.025, 6, m::STEEL);
+    }
+
+    fn boards(&mut self) {
+        let mut s = 30.0;
+        let mut kind = 0u32;
+        while s < self.track.length - 20.0 {
+            for side in 0..2 {
+                let sample = self.track.at(s + 6.0);
+                if self.track.pit_share(&sample, side) > 0.2 {
+                    continue;
+                }
+                let zone = value_noise(s * 0.006 + side as f32 * 40.0, 3.0);
+                let corner = sample.runoff[side] > 0.55;
+                if zone < 0.42 && !corner && s > 700.0 {
+                    continue;
+                }
+                let offset = -0.13;
+                let (low, high) = if corner { (0.08, 0.98) } else { (0.10, 0.98) };
+                let pieces = 6;
+                let span = 12.0 / pieces as f32;
+                for k in 0..pieces {
+                    let (a, _) = self.wall_point(s + k as f32 * span, side, offset);
+                    let (b, _) = self.wall_point(s + (k + 1) as f32 * span, side, offset);
+                    let mut corners = [
+                        a + Vec3::Y * low,
+                        b + Vec3::Y * low,
+                        b + Vec3::Y * high,
+                        a + Vec3::Y * high,
+                    ];
+                    let (u0, u1) = (k as f32 / pieces as f32, (k + 1) as f32 / pieces as f32);
+                    let base = kind as f32;
+                    let mut uv = [
+                        Vec2::new(u0, base), Vec2::new(u1, base), Vec2::new(u1, base + 0.999), Vec2::new(u0, base + 0.999),
+                    ];
+                    if side == 0 {
+                        corners.reverse();
+                        uv.reverse();
+                    } else {
+                        for t in &mut uv {
+                            t.x = 1.0 - t.x;
+                        }
+                    }
+                    self.bucket(s).quad(corners, uv, m::BOARD);
+                }
+                kind = (kind + 1) % BOARD_COUNT;
+            }
+            s += 12.6;
+        }
+    }
+
+    fn grandstand(&mut self, s0: f32, length: f32, side: usize, gap: f32, rows: usize) {
+        let track = self.track;
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let bays = (length / 6.0).round() as usize;
+        let bay = length / bays as f32;
+        let probes = 40;
+        let wall = (0..=probes).map(|k| track.at(s0 + length * k as f32 / probes as f32).barrier[side]).fold(0.0, f32::max);
+        let reach = sign * (wall + gap);
+        let place = |s: f32, x: f32, y: f32| {
+            let sample = track.at(s);
+            let (height, _) = track.profile(&sample, reach);
+            let p = sample.pos + sample.right * (reach + sign * x);
+            Vec3::new(p.x, height + y, p.z)
+        };
+        let depth = rows as f32 * 0.82;
+        let rise = 0.44;
+        let front = 2.2;
+        let top = front + rows as f32 * rise;
+        let back = depth + 0.4;
+        let roof = top + 4.2;
+        for i in 0..bays {
+            let s = s0 + i as f32 * bay;
+            let e = s + bay;
+            let sample = track.at(s + bay * 0.5);
+            let slab = |mesh: &mut Mesh, x: [f32; 2], y: [f32; 2], z: [f32; 2], material: u32| {
+                mesh.solid([
+                    place(z[1], x[0], y[0]), place(z[1], x[1], y[0]), place(z[1], x[1], y[1]), place(z[1], x[0], y[1]),
+                    place(z[0], x[0], y[0]), place(z[0], x[1], y[0]), place(z[0], x[1], y[1]), place(z[0], x[0], y[1]),
+                ], material);
+            };
+            let mut people = Vec::new();
+            for row in 0..rows {
+                for seat in 0..11 {
+                    if self.random.next() < 0.86 && seat != 5 {
+                        people.push((row, seat, self.random.next(), self.random.next(), self.random.next()));
+                    }
+                }
+            }
+            let mesh = self.bucket(s);
+            slab(mesh, [-0.25, 0.0], [-0.5, front + 0.9], [s, e], m::CLADDING);
+            slab(mesh, [-0.31, -0.19], [front + 0.9, front + 0.96], [s, e], m::STEEL);
+            let brand = ((i / 3) as f32 + rows as f32) % BOARD_COUNT as f32;
+            let share = |k: usize| (k % 3) as f32 / 3.0;
+            let (mut u0, mut u1) = (share(i), share(i) + 1.0 / 3.0);
+            if side == 1 {
+                (u0, u1) = (1.0 - u0, 1.0 - u1);
+            }
+            mesh.quad(
+                [place(s, -0.29, front - 0.35), place(e, -0.29, front - 0.35), place(e, -0.29, front + 0.60), place(s, -0.29, front + 0.60)],
+                [Vec2::new(u0, brand), Vec2::new(u1, brand), Vec2::new(u1, brand + 0.999), Vec2::new(u0, brand + 0.999)],
+                m::BOARD,
+            );
+            for row in 0..rows {
+                let x = row as f32 * 0.82;
+                let y = front + row as f32 * rise;
+                slab(mesh, [x, x + 0.86], [y - 0.5, y], [s, e], m::CONCRETE);
+                for (z0, z1) in [(0.09, 2.79), (3.33, bay - 0.05)] {
+                    slab(mesh, [x + 0.42, x + 0.80], [y + 0.38, y + 0.43], [s + z0, s + z1], m::SEAT);
+                    slab(mesh, [x + 0.79, x + 0.83], [y + 0.40, y + 0.78], [s + z0, s + z1], m::SEAT);
+                }
+                slab(mesh, [x + 0.02, x + 0.41], [y, y + rise * 0.5], [s + 2.82, s + 3.30], m::CONCRETE);
+            }
+            for x in [0.3, depth * 0.55] {
+                let y = front + x / 0.82 * rise;
+                mesh.rod(place(s + 3.06, x, y), place(s + 3.06, x, y + 1.0), 0.025, 6, m::STEEL);
+                mesh.rod(place(s + 3.06, x, y + 1.0), place(s + 3.06, x + depth * 0.4, y + 1.0 + depth * 0.4 / 0.82 * rise), 0.025, 6, m::STEEL);
+            }
+            for (row, seat, colour, tone, pose) in people {
+                let z = 0.30 + seat as f32 * 0.54;
+                let seat_place = place(s + z, row as f32 * 0.82 + 0.60, front + row as f32 * rise + 0.43);
+                let frame = Frame { origin: seat_place, right: sample.right * sign, back: -sample.tangent };
+                spectator(mesh, frame, colour, tone, pose);
+            }
+            slab(mesh, [back, back + 0.2], [-0.5, top + 1.6], [s, e], m::CLADDING);
+            for x in [depth * 0.35, depth * 0.75] {
+                mesh.rod(place(s, x, -0.5), place(s, x, front + x / 0.82 * rise - 0.5), 0.14, 8, m::CONCRETE);
+            }
+            mesh.rod(place(s, back, -0.5), place(s, back, roof + 0.9), 0.16, 10, m::WHITE);
+            mesh.rod(place(s, back, roof), place(s, -0.8, roof + 1.5), 0.10, 8, m::WHITE);
+            mesh.rod(place(s, back, roof - 1.6), place(s, depth * 0.45, roof + 0.75), 0.08, 8, m::WHITE);
+            for x in [0.2, depth * 0.33, depth * 0.66] {
+                let y = mix(roof + 1.45, roof, (x + 0.8) / (back + 0.8));
+                mesh.rod(place(s, x, y), place(e, x, y), 0.05, 6, m::WHITE);
+            }
+            let sheet = |low: f32| [place(e, back + 0.8, roof + low), place(s, back + 0.8, roof + low), place(s, -1.2, roof + low + 1.65), place(e, -1.2, roof + low + 1.65)];
+            mesh.panel(sheet(0.05), m::ROOF);
+            mesh.panel(sheet(-0.04), m::WHITE);
+            slab(mesh, [-1.30, -1.20], [roof + 1.35, roof + 2.0], [s, e], m::RED);
+            if i % 2 == 0 {
+                slab(mesh, [0.6, 0.9], [roof + 1.05, roof + 1.15], [s + 2.0, s + 4.0], m::LAMP);
+            }
+        }
+        for (s, inward) in [(s0, 0.12), (s0 + length, -0.12)] {
+            let mesh = self.bucket(s);
+            for row in 0..rows {
+                let x = row as f32 * 0.82;
+                let y = front + row as f32 * rise;
+                let corner = |k: f32, x: f32, y: f32| place(s - inward * k, x, y);
+                mesh.solid([
+                    corner(1.0, x, -0.5), corner(1.0, x + 0.82, -0.5), corner(1.0, x + 0.82, y + 1.0), corner(1.0, x, y + 1.0),
+                    corner(0.1, x, -0.5), corner(0.1, x + 0.82, -0.5), corner(0.1, x + 0.82, y + 1.0), corner(0.1, x, y + 1.0),
+                ], m::CLADDING);
+            }
+        }
+    }
+
+    fn garage(&mut self, frame: Frame, s: f32, half: f32, team: Option<usize>, slot: usize) {
+        let b = Vec3::new;
+        let (near, far) = (0.52, 9.0);
+        let Some(team) = team else {
+            let mesh = self.bucket(s);
+            mesh.panel([frame.at(b(0.30, 0.0, half)), frame.at(b(0.30, 0.0, 0.45 - half)), frame.at(b(0.30, 3.5, 0.45 - half)), frame.at(b(0.30, 3.5, half))], m::ROOF);
+            return;
+        };
+        let plain = |mesh: &mut Mesh, corners: [Vec3; 4]| {
+            let uv = [Vec2::new(2.0, 0.0), Vec2::new(3.0, 0.0), Vec2::new(3.0, 0.9), Vec2::new(2.0, 0.9)].map(|t| t + Vec2::Y * team as f32);
+            mesh.quad(corners.map(|c| frame.at(c)), uv, m::TEAM);
+        };
+        let crew: Vec<[f32; 4]> = (0..4).map(|_| [self.random.next(), self.random.next(), self.random.next(), self.random.next()]).collect();
+        let mesh = self.bucket(s);
+        let wall = |x0: f32, x1: f32, z: f32, y0: f32, y1: f32| [b(x0, y0, z), b(x1, y0, z), b(x1, y1, z), b(x0, y1, z)];
+        for (z, open) in [(0.45 - half, true), (half - 0.01, false)] {
+            mesh.panel(wall(near, far, z, 1.15, 3.54).map(|c| frame.at(c)), m::INTERIOR);
+            plain(mesh, wall(near, far, z, 0.03, 1.15));
+            if open {
+                mesh.block(frame, b(3.2, 0.03, z + 0.01), b(8.6, 0.95, z + 0.65), m::DARK);
+                plain(mesh, [b(3.2, 0.96, z + 0.01), b(8.6, 0.96, z + 0.01), b(8.6, 0.96, z + 0.65), b(3.2, 0.96, z + 0.65)]);
+                for k in 0..6 {
+                    let x = 3.3 + k as f32 * 0.9;
+                    mesh.block(frame, b(x, 0.12, z + 0.65), b(x + 0.80, 0.88, z + 0.665), m::STEEL);
+                }
+                for k in 0..2 {
+                    let x = 4.4 + k as f32 * 1.9;
+                    mesh.block(frame, b(x, 1.45, z + 0.02), b(x + 1.3, 2.20, z + 0.08), m::DARK);
+                    mesh.panel(wall(x + 0.04, x + 1.26, z + 0.095, 1.49, 2.16).map(|c| frame.at(c)), m::SCREEN);
+                }
+            }
+        }
+        mesh.panel([b(far, 0.0, half), b(far, 0.0, -half), b(far, 1.4, -half), b(far, 1.4, half)].map(|c| frame.at(c)), m::INTERIOR);
+        plain(mesh, [b(far, 1.4, half), b(far, 1.4, -half), b(far, 3.54, -half), b(far, 3.54, half)]);
+        let across = |z: f32| 1.0 - (slot as f32 + 0.5 - z / (2.0 * half)) / 4.0;
+        mesh.quad(
+            [b(far - 0.02, 2.1, half), b(far - 0.02, 2.1, -half), b(far - 0.02, 3.0, -half), b(far - 0.02, 3.0, half)].map(|c| frame.at(c)),
+            [(across(half), 0.0), (across(-half), 0.0), (across(-half), 0.999), (across(half), 0.999)].map(|(u, v)| Vec2::new(u, team as f32 + v)),
+            m::TEAM,
+        );
+        mesh.panel([b(near, 3.46, half), b(far, 3.46, half), b(far, 3.46, 0.45 - half), b(near, 3.46, 0.45 - half)].map(|c| frame.at(c)), m::LAMP);
+        mesh.panel([b(near, 0.03, half), b(far, 0.03, half), b(far, 0.03, 0.45 - half), b(near, 0.03, 0.45 - half)].map(|c| frame.at(c)), m::FLOOR);
+        if slot % 2 == 0 {
+            for k in 0..6 {
+                let (x, z) = (2.0 + (k % 3) as f32 * 0.82, half - 0.55 - (k / 3) as f32 * 0.82);
+                tyre_stack(mesh, frame, b(x, 0.05, z), if k % 2 == 0 { 4 } else { 3 }, (k % 3) as f32);
+            }
+        }
+        let boom = 3.05;
+        mesh.rod(frame.at(b(0.4, boom, 0.0)), frame.at(b(-6.4, boom + 0.15, 0.0)), 0.05, 8, m::DARK);
+        mesh.rod(frame.at(b(-1.6, 4.3, 0.0)), frame.at(b(-5.2, boom + 0.12, 0.0)), 0.015, 5, m::STEEL);
+        for z in [-1.0, 1.0] {
+            mesh.rod(frame.at(b(-6.2, boom + 0.14, 0.0)), frame.at(b(-6.2, 1.3, z)), 0.012, 5, m::DARK);
+        }
+        for (k, [x, z, tone, turn]) in crew.into_iter().enumerate() {
+            let at = if k == 3 { b(-0.4 - x * 1.5, 0.0, (z - 0.5) * 5.0) } else { b(1.2 + x * 6.0, 0.03, (z - 0.42) * 4.0) };
+            person(mesh, turned(frame, at, turn * std::f32::consts::TAU), Vec2::new(6.0 + tone * 0.9, team as f32), tone);
+        }
+    }
+
+    fn pit_building(&mut self) {
+        let teams = crate::teams::Season::load().map(|season| season.teams.len()).unwrap_or(11);
+        let bay = 7.0;
+        let bays = 52;
+        for i in 0..bays {
+            let s = 180.0 - 364.0 + i as f32 * bay + 130.0;
+            let frame = self.frame(s + bay * 0.5, PIT_WALL + 17.0);
+            let half = bay * 0.5;
+            let b = Vec3::new;
+            let spare = bays - teams * 4;
+            let team = (i >= spare).then(|| teams - 1 - (i - spare) / 4);
+            let slot = i % 4;
+            self.garage(frame, s, half, team, slot);
+            let guests: Vec<[f32; 4]> = (0..7).map(|_| [self.random.next(), self.random.next(), self.random.next(), self.random.next()]).collect();
+            let mesh = self.bucket(s);
+            mesh.block(frame, b(0.0, -0.5, -half), b(0.5, 3.5, 0.45 - half), m::CLADDING);
+            mesh.block(frame, b(0.0, 3.5, -half), b(0.5, 4.35, half), m::CLADDING);
+            let (row, material) = match team {
+                Some(team) => (team as f32, m::TEAM),
+                None => (9.0, m::BOARD),
+            };
+            let (u1, u0) = (1.0 - slot as f32 * 0.25, 0.75 - slot as f32 * 0.25);
+            mesh.quad(
+                [b(-0.03, 3.52, half), b(-0.03, 3.52, -half), b(-0.03, 4.33, -half), b(-0.03, 4.33, half)].map(|c| frame.at(c)),
+                [Vec2::new(u1, row), Vec2::new(u0, row), Vec2::new(u0, row + 0.999), Vec2::new(u1, row + 0.999)],
+                material,
+            );
+            for level in 0..2 {
+                let y = 4.6 + level as f32 * 3.7;
+                mesh.block(frame, b(-2.4, y - 0.25, -half), b(13.9, y, half), m::CONCRETE);
+                mesh.panel([b(0.4, y, half), b(0.4, y, -half), b(0.4, y + 3.45, -half), b(0.4, y + 3.45, half)].map(|c| frame.at(c)), m::GLASS);
+                mesh.panel([b(5.0, y, half), b(5.0, y, -half), b(5.0, y + 3.45, -half), b(5.0, y + 3.45, half)].map(|c| frame.at(c)), m::INTERIOR);
+                mesh.panel([b(0.5, y + 3.40, half), b(5.0, y + 3.40, half), b(5.0, y + 3.40, -half), b(0.5, y + 3.40, -half)].map(|c| frame.at(c)), m::LAMP);
+                for k in 0..3 {
+                    let z = -half + k as f32 * bay / 3.0;
+                    mesh.block(frame, b(0.30, y, z - 0.04), b(0.44, y + 3.45, z + 0.04), m::DARK);
+                }
+                mesh.panel([b(-2.35, y + 0.1, half), b(-2.35, y + 0.1, -half), b(-2.35, y + 1.0, -half), b(-2.35, y + 1.0, half)].map(|c| frame.at(c)), m::GLASS);
+                mesh.rod(frame.at(b(-2.35, y + 1.05, half)), frame.at(b(-2.35, y + 1.05, -half)), 0.03, 6, m::STEEL);
+                mesh.rod(frame.at(b(-2.35, y, -half)), frame.at(b(-2.35, y + 1.05, -half)), 0.025, 6, m::STEEL);
+            }
+            for [x, z, tone, turn] in guests {
+                let (level, z) = ((tone * 7.0).fract() * 2.0, (z - 0.5) * bay * 0.9);
+                let y = 4.6 + level.floor() * 3.7;
+                let at = if turn < 0.6 { b(-1.9 + x * 0.5, y, z) } else { b(1.0 + x * 3.4, y, z) };
+                person(mesh, turned(frame, at, (turn - 0.3) * 1.5), Vec2::new(tone, x), turn);
+            }
+            mesh.block(frame, b(-3.6, 12.0, -half), b(14.0, 12.35, half), m::WHITE);
+            mesh.block(frame, b(-3.70, 11.9, -half), b(-3.60, 12.45, half), m::RED);
+            if i % 5 == 2 {
+                mesh.block(frame, b(5.0, 12.35, -1.4), b(8.4, 13.6, 1.4), m::CLADDING);
+                mesh.block(frame, b(5.3, 13.6, -1.0), b(8.1, 13.75, 1.0), m::DARK);
+            }
+            mesh.panel([b(14.0, -0.5, -half), b(14.0, -0.5, half), b(14.0, 12.0, half), b(14.0, 12.0, -half)].map(|c| frame.at(c)), m::CLADDING);
+            if i == 0 || i + 1 == bays {
+                let (z0, z1) = if i == 0 { (half, half + 0.1) } else { (-half - 0.1, -half) };
+                mesh.block(frame, b(0.0, -0.5, z0), b(14.0, 12.0, z1), m::CLADDING);
+            }
+            let deck = |x: f32, z: f32| frame.at(b(x, 0.06, z));
+            mesh.panel([deck(14.0, half), deck(62.0, half), deck(62.0, -half), deck(14.0, -half)], m::PAVING);
+            if i % 4 == 1 {
+                let stand = self.frame(s + bay * 0.5, PIT_WALL + 1.6);
+                self.pit_wall_desk(stand, s, team);
+            }
+            if i % 2 == 0 {
+                if let Some(team) = team {
+                    let lorry = Frame { origin: frame.at(b(24.0, 0.06, (i % 4) as f32 * 0.4)), ..frame };
+                    self.lorry(lorry, s, team);
+                }
+            }
+        }
+    }
+
+    fn pit_wall_desk(&mut self, stand: Frame, s: f32, team: Option<usize>) {
+        let b = Vec3::new;
+        let tones: Vec<f32> = (0..5).map(|_| self.random.next()).collect();
+        let mesh = self.bucket(s);
+        let row = team.unwrap_or(0) as f32;
+        let material = if team.is_some() { m::TEAM } else { m::DARK };
+        mesh.block(stand, b(-0.5, 0.0, -2.4), b(1.1, 0.35, 2.4), m::DARK);
+        mesh.block(stand, b(-0.55, 0.35, -2.4), b(-0.35, 1.45, 2.4), m::DARK);
+        mesh.block(stand, b(-0.35, 1.05, -2.2), b(0.10, 1.12, 2.2), m::STEEL);
+        for k in 0..5 {
+            let z = -1.95 + k as f32 * 0.96;
+            mesh.block(stand, b(-0.36, 1.30, z - 0.42), b(-0.30, 1.82, z + 0.42), m::DARK);
+            mesh.panel([b(-0.283, 1.33, z + 0.40), b(-0.283, 1.33, z - 0.40), b(-0.283, 1.79, z - 0.40), b(-0.283, 1.79, z + 0.40)].map(|c| stand.at(c)), m::SCREEN);
+            mesh.rod(stand.at(b(0.55, 0.35, z)), stand.at(b(0.55, 1.02, z)), 0.03, 6, m::STEEL);
+            mesh.block(stand, b(0.38, 1.02, z - 0.17), b(0.72, 1.08, z + 0.17), m::DARK);
+        }
+        for (k, tone) in tones.into_iter().enumerate() {
+            let seat = Frame { origin: stand.at(b(0.52, 1.08, -1.95 + k as f32 * 0.96)), ..stand };
+            spectator(mesh, seat, if team.is_some() { 6.0 + tone * 0.9 } else { tone }, if team.is_some() { row } else { tone }, 0.0);
+        }
+        mesh.block(stand, b(-0.8, 2.75, -2.7), b(1.4, 2.95, 2.7), m::WHITE);
+        mesh.quad(
+            [b(1.42, 2.45, -2.7), b(1.42, 2.45, 2.7), b(1.42, 2.95, 2.7), b(1.42, 2.95, -2.7)].map(|c| stand.at(c)),
+            [Vec2::new(0.25, row), Vec2::new(0.75, row), Vec2::new(0.75, row + 0.999), Vec2::new(0.25, row + 0.999)],
+            material,
+        );
+        for z in [-2.55, 2.55] {
+            mesh.rod(stand.at(b(-0.5, 0.0, z)), stand.at(b(-0.5, 2.75, z)), 0.04, 6, m::DARK);
+            mesh.rod(stand.at(b(1.0, 0.0, z)), stand.at(b(1.0, 2.75, z)), 0.04, 6, m::DARK);
+        }
+        mesh.rod(stand.at(b(0.2, 2.95, 2.0)), stand.at(b(0.2, 5.6, 2.0)), 0.03, 6, m::STEEL);
+    }
+
+    fn lorry(&mut self, frame: Frame, s: f32, team: usize) {
+        let b = Vec3::new;
+        let mesh = self.bucket(s);
+        let sheet = |mesh: &mut Mesh, corners: [Vec3; 4], u: [f32; 2]| {
+            let v = team as f32;
+            mesh.quad(
+                corners.map(|c| frame.at(c)),
+                [Vec2::new(u[0], v), Vec2::new(u[1], v), Vec2::new(u[1], v + 0.999), Vec2::new(u[0], v + 0.999)],
+                m::TEAM,
+            );
+        };
+        let (x0, x1, wide) = (0.0, 13.6, 1.27);
+        for (z, u) in [(wide, [0.0, 1.0]), (-wide, [1.0, 0.0])] {
+            sheet(mesh, [b(x0, 1.0, z), b(x1, 1.0, z), b(x1, 1.75, z), b(x0, 1.75, z)], [2.0, 3.0]);
+            sheet(mesh, [b(x0, 1.75, z), b(x1, 1.75, z), b(x1, 2.9, z), b(x0, 2.9, z)], u);
+            sheet(mesh, [b(x0, 2.9, z), b(x1, 2.9, z), b(x1, 4.0, z), b(x0, 4.0, z)], [2.0, 3.0]);
+        }
+        for x in [x0, x1] {
+            sheet(mesh, [b(x, 1.0, -wide), b(x, 1.0, wide), b(x, 4.0, wide), b(x, 4.0, -wide)], [2.0, 3.0]);
+        }
+        mesh.panel([b(x0, 4.0, wide), b(x1, 4.0, wide), b(x1, 4.0, -wide), b(x0, 4.0, -wide)].map(|c| frame.at(c)), m::WHITE);
+        mesh.block(frame, b(0.4, 0.75, -1.1), b(13.4, 0.98, 1.1), m::DARK);
+        sheet(mesh, [b(14.3, 0.7, 1.24), b(16.4, 0.7, 1.24), b(16.2, 3.6, 1.24), b(14.3, 3.6, 1.24)], [2.0, 3.0]);
+        sheet(mesh, [b(14.3, 0.7, -1.24), b(16.4, 0.7, -1.24), b(16.2, 3.6, -1.24), b(14.3, 3.6, -1.24)], [2.0, 3.0]);
+        sheet(mesh, [b(16.4, 0.7, -1.24), b(16.4, 0.7, 1.24), b(16.2, 3.6, 1.24), b(16.2, 3.6, -1.24)], [2.0, 3.0]);
+        sheet(mesh, [b(14.3, 0.7, -1.24), b(14.3, 0.7, 1.24), b(14.3, 3.6, 1.24), b(14.3, 3.6, -1.24)], [2.0, 3.0]);
+        sheet(mesh, [b(14.3, 3.6, -1.24), b(16.2, 3.6, -1.24), b(16.2, 3.6, 1.24), b(14.3, 3.6, 1.24)], [2.0, 3.0]);
+        mesh.block(frame, b(16.25, 1.95, -1.1), b(16.42, 3.0, 1.1), m::DARK);
+        for x in [1.6, 2.9, 4.2, 14.9] {
+            for z in [-1.12, 0.82] {
+                mesh.drum(frame.at(b(x, 0.51, z)), frame.at(b(x, 0.51, z + 0.30)), 0.51, 14, m::DARK);
+            }
+        }
+    }
+
+    fn big_screen(&mut self, s: f32, side: usize, back: f32) {
+        let (p, sample) = self.wall_point(s, side, back);
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let inward = (-sample.right * sign - sample.tangent * 0.7).normalize();
+        let frame = Frame { origin: p, right: -inward, back: inward.cross(Vec3::Y) };
+        let mesh = self.bucket(s);
+        let b = Vec3::new;
+        mesh.block(frame, b(0.1, 4.0, -5.0), b(0.9, 9.7, 5.0), m::DARK);
+        mesh.quad(
+            [b(0.08, 4.15, -4.85), b(0.08, 4.15, 4.85), b(0.08, 9.55, 4.85), b(0.08, 9.55, -4.85)].map(|c| frame.at(c)),
+            [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)],
+            m::BIG_SCREEN,
+        );
+        for z in [-3.6, 3.6] {
+            for x in [0.3, 2.2] {
+                mesh.rod(frame.at(b(x, -0.8, z)), frame.at(b(0.5, 9.4, z)), 0.10, 8, m::STEEL);
+            }
+            for k in 0..4 {
+                let y = k as f32;
+                mesh.rod(frame.at(b(0.3, y, z)), frame.at(b(2.1 - y * 0.17, y + 1.0, z)), 0.04, 6, m::STEEL);
+            }
+        }
+        mesh.block(frame, b(-0.4, -0.6, -4.4), b(2.8, 0.5, 4.4), m::CONCRETE);
+    }
+
+    fn onlookers(&mut self) {
+        let track = self.track;
+        let count = (track.length / 9.0) as usize;
+        for i in 0..count {
+            let s = i as f32 * 9.0;
+            for side in 0..2 {
+                let sample = track.at(s);
+                if sample.runoff[side] < 0.8 || track.pit_share(&sample, side) > 0.0 || in_front_of_stand(track, s, side) {
+                    continue;
+                }
+                let crowd = (value_noise(s * 0.021, side as f32 * 9.0) * 14.0) as usize;
+                for _ in 0..crowd {
+                    let (back, along) = (7.0 + self.random.next().powi(2) * 9.0, s + self.random.next() * 9.0);
+                    let (p, sample) = self.wall_point(along, side, back);
+                    let sign = if side == 0 { -1.0 } else { 1.0 };
+                    let frame = Frame { origin: p, right: sample.right * sign, back: -sample.tangent };
+                    let (turn, tone, shade) = (self.random.range(-0.7, 0.7), self.random.next(), self.random.next());
+                    person(self.bucket(s), turned(frame, Vec3::ZERO, turn), Vec2::new(tone, shade), turn.abs());
+                }
+            }
+        }
+    }
+
+    fn gantry(&mut self, s: f32, start: bool) {
+        let half = self.track.half_width;
+        let frame = self.frame(s, 0.0);
+        let mesh = self.bucket(s);
+        let b = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+        let left = -half - 6.8;
+        let right = half + if start { 4.4 } else { 6.8 };
+        for x in [left, right] {
+            for z in [-0.45, 0.45] {
+                mesh.rod(frame.at(b(x, -0.5, z)), frame.at(b(x, 7.6, z)), 0.11, 10, m::WHITE);
+            }
+            for k in 0..7 {
+                let y = k as f32;
+                mesh.rod(frame.at(b(x, y, -0.45)), frame.at(b(x, y + 1.0, 0.45)), 0.04, 6, m::WHITE);
+            }
+        }
+        for (y, z) in [(5.9, -0.45), (5.9, 0.45), (7.5, -0.45), (7.5, 0.45)] {
+            mesh.rod(frame.at(b(left, y, z)), frame.at(b(right, y, z)), 0.08, 8, m::WHITE);
+        }
+        let bays = 18;
+        for k in 0..bays {
+            let x0 = mix(left, right, k as f32 / bays as f32);
+            let x1 = mix(left, right, (k + 1) as f32 / bays as f32);
+            for z in [-0.45, 0.45] {
+                mesh.rod(frame.at(b(x0, 5.9, z)), frame.at(b(x1, 7.5, z)), 0.035, 6, m::WHITE);
+            }
+        }
+        for (z, flip) in [(0.62, false), (-0.62, true)] {
+            let (x0, x1) = if flip { (right - 1.0, left + 1.0) } else { (left + 1.0, right - 1.0) };
+            mesh.quad(
+                [frame.at(b(x0, 6.0, z)), frame.at(b(x1, 6.0, z)), frame.at(b(x1, 7.9, z)), frame.at(b(x0, 7.9, z))],
+                [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 0.999), Vec2::new(0.0, 0.999)],
+                m::SIGN,
+            );
+        }
+        mesh.block(frame, b(left + 0.9, 5.95, -0.60), b(right - 0.9, 7.95, 0.60), m::DARK);
+        if start {
+            for k in 0..5 {
+                let x = (k as f32 - 2.0) * 1.05 - 1.2;
+                mesh.block(frame, b(x - 0.32, 4.55, 0.35), b(x + 0.32, 5.85, 0.55), m::DARK);
+                for y in [4.88, 5.48] {
+                    mesh.blob(frame, b(x, y, 0.56), b(0.20, 0.20, 0.05), 6, 14, Vec2::ZERO, m::RED_LAMP);
+                }
+            }
+        }
+    }
+
+    fn markers(&mut self) {
+        let count = self.track.samples.len();
+        let mut last = -500.0f32;
+        for i in 1..count {
+            let before = self.track.samples[i - 1].curvature.abs();
+            let here = self.track.samples[i].curvature;
+            let s = i as f32 * self.track.step;
+            if before < 0.0028 && here.abs() >= 0.0028 && s - last > 200.0 {
+                last = s;
+                let side = (here < 0.0) as usize;
+                let sign = if side == 0 { -1.0 } else { 1.0 };
+                for (k, distance) in [50.0f32, 100.0, 150.0].into_iter().enumerate() {
+                    let at = s - distance;
+                    let frame = self.frame(at, sign * (self.track.half_width + 4.6));
+                    let mesh = self.bucket(at);
+                    let b = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+                    mesh.block(frame, b(-0.42, 0.55, -0.03), b(0.42, 1.55, 0.0), m::DARK);
+                    mesh.quad(
+                        [frame.at(b(-0.42, 0.55, 0.012)), frame.at(b(0.42, 0.55, 0.012)), frame.at(b(0.42, 1.55, 0.012)), frame.at(b(-0.42, 1.55, 0.012))],
+                        [Vec2::new(k as f32 / 4.0, 1.0), Vec2::new((k + 1) as f32 / 4.0, 1.0), Vec2::new((k + 1) as f32 / 4.0, 1.999), Vec2::new(k as f32 / 4.0, 1.999)],
+                        m::SIGN,
+                    );
+                    for x in [-0.3, 0.3] {
+                        mesh.rod(frame.at(b(x, -0.1, -0.02)), frame.at(b(x, 0.6, -0.02)), 0.02, 6, m::STEEL);
+                    }
+                }
+            }
+        }
+        let mut s = 120.0;
+        while s < self.track.length {
+            let side = ((s / 160.0) as usize) % 2;
+            let sample = self.track.at(s);
+            if self.track.pit_share(&sample, side) < 0.2 {
+                let (p, sample) = self.wall_point(s, side, 1.6);
+                let sign = if side == 0 { -1.0 } else { 1.0 };
+                let frame = Frame { origin: p, right: sample.right * sign, back: -sample.tangent };
+                let mesh = self.bucket(s);
+                let b = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+                mesh.block(frame, b(0.8, -0.3, -1.1), b(2.8, 0.9, 1.1), m::DARK);
+                mesh.block(frame, b(0.8, 0.9, -1.1), b(2.8, 1.0, 1.1), m::WHITE);
+                for (x, z) in [(0.85, -1.05), (0.85, 1.05), (2.75, -1.05), (2.75, 1.05)] {
+                    mesh.rod(frame.at(b(x, 1.0, z)), frame.at(b(x, 3.1, z)), 0.035, 6, m::STEEL);
+                }
+                mesh.block(frame, b(0.5, 3.1, -1.4), b(3.1, 3.22, 1.4), m::RED);
+                mesh.blob(frame, b(1.6, 1.85, 0.0), b(0.16, 0.42, 0.24), 5, 8, Vec2::new(0.07, 0.5), m::PERSON);
+                mesh.blob(frame, b(1.6, 2.42, 0.0), b(0.11, 0.14, 0.10), 5, 8, Vec2::new(2.4, 0.5), m::PERSON);
+                mesh.rod(frame.at(b(4.2, -0.5, 0.0)), frame.at(b(4.2, 13.0, 0.0)), 0.13, 8, m::STEEL);
+                mesh.block(frame, b(3.3, 12.8, -1.2), b(3.6, 13.6, 1.2), m::DARK);
+                mesh.block(frame, b(3.26, 12.9, -1.1), b(3.30, 13.5, 1.1), m::LAMP);
+            }
+            s += 160.0;
+        }
+    }
+}
+
+pub const STANDS: [(f32, f32, f32, usize); 3] = [(-150.0, 330.0, 7.0, 20), (770.0, 90.0, 9.0, 14), (-330.0, 72.0, 9.0, 12)];
+
+pub fn in_front_of_stand(track: &Track, s: f32, side: usize) -> bool {
+    side == 0
+        && STANDS.iter().any(|(start, length, _, _)| (s - start).rem_euclid(track.length) < length + 20.0 || (start - s).rem_euclid(track.length) < 20.0)
+}
+
+fn turned(frame: Frame, at: Vec3, angle: f32) -> Frame {
+    let (sin, cos) = angle.sin_cos();
+    Frame { origin: frame.at(at), right: frame.right * cos + frame.back * sin, back: frame.back * cos - frame.right * sin }
+}
+
+fn spectator(mesh: &mut Mesh, frame: Frame, colour: f32, tone: f32, pose: f32) {
+    let b = Vec3::new;
+    let uv = Vec2::new(colour, tone);
+    let lean = (pose - 0.5) * 0.12;
+    mesh.blob(frame, b(lean, 0.30, 0.0), b(0.13, 0.33, 0.20), 3, 6, uv, m::PERSON);
+    mesh.blob(frame, b(lean - 0.02, 0.74, 0.0), b(0.10, 0.125, 0.09), 3, 6, uv + Vec2::X * 2.0, m::PERSON);
+    mesh.blob(frame, b(-0.24, 0.06, 0.0), b(0.24, 0.08, 0.15), 2, 6, uv + Vec2::X * 4.0, m::PERSON);
+    if pose > 0.84 && colour < 6.0 {
+        for z in [-0.2, 0.2] {
+            mesh.rod(frame.at(b(lean, 0.52, z)), frame.at(b(lean - 0.18, 1.02, z * 1.5)), 0.045, 5, m::SKIN);
+        }
+    }
+}
+
+fn person(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
+    let b = Vec3::new;
+    let swing = pose * 0.16;
+    for (z, side) in [(-0.10, 1.0), (0.10, -1.0)] {
+        mesh.blob(frame, b(swing * side * 0.6, 0.44, z), b(0.085, 0.46, 0.085), 4, 6, uv + Vec2::X * 4.0, m::PERSON);
+        mesh.blob(frame, b(-0.04 + swing * side, 0.04, z), b(0.14, 0.05, 0.05), 3, 6, uv + Vec2::X * 4.0, m::PERSON);
+        mesh.blob(frame, b(-0.06 * pose, 1.14, z * 2.3), b(0.055, 0.30, 0.055), 3, 6, uv, m::PERSON);
+    }
+    mesh.blob(frame, b(0.0, 1.17, 0.0), b(0.12, 0.34, 0.20), 5, 8, uv, m::PERSON);
+    mesh.blob(frame, b(-0.01, 1.63, 0.0), b(0.10, 0.13, 0.085), 5, 8, uv + Vec2::X * 2.0, m::PERSON);
+}
+
+fn tyre_stack(mesh: &mut Mesh, frame: Frame, at: Vec3, count: usize, compound: f32) {
+    let first = mesh.vertices.len();
+    let top = at + Vec3::Y * 0.36 * count as f32;
+    mesh.drum(frame.at(at), frame.at(top), 0.36, 14, m::TYRES);
+    for vertex in &mut mesh.vertices[first..] {
+        vertex.uv[0] += compound * 10.0;
+    }
+}
+
+pub fn build(track: &Track) -> Vec<Chunk<crate::mesh::Vertex>> {
+    let mut props = Props {
+        track,
+        meshes: vec![Mesh::default(); (track.length / 60.0) as usize],
+        random: Random::new(11),
+    };
+    props.barriers();
+    props.boards();
+    for (start, length, gap, rows) in STANDS {
+        props.grandstand(start, length, 0, gap, rows);
+    }
+    props.pit_building();
+    props.gantry(4.0, true);
+    props.gantry(track.length * 0.52, false);
+    props.markers();
+    props.big_screen(980.0, 0, 9.0);
+    props.big_screen(track.length - 420.0, 0, 9.0);
+    props.big_screen(330.0, 1, 24.0);
+    props.onlookers();
+    props
+        .meshes
+        .into_iter()
+        .filter(|mesh| !mesh.indices.is_empty())
+        .map(|mesh| Chunk {
+            bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)),
+            vertices: mesh.vertices,
+            indices: mesh.indices,
+        })
+        .collect()
+}
+

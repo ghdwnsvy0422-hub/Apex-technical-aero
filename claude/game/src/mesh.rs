@@ -98,6 +98,12 @@ pub mod material {
     pub const DARK: u32 = 48;
     pub const SIGN: u32 = 49;
     pub const LAMP: u32 = 50;
+    pub const TEAM: u32 = 51;
+    pub const TYRES: u32 = 52;
+    pub const FLOOR: u32 = 53;
+    pub const PAVING: u32 = 54;
+    pub const BIG_SCREEN: u32 = 55;
+    pub const SKIN: u32 = 56;
 }
 
 #[derive(Default, Clone)]
@@ -339,12 +345,35 @@ impl Mesh {
     pub fn block(&mut self, frame: Frame, low: Vec3, high: Vec3, material: u32) {
         let p = |x: f32, y: f32, z: f32| frame.at(Vec3::new(x, y, z));
         let (a, b) = (low, high);
-        self.panel([p(a.x, a.y, b.z), p(b.x, a.y, b.z), p(b.x, b.y, b.z), p(a.x, b.y, b.z)], material);
-        self.panel([p(b.x, a.y, a.z), p(a.x, a.y, a.z), p(a.x, b.y, a.z), p(b.x, b.y, a.z)], material);
-        self.panel([p(b.x, a.y, b.z), p(b.x, a.y, a.z), p(b.x, b.y, a.z), p(b.x, b.y, b.z)], material);
-        self.panel([p(a.x, a.y, a.z), p(a.x, a.y, b.z), p(a.x, b.y, b.z), p(a.x, b.y, a.z)], material);
-        self.panel([p(a.x, b.y, b.z), p(b.x, b.y, b.z), p(b.x, b.y, a.z), p(a.x, b.y, a.z)], material);
-        self.panel([p(a.x, a.y, a.z), p(b.x, a.y, a.z), p(b.x, a.y, b.z), p(a.x, a.y, b.z)], material);
+        self.solid([
+            p(a.x, a.y, b.z), p(b.x, a.y, b.z), p(b.x, b.y, b.z), p(a.x, b.y, b.z),
+            p(a.x, a.y, a.z), p(b.x, a.y, a.z), p(b.x, b.y, a.z), p(a.x, b.y, a.z),
+        ], material);
+    }
+
+    pub fn solid(&mut self, c: [Vec3; 8], material: u32) {
+        for face in [[0, 1, 2, 3], [5, 4, 7, 6], [1, 5, 6, 2], [4, 0, 3, 7], [3, 2, 6, 7], [4, 5, 1, 0]] {
+            self.panel(face.map(|k| c[k]), material);
+        }
+    }
+
+    pub fn drum(&mut self, a: Vec3, b: Vec3, radius: f32, sides: u32, material: u32) {
+        self.rod(a, b, radius, sides, material);
+        let along = (b - a).normalize();
+        let side = along.any_orthonormal_vector();
+        let other = along.cross(side);
+        for (centre, normal) in [(a, -along), (b, along)] {
+            let base = self.vertices.len() as u32;
+            let mut push = |offset: Vec3, reach: f32| {
+                self.vertices.push(Vertex { pos: (centre + offset).into(), normal: normal.into(), uv: [reach, -1.0], material });
+            };
+            push(Vec3::ZERO, 0.0);
+            for i in 0..=sides {
+                let (s, c) = (i as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
+                push((side * c + other * s) * radius, 1.0);
+            }
+            self.indices.extend((0..sides).flat_map(|i| [base, base + 1 + i, base + 2 + i]));
+        }
     }
 
     pub fn rod(&mut self, a: Vec3, b: Vec3, radius: f32, sides: u32, material: u32) {

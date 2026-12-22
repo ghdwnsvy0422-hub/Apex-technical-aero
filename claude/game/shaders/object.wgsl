@@ -293,20 +293,39 @@ fn plate(s: ptr<function, Surface>, p: vec3f, n: vec3f, shift: vec2f) {
   (*s).coat = mix(info.x, (*s).coat, bare);
 }
 
-fn board_palette(kind: f32) -> array<vec3f, 2> {
-  let k = i32(kind) % 10;
-  switch (k) {
-    case 0: { return array<vec3f, 2>(vec3f(0.55, 0.030, 0.012), vec3f(0.78)); }
-    case 1: { return array<vec3f, 2>(vec3f(0.72, 0.72, 0.70), vec3f(0.010, 0.045, 0.22)); }
-    case 2: { return array<vec3f, 2>(vec3f(0.008, 0.040, 0.20), vec3f(0.80)); }
-    case 3: { return array<vec3f, 2>(vec3f(0.014), vec3f(0.80, 0.42, 0.010)); }
-    case 4: { return array<vec3f, 2>(vec3f(0.010, 0.17, 0.13), vec3f(0.78)); }
-    case 5: { return array<vec3f, 2>(vec3f(0.74, 0.46, 0.012), vec3f(0.014)); }
-    case 6: { return array<vec3f, 2>(vec3f(0.72), vec3f(0.55, 0.02, 0.012)); }
-    case 7: { return array<vec3f, 2>(vec3f(0.018, 0.020, 0.024), vec3f(0.75)); }
-    case 8: { return array<vec3f, 2>(vec3f(0.02, 0.17, 0.48), vec3f(0.80)); }
-    default: { return array<vec3f, 2>(vec3f(0.62, 0.62, 0.60), vec3f(0.015)); }
+struct Tones {
+  back: vec3f,
+  ink: vec3f,
+}
+
+const SIGNS = SIGN_TONES;
+const TEAMS = TEAM_TONES;
+const TEAM_ROW: f32 = 18.0;
+
+fn sign_tones(kind: u32) -> Tones {
+  var all = SIGNS;
+  return all[min(kind, 15u)];
+}
+
+fn team_tones(team: u32) -> Tones {
+  var all = TEAMS;
+  return all[min(team, 10u)];
+}
+
+fn sign_art(kind: f32, uv: vec2f, pw: f32) -> vec3f {
+  let tones = sign_tones(u32(kind));
+  let text = decal(uv, row_cell(kind, 0.0, 2048.0));
+  var back = tones.back;
+  let style = u32(kind) % 4u;
+  let reach = uv.x * 13.3 + (1.0 - uv.y) * 0.55;
+  if (style == 1u) {
+    back = mix(back, tones.ink, max(band(reach, 0.75, 1.05, pw), band(reach, 12.7, 13.0, pw)));
+  } else if (style == 2u) {
+    back = mix(back, tones.ink, band(uv.y, 0.90, 0.95, pw * 1.2) * 0.9);
+  } else if (style == 3u) {
+    back = mix(back, back * 0.55, smoothstep(9.0 - pw, 9.0 + pw, reach + sin(uv.y * 3.0) * 0.4));
   }
+  return mix(back, tones.ink, text);
 }
 
 fn shirt_colour(pick: f32, value: f32) -> vec3f {
@@ -325,8 +344,20 @@ fn shirt_colour(pick: f32, value: f32) -> vec3f {
 }
 
 fn stains(world: vec3f, height: f32) -> f32 {
-  let streak = noise(vec2f((world.x + world.z) * 2.6, world.y * 0.35)) * 0.6 + noise(vec2f((world.x - world.z) * 9.0, world.y * 0.8)) * 0.4;
-  return clamp(streak * 0.7 + (1.0 - smoothstep(0.0, 0.35, height)) * 0.6, 0.0, 1.0);
+  let along = world.x + world.z;
+  let streak = noise(vec2f(along * 2.6, world.y * 0.35)) * 0.6 + noise(vec2f((world.x - world.z) * 9.0, world.y * 0.8)) * 0.4;
+  let foot = (1.0 - smoothstep(0.0, 0.45, height + (noise(vec2f(along * 1.9, 5.0)) - 0.5) * 0.3)) * 0.85;
+  let drips = smoothstep(0.62, 0.80, noise(vec2f(along * 14.0, world.y * 0.5))) * smoothstep(0.35, 0.65, noise(vec2f(along * 0.6, 8.0))) * 0.6;
+  return clamp(max(streak * streak * 1.1, drips) + foot, 0.0, 1.0);
+}
+
+fn scrapes(uv: vec2f, low: f32, high: f32) -> vec2f {
+  let zone = smoothstep(0.60, 0.78, noise(vec2f(uv.x * 0.045, 31.0)) * 0.75 + noise(vec2f(uv.x * 0.35, 12.0)) * 0.25);
+  let height = band(uv.y + (noise(vec2f(uv.x * 0.5, 3.0)) - 0.5) * 0.25, low, high, 0.06);
+  let tilt = uv.y + sin(uv.x * 0.21) * 0.10 + noise(vec2f(uv.x * 0.11, 40.0)) * 0.3;
+  let rubber = smoothstep(0.60, 0.74, noise(vec2f(uv.x * 0.33, tilt * 21.0)) * 0.65 + noise(vec2f(uv.x * 1.7, tilt * 70.0)) * 0.35);
+  let scratch = smoothstep(0.70, 0.76, noise(vec2f(uv.x * 0.8 + 9.0, tilt * 130.0)));
+  return vec2f(rubber, scratch) * zone * height;
 }
 
 struct Shaded {
@@ -583,19 +614,42 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.normal = bump(n, in.world, cloth * 0.00002 * near + fold);
     }
     case 32u: {
-      let concrete = textureSample(surface_colour, tiled, in.uv * vec2f(0.33, 0.33), 3);
-      s.albedo = concrete.rgb * 0.95 * mix(1.0, 0.52, stains(in.world, in.uv.y));
-      let slab = 1.0 - smoothstep(0.012, 0.02 + fwidth(in.uv.x), abs(fract(in.uv.x / 4.0) * 4.0 - 2.0));
-      s.albedo *= 1.0 - 0.6 * slab;
-      s.roughness = 0.86;
+      let pour = floor(in.uv.x / 4.0 + 0.5);
+      let concrete = untiled(in.uv * 0.33 + hash22(vec2f(pour, 2.0)), 14, 0.2);
+      let formwork = untiled(in.uv * 0.21, 3, 0.2);
+      let grain = grey(concrete.colour.rgb) / max(grey(mean_colour(14)), 1e-3) * mix(1.0, grey(formwork.colour.rgb) / max(grey(mean_colour(3)), 1e-3), 0.6);
+      s.albedo = vec3f(0.335, 0.325, 0.300) * clamp(grain, 0.4, 1.5) * mix(0.80, 1.12, hash21(vec2f(pour, 7.0)));
+      s.albedo = mix(s.albedo, vec3f(0.070, 0.066, 0.055), stains(in.world, in.uv.y) * 0.62);
+      s.albedo = mix(s.albedo, vec3f(0.045, 0.060, 0.026), (1.0 - smoothstep(0.02, 0.24, in.uv.y)) * smoothstep(0.4, 0.7, noise(in.uv * vec2f(1.1, 5.0))) * 0.6);
+      let gap = abs(fract(in.uv.x / 4.0) * 4.0 - 2.0);
+      s.albedo *= 1.0 - 0.75 * (1.0 - smoothstep(0.012, 0.022 + fwidth(in.uv.x), gap));
+      let lift = length(vec2f(abs(gap - 1.2), in.uv.y - 0.95));
+      s.albedo *= mix(0.35, 1.0, smoothstep(0.026, 0.034 + fwidth(in.uv.x), lift));
+      let hit = scrapes(in.uv, 0.18, 0.80);
+      s.albedo = mix(s.albedo, vec3f(0.018), hit.x * 0.85);
+      s.albedo = mix(s.albedo, vec3f(0.52, 0.51, 0.48), hit.y * 0.8);
+      s.normal = perturb(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(n.x) > 0.7), concrete.normal, 0.8);
+      s.roughness = mix(0.88, 0.55, hit.x * 0.7);
     }
     case 33u: {
+      let beam = floor(in.uv.x / 4.0);
       let spangle = noise(in.uv * 26.0) * 0.5 + noise(in.uv * 7.0) * 0.5;
-      s.albedo = vec3f(0.42, 0.43, 0.435) * mix(0.72, 1.05, spangle) * mix(1.0, 0.62, stains(in.world, in.uv.y));
-      s.metallic = 0.85;
-      s.roughness = mix(0.42, 0.62, spangle);
+      let age = hash21(vec2f(beam, floor(in.world.y * 3.0)));
+      s.albedo = vec3f(0.42, 0.43, 0.435) * mix(0.72, 1.05, spangle) * mix(0.62, 1.05, age) * mix(1.0, 0.50, stains(in.world, 0.6));
+      s.metallic = mix(0.85, 0.55, age * age);
+      s.roughness = mix(0.38, 0.66, spangle * 0.6 + age * 0.4);
       let bolt = length(vec2f(fract(in.uv.x / 2.0) * 2.0 - 1.0, fract(in.uv.y / 0.36) * 0.36 - 0.18));
+      let rust = (1.0 - smoothstep(0.015, 0.11, bolt + noise(in.uv * 21.0) * 0.05)) * smoothstep(0.45, 0.8, age);
+      s.albedo = mix(s.albedo, vec3f(0.20, 0.075, 0.025), rust * 0.7);
+      s.metallic *= 1.0 - rust;
       s.albedo *= mix(0.45, 1.0, smoothstep(0.012, 0.02, bolt));
+      let overlap = abs(fract(in.uv.x / 4.0 + 0.5) - 0.5) * 4.0;
+      s.albedo *= mix(0.40, 1.0, smoothstep(0.004, 0.012 + fwidth(in.uv.x), overlap));
+      let hit = scrapes(vec2f(in.uv.x, in.world.y * 0.5), -9.0, 9.0);
+      s.albedo = mix(s.albedo, vec3f(0.022), hit.x * 0.75);
+      s.metallic *= 1.0 - hit.x * 0.8;
+      let dent = (noise(in.uv * vec2f(1.3, 0.5) + 4.0) - 0.5) * 0.22 * smoothstep(0.35, 0.7, noise(vec2f(in.uv.x * 0.08, 2.0)));
+      s.normal = normalize(n + vec3f(0.0, dent, 0.0) + frame.forward.xyz * dent * 0.4);
     }
     case 34u: { s.albedo = vec3f(0.34, 0.35, 0.36); s.metallic = 0.8; s.roughness = 0.5; }
     case 35u: {
@@ -609,18 +663,34 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = 0.55;
     }
     case 36u: {
-      let kind = floor(in.uv.y);
-      let palette = board_palette(kind);
-      let uv = vec2f(in.uv.x, 1.0 - fract(in.uv.y));
-      let text = decal(uv, row_cell(kind, 0.0, 2048.0));
-      s.albedo = mix(palette[0], palette[1], text) * mix(1.0, 0.72, stains(in.world, fract(in.uv.y)) * 0.6);
-      s.roughness = 0.42;
+      let kind = floor(in.uv.y + 0.0005);
+      let uv = vec2f(in.uv.x, 1.0 - clamp(in.uv.y - kind, 0.0, 1.0));
+      let pw = max(fwidth(in.uv.x) * 13.3, 0.004);
+      let height = clamp(in.uv.y - kind, 0.0, 1.0);
+      let age = noise(in.world.xz * 0.045 + kind * 3.0);
+      s.albedo = sign_art(kind, uv, pw);
+      let washed = grey(s.albedo) * vec3f(1.02, 1.0, 0.94) + 0.05;
+      s.albedo = mix(s.albedo, washed, 0.06 + 0.26 * smoothstep(0.45, 0.85, age));
+      s.albedo = mix(s.albedo, vec3f(0.105, 0.090, 0.066), stains(in.world, height * 0.95) * 0.42);
+      let seam = abs(fract(in.uv.x * 4.0) - 0.5) * 3.0;
+      s.albedo *= mix(1.0, 0.55, smoothstep(1.5 - 0.012 - pw * 0.3, 1.5, seam));
+      let rivet = length(vec2f(1.5 - seam - 0.06, min(abs(height - 0.12), abs(height - 0.88)) * 0.9));
+      s.albedo *= mix(0.5, 1.0, smoothstep(0.010, 0.014 + pw, rivet));
+      let hit = scrapes(vec2f(in.uv.x * 12.0 + kind * 12.0, height), 0.15, 0.75);
+      s.albedo = mix(s.albedo, vec3f(0.018), hit.x * 0.75);
+      s.albedo = mix(s.albedo, vec3f(0.60), hit.y * 0.7);
+      let bend = (noise(vec2f(in.uv.x * 26.0 + kind * 7.0, height * 1.5)) - 0.5) * 0.05;
+      s.normal = normalize(n + vec3f(bend, bend * 0.6, -bend));
+      s.roughness = mix(0.36, 0.7, stains(in.world, height));
     }
     case 37u: {
       let seam = min(abs(fract(in.uv.x / 1.2) * 1.2 - 0.6), abs(fract(in.uv.y / 2.4) * 2.4 - 1.2));
-      s.albedo = vec3f(0.56, 0.575, 0.59) * mix(1.0, 0.80, stains(in.world, 1.0) * 0.7);
-      s.albedo *= mix(0.55, 1.0, smoothstep(0.006, 0.012 + fwidth(in.uv.x), seam));
-      s.roughness = 0.38;
+      let sheet = hash21(floor(in.uv / vec2f(1.2, 2.4) + 0.5) + floor(in.world.xz * 0.12));
+      s.albedo = vec3f(0.50, 0.512, 0.522) * mix(0.88, 1.06, sheet);
+      s.albedo = mix(s.albedo, vec3f(0.16, 0.145, 0.120), stains(in.world, max(in.world.y * 0.5, 0.2)) * 0.45);
+      s.albedo *= mix(0.45, 1.0, smoothstep(0.006, 0.012 + fwidth(in.uv.x), seam));
+      s.normal = normalize(n + (vec3f(hash21(vec2f(sheet, 1.0)), hash21(vec2f(sheet, 2.0)), hash21(vec2f(sheet, 3.0))) - 0.5) * 0.035);
+      s.roughness = mix(0.34, 0.52, sheet);
     }
     case 38u: {
       s.albedo = vec3f(0.02, 0.028, 0.032);
@@ -634,13 +704,15 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = 0.45;
     }
     case 40u: {
-      let kind = floor(in.uv.x * 0.5);
+      let crew = in.uv.x >= 6.0;
+      let kind = floor(in.uv.x * 0.5) - select(0.0, 3.0, crew);
       let tone = fract(in.uv.x);
-      let depth = in.uv.y;
-      let shirt = shirt_colour(fract(tone * 7.31 + depth * 3.17), depth);
+      let depth = select(in.uv.y, fract(tone * 23.7), crew);
+      let dress = team_tones(u32(max(in.uv.y, 0.0) + 0.5));
+      let shirt = select(shirt_colour(fract(tone * 7.31 + depth * 3.17), depth), mix(dress.back, dress.ink * 0.5, step(0.75, fract(tone * 5.3))), crew);
       let skin = mix(vec3f(0.36, 0.21, 0.145), vec3f(0.10, 0.052, 0.032), depth * depth);
       let hair = mix(vec3f(0.012, 0.009, 0.007), vec3f(0.10, 0.060, 0.030), step(0.75, depth));
-      let cap = mix(hair, shirt_colour(tone, 1.0 - depth), step(0.52, tone));
+      let cap = select(mix(hair, shirt_colour(tone, 1.0 - depth), step(0.52, tone)), dress.back * 0.8, crew);
       let trousers = mix(vec3f(0.020, 0.030, 0.055), vec3f(0.13, 0.115, 0.09), step(0.66, tone));
       if (kind < 0.5) { s.albedo = shirt; }
       else if (kind < 1.5) { s.albedo = mix(skin, cap, smoothstep(0.10, 0.22, ln.y)); }
@@ -661,7 +733,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo *= mix(0.72, 1.0, smoothstep(0.0, 0.16, abs(rib - 0.5) * 2.0));
     }
     case 43u: { s.albedo = vec3f(0.06, 0.004, 0.004); s.roughness = 0.2; s.coat = 0.8; s.emission = vec3f(24.0, 0.7, 0.3) * frame.options.w; }
-    case 44u: { s.albedo = vec3f(0.24, 0.25, 0.27); s.roughness = 0.7; s.emission = vec3f(0.18, 0.19, 0.21) * mix(0.5, 1.0, noise(in.uv * 1.3)); }
+    case 44u: { s.albedo = vec3f(0.24, 0.25, 0.27); s.roughness = 0.7; s.emission = vec3f(0.13, 0.135, 0.145) * mix(0.35, 1.0, smoothstep(0.0, 3.0, in.uv.y)) * mix(0.7, 1.0, noise(in.uv * 1.3)); }
     case 45u: {
       let cell = floor(in.uv * vec2f(2.2, 5.0));
       s.albedo = vec3f(0.01);
@@ -672,14 +744,65 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 47u: { s.albedo = vec3f(0.55, 0.028, 0.014); s.roughness = 0.40; }
     case 48u: { s.albedo = vec3f(0.022, 0.023, 0.025); s.roughness = 0.55; }
     case 49u: {
-      let row = 10.0 + floor(in.uv.y);
+      let row = 16.0 + floor(in.uv.y);
       let uv = vec2f(in.uv.x, 1.0 - fract(in.uv.y));
       let small = step(1.0, in.uv.y);
       let text = decal(uv, row_cell(row, 0.0, 2048.0));
-      s.albedo = mix(mix(vec3f(0.008, 0.016, 0.055), vec3f(0.72), small), mix(vec3f(0.78), vec3f(0.012), small), text);
+      s.albedo = mix(mix(vec3f(0.008, 0.016, 0.055), vec3f(0.66), small), mix(vec3f(0.78), vec3f(0.012), small), text);
+      s.albedo = mix(s.albedo, vec3f(0.11, 0.10, 0.08), stains(in.world, 0.7) * 0.35);
       s.roughness = 0.4;
     }
     case 50u: { s.albedo = vec3f(0.5); s.emission = vec3f(3.2, 3.25, 3.3) * step(0.72, fract(in.uv.x * 0.7)) * step(0.3, fract(in.uv.y * 0.45)); }
+    case 51u: {
+      let team = floor(in.uv.y + 0.0005);
+      let tones = team_tones(u32(team));
+      let uv = vec2f(in.uv.x, 1.0 - fract(in.uv.y));
+      let text = decal(uv, row_cell(TEAM_ROW + team, 0.0, 2048.0)) * step(in.uv.x, 1.0);
+      s.albedo = mix(tones.back, tones.ink, text) * mix(1.0, 0.75, stains(in.world, 0.8) * 0.5);
+      s.roughness = 0.34;
+    }
+    case 52u: {
+      let compound = i32(in.uv.x / 10.0 + 0.05);
+      s.albedo = vec3f(0.016);
+      s.roughness = 0.82;
+      if (in.uv.y >= 0.0) {
+        let ring = abs(fract(in.uv.y / 0.36) - 0.5) * 2.0;
+        s.albedo *= mix(0.25, 1.0, 1.0 - smoothstep(0.86, 1.0, ring));
+        s.normal = normalize(n + vec3f(0.0, (fract(in.uv.y / 0.36) - 0.5) * 1.1 * smoothstep(0.5, 1.0, ring), 0.0));
+      } else {
+        let r = fract(in.uv.x / 10.0 + 0.001) * 10.0;
+        let paint_colour = select(select(vec3f(0.62), vec3f(0.62, 0.42, 0.01), compound == 1), vec3f(0.55, 0.012, 0.010), compound == 0);
+        s.albedo = mix(s.albedo, paint_colour, band(r, 0.74, 0.80, max(fwidth(r), 0.004)));
+        s.albedo = mix(s.albedo, vec3f(0.10, 0.10, 0.11), 1.0 - smoothstep(0.58, 0.60 + fwidth(r), r));
+      }
+    }
+    case 53u: {
+      s.albedo = vec3f(0.30, 0.31, 0.32) * mix(0.85, 1.05, noise(in.world.xz * 0.7));
+      s.albedo *= 1.0 - 0.4 * smoothstep(0.62, 0.75, noise(in.world.xz * 1.9));
+      s.roughness = 0.16;
+    }
+    case 54u: {
+      let ground = untiled(in.world.xz * 0.5, 4, 0.2);
+      s.albedo = ground.colour.rgb * 0.55 * mix(0.75, 1.15, layered_noise(in.world.xz * 0.15));
+      s.normal = perturb(n, vec3f(1.0, 0.0, 0.0), ground.normal, 0.8);
+      s.roughness = 0.88;
+    }
+    case 55u: {
+      let kind = floor(frame.options.z / 6.0 + in.world.x * 0.001) % 16.0;
+      let zoom = vec2f(in.uv.x, (0.5 - in.uv.y) * 7.2 + 0.5);
+      let pw = fwidth(in.uv.x);
+      var shown = sign_tones(u32(kind)).back * mix(0.6, 1.2, in.uv.y);
+      if (abs(zoom.y - 0.5) < 0.5) { shown = mix(shown, sign_tones(u32(kind)).ink, decal(zoom, row_cell(kind, 0.0, 2048.0))); }
+      let dots = fract(in.uv * vec2f(320.0, 180.0)) - 0.5;
+      let lamps = mix(smoothstep(0.5, 0.2, length(dots)) * 1.9, 1.0, smoothstep(0.001, 0.003, pw));
+      s.albedo = vec3f(0.006);
+      s.roughness = 0.35;
+      s.emission = shown * lamps * 1.5;
+    }
+    case 56u: {
+      s.albedo = mix(vec3f(0.36, 0.21, 0.145), vec3f(0.10, 0.052, 0.032), step(0.7, hash21(floor(in.world.xz * 1.5))));
+      s.roughness = 0.8;
+    }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }
   }
   s.coat_normal = n;

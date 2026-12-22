@@ -93,6 +93,19 @@ fn grass_surface(world: vec3f, normal: vec3f, near: f32, mown: f32, path: vec2f,
   return s;
 }
 
+fn fallen_leaves(xz: vec2f, share: f32) -> vec4f {
+  let q = xz / 0.16;
+  let id = floor(q);
+  let pick = hash22(id + 71.0);
+  if (pick.x > share) { return vec4f(0.0); }
+  let turn = pick.y * 6.283;
+  let from_centre = fract(q) - mix(vec2f(0.28), vec2f(0.72), hash22(id * 1.3 + 5.0));
+  let r = vec2f(from_centre.x * cos(turn) + from_centre.y * sin(turn), from_centre.y * cos(turn) - from_centre.x * sin(turn));
+  let shape = length(r * vec2f(1.0, 1.9 + 1.5 * abs(r.x) * 4.0));
+  let tone = mix(vec3f(0.19, 0.105, 0.030), vec3f(0.085, 0.045, 0.020), hash21(id + 3.0));
+  return vec4f(mix(tone, vec3f(0.22, 0.17, 0.035), step(0.8, hash21(id + 9.0))), 1.0 - smoothstep(0.15, 0.19, shape));
+}
+
 fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   let p = fract(value / period) * period;
   return band(p, 0.0, duty * period, width) + band(p, period, period + duty * period, width);
@@ -226,6 +239,13 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
     k.normal = perturb(normalize(n - travel * rise * 0.22 * ridge_near), vec3f(1.0, 0.0, 0.0), slab.normal, 0.7 * near);
     k.occlusion = mix(1.0, 0.45 + 0.55 * ramp, ridge_near);
     s = lay(s, k, in_kerb);
+  }
+  if (distance < 45.0) {
+    let drift = smoothstep(0.45, 0.80, noise(in.world.xz * 0.045 + 13.0)) * mix(0.02, 0.16, smoothstep(half_width - 0.9, half_width + 1.5, a)) * step(half_width - 1.3, a);
+    let leaf = fallen_leaves(in.world.xz, drift * (1.0 + foot * 3.0));
+    let shown = leaf.a * smoothstep(45.0, 25.0, distance);
+    s.albedo = mix(s.albedo, leaf.rgb, shown);
+    s.roughness = mix(s.roughness, 0.7, shown);
   }
   s.coat_normal = n;
   return vec4f(haze(shade(s, in.world, in.clip.xy), in.world), 1.0);

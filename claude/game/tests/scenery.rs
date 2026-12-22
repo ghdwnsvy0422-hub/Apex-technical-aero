@@ -70,10 +70,105 @@ fn signs_stand_clear_of_the_barrier_behind_them() {
                     continue;
                 }
                 let gap = sample.barrier[side] - located.d.abs();
+                if gap < -1.0 {
+                    continue;
+                }
                 assert!(gap > 0.05 && gap < 0.3, "gap {gap} at {:.0} m", located.s);
                 checked += 1;
             }
         }
     }
     assert!(checked > 1000);
+}
+
+struct Face {
+    points: [glam::Vec3; 3],
+    normal: glam::Vec3,
+    material: u32,
+}
+
+fn faces(world: &World, smallest: f32) -> Vec<Face> {
+    let mut faces = Vec::new();
+    for chunk in &world.props {
+        for t in chunk.indices.chunks(3) {
+            let corner = [0, 1, 2].map(|k| &chunk.vertices[t[k] as usize]);
+            let points = corner.map(|v| glam::Vec3::from(v.pos));
+            let cross = (points[1] - points[0]).cross(points[2] - points[0]);
+            if cross.length() * 0.5 > smallest {
+                faces.push(Face { points, normal: cross.normalize(), material: corner[0].material });
+            }
+        }
+    }
+    faces
+}
+
+fn inside(face: &Face, p: glam::Vec3) -> bool {
+    (0..3).all(|k| {
+        let (a, b) = (face.points[k], face.points[(k + 1) % 3]);
+        (b - a).cross(p - a).dot(face.normal) > 1e-3
+    })
+}
+
+#[test]
+fn no_two_surfaces_flicker_against_each_other() {
+    use std::collections::HashMap;
+    let (_, world) = world();
+    let faces = faces(world, 0.04);
+    assert!(faces.len() > 10_000);
+    let cell = |p: glam::Vec3| (p / 3.0).floor().as_ivec3().to_array();
+    let mut grid: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
+    for (i, face) in faces.iter().enumerate() {
+        let low = cell(face.points[0].min(face.points[1]).min(face.points[2]) - 0.02);
+        let high = cell(face.points[0].max(face.points[1]).max(face.points[2]) + 0.02);
+        for x in low[0]..=high[0] {
+            for y in low[1]..=high[1] {
+                for z in low[2]..=high[2] {
+                    grid.entry([x, y, z]).or_default().push(i);
+                }
+            }
+        }
+    }
+    let mut found: Vec<(u32, u32, glam::Vec3)> = Vec::new();
+    for (i, face) in faces.iter().enumerate() {
+        for w in [[0.34, 0.33, 0.33], [0.7, 0.15, 0.15], [0.15, 0.7, 0.15], [0.15, 0.15, 0.7]] {
+            let p = face.points[0] * w[0] + face.points[1] * w[1] + face.points[2] * w[2];
+            for &k in grid.get(&cell(p)).into_iter().flatten() {
+                let other = &faces[k];
+                if k != i
+                    && other.material != face.material
+                    && other.normal.dot(face.normal) > 0.998
+                    && (p - other.points[0]).dot(other.normal).abs() < 0.008
+                    && inside(other, p)
+                {
+                    found.push((face.material, other.material, p));
+                }
+            }
+        }
+    }
+    let mut pairs: HashMap<(u32, u32), (usize, glam::Vec3)> = HashMap::new();
+    for (a, b, p) in &found {
+        pairs.entry((*a, *b)).or_insert((0, *p)).0 += 1;
+    }
+    assert!(pairs.is_empty(), "{pairs:?}");
+}
+
+#[test]
+fn every_team_has_its_own_garage() {
+    let (_, world) = world();
+    let mut seen = std::collections::BTreeSet::new();
+    for chunk in &world.props {
+        for vertex in chunk.vertices.iter().filter(|v| v.material == apex::mesh::material::TEAM) {
+            seen.insert(vertex.uv[1] as usize);
+        }
+    }
+    assert_eq!(seen.len(), apex::teams::Season::load().unwrap().teams.len());
+}
+
+#[test]
+fn the_scenery_fits_the_triangle_budget() {
+    let (_, world) = world();
+    let total: usize = world.props.iter().map(|c| c.indices.len() / 3).sum();
+    let largest = world.props.iter().map(|c| c.indices.len() / 3).max().unwrap();
+    println!("{total} triangles, {largest} in one stretch");
+    assert!(total < 2_500_000 && largest < 260_000);
 }

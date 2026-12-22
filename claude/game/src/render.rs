@@ -861,13 +861,27 @@ impl Renderer {
             blank_shadow: blank.create_view(&array_view),
         };
 
+        let pair = |back: &str, ink: &str| -> Result<String, String> {
+            let show = |c: [f32; 3]| format!("vec3f({:.4}, {:.4}, {:.4})", c[0], c[1], c[2]);
+            Ok(format!("Tones({}, {})", show(crate::livery::colour(back)?), show(crate::livery::colour(ink)?)))
+        };
+        let signs = assets::signs()?.iter().map(|sign| pair(&sign.back, &sign.ink)).collect::<Result<Vec<_>, _>>()?;
+        let season = crate::teams::Season::load()?;
+        let teams = season.teams.iter().map(|team| {
+            let base = crate::livery::colour(&team.paint.base)?;
+            let light = base[0] * 0.3 + base[1] * 0.6 + base[2] * 0.1;
+            pair(&team.paint.base, if light > 0.30 { "#101114" } else { "#f2f2f2" })
+        });
+        let teams = teams.collect::<Result<Vec<_>, String>>()?;
+        let table = |rows: &[String]| format!("array<Tones, {}>({})", rows.len(), rows.join(", "));
+        let object_shader = include_str!("../shaders/object.wgsl").replace("SIGN_TONES", &table(&signs)).replace("TEAM_TONES", &table(&teams));
         let spans: Vec<f32> = serde_json::from_str(include_str!("../data/trees.json")).map_err(|e| e.to_string())?;
         let spans = spans.iter().map(|s| format!("{s:.3}")).collect::<Vec<_>>().join(", ");
         let source = [
             include_str!("../shaders/common.wgsl"),
             include_str!("../shaders/road.wgsl"),
             include_str!("../shaders/ground.wgsl"),
-            include_str!("../shaders/object.wgsl"),
+            &object_shader,
             &include_str!("../shaders/plants.wgsl").replace("SPANS", &spans),
             include_str!("../shaders/passes.wgsl"),
             include_str!("../shaders/trees.wgsl"),

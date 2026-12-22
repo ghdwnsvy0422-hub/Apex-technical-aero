@@ -1,0 +1,98 @@
+[
+ {
+  "text": "PIRELLI",
+  "font": "wide",
+  "back": "#f4c400",
+  "ink": "#c8102e"
+ },
+ {
+  "text": "DHL",
+  "font": "slant",
+  "back": "#ffcc00",
+  "ink": "#d40511"
+ },
+ {
+  "text": "ROLEX",
+  "font": "bold",
+  "back": "#00573d",
+  "ink": "#c9a24b"
+ },
+ {
+  "text": "aramco",
+  "font": "round",
+  "back": "#f4f6f6",
+  "ink": "#00843d"
+ },
+ {
+  "text": "Heineken",
+  "font": "round",
+  "back": "#0b6b2e",
+  "ink": "#f5f5f0"
+ },
+ {
+  "text": "aws",
+  "font": "bold",
+  "back": "#101820",
+  "ink": "#ff9900"
+ },
+ {
+  "text": "Lenovo",
+  "font": "round",
+  "back": "#e1140a",
+  "ink": "#f7f7f7"
+ },
+ {
+  "text": "Qatar Airways",
+  "font": "medium",
+  "back": "#5c0632",
+  "ink": "#f0ece6"
+ },
+ {
+  "text": "salesforce",
+  "font": "round",
+  "back": "#1798c1",
+  "ink": "#f7f7f7"
+ },
+ {
+  "text": "AURORA SPEEDWAY",
+  "font": "wide",
+  "back": "#f1f1ee",
+  "ink": "#15171a"
+ },
+ {
+  "text": "crypto.com",
+  "font": "bold",
+  "back": "#03316c",
+  "ink": "#f7f7f7"
+ },
+ {
+  "text": "LOUIS VUITTON",
+  "font": "medium",
+  "back": "#141210",
+  "ink": "#d8c7a0"
+ },
+ {
+  "text": "MSC CRUISES",
+  "font": "medium",
+  "back": "#f3f4f5",
+  "ink": "#0d2a5c"
+ },
+ {
+  "text": "SANTANDER",
+  "font": "bold",
+  "back": "#c60000",
+  "ink": "#f7f7f7"
+ },
+ {
+  "text": "TAG Heuer",
+  "font": "medium",
+  "back": "#0d0e10",
+  "ink": "#e8e8e8"
+ },
+ {
+  "text": "FORMULA 1",
+  "font": "slant",
+  "back": "#d00a00",
+  "ink": "#f7f7f7"
+ }
+]

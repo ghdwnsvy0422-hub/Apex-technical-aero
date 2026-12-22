@@ -10,6 +10,7 @@ pub mod marks;
 pub mod mesh;
 pub mod pads;
 pub mod plugs;
+pub mod props;
 pub mod render;
 pub mod sim;
 pub mod store;
