@@ -47,6 +47,7 @@ const HARVEST: f32 = 250_000.0;
 const SHIFT_UP: f32 = 12_400.0;
 const SHIFT_DOWN: f32 = 8200.0;
 const SHIFT_TIME: f32 = 0.06;
+const CRAWL: f32 = 3.0;
 const SHIFT_COOLDOWN: f32 = 0.30;
 const MAX_BRAKE: f32 = 15_000.0;
 const HOLD_SLIP: f32 = 0.075;
@@ -155,6 +156,8 @@ pub struct Car {
     pub boost: f32,
     pub tune: Tune,
     pub aided: bool,
+    pub manual: bool,
+    asked: i32,
     shift_timer: f32,
     cooldown: f32,
     hint: usize,
@@ -268,6 +271,8 @@ impl Car {
             boost: 0.5,
             tune: Tune::default(),
             aided: false,
+            manual: false,
+            asked: 0,
             shift_timer: 0.0,
             cooldown: 0.0,
             hint: index,
@@ -284,8 +289,8 @@ impl Car {
     }
 
     pub fn placed(&self, track: &Track, s: f32, d: f32) -> Car {
-        let Car { tyres, damage, boost, charge, tune, aided, .. } = self.clone();
-        Car { tyres, damage, boost, charge, tune, aided, ..Car::on_grid(track, s, d) }
+        let Car { tyres, damage, boost, charge, tune, aided, manual, .. } = self.clone();
+        Car { tyres, damage, boost, charge, tune, aided, manual, ..Car::on_grid(track, s, d) }
     }
 
     pub fn forward(&self) -> Vec3 {
@@ -396,13 +401,35 @@ impl Car {
         blend
     }
 
+    pub fn shift(&mut self, by: i32) {
+        self.asked = (self.asked + by).clamp(-2, 2);
+    }
+
+    fn obey(&mut self, turning: f32) {
+        if self.shift_timer > 0.0 || self.asked == 0 && (self.gear == 0 || self.velocity.length() > CRAWL) {
+            return;
+        }
+        let next = match self.asked {
+            0 => 0,
+            asked => (self.gear as i32 + asked.signum()).clamp(0, GEARS as i32 - 1) as usize,
+        };
+        self.asked -= self.asked.signum();
+        let spun = turning * RATIOS[next] * FINAL_DRIVE * self.tune.gearing;
+        if next != self.gear && (next > self.gear || spun < MAX_RPM) {
+            self.gear = next;
+            self.shift_timer = SHIFT_TIME;
+        }
+    }
+
     fn powertrain(&mut self) -> f32 {
         let to_rpm = 60.0 / std::f32::consts::TAU;
         let ratio = RATIOS[self.gear] * FINAL_DRIVE * self.tune.gearing;
         let driven = (self.wheels[2].spin + self.wheels[3].spin) * 0.5;
         self.rpm = (driven.abs() * ratio * to_rpm).max(IDLE_RPM);
         let road = self.velocity.dot(self.forward()).abs() / WHEEL_RADIUS * ratio * to_rpm;
-        if self.shift_timer <= 0.0 && self.cooldown <= 0.0 {
+        if self.manual {
+            self.obey(road / ratio);
+        } else if self.shift_timer <= 0.0 && self.cooldown <= 0.0 {
             let reference = self.rpm.min(road.max(IDLE_RPM));
             let next = if reference >= SHIFT_UP && self.gear + 1 < GEARS {
                 self.gear + 1

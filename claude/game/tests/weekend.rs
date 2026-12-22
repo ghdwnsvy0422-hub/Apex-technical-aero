@@ -1,0 +1,149 @@
+use apex::game::Game;
+use apex::profile::{Outcome, Profile, Summary};
+use apex::race::{Kind, Phase};
+use apex::rating::PLACEMENTS;
+use apex::setup::Setup;
+use apex::sim::Controls;
+use apex::track::Track;
+use apex::tyres::Compound;
+
+fn run(game: &mut Game, seconds: f32) {
+    for _ in 0..(seconds * 60.0) as usize {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+}
+
+#[test]
+fn qualifying_leads_to_the_grid_and_the_race() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.set_setup(Setup { aero: 0, ..Setup::default() });
+    game.tyre = 2;
+    game.begin(4, 80.0, 3, 5, true);
+    let board = game.board().unwrap();
+    assert!(board.qualifying && board.waiting.is_none());
+    assert_eq!(game.race.as_ref().unwrap().kind, Kind::Qualifying);
+    assert_eq!(game.car.tyres.compound, Compound::Soft);
+    assert!(game.car.velocity.length() > 20.0);
+    while game.race.as_ref().unwrap().phase() != Phase::Over {
+        run(&mut game, 1.0);
+        assert!(game.time < 200.0);
+    }
+    game.proceed();
+    let race = game.race.as_ref().unwrap();
+    assert!(race.kind == Kind::Race && race.laps == 3 && race.phase() == Phase::Grid);
+    assert_eq!(*race.order().last().unwrap(), race.player.unwrap());
+    assert_eq!(race.racers[race.player.unwrap()].car.tyres.compound, Compound::Hard);
+    assert_eq!(game.car.tune, Setup { aero: 0, ..Setup::default() }.tune());
+    let board = game.board().unwrap();
+    assert!(board.waiting.unwrap() > 14.0 && !board.qualifying);
+    assert!(board.rows.iter().all(|row| row.player == row.compound.is_some()));
+    assert_eq!(game.call_pit(), Some(Compound::Soft));
+    assert_eq!(game.car.tyres.compound, Compound::Soft);
+    assert!(game.race.as_ref().unwrap().racers[game.race.as_ref().unwrap().player.unwrap()].call.is_none());
+    game.proceed();
+    assert!(game.board().unwrap().waiting.is_none());
+    run(&mut game, 8.0);
+    assert_eq!(game.race.as_ref().unwrap().phase(), Phase::Green);
+    assert!(game.board().unwrap().rows.iter().all(|row| row.compound.is_some()));
+}
+
+#[test]
+fn the_grid_comes_by_itself_after_a_while() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.begin(2, 80.0, 3, 5, true);
+    for _ in 0..200 {
+        run(&mut game, 1.0);
+        if game.race.as_ref().unwrap().kind == Kind::Race {
+            return;
+        }
+    }
+    panic!("still qualifying");
+}
+
+#[test]
+fn sectors_are_compared_with_the_others() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.autopilot = true;
+    game.begin(4, 40.0, 3, 5, true);
+    let mut seen = Vec::new();
+    for _ in 0..(70 * 60) {
+        game.advance(Controls::default(), 1.0 / 60.0);
+        if let Some(sector) = game.board().unwrap().sector {
+            if seen.last().is_none_or(|last: &(usize, usize)| last.0 != sector.number) {
+                seen.push((sector.number, sector.place));
+                assert!(sector.gap >= 0.0 && (sector.place == 1) == (sector.gap == 0.0));
+            }
+        }
+    }
+    println!("{seen:?}");
+    assert_eq!(seen.iter().map(|(number, _)| *number).collect::<Vec<_>>(), [1, 2, 3]);
+    assert!(seen.iter().all(|(_, place)| (1..=4).contains(place)));
+}
+
+fn outcome(place: usize) -> Outcome {
+    Outcome { circuit: "monza".into(), place, of: 8, best: Some(84.0 + place as f32), level: 60.0 }
+}
+
+#[test]
+fn the_profile_counts_races_and_keeps_the_best() {
+    let mut profile = Profile::default();
+    let gained = profile.finish(&outcome(3));
+    assert!((profile.rating.value - 1000.0 - gained).abs() < 1e-3);
+    profile.finish(&outcome(1));
+    profile.finish(&Outcome { best: None, ..outcome(8) });
+    assert_eq!((profile.races, profile.wins, profile.podiums), (3, 1, 2));
+    let monza = &profile.circuits["monza"];
+    assert_eq!((monza.races, monza.place, monza.lap), (3, Some(1), Some(85.0)));
+    profile.lap("spa", 101.5);
+    profile.lap("spa", 103.0);
+    assert_eq!(profile.circuits["spa"].lap, Some(101.5));
+    assert_eq!(profile.circuits["spa"].place, None);
+    assert!(PLACEMENTS > 3 && profile.rating.tier().is_none());
+}
+
+#[test]
+fn the_profile_survives_a_restart_and_a_crash_while_saving() {
+    let folder = std::env::temp_dir().join(format!("apex_profile_{}", std::process::id()));
+    let store = apex::store::Store::at(folder.clone());
+    let mut profile = Profile::default();
+    profile.finish(&outcome(2));
+    profile.save(&store).unwrap();
+    std::fs::write(folder.join("profile.json.new"), "{ half").unwrap();
+    assert_eq!(Profile::load(&store), profile);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_new_race_starts_with_qualifying_again() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.begin(3, 80.0, 2, 5, true);
+    game.restart();
+    assert_eq!(game.race.as_ref().unwrap().kind, Kind::Qualifying);
+    game.begin(3, 80.0, 2, 5, false);
+    assert_eq!(game.race.as_ref().unwrap().kind, Kind::Race);
+    game.restart();
+    assert!(game.board().unwrap().waiting.is_some());
+}
+
+#[test]
+fn a_finished_race_is_counted_once() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.autopilot = true;
+    game.begin(2, 0.0, 1, 5, false);
+    game.proceed();
+    let mut seen = Vec::new();
+    for _ in 0..400 {
+        run(&mut game, 0.5);
+        seen.extend(game.outcome());
+        if game.race.as_ref().unwrap().phase() == Phase::Over && game.outcome().is_none() {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 1);
+    assert_eq!((seen[0].circuit.as_str(), seen[0].of, seen[0].level), ("aurora_speedway", 2, 0.0));
+    assert!(seen[0].best.is_some() && (1..=2).contains(&seen[0].place));
+    let summary = Summary::of(&game, None, false).unwrap();
+    assert_eq!(summary.rows.len(), 2);
+    assert!(summary.rows[seen[0].place - 1].player && summary.ahead.is_some());
+    assert!(summary.rows[1].time.starts_with('+'));
+}

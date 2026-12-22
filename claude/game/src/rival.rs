@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 pub const HARDEST: f32 = 100.0;
 const SLOWEST: f32 = 1.22;
-const LIMIT: f32 = 0.95;
+pub const LIMIT: f32 = 0.95;
 const LOWEST: f32 = 0.24;
 const RUNGS: usize = 24;
 const TOP_SPEED: f32 = 99.0;

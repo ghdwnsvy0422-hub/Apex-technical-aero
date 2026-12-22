@@ -16,6 +16,7 @@ pub enum Print {
     Turf,
     Furrow,
     Soil,
+    Guide,
 }
 
 #[repr(C)]

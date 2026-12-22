@@ -24,6 +24,7 @@ pub mod pads;
 pub mod pages;
 pub mod pits;
 pub mod plugs;
+pub mod profile;
 pub mod props;
 pub mod race;
 pub mod rating;

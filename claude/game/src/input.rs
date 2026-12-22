@@ -17,6 +17,8 @@ pub enum Command {
     Harder,
     Mute,
     Pit,
+    ShiftUp,
+    ShiftDown,
     Pause,
     Press(Press),
 }
@@ -55,6 +57,8 @@ impl Keyboard {
             KeyCode::Equal => Some(Command::Harder),
             KeyCode::KeyK => Some(Command::Mute),
             KeyCode::KeyP => Some(Command::Pit),
+            KeyCode::KeyE => Some(Command::ShiftUp),
+            KeyCode::KeyQ => Some(Command::ShiftDown),
             KeyCode::Enter => Some(Command::Skip),
             _ => None,
         }

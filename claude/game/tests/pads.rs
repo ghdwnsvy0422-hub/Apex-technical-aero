@@ -108,6 +108,19 @@ fn gamepad_buttons_change_the_view_and_reset() {
 }
 
 #[test]
+fn gamepad_buttons_boost_shift_and_call_the_pits() {
+    let mut devices = pad();
+    assert_eq!(button(&mut devices, PAD, 5, true, Part::Pit), Some(Command::Pit));
+    assert_eq!(button(&mut devices, PAD, 6, true, Part::ShiftUp), Some(Command::ShiftUp));
+    assert_eq!(button(&mut devices, PAD, 7, true, Part::ShiftDown), Some(Command::ShiftDown));
+    assert!(!devices.controls().unwrap().boost);
+    button(&mut devices, PAD, 0, true, Part::Accept);
+    assert!(devices.controls().unwrap().boost);
+    button(&mut devices, PAD, 0, false, Part::Accept);
+    assert!(!devices.controls().unwrap().boost);
+}
+
+#[test]
 fn unplugging_while_accelerating_lets_go_and_the_keyboard_carries_on() {
     let mut devices = pad();
     axis(&mut devices, PAD, 1, 1.0, Part::Throttle);

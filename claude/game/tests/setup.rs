@@ -20,7 +20,7 @@ fn the_default_setup_leaves_the_car_as_it_was() {
 #[test]
 fn every_part_trades_one_strength_for_another() {
     let plain = Setup::default().stats();
-    for part in 0..PARTS.len() {
+    for part in 0..PARTS {
         for choice in [0, 2] {
             let mut setup = Setup::default();
             setup.set(part, choice);
@@ -78,9 +78,9 @@ fn the_engineer_is_close_to_the_best_setup() {
         let advice = advise(&course, &Kit::default());
         let (_, fastest) = best(&course);
         let loss = per_seventy(course.lap(&advice.setup.tune()) - fastest, fastest);
-        println!("{name} {:?} {loss} {}", advice, advice.reason);
+        println!("{name} {advice:?} {loss}");
         assert!(loss < 0.3);
-        assert!(!advice.reason.is_empty());
+        assert!((100.0..300.0).contains(&advice.mean));
         assert!(advice.pick < 3);
     }
 }

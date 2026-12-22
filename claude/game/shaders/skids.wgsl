@@ -27,7 +27,7 @@ struct SkidOut {
   out.normal = select(-n, n, n.y > 0.0);
   out.across = normalize(side);
   out.world = mix(in.from_kind.xyz, in.to_along.xyz, corner.y) + side * corner.x * wide + out.normal * 0.033;
-  out.place = vec3f(corner.x, in.to_along.w + length(ahead) * corner.y, mix(in.rest.z, in.rest.w, corner.y));
+  out.place = vec3f(corner.x, in.to_along.w + select(length(ahead) * corner.y, 0.0, kind == 4u), mix(in.rest.z, in.rest.w, corner.y));
   out.kind = kind;
   out.clip = frame.view_proj * vec4f(out.world, 1.0);
   out.clip.z *= 1.002;
@@ -43,6 +43,17 @@ struct SkidOut {
   let near = exp(-soft * 60.0);
   let grit = noise(in.world.xz * 95.0) * 0.6 + noise(in.world.xz * 210.0) * 0.4;
   let clumps = layered_noise(in.world.xz * 7.0);
+  if (in.kind == 4u) {
+    let shape = (1.0 - smoothstep(0.72, 1.0, abs(x))) * strength;
+    let calm = mix(vec3f(0.02, 0.62, 0.16), vec3f(0.95, 0.62, 0.02), smoothstep(0.05, 0.5, along));
+    let tone = mix(calm, vec3f(0.95, 0.03, 0.02), smoothstep(0.5, 0.95, along));
+    var paint = plain_surface(normalize(in.normal));
+    paint.albedo = tone;
+    paint.roughness = 0.9;
+    paint.coat_normal = normalize(in.normal);
+    let lit = shade(paint, in.world, in.clip.xy) * 1.4 + tone * 0.05;
+    return vec4f(haze(lit, in.world) * shape, shape);
+  }
   let lines = noise(vec2f(x * 13.0 + 40.0, along * 0.35)) * 0.6 + noise(vec2f(x * 31.0 + 9.0, along * 0.9)) * 0.4;
   var s = plain_surface(normalize(in.normal));
   var alpha = 0.0;

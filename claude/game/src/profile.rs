@@ -1,0 +1,106 @@
+use crate::game::Game;
+use crate::hud::clock;
+use crate::rating::{artificial, Rating};
+use crate::report::{report, Report};
+use crate::store::Store;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const FILE: &str = "profile.json";
+
+#[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Record {
+    pub races: u32,
+    pub place: Option<usize>,
+    pub lap: Option<f32>,
+}
+
+#[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub rating: Rating,
+    pub races: u32,
+    pub wins: u32,
+    pub podiums: u32,
+    pub circuits: BTreeMap<String, Record>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Outcome {
+    pub circuit: String,
+    pub place: usize,
+    pub of: usize,
+    pub best: Option<f32>,
+    pub level: f32,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Line {
+    pub code: String,
+    pub colour: [f32; 3],
+    pub time: String,
+    pub player: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Summary {
+    pub report: Report,
+    pub rows: Vec<Line>,
+    pub ahead: Option<String>,
+    pub gained: Option<f32>,
+    pub record: bool,
+}
+
+impl Summary {
+    pub fn of(game: &Game, gained: Option<f32>, record: bool) -> Option<Summary> {
+        let race = game.race.as_ref()?;
+        let board = game.board()?;
+        let report = report(race)?;
+        let order = race.order();
+        let ahead = report.against.and_then(|k| order.iter().position(|at| *at == k)).map(|at| board.rows[at].code.clone());
+        let shown = |(k, row): (usize, &crate::hud::Row)| Line {
+            code: row.code.clone(),
+            colour: row.colour,
+            time: match row.time.filter(|_| k == 0) {
+                Some(time) => clock(time),
+                None => format!("+{:.3}", row.gap),
+            },
+            player: row.player,
+        };
+        Some(Summary { report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, record })
+    }
+}
+
+impl Profile {
+    pub fn load(store: &Store) -> Profile {
+        store.load(FILE).unwrap_or_else(|error| {
+            eprintln!("기록을 읽을 수 없어 새로 시작합니다: {error}");
+            None
+        }).unwrap_or_default()
+    }
+
+    pub fn save(&self, store: &Store) -> Result<(), String> {
+        store.save(FILE, self)
+    }
+
+    pub fn lap(&mut self, circuit: &str, time: f32) -> bool {
+        let record = self.circuits.entry(circuit.into()).or_default();
+        let better = record.lap.is_none_or(|best| time < best);
+        record.lap = Some(record.lap.map_or(time, |best| best.min(time)));
+        better
+    }
+
+    pub fn finish(&mut self, outcome: &Outcome) -> f32 {
+        self.races += 1;
+        self.wins += (outcome.place == 1) as u32;
+        self.podiums += (outcome.place <= 3) as u32;
+        let record = self.circuits.entry(outcome.circuit.clone()).or_default();
+        record.races += 1;
+        record.place = Some(record.place.map_or(outcome.place, |best| best.min(outcome.place)));
+        if let Some(best) = outcome.best {
+            self.lap(&outcome.circuit, best);
+        }
+        self.rating.finish(outcome.place, &vec![artificial(outcome.level); outcome.of.saturating_sub(1)])
+    }
+}

@@ -2,6 +2,7 @@ use crate::cockpit::{lights, Readout};
 use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
 use crate::pads::Prompt;
+use crate::race::Sector;
 use crate::rules::{Verdict, WARNINGS};
 use crate::sim::{Car, BRAKE_BALANCE, MAX_RPM};
 use crate::track::Track;
@@ -74,7 +75,8 @@ pub struct Row {
     pub place: Vec2,
     pub player: bool,
     pub finished: bool,
-    pub compound: Compound,
+    pub compound: Option<Compound>,
+    pub time: Option<f32>,
     pub pitting: bool,
     pub penalty: f32,
 }
@@ -93,6 +95,9 @@ pub struct Board {
     pub rows: Vec<Row>,
     pub pit: PitCall,
     pub verdict: Option<Verdict>,
+    pub qualifying: bool,
+    pub waiting: Option<f32>,
+    pub sector: Option<Sector>,
     pub lap: u32,
     pub laps: u32,
     pub lights: f32,
@@ -248,7 +253,8 @@ impl Hud {
         let u = self.unit;
         let (x, y, w, row) = (36.0 * u, 170.0 * u, 268.0 * u, 34.0 * u);
         self.rect(x, y, w, row * (board.rows.len() as f32 + 1.2), PANEL);
-        self.text(&format!("RACE  {} / {}", board.lap, board.laps), x + 20.0 * u, y + 28.0 * u, 0, 24.0 * u, 0.0, WHITE);
+        let title = if board.qualifying { "QUALIFYING".to_string() } else { format!("RACE  {} / {}", board.lap, board.laps) };
+        self.text(&title, x + 20.0 * u, y + 28.0 * u, 0, 24.0 * u, 0.0, WHITE);
         self.text(&format!("AI {:.0}", board.level), x + 248.0 * u, y + 28.0 * u, 0, 22.0 * u, 1.0, MUTED);
         for (k, entry) in board.rows.iter().enumerate() {
             let top = y + row * (k as f32 + 1.1);
@@ -260,11 +266,13 @@ impl Hud {
             self.text(&format!("{}", k + 1), x + 42.0 * u, base, 0, 24.0 * u, 1.0, WHITE);
             self.rect(x + 54.0 * u, top + 6.0 * u, 5.0 * u, row - 12.0 * u, [r, g, b, 1.0]);
             self.text(&entry.code, x + 70.0 * u, base, 0, 24.0 * u, 0.0, WHITE);
-            self.text(entry.compound.letter(), x + 138.0 * u, base, 0, 22.0 * u, 0.0, rubber(entry.compound));
+            if let Some(compound) = entry.compound.filter(|_| !board.qualifying) {
+                self.text(compound.letter(), x + 138.0 * u, base, 0, 22.0 * u, 0.0, rubber(compound));
+            }
             if entry.penalty > 0.0 {
                 self.text(&format!("+{:.0}S", entry.penalty), x + 188.0 * u, base, 0, 18.0 * u, 1.0, AMBER);
             }
-            let gap = if entry.pitting { "PIT".to_string() } else if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else { format!("+{:.1}", entry.gap) };
+            let gap = if board.qualifying { entry.time.map_or("-".to_string(), |time| if k == 0 { clock(time) } else { format!("+{:.3}", entry.gap) }) } else if entry.pitting { "PIT".to_string() } else if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else { format!("+{:.1}", entry.gap) };
             self.text(&gap, x + 248.0 * u, base, 0, 22.0 * u, 1.0, if entry.finished { GREEN } else { MUTED });
         }
         if board.lights > 0.0 {
@@ -276,11 +284,35 @@ impl Hud {
                 self.rect(left + k as f32 * step + (step - size) * 0.5, 72.0 * u, size, size, colour);
             }
         }
-        if board.over {
+        if board.over && !board.qualifying {
             let place = board.rows.iter().position(|r| r.player).map_or(0, |k| k + 1);
             self.text(&format!("FINISHED  P{place}"), self.size.x * 0.5, self.size.y * 0.34, 1, 72.0 * u, 0.5, WHITE);
-            self.text("N  NEW RACE", self.size.x * 0.5, self.size.y * 0.34 + 50.0 * u, 0, 30.0 * u, 0.5, MUTED);
+            self.text("ENTER  RESULTS     N  NEW RACE", self.size.x * 0.5, self.size.y * 0.34 + 50.0 * u, 0, 30.0 * u, 0.5, MUTED);
         }
+        self.session(board);
+    }
+
+    fn session(&mut self, board: &Board) {
+        let u = self.unit;
+        let own = board.rows.iter().position(|row| row.player);
+        let (title, colour, note) = if let Some(left) = board.waiting {
+            let compound = own.and_then(|k| board.rows[k].compound).unwrap_or_default();
+            let name = ["SOFT", "MEDIUM", "HARD"][compound.index()];
+            (format!("GRID P{}   START ON {name}", own.unwrap_or(0) + 1), rubber(compound), format!("P  CHANGE TYRES     ENTER  START NOW     {left:.0}"))
+        } else if board.qualifying && board.over {
+            (format!("QUALIFIED P{}", own.unwrap_or(0) + 1), GREEN, "ENTER  TO THE GRID".to_string())
+        } else if let Some(sector) = board.sector {
+            let gap = if sector.place == 1 { "FASTEST".to_string() } else { format!("+{:.3}", sector.gap) };
+            (format!("SECTOR {}   P{}", sector.number, sector.place), if sector.place == 1 { PURPLE } else { AMBER }, gap)
+        } else {
+            return;
+        };
+        let w = self.width(&title, 1, 40.0 * u).max(self.width(&note, 0, 24.0 * u)) + 56.0 * u;
+        let (x, y) = (self.size.x * 0.5 - w * 0.5, 150.0 * u);
+        self.rect(x, y, w, 96.0 * u, PANEL);
+        self.rect(x, y, w, 5.0 * u, colour);
+        self.text(&title, self.size.x * 0.5, y + 50.0 * u, 1, 40.0 * u, 0.5, WHITE);
+        self.text(&note, self.size.x * 0.5, y + 82.0 * u, 0, 24.0 * u, 0.5, MUTED);
     }
 
     fn verdict(&mut self, board: &Board) {

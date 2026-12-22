@@ -36,6 +36,9 @@ pub enum Part {
     Accept,
     Back,
     Pause,
+    Pit,
+    ShiftUp,
+    ShiftDown,
 }
 
 impl Part {
@@ -97,6 +100,7 @@ struct Connected {
     values: BTreeMap<u32, f32>,
     parts: [f32; 3],
     leaning: BTreeMap<u32, Press>,
+    boost: Option<u32>,
 }
 
 struct Seen {
@@ -239,7 +243,7 @@ impl Devices {
     pub fn apply(&mut self, signal: Signal) -> Option<Command> {
         match signal {
             Signal::Connected { device, key, name, standard } => {
-                self.connected.insert(device, Connected { key, name, standard, values: BTreeMap::new(), parts: [0.0; 3], leaning: BTreeMap::new() });
+                self.connected.insert(device, Connected { key, name, standard, values: BTreeMap::new(), parts: [0.0; 3], leaning: BTreeMap::new(), boost: None });
             }
             Signal::Disconnected { device } => {
                 if self.connected.remove(&device).is_some() {
@@ -267,6 +271,7 @@ impl Devices {
         let found = self.connected.get_mut(&device)?;
         if !down {
             found.leaning.remove(&code);
+            found.boost.take_if(|held| *held == code);
             return None;
         }
         let source = Source { device: found.key.clone(), code };
@@ -288,6 +293,9 @@ impl Devices {
                 return None;
             }
         }
+        if part == Part::Accept && found.standard {
+            found.boost = Some(code);
+        }
         if let Some(press) = part.press().filter(|_| found.standard) {
             if !matches!(press, Press::Accept | Press::Back) {
                 found.leaning.insert(code, press);
@@ -298,6 +306,9 @@ impl Devices {
             Part::Pause if found.standard => Some(Command::Pause),
             Part::View if found.standard => Some(Command::NextView),
             Part::Reset if found.standard => Some(Command::Reset),
+            Part::Pit if found.standard => Some(Command::Pit),
+            Part::ShiftUp => Some(Command::ShiftUp),
+            Part::ShiftDown => Some(Command::ShiftDown),
             _ => None,
         }
     }
@@ -369,6 +380,7 @@ impl Devices {
                 total.steer = steer;
             }
             total.throttle = total.throttle.max(beyond(pad.parts[1].max(0.0), TRIGGER_DEADZONE));
+            total.boost |= pad.boost.is_some();
             total.brake = total.brake.max(beyond(pad.parts[2].max(0.0), TRIGGER_DEADZONE));
         }
         result

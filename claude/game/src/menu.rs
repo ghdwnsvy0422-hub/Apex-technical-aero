@@ -1,11 +1,15 @@
 use crate::course::{Course, BUNDLED, SPACING};
+use crate::assist::Aids;
 use crate::light::times;
-use crate::rival::HARDEST;
+use crate::rival::{Course as Road, HARDEST};
+use crate::setup::{advise, Advice, Kit, Setup};
 use crate::store::Store;
+use crate::track::Track;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
 pub const FILE: &str = "settings.json";
 pub const QUALITIES: [&str; 4] = ["low", "medium", "high", "ultra"];
@@ -13,6 +17,7 @@ pub const TEAMS: usize = 11;
 pub const TYRES: usize = 3;
 pub const CARS: (usize, usize) = (2, 22);
 const STEP: f32 = 5.0;
+const TRIM: f32 = 0.25;
 const LOUDEST: u32 = 100;
 const OUTLINE_STEP: usize = 5;
 const FIRST_WAIT: f32 = 0.42;
@@ -86,7 +91,15 @@ pub struct Settings {
     pub laps: u32,
     pub time: String,
     pub quality: String,
+    pub qualifying: bool,
+    pub kit: Kit,
+    pub slot: usize,
+    pub aids: Aids,
     pub volume: u32,
+    pub engine: u32,
+    pub others: u32,
+    pub effects: u32,
+    pub crowd: u32,
     pub muted: bool,
     pub miles: bool,
     pub frames: bool,
@@ -104,7 +117,15 @@ impl Default for Settings {
             laps: 5,
             time: "day".into(),
             quality: "high".into(),
+            qualifying: true,
+            kit: Kit::default(),
+            slot: 1,
+            aids: Aids::default(),
             volume: 80,
+            engine: LOUDEST,
+            others: LOUDEST,
+            effects: LOUDEST,
+            crowd: LOUDEST,
             muted: false,
             miles: false,
             frames: true,
@@ -144,6 +165,10 @@ impl Settings {
         circuits().iter().find(|c| c.id == self.circuit).unwrap_or(&circuits()[0])
     }
 
+    pub fn setup(&self) -> &Setup {
+        &self.kit.setups[self.slot]
+    }
+
     fn sane(mut self) -> Settings {
         let usual = Settings::default();
         self.level = if self.level.is_finite() { ((self.level / STEP).round() * STEP).clamp(0.0, HARDEST) } else { usual.level };
@@ -155,7 +180,11 @@ impl Settings {
         self.laps = self.laps.clamp(1, self.circuit().laps);
         self.time = if times().iter().any(|t| t.name == self.time) { self.time } else { usual.time };
         self.quality = if QUALITIES.contains(&self.quality.as_str()) { self.quality } else { usual.quality };
-        self.volume = self.volume.min(LOUDEST);
+        for part in [&mut self.volume, &mut self.engine, &mut self.others, &mut self.effects, &mut self.crowd] {
+            *part = (*part).min(LOUDEST);
+        }
+        self.slot = if self.slot < self.kit.setups.len() { self.slot } else { usual.slot };
+        self.kit.setups = self.kit.setups.map(|setup| setup.sane());
         self
     }
 }
@@ -210,6 +239,11 @@ pub enum Page {
     Free,
     Settings,
     Pause,
+    Garage,
+    Sound,
+    Aids,
+    Records,
+    Result,
 }
 
 impl Page {
@@ -220,19 +254,32 @@ impl Page {
             "free" => Ok(Page::Free),
             "settings" => Ok(Page::Settings),
             "pause" => Ok(Page::Pause),
-            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause")),
+            "garage" => Ok(Page::Garage),
+            "sound" => Ok(Page::Sound),
+            "aids" => Ok(Page::Aids),
+            "records" => Ok(Page::Records),
+            "result" => Ok(Page::Result),
+            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result")),
         }
     }
 
     fn items(self) -> &'static [Item] {
         match self {
-            Page::Main => &[Item::Race, Item::Free, Item::Settings, Item::Quit],
+            Page::Main => &[Item::Race, Item::Free, Item::Records, Item::Settings, Item::Quit],
             Page::Race => &[
-                Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Level, Item::Cars, Item::Laps, Item::Time, Item::Go, Item::Back,
+                Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Level, Item::Cars, Item::Laps, Item::Time, Item::Qualifying,
+                Item::Garage, Item::Go, Item::Back,
             ],
-            Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Go, Item::Back],
-            Page::Settings => &[Item::Quality, Item::Volume, Item::Mute, Item::Units, Item::Frames, Item::Back],
+            Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Garage, Item::Go, Item::Back],
+            Page::Settings => &[Item::Quality, Item::Units, Item::Frames, Item::Sound, Item::Aids, Item::Back],
             Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Settings, Item::Leave],
+            Page::Garage => &[
+                Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Back,
+            ],
+            Page::Sound => &[Item::Volume, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
+            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Gears, Item::Back],
+            Page::Records => &[Item::Back],
+            Page::Result => &[Item::Again, Item::Change, Item::Leave],
         }
     }
 }
@@ -262,16 +309,45 @@ pub enum Item {
     Restart,
     Change,
     Leave,
+    Qualifying,
+    Garage,
+    Slot,
+    Aero,
+    Gearbox,
+    Suspension,
+    Energy,
+    Wing,
+    Ratio,
+    Balance,
+    Advise,
+    Sound,
+    Aids,
+    Engine,
+    Others,
+    Effects,
+    Crowd,
+    Preset,
+    Brake,
+    Steer,
+    Grip,
+    Line,
+    Gears,
+    Records,
+    Again,
 }
 
 impl Item {
     pub fn is_choice(self) -> bool {
         use Item::*;
-        matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames)
+        matches!(
+            self,
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears
+        )
     }
 
     fn is_option(self) -> bool {
-        matches!(self, Item::Quality | Item::Volume | Item::Mute | Item::Units | Item::Frames)
+        use Item::*;
+        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Qualifying)
     }
 }
 
@@ -288,6 +364,19 @@ pub struct Menu {
     pub settings: Settings,
     mode: Mode,
     pages: Vec<(Page, usize)>,
+    advice: Option<Advice>,
+}
+
+pub const PRESETS: [(&str, fn() -> Aids); 3] = [("입문", Aids::all), ("일반", Aids::default), ("숙련", Aids::none)];
+
+fn survey(circuit: &str) -> Option<Arc<Road>> {
+    static KNOWN: LazyLock<Mutex<HashMap<String, Arc<Road>>>> = LazyLock::new(Default::default);
+    if let Some(course) = KNOWN.lock().ok()?.get(circuit) {
+        return Some(course.clone());
+    }
+    let course = Arc::new(Road::new(&Track::named(circuit).ok()?));
+    KNOWN.lock().ok()?.insert(circuit.into(), course.clone());
+    Some(course)
 }
 
 fn turned(at: usize, count: usize, by: i32) -> usize {
@@ -300,11 +389,11 @@ fn stepped(value: usize, by: i32, (low, high): (usize, usize)) -> usize {
 
 impl Menu {
     pub fn new(settings: Settings) -> Menu {
-        Menu { settings, mode: Mode::Race, pages: vec![(Page::Main, 0)] }
+        Menu { settings, mode: Mode::Race, pages: vec![(Page::Main, 0)], advice: None }
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new() }
+        Menu { settings, mode, pages: Vec::new(), advice: None }
     }
 
     pub fn page(&self) -> Option<Page> {
@@ -320,7 +409,7 @@ impl Menu {
     }
 
     pub fn is_paused(&self) -> bool {
-        self.pages.first().is_some_and(|(page, _)| *page == Page::Pause)
+        self.pages.first().is_some_and(|(page, _)| matches!(page, Page::Pause | Page::Result))
     }
 
     pub fn items(&self) -> &'static [Item] {
@@ -333,9 +422,20 @@ impl Menu {
 
     pub fn open(&mut self, page: Page) {
         match page {
-            Page::Main | Page::Pause => self.pages = vec![(page, 0)],
+            Page::Main | Page::Pause | Page::Result => self.pages = vec![(page, 0)],
             _ => self.pages.push((page, 0)),
         }
+        if page == Page::Garage {
+            self.consult();
+        }
+    }
+
+    pub fn advice(&self) -> Option<&Advice> {
+        self.advice.as_ref()
+    }
+
+    fn consult(&mut self) {
+        self.advice = survey(&self.settings.circuit).map(|course| advise(&course, &self.settings.kit));
     }
 
     pub fn pause(&mut self) {
@@ -370,7 +470,7 @@ impl Menu {
     fn back(&mut self) -> Option<Act> {
         match self.page()? {
             Page::Main => self.point(Item::Quit),
-            Page::Pause => return self.close(Act::Resume),
+            Page::Pause | Page::Result => return self.close(Act::Resume),
             _ => {
                 self.pages.pop();
                 if self.pages.is_empty() {
@@ -395,7 +495,17 @@ impl Menu {
             Item::Back => return self.back(),
             Item::Quit => return Some(Act::Quit),
             Item::Resume => return self.close(Act::Resume),
-            Item::Restart => return self.close(Act::Restart),
+            Item::Restart | Item::Again => return self.close(Act::Restart),
+            Item::Garage => self.open(Page::Garage),
+            Item::Sound => self.open(Page::Sound),
+            Item::Aids => self.open(Page::Aids),
+            Item::Records => self.open(Page::Records),
+            Item::Advise => {
+                if let Some(advice) = &self.advice {
+                    self.settings.slot = advice.pick;
+                    self.settings.kit.setups[advice.pick] = advice.setup;
+                }
+            }
             Item::Leave => {
                 self.open(Page::Main);
                 return Some(Act::Leave);
@@ -412,6 +522,9 @@ impl Menu {
 
     fn change(&mut self, item: Item, by: i32) {
         let chosen = &mut self.settings;
+        let louder = |value: &mut u32| *value = stepped(*value as usize, by * STEP as i32, (0, LOUDEST as usize)) as u32;
+        let part = |value: &mut usize| *value = turned(*value, 3, by);
+        let trim = |value: &mut f32| *value = (*value + by as f32 * TRIM).clamp(-1.0, 1.0);
         match item {
             Item::Circuit => {
                 let at = circuits().iter().position(|c| c.id == chosen.circuit).unwrap_or(0);
@@ -434,11 +547,39 @@ impl Menu {
                 let at = QUALITIES.iter().position(|q| *q == chosen.quality).unwrap_or(0);
                 chosen.quality = QUALITIES[turned(at, QUALITIES.len(), by)].into();
             }
-            Item::Volume => chosen.volume = stepped(chosen.volume as usize, by * STEP as i32, (0, LOUDEST as usize)) as u32,
+            Item::Volume => louder(&mut chosen.volume),
             Item::Mute => chosen.muted = !chosen.muted,
+            Item::Engine => louder(&mut chosen.engine),
+            Item::Others => louder(&mut chosen.others),
+            Item::Effects => louder(&mut chosen.effects),
+            Item::Crowd => louder(&mut chosen.crowd),
+            Item::Qualifying => chosen.qualifying = !chosen.qualifying,
+            Item::Slot => chosen.slot = turned(chosen.slot, chosen.kit.setups.len(), by),
+            Item::Aero => part(&mut chosen.kit.setups[chosen.slot].aero),
+            Item::Gearbox => part(&mut chosen.kit.setups[chosen.slot].gearbox),
+            Item::Suspension => part(&mut chosen.kit.setups[chosen.slot].suspension),
+            Item::Energy => part(&mut chosen.kit.setups[chosen.slot].energy),
+            Item::Wing => trim(&mut chosen.kit.setups[chosen.slot].wing),
+            Item::Ratio => trim(&mut chosen.kit.setups[chosen.slot].ratio),
+            Item::Balance => trim(&mut chosen.kit.setups[chosen.slot].balance),
+            Item::Preset => {
+                let all = PRESETS.map(|(_, aids)| aids());
+                chosen.aids = match all.iter().position(|aids| *aids == chosen.aids) {
+                    Some(at) => all[turned(at, all.len(), by)],
+                    None => all[if by > 0 { 0 } else { all.len() - 1 }],
+                };
+            }
+            Item::Brake => chosen.aids.brake = !chosen.aids.brake,
+            Item::Steer => chosen.aids.steer = !chosen.aids.steer,
+            Item::Grip => chosen.aids.grip = !chosen.aids.grip,
+            Item::Line => chosen.aids.line = !chosen.aids.line,
+            Item::Gears => chosen.aids.gears = !chosen.aids.gears,
             Item::Units => chosen.miles = !chosen.miles,
             Item::Frames => chosen.frames = !chosen.frames,
             _ => {}
+        }
+        if matches!(item, Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy) {
+            self.consult();
         }
     }
 }

@@ -9,13 +9,15 @@ use crate::assets::Sky;
 use crate::input::{choose, menu_key, Command, Keyboard};
 use crate::light::{Effects, Time};
 use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
+use crate::profile::{Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::Devices;
 use crate::pages::{hit, stage, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::render::{Glass, Quality, Renderer, Scene};
 use crate::rival::HARDEST;
-use crate::sound::Sound;
+use crate::race::{Kind, Phase};
+use crate::sound::{Mix, Sound};
 use crate::store::Store;
 use crate::teams::Season;
 use crate::track::Track;
@@ -35,8 +37,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-const HELP: &str = "W S A D   SPACE  BOOST   P  PIT STOP   C  VIEW   R  RESET   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   K  SOUND   ESC  MENU";
-const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   Y  VIEW   BACK  RESET   START  MENU";
+const HELP: &str = "W S A D   SPACE  BOOST   P  PIT STOP   Q E  GEARS   C  VIEW   R  RESET   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   K  SOUND   ESC  MENU";
+const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   A  BOOST   X  PIT STOP   LB RB  GEARS   Y  VIEW   BACK  RESET   START  MENU";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
 const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
 const NOTHING: &str = "NO CONTROLLER FOUND";
@@ -47,6 +49,7 @@ const LEVEL_STEP: f32 = 5.0;
 const NOTICE_SECONDS: f32 = 6.0;
 const CALM_SECONDS: f32 = 0.35;
 const HELP_SECONDS: f32 = 6.0;
+const RESULT_SECONDS: f32 = 6.0;
 const STEADY_FRAMES: u32 = 60;
 const MOST_FAILURES: u32 = 3;
 
@@ -75,9 +78,11 @@ impl Launch {
         game.driver = chosen.driver;
         game.tyre = chosen.tyre;
         game.level = chosen.level;
+        game.set_setup(*chosen.setup());
+        game.set_aids(chosen.aids);
         if mode == Mode::Race && self.start.is_none() {
             let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
-            game.line_up(chosen.cars, chosen.level, chosen.laps, seed);
+            game.begin(chosen.cars, chosen.level, chosen.laps, seed, chosen.qualifying);
         }
         game
     }
@@ -124,6 +129,10 @@ struct App {
     plugs: Plugs,
     devices: Devices,
     store: Store,
+    profile: Profile,
+    summary: Option<Summary>,
+    ended: Option<f32>,
+    record: bool,
     notice: Option<(String, Instant)>,
     window: Option<Arc<Window>>,
     screen: Option<Screen>,
@@ -145,7 +154,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     let usual = Settings::default();
     let base = match launch.menu {
         Some(_) => kept.clone(),
-        None => Settings { circuit: usual.circuit, team: usual.team, driver: usual.driver, tyre: usual.tyre, cars: usual.cars, laps: usual.laps, time: usual.time, ..kept.clone() },
+        None => Settings { circuit: usual.circuit, team: usual.team, driver: usual.driver, tyre: usual.tyre, cars: usual.cars, laps: usual.laps, time: usual.time, qualifying: false, ..kept.clone() },
     };
     let mut chosen = launch.asked.over(base);
     let track = launch.track.take().map_or_else(|| Track::named(&chosen.circuit), Ok)?;
@@ -165,6 +174,10 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     let mut app = App {
         plugs: Plugs::open(launch.pads.as_deref()),
         devices: Devices::new(binding),
+        profile: Profile::load(&store),
+        summary: None,
+        ended: None,
+        record: false,
         store,
         focused: true,
         notice: None,
@@ -357,6 +370,7 @@ impl App {
             let controller = self.devices.controls().filter(|_| self.focused);
             self.game.advance(choose(self.keyboard.controls(), controller), dt);
             self.sound.hear(&self.game);
+            self.count(dt);
         }
         self.rate.count();
         self.paint()
@@ -400,12 +414,14 @@ impl App {
                 renderer.hud.build(room, &status);
             }
             let cars = parade(game, self.launch.grid);
+            let guide = if staged { Vec::new() } else { game.guide() };
             renderer.hud.display(&game.car, &game.timer);
             renderer.render(&target, size, &Scene {
                 camera: if staged { stage(game, room, self.waited) } else { game.camera() },
                 cars: &cars,
                 particles: &game.particles,
                 skids: &game.skids,
+                guide: &guide,
                 time: game.time,
                 shutter: if staged { 0.0 } else { 0.5 },
                 start_lights: game.race.as_ref().map_or(0.0, |race| (race.lights() > 0.0) as u8 as f32),
@@ -417,7 +433,7 @@ impl App {
         }
         self.canvas.begin();
         let standing = Standing::of(game);
-        let pages = Pages { size: room, pad: self.devices.controls().is_some(), standing: Some(&standing), season: &self.season };
+        let pages = Pages { size: room, pad: self.devices.controls().is_some(), standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref() };
         if open {
             pages.draw(&mut self.canvas, &self.menu);
         } else if self.renderer.is_none() {
@@ -454,6 +470,9 @@ impl App {
             self.tune();
             self.keep();
         }
+        if matches!(act, Some(Act::Restart | Act::Leave)) {
+            self.forget();
+        }
         match act {
             Some(Act::Start(mode)) => self.begin(mode),
             Some(Act::Restart) if self.game.race.is_some() => self.game.restart(),
@@ -479,7 +498,12 @@ impl App {
         Settings { team: self.game.team, driver: self.game.driver, tyre: self.game.tyre, ..self.menu.settings.clone() }
     }
 
+    fn forget(&mut self) {
+        (self.summary, self.ended, self.record) = (None, None, false);
+    }
+
     fn begin(&mut self, mode: Mode) {
+        self.forget();
         let same = self.game.track.id == self.menu.settings.circuit;
         let track = if same { Ok(self.game.track.clone()) } else { Track::named(&self.menu.settings.circuit) };
         match track {
@@ -525,9 +549,52 @@ impl App {
     }
 
     fn tune(&mut self) {
-        self.sound.set_volume(self.menu.settings.volume as f32 / 100.0);
+        let chosen = &self.menu.settings;
+        let part = |value: u32| value as f32 / 100.0;
+        self.sound.set_mix(Mix { master: part(chosen.volume), engine: part(chosen.engine), others: part(chosen.others), effects: part(chosen.effects), crowd: part(chosen.crowd) });
+        self.game.set_aids(self.menu.settings.aids);
         if self.sound.is_muted() != self.menu.settings.muted {
             self.sound.toggle_mute();
+        }
+    }
+
+    fn count(&mut self, dt: f32) {
+        if let Some(best) = self.game.fresh_best() {
+            self.record |= self.profile.lap(&self.game.track.id, best);
+            self.keep_profile();
+        }
+        if let Some(outcome) = self.game.outcome() {
+            let gained = self.profile.finish(&outcome);
+            self.keep_profile();
+            self.summary = Summary::of(&self.game, Some(gained), self.record);
+            self.ended = Some(0.0);
+        }
+        if let Some(since) = &mut self.ended {
+            *since += dt;
+            if *since > RESULT_SECONDS {
+                self.show_result();
+            }
+        }
+    }
+
+    fn show_result(&mut self) {
+        self.ended = None;
+        self.menu.open(Page::Result);
+        self.show_cursor();
+    }
+
+    fn go_on(&mut self) {
+        let over = self.game.race.as_ref().is_some_and(|race| race.kind == Kind::Race && race.phase() == Phase::Over);
+        if over && self.summary.is_some() {
+            self.show_result();
+        } else {
+            self.game.proceed();
+        }
+    }
+
+    fn keep_profile(&self) {
+        if let Err(error) = self.profile.save(&self.store) {
+            eprintln!("{error}");
         }
     }
 
@@ -596,6 +663,7 @@ impl App {
             return;
         }
         match command {
+            Command::Press(Press::Accept) if self.devices.prompt().is_none() => self.go_on(),
             Command::Press(_) => {}
             Command::Pause => {
                 if self.devices.prompt().is_none() {
@@ -612,12 +680,16 @@ impl App {
                     self.launch.start = None;
                     self.menu.settings.circuit = track.id.clone();
                     self.game = self.launch.game(track, &self.raced(), self.menu.mode());
+                    self.forget();
                     self.say(&self.game.track.name.to_uppercase());
                     self.load();
                 }
                 Err(reason) => eprintln!("{reason}"),
             },
-            Command::NewRace => self.game.restart(),
+            Command::NewRace => {
+                self.game.restart();
+                self.forget();
+            }
             Command::Easier => self.change_level(-LEVEL_STEP),
             Command::Harder => self.change_level(LEVEL_STEP),
             Command::NextView => self.game.view = self.game.view.next(),
@@ -628,10 +700,13 @@ impl App {
                     self.say(NOTHING);
                 }
             }
+            Command::Skip if self.devices.prompt().is_none() => self.go_on(),
             Command::Skip => {
                 self.devices.skip();
                 self.keep_binding();
             }
+            Command::ShiftUp => self.game.shift(1),
+            Command::ShiftDown => self.game.shift(-1),
             Command::Pit => {
                 self.game.call_pit();
             }
@@ -669,10 +744,11 @@ impl App {
             format!("phase={:?} place={place} level={:.0} leader={:.0}", race.phase(), game.level, race.racers[order[0]].distance)
         });
         println!(
-            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} page={} team={} cars={} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2} {race}",
+            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} kind={} waiting={:.0} rating={:.0} page={} team={} cars={} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2} {race}",
             game.time, found.s, found.d, car.speed_kph(), pace * 3.6, game.timer.lap, game.timer.last.unwrap_or(0.0), game.view, game.track.id, renderer_time(&self.renderer),
             held.device, self.devices.prompt().map_or(0, |prompt| prompt.step),
             self.screen.as_ref().map_or(0, |s| s.config.width), self.screen.as_ref().map_or(0, |s| s.config.height),
+            game.race.as_ref().map_or("None".into(), |race| format!("{:?}", race.kind)), game.race.as_ref().and_then(|race| race.waiting()).unwrap_or(0.0), self.profile.rating.value,
             self.menu.page().map_or("None".into(), |page| format!("{page:?}")), game.team, parade(game, self.launch.grid).len(),
             held.throttle, wanted.throttle, held.brake, wanted.brake, held.steer, wanted.steer,
         );

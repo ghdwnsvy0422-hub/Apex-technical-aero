@@ -119,6 +119,14 @@ impl Racer {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sector {
+    pub number: usize,
+    pub place: usize,
+    pub gap: f32,
+    pub since: f32,
+}
+
 pub struct Race {
     pub racers: Vec<Racer>,
     pub player: Option<usize>,
@@ -339,6 +347,21 @@ impl Race {
             }
         });
         order
+    }
+
+    pub fn sector(&self, racer: usize) -> Option<Sector> {
+        let own = &self.racers[racer];
+        let total = |r: &Racer, k: usize| r.splits[..=k].iter().copied().sum::<Option<f32>>();
+        let k = own.splits.iter().rposition(|split| split.is_some())?;
+        let time = total(own, k)?;
+        let others: Vec<f32> = self.racers.iter().filter_map(|r| total(r, k)).collect();
+        let since = self.clock - own.began? - if own.finish.is_some() { 0.0 } else { time };
+        Some(Sector {
+            number: k + 1,
+            place: others.iter().filter(|other| **other < time).count() + 1,
+            gap: time - others.iter().copied().fold(f32::MAX, f32::min),
+            since,
+        })
     }
 
     pub fn green(&self) -> f32 {

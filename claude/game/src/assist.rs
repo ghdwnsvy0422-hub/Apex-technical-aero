@@ -1,12 +1,21 @@
 use crate::driver::steer_along;
 use crate::rival::Ladder;
 use crate::sim::{Car, Controls};
-use crate::track::{mix, Track};
+use crate::skids::{Mark, Print};
+use crate::track::{mix, smoothstep, Track};
+use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 const CAUTION: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
 const EASING: f32 = 0.35;
+pub const GUIDES: usize = 96;
+const DASH: f32 = 2.6;
+const SPACING: f32 = 4.0;
+const NEAREST: f32 = 5.0;
+const SHORTEST: f32 = 70.0;
+const SIGHT: f32 = 3.6;
+const HALF_WIDTH: f32 = 0.30;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,21 +24,22 @@ pub struct Aids {
     pub steer: bool,
     pub grip: bool,
     pub line: bool,
+    pub gears: bool,
 }
 
 impl Default for Aids {
     fn default() -> Aids {
-        Aids { brake: false, steer: false, grip: true, line: false }
+        Aids { brake: false, steer: false, grip: true, line: false, gears: true }
     }
 }
 
 impl Aids {
     pub fn all() -> Aids {
-        Aids { brake: true, steer: true, grip: true, line: true }
+        Aids { brake: true, steer: true, grip: true, line: true, gears: true }
     }
 
     pub fn none() -> Aids {
-        Aids { brake: false, steer: false, grip: false, line: false }
+        Aids { brake: false, steer: false, grip: false, line: false, gears: false }
     }
 }
 
@@ -57,4 +67,32 @@ pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Cont
         }
     }
     given
+}
+
+pub fn guide(track: &Track, ladder: &Ladder, s: f32, speed: f32) -> Vec<Mark> {
+    let sight = (speed * SIGHT).clamp(SHORTEST, GUIDES as f32 * SPACING);
+    let first = ((s + NEAREST) / SPACING).ceil();
+    let count = ((sight / SPACING) as usize).min(GUIDES);
+    let spot = |s: f32| -> (Vec3, Vec3) {
+        let sample = track.at(s);
+        let place = sample.pos + sample.right * sample.line;
+        (Vec3::new(place.x, track.ground(place.x, place.z, None).0, place.z), sample.right * HALF_WIDTH)
+    };
+    (0..count)
+        .map(|k| {
+            let from = (first + k as f32) * SPACING;
+            let away = from - s;
+            let ((a, left), (b, right)) = (spot(from), spot(from + DASH));
+            let shown = smoothstep(sight, sight * 0.6, away) * smoothstep(NEAREST - 1.0, NEAREST + 8.0, away) * 0.85;
+            let over = speed - ladder.speed(from, crate::rival::LIMIT * CAUTION);
+            Mark {
+                from: a.into(),
+                kind: Print::Guide as u32 as f32,
+                to: b.into(),
+                along: smoothstep(-1.0, 9.0, over),
+                sides: [left.into(), right.into()],
+                strengths: [shown; 2],
+            }
+        })
+        .collect()
 }

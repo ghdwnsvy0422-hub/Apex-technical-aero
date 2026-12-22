@@ -1,7 +1,9 @@
 use crate::canvas::{hex, Area, Canvas, Colour, Face};
 use crate::game::Game;
 use crate::hud::clock;
-use crate::menu::{circuits, Circuit, Item, Menu, Mode, Page, Press};
+use crate::menu::{circuits, Circuit, Item, Menu, Mode, Page, Press, PRESETS};
+use crate::profile::{Profile, Summary};
+use crate::rating::PLACEMENTS;
 use crate::render::Camera;
 use crate::teams::Season;
 use glam::{Vec2, Vec3};
@@ -14,8 +16,21 @@ const TYRES: [(&str, u32); 3] = [("소프트", 0xe8262a), ("미디엄", 0xf2c81e
 const TIMES: [(&str, &str); 3] = [("day", "낮"), ("sunset", "노을"), ("night", "밤")];
 const QUALITIES: [(&str, &str); 4] = [("low", "낮음"), ("medium", "보통"), ("high", "높음"), ("ultra", "최고")];
 
+const PARTS: [[&str; 3]; 4] = [
+    ["저항 줄임", "균형", "다운포스"],
+    ["가속", "균형", "최고 속도"],
+    ["민첩함", "균형", "안정감"],
+    ["출력", "균형", "회수"],
+];
+const STATS: [&str; 5] = ["최고 속도", "가속", "코너", "안정감", "타이어 절약"];
+const RANKS: [&str; 7] = ["브론즈", "실버", "골드", "플래티넘", "다이아몬드", "마스터", "그랜드 챔피언"];
+const SWITCH: [&str; 2] = ["끔", "켬"];
+const GOOD: u32 = 0x4fd08a;
+const BAD: u32 = 0xff7a70;
+
 const FRAME: Vec2 = Vec2::new(1920.0, 1080.0);
 const COVER: f32 = 0.97;
+const PANEL: f32 = 0.965;
 const COLUMN: f32 = 800.0;
 const MARGIN: f32 = 72.0;
 const ROW: f32 = 672.0;
@@ -91,6 +106,11 @@ fn heading(page: Page, mode: Mode) -> &'static str {
         Page::Race => "레이스",
         Page::Free => "자유 주행",
         Page::Settings => "설정",
+        Page::Garage => "차 세팅",
+        Page::Sound => "소리",
+        Page::Aids => "운전 보조",
+        Page::Records => "기록",
+        Page::Result => "레이스 결과",
         Page::Pause if mode == Mode::Race => "레이스 멈춤",
         Page::Pause => "주행 멈춤",
     }
@@ -113,8 +133,8 @@ fn label(item: Item, mode: Mode) -> &'static str {
         Item::Go => "출발",
         Item::Back => "뒤로",
         Item::Quality => "그래픽 품질",
-        Item::Volume => "소리 크기",
-        Item::Mute => "소리",
+        Item::Volume => "전체",
+        Item::Mute => "소리 켜기",
         Item::Units => "속도 단위",
         Item::Frames => "FPS 표시",
         Item::Resume => "계속 달리기",
@@ -122,6 +142,31 @@ fn label(item: Item, mode: Mode) -> &'static str {
         Item::Change if mode == Mode::Race => "레이스 바꾸기",
         Item::Change => "주행 바꾸기",
         Item::Leave => "메인 화면으로",
+        Item::Qualifying => "예선",
+        Item::Garage => "차 세팅",
+        Item::Slot => "세팅",
+        Item::Aero => "공력",
+        Item::Gearbox => "변속기",
+        Item::Suspension => "서스펜션",
+        Item::Energy => "에너지",
+        Item::Wing => "날개 각도",
+        Item::Ratio => "기어비",
+        Item::Balance => "제동 균형",
+        Item::Advise => "엔지니어 추천 쓰기",
+        Item::Sound => "소리",
+        Item::Aids => "운전 보조",
+        Item::Engine => "내 엔진",
+        Item::Others => "다른 차",
+        Item::Effects => "효과음",
+        Item::Crowd => "관중",
+        Item::Preset => "묶음",
+        Item::Brake => "제동 보조",
+        Item::Steer => "조향 보조",
+        Item::Grip => "미끄럼 방지",
+        Item::Line => "주행선 표시",
+        Item::Gears => "변속",
+        Item::Records => "기록",
+        Item::Again => "다시 레이스",
     }
 }
 
@@ -137,13 +182,13 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Tyre if page == Page::Free => "자유 주행에서는 닳지 않고 모양만 다릅니다.",
         Item::Tyre => "소프트는 빠르지만 빨리 닳고, 하드는 느리지만 오래갑니다.",
         Item::Level => "숫자가 클수록 상대가 빠릅니다.",
-        Item::Cars => "내 차까지 더한 수입니다. 맨 뒤에서 출발합니다.",
+        Item::Cars => "내 차까지 더한 수입니다. 예선이 없으면 맨 뒤에서 출발합니다.",
         Item::Laps => "이 서킷의 실제 레이스 거리까지 고를 수 있습니다.",
         Item::Time => "하늘과 조명이 바뀝니다.",
         Item::Go => "이대로 달리기 시작합니다.",
         Item::Back => "이전 화면으로 돌아갑니다.",
         Item::Quality => "높을수록 선명하고 느립니다. 이 화면을 나갈 때 바뀝니다.",
-        Item::Volume => "엔진, 타이어, 바람 소리를 함께 조절합니다.",
+        Item::Volume => "모든 소리를 함께 조절합니다.",
         Item::Mute => "달리는 중에는 K 키로도 바꿀 수 있습니다.",
         Item::Units => "계기판의 속도를 표시하는 단위입니다.",
         Item::Frames => "오른쪽 위에 초당 화면 수를 보여 줍니다.",
@@ -151,14 +196,42 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Restart if mode == Mode::Race => "출발선에서 레이스를 다시 시작합니다.",
         Item::Restart => "출발선에서 다시 달립니다.",
         Item::Change => "서킷, 팀, 타이어를 다시 고릅니다.",
-        Item::Leave => "지금 기록은 남지 않습니다.",
+        Item::Leave if page == Page::Result => "결과는 저장되었습니다.",
+        Item::Leave => "끝내지 않은 레이스는 점수에 넣지 않습니다.",
+        Item::Qualifying => "한 바퀴 기록으로 출발 순서를 정합니다.",
+        Item::Garage => "부품과 세부 조정을 고릅니다.",
+        Item::Slot => "세 가지를 만들어 두고 서킷마다 골라 씁니다.",
+        Item::Aero => "다운포스는 코너가, 저항 줄임은 직선이 빠릅니다.",
+        Item::Gearbox => "코너 탈출이 많으면 가속, 직선이 길면 최고 속도입니다.",
+        Item::Suspension => "민첩하면 느린 코너가, 안정되면 연석과 타이어가 편합니다.",
+        Item::Energy => "출력은 부스트가 세고, 회수는 자주 쓸 수 있습니다.",
+        Item::Wing => "+는 코너, -는 직선에서 빨라집니다.",
+        Item::Ratio => "+는 최고 속도, -는 가속이 좋아집니다.",
+        Item::Balance => "+는 앞바퀴, -는 뒷바퀴로 더 멈춥니다.",
+        Item::Advise => "이 서킷에 맞는 세팅을 골라 조정까지 바꿉니다.",
+        Item::Sound => "엔진, 다른 차, 관중 소리를 따로 조절합니다.",
+        Item::Aids => "브레이크와 핸들을 도와주는 기능입니다.",
+        Item::Engine => "내 차의 엔진, 변속, 터보 소리입니다.",
+        Item::Others => "주변을 달리는 차의 소리입니다.",
+        Item::Effects => "타이어, 바람, 충돌, 신호 소리입니다.",
+        Item::Crowd => "관중석의 함성입니다.",
+        Item::Preset => "보조 기능을 한꺼번에 고릅니다.",
+        Item::Brake => "코너 앞에서 대신 속도를 줄입니다.",
+        Item::Steer => "주행선을 따라가도록 핸들을 도와줍니다.",
+        Item::Grip => "바퀴가 헛돌거나 잠기지 않게 합니다.",
+        Item::Line => "빠른 길과 멈출 곳을 도로 위에 보여 줍니다.",
+        Item::Gears => "수동이면 Q와 E, 게임패드는 LB와 RB로 바꿉니다.",
+        Item::Records => "등급 점수와 서킷마다 가장 빠른 기록입니다.",
+        Item::Again => "예선부터 새 레이스를 시작합니다.",
     }
 }
 
 fn row(item: Item, page: Page) -> (f32, f32) {
     match page {
         Page::Main => (96.0, 48.0),
-        Page::Pause => (84.0, 40.0),
+        Page::Pause | Page::Result => (84.0, 40.0),
+        Page::Race if item == Item::Go => (70.0, 32.0),
+        Page::Race => (56.0, 25.0),
         _ if item == Item::Go => (78.0, 34.0),
         _ => (66.0, 27.0),
     }
@@ -167,7 +240,8 @@ fn row(item: Item, page: Page) -> (f32, f32) {
 fn first_row(page: Page) -> f32 {
     match page {
         Page::Main => 400.0,
-        Page::Pause => 300.0,
+        Page::Pause | Page::Result => 300.0,
+        Page::Records => 850.0,
         _ => 190.0,
     }
 }
@@ -178,7 +252,7 @@ pub fn slots(size: Vec2, menu: &Menu) -> Vec<Slot> {
     let mut y = first_row(page);
     let mut made = Vec::new();
     for &item in menu.items() {
-        if item == Item::Go || (item == Item::Back && page == Page::Settings) {
+        if item == Item::Go || (item == Item::Back && matches!(page, Page::Settings | Page::Sound | Page::Aids)) || item == Item::Advise {
             y += 22.0;
         }
         let height = row(item, page).0;
@@ -243,6 +317,8 @@ pub struct View<'a> {
     pub pad: bool,
     pub standing: Option<&'a Standing>,
     pub season: &'a Season,
+    pub profile: &'a Profile,
+    pub summary: Option<&'a Summary>,
 }
 
 impl View<'_> {
@@ -269,7 +345,7 @@ impl View<'_> {
             Page::Main => {
                 canvas.text(title, grid.at(MARGIN - 8.0, 300.0), Face::Number, 230.0 * u, 0.0, white);
             }
-            Page::Pause => {
+            Page::Pause | Page::Result => {
                 canvas.text(title, grid.at(MARGIN, 220.0), Face::Title, 64.0 * u, 0.0, white);
             }
             _ => {
@@ -283,7 +359,14 @@ impl View<'_> {
         canvas.text(advice, grid.at(MARGIN, 960.0), Face::Text, 24.0 * u, 0.0, white);
         self.hints(canvas, page, grid, soft);
         match page {
-            Page::Main | Page::Settings => self.entry(canvas, menu, grid, tint),
+            Page::Main | Page::Settings | Page::Sound | Page::Aids => self.entry(canvas, menu, grid, tint),
+            Page::Garage => self.garage(canvas, menu, grid, tint),
+            Page::Records => self.records(canvas, grid, tint),
+            Page::Result => {
+                if let Some(summary) = self.summary {
+                    self.result(canvas, summary, grid, tint);
+                }
+            }
             Page::Race | Page::Free => self.circuit(canvas, menu.settings.circuit(), grid, tint),
             Page::Pause => {
                 if let Some(standing) = self.standing {
@@ -295,8 +378,8 @@ impl View<'_> {
 
     fn hints(&self, canvas: &mut Canvas, page: Page, grid: Grid, colour: Colour) {
         let keys = if self.pad { ["↑↓", "←→", "A", "B"] } else { ["↑↓", "←→", "Enter", "Esc"] };
-        let change = !matches!(page, Page::Main | Page::Pause);
-        let back = if page == Page::Pause { "계속" } else { "뒤로" };
+        let change = !matches!(page, Page::Main | Page::Pause | Page::Result | Page::Records);
+        let back = if page == Page::Pause { "계속" } else if page == Page::Result { "닫기" } else { "뒤로" };
         let u = grid.unit;
         let mut x = MARGIN * u;
         let baseline = grid.at(0.0, 1012.0).y;
@@ -356,9 +439,21 @@ impl View<'_> {
             Item::Laps => plain(&format!("{}바퀴", chosen.laps)),
             Item::Time => plain(named(&TIMES, &chosen.time)),
             Item::Quality => plain(named(&QUALITIES, &chosen.quality)),
-            Item::Mute => plain(if chosen.muted { "끔" } else { "켬" }),
+            Item::Mute => plain(SWITCH[!chosen.muted as usize]),
+            Item::Qualifying => plain(SWITCH[chosen.qualifying as usize]),
+            Item::Brake => plain(SWITCH[chosen.aids.brake as usize]),
+            Item::Steer => plain(SWITCH[chosen.aids.steer as usize]),
+            Item::Grip => plain(SWITCH[chosen.aids.grip as usize]),
+            Item::Line => plain(SWITCH[chosen.aids.line as usize]),
+            Item::Gears => plain(["수동", "자동"][chosen.aids.gears as usize]),
+            Item::Preset => plain(PRESETS.iter().find(|(_, aids)| aids() == chosen.aids).map_or("직접 고름", |(name, _)| name)),
+            Item::Slot => plain(&format!("{}번", chosen.slot + 1)),
+            Item::Aero => plain(PARTS[0][chosen.setup().aero]),
+            Item::Gearbox => plain(PARTS[1][chosen.setup().gearbox]),
+            Item::Suspension => plain(PARTS[2][chosen.setup().suspension]),
+            Item::Energy => plain(PARTS[3][chosen.setup().energy]),
             Item::Units => plain(if chosen.miles { "mph" } else { "km/h" }),
-            Item::Frames => plain(if chosen.frames { "켬" } else { "끔" }),
+            Item::Frames => plain(SWITCH[chosen.frames as usize]),
             Item::Team | Item::Driver | Item::Tyre => {
                 let driver = &team.drivers[chosen.driver];
                 let (text, lead) = match item {
@@ -378,8 +473,34 @@ impl View<'_> {
                 }
                 canvas.text(text, Vec2::new(x + lead + gap, baseline), Face::Title, size, 0.0, white);
             }
-            Item::Level | Item::Volume => {
-                let value = if item == Item::Level { chosen.level } else { chosen.volume as f32 };
+            Item::Wing | Item::Ratio | Item::Balance => {
+                let setup = chosen.setup();
+                let value = match item {
+                    Item::Wing => setup.wing,
+                    Item::Ratio => setup.ratio,
+                    _ => setup.balance,
+                };
+                let number = size * 2.0;
+                let half = (room.w - number) * 0.5 - size * 0.4;
+                let centre = room.x + size * 0.4 + half;
+                canvas.fill(Area::new(centre - half, middle.y - size * 0.16, half * 2.0, size * 0.32), hex(WHITE, 0.16));
+                if value != 0.0 {
+                    canvas.fill(Area::new(centre + (value * half).min(0.0), middle.y - size * 0.16, value.abs() * half, size * 0.32), tint);
+                }
+                canvas.fill(Area::new(centre - 1.0, middle.y - size * 0.36, 2.0, size * 0.72), white);
+                let steps = (value * 4.0).round() as i32;
+                let shown = if steps > 0 { format!("+{steps}") } else { steps.to_string() };
+                canvas.text(&shown, Vec2::new(room.x + room.w - size * 0.3, baseline), Face::Number, size * 1.2, 1.0, white);
+            }
+            Item::Level | Item::Volume | Item::Engine | Item::Others | Item::Effects | Item::Crowd => {
+                let value = match item {
+                    Item::Level => chosen.level,
+                    Item::Volume => chosen.volume as f32,
+                    Item::Engine => chosen.engine as f32,
+                    Item::Others => chosen.others as f32,
+                    Item::Effects => chosen.effects as f32,
+                    _ => chosen.crowd as f32,
+                };
                 let number = size * 2.4;
                 let bar = Area::new(room.x + size * 0.4, middle.y - size * 0.16, room.w - number - size * 0.4, size * 0.32);
                 canvas.fill(bar, hex(WHITE, 0.16));
@@ -407,7 +528,7 @@ impl View<'_> {
         let u = grid.unit;
         let (w, h) = (600.0, 560.0);
         let x = grid.from_right(MARGIN + w);
-        canvas.fill(grid.area(x, 72.0, w, h), hex(NIGHT, 0.93));
+        canvas.fill(grid.area(x, 72.0, w, h), hex(NIGHT, PANEL));
         self.outline(canvas, circuit, grid.area(x + 60.0, 108.0, w - 120.0, 326.0), u, tint);
         let inset = x + 36.0;
         let size = canvas.fit(&circuit.name, Face::Title, 34.0 * u, (w - 72.0) * u);
@@ -433,7 +554,7 @@ impl View<'_> {
         let digits = canvas.width(&number, Face::Number, 170.0 * u) / u;
         let words = canvas.width(&driver.name, Face::Title, 44.0 * u).max(canvas.width(&team.short, Face::Text, 27.0 * u)) / u;
         let wide = digits + words + 100.0;
-        canvas.fill(grid.area(right - wide, 72.0, wide, 190.0), hex(NIGHT, 0.93));
+        canvas.fill(grid.area(right - wide, 72.0, wide, 190.0), hex(NIGHT, PANEL));
         canvas.text(&number, grid.at(right - 34.0, 222.0), Face::Number, 170.0 * u, 1.0, tint);
         let edge = right - 34.0 - digits - 32.0;
         canvas.text(&driver.name, grid.at(edge, 166.0), Face::Title, 44.0 * u, 1.0, hex(WHITE, 1.0));
@@ -451,11 +572,132 @@ impl View<'_> {
         lines.push(("가장 빠른 바퀴", standing.best.map_or("-:--.---".into(), clock)));
         let w = 600.0;
         let x = grid.from_right(MARGIN + w);
-        canvas.fill(grid.area(x, 236.0, w, 40.0 + lines.len() as f32 * 74.0), hex(NIGHT, 0.93));
+        canvas.fill(grid.area(x, 236.0, w, 40.0 + lines.len() as f32 * 74.0), hex(NIGHT, PANEL));
         for (k, (name, value)) in lines.into_iter().enumerate() {
             let y = 306.0 + k as f32 * 74.0;
             canvas.text(name, grid.at(x + 36.0, y), Face::Text, 25.0 * u, 0.0, hex(SOFT, 1.0));
             canvas.text(&value, grid.at(x + w - 36.0, y + 3.0), Face::Number, 48.0 * u, 1.0, hex(WHITE, 1.0));
+        }
+    }
+
+    fn garage(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
+        let u = grid.unit;
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        let (w, h) = (452.0, 330.0);
+        let x = grid.from_right(MARGIN + w * 2.0 + 20.0);
+        let inset = x + 28.0;
+        canvas.fill(grid.area(x, 72.0, w, h), hex(NIGHT, PANEL));
+        for (k, (name, value)) in STATS.iter().zip(menu.settings.setup().stats()).enumerate() {
+            let y = 128.0 + k as f32 * 58.0;
+            canvas.text(name, grid.at(inset, y), Face::Text, 25.0 * u, 0.0, soft);
+            let bar = grid.area(x + 180.0, y - 16.0, w - 208.0, 14.0);
+            canvas.fill(bar, hex(WHITE, 0.16));
+            canvas.fill(Area { w: bar.w * value.clamp(0.02, 1.0), ..bar }, tint);
+            canvas.fill(Area::new(bar.middle().x - 1.0, bar.y - 5.0 * u, 2.0, bar.h + 10.0 * u), white);
+        }
+        let Some(advice) = menu.advice() else { return };
+        let x = x + w + 20.0;
+        let inset = x + 28.0;
+        canvas.fill(grid.area(x, 72.0, w, h), hex(NIGHT, PANEL));
+        let title = format!("엔지니어: {}번 세팅을 추천합니다", advice.pick + 1);
+        let size = canvas.fit(&title, Face::Title, 32.0 * u, (w - 56.0) * u);
+        canvas.text(&title, grid.at(inset, 132.0), Face::Title, size, 0.0, white);
+        let straights = if advice.straights == 0 { "긴 직선이 없습니다".to_string() } else { format!("긴 직선이 {}개 있습니다", advice.straights) };
+        let wing = match advice.setup.wing {
+            w if w < 0.0 => "날개를 낮추면 직선에서 추월하기 쉽습니다.",
+            w if w > 0.0 => "날개를 세우면 코너에서 더 벌 수 있습니다.",
+            _ => "날개는 가운데가 가장 빠릅니다.",
+        };
+        let lines = [menu.settings.circuit().name.clone(), format!("{straights}. 평균 시속 {:.0}km입니다.", advice.mean), wing.to_string(), format!("예상 기록 {}", clock(advice.lap))];
+        for (k, line) in lines.iter().enumerate() {
+            let size = canvas.fit(line, Face::Text, 24.0 * u, (w - 56.0) * u);
+            canvas.text(line, grid.at(inset, 192.0 + k as f32 * 55.0), Face::Text, size, 0.0, if k == 0 { soft } else { white });
+        }
+    }
+
+    fn records(&self, canvas: &mut Canvas, grid: Grid, tint: Colour) {
+        let u = grid.unit;
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        let rating = &self.profile.rating;
+        let tier = rating.tier().map_or(format!("등급까지 {}번", PLACEMENTS.saturating_sub(rating.races)), |tier| RANKS[tier as usize].to_string());
+        canvas.text("등급 점수", grid.at(MARGIN, 232.0), Face::Text, 25.0 * u, 0.0, soft);
+        canvas.text(&format!("{:.0}", rating.value), grid.at(MARGIN, 356.0), Face::Number, 130.0 * u, 0.0, white);
+        canvas.text(&tier, grid.at(MARGIN + ROW, 352.0), Face::Title, 44.0 * u, 1.0, tint);
+        let podiums = self.profile.podiums;
+        for (k, (name, value)) in [("레이스", self.profile.races), ("우승", self.profile.wins), ("3위 안", podiums)].into_iter().enumerate() {
+            let y = 456.0 + k as f32 * 74.0;
+            canvas.text(name, grid.at(MARGIN, y), Face::Text, 27.0 * u, 0.0, soft);
+            canvas.text(&value.to_string(), grid.at(MARGIN + ROW, y + 3.0), Face::Number, 48.0 * u, 1.0, white);
+        }
+        let w = 900.0;
+        let x = grid.from_right(MARGIN + w);
+        let high = 34.0;
+        canvas.fill(grid.area(x, 72.0, w, 84.0 + circuits().len() as f32 * high), hex(NIGHT, PANEL));
+        for (name, at, align) in [("서킷", 28.0, 0.0), ("가장 빠른 바퀴", 690.0, 1.0), ("가장 높은 순위", w - 28.0, 1.0)] {
+            canvas.text(name, grid.at(x + at, 112.0), Face::Text, 20.0 * u, align, soft);
+        }
+        for (k, circuit) in circuits().iter().enumerate() {
+            let y = 150.0 + k as f32 * high;
+            let record = self.profile.circuits.get(&circuit.id).copied().unwrap_or_default();
+            let colour = if record.lap.is_some() || record.place.is_some() { white } else { hex(SOFT, 0.55) };
+            let size = canvas.fit(&circuit.name, Face::Text, 21.0 * u, 470.0 * u);
+            canvas.text(&circuit.name, grid.at(x + 28.0, y), Face::Text, size, 0.0, colour);
+            canvas.text(&record.lap.map_or("-:--.---".into(), clock), grid.at(x + 690.0, y), Face::Number, 27.0 * u, 1.0, colour);
+            canvas.text(&record.place.map_or("-".into(), |place| format!("{place}위")), grid.at(x + w - 28.0, y), Face::Title, 21.0 * u, 1.0, colour);
+        }
+    }
+
+    fn result(&self, canvas: &mut Canvas, summary: &Summary, grid: Grid, tint: Colour) {
+        let u = grid.unit;
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        let report = &summary.report;
+        let (w, table) = (500.0, 420.0);
+        let x = grid.from_right(MARGIN + table);
+        let high = 38.0;
+        canvas.fill(grid.area(x, 72.0, table, 36.0 + summary.rows.len() as f32 * high), hex(NIGHT, PANEL));
+        for (k, row) in summary.rows.iter().enumerate() {
+            let y = 116.0 + k as f32 * high;
+            if row.player {
+                canvas.fill(grid.area(x, y - 28.0, table, high), hex(WHITE, 0.12));
+            }
+            canvas.text(&(k + 1).to_string(), grid.at(x + 60.0, y), Face::Number, 28.0 * u, 1.0, white);
+            let [r, g, b] = row.colour;
+            canvas.fill(grid.area(x + 76.0, y - 21.0, 6.0, 23.0), [r, g, b, 1.0]);
+            canvas.text(&row.code, grid.at(x + 98.0, y), Face::Number, 28.0 * u, 0.0, white);
+            canvas.text(&row.time, grid.at(x + table - 24.0, y), Face::Number, 28.0 * u, 1.0, if row.player { white } else { soft });
+        }
+        let x = x - 20.0 - w;
+        let inset = x + 32.0;
+        let room = (w - 64.0) * u;
+        canvas.fill(grid.area(x, 72.0, w, 236.0), hex(NIGHT, PANEL));
+        let wide = canvas.text(&report.place.to_string(), grid.at(inset, 210.0), Face::Number, 150.0 * u, 0.0, tint) / u;
+        canvas.text(&format!("위 / {}대", report.of), grid.at(inset + wide + 14.0, 206.0), Face::Title, 34.0 * u, 0.0, white);
+        canvas.text("가장 빠른 바퀴", grid.at(inset, 274.0), Face::Text, 23.0 * u, 0.0, soft);
+        let best = report.best.map_or("-:--.---".into(), clock);
+        canvas.text(&best, grid.at(x + w - 32.0, 276.0), Face::Number, 38.0 * u, 1.0, if summary.record { hex(GOOD, 1.0) } else { white });
+        let mut y = 328.0;
+        if let Some(gained) = summary.gained {
+            canvas.fill(grid.area(x, y, w, 90.0), hex(NIGHT, PANEL));
+            canvas.text("등급 점수", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
+            let sign = format!("{gained:+.0}");
+            let end = x + w - 32.0;
+            let used = canvas.text(&sign, grid.at(end, y + 60.0), Face::Number, 40.0 * u, 1.0, hex(if gained < 0.0 { BAD } else { GOOD }, 1.0)) / u;
+            canvas.text(&format!("{:.0}", self.profile.rating.value), grid.at(end - used - 22.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
+            y += 110.0;
+        }
+        canvas.fill(grid.area(x, y, w, 196.0), hex(NIGHT, PANEL));
+        let ahead = summary.ahead.as_deref().unwrap_or("-");
+        let lines = match &report.worst {
+            Some(loss) => {
+                [format!("가장 손해 본 곳: {}번 코너", loss.turn), format!("{ahead}보다 바퀴마다 {:.2}초 느렸습니다.", loss.seconds), loss.tip.text().to_string()]
+            }
+            None if report.best.is_none() => ["코너 비교".to_string(), "끝까지 달린 바퀴가 없어".to_string(), "비교할 기록이 없습니다.".to_string()],
+            None => ["손해 본 코너가 없습니다".to_string(), format!("{ahead}보다 느린 곳이 없었습니다."), "이대로 달리세요.".to_string()],
+        };
+        for (k, line) in lines.iter().enumerate() {
+            let (face, size) = if k == 0 { (Face::Title, 29.0) } else { (Face::Text, 24.0) };
+            let size = canvas.fit(line, face, size * u, room);
+            canvas.text(line, grid.at(inset, y + 56.0 + k as f32 * 50.0), face, size, 0.0, white);
         }
     }
 

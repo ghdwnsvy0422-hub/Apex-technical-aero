@@ -2,14 +2,8 @@ use crate::rival::Course;
 use crate::sim::{cornering, pull};
 use serde::{Deserialize, Serialize};
 
-pub const PARTS: [&str; 4] = ["AERO", "GEARBOX", "SUSPENSION", "ENERGY"];
-pub const CHOICES: [[&str; 3]; 4] = [
-    ["LOW DRAG", "BALANCED", "DOWNFORCE"],
-    ["ACCELERATION", "BALANCED", "TOP SPEED"],
-    ["AGILE", "BALANCED", "STABLE"],
-    ["POWER", "BALANCED", "RECOVERY"],
-];
-pub const STATS: [&str; 5] = ["TOP SPEED", "ACCELERATION", "CORNERING", "STABILITY", "TYRE CARE"];
+pub const PARTS: usize = 4;
+pub const STATS: usize = 5;
 const DRIVING: f32 = 61.0;
 const TURNING: f32 = 42.0;
 const TRIMS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
@@ -83,26 +77,39 @@ impl Setup {
         }
     }
 
-    pub fn tune(&self) -> Tune {
+    pub fn sane(&self) -> Setup {
         let trim = |value: f32| if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
-        let of = |values: [f32; 3], choice: usize| values[choice.min(2)];
-        let ratio = trim(self.ratio);
-        Tune {
-            downforce: of([0.94, 1.0, 1.06], self.aero) * (1.0 + 0.015 * trim(self.wing)),
-            drag: of([0.89, 1.0, 1.11], self.aero) * (1.0 + 0.0275 * trim(self.wing)),
-            gearing: of([1.06, 1.0, 0.95], self.gearbox) * (1.0 - 0.02 * ratio),
-            thrust: of([0.11, 0.0, -0.11], self.gearbox) - 0.03 * ratio,
-            mechanical: of([0.02, 0.0, -0.02], self.suspension),
-            springs: of([1.15, 1.0, 0.88], self.suspension),
-            kerbs: of([0.93, 1.0, 1.05], self.suspension),
-            wear: of([1.07, 1.0, 0.92], self.suspension),
-            surge: of([1.35, 1.0, 0.80], self.energy),
-            recovery: of([0.82, 1.0, 1.25], self.energy),
-            balance: 0.03 * trim(self.balance),
+        Setup {
+            aero: self.aero.min(2),
+            gearbox: self.gearbox.min(2),
+            suspension: self.suspension.min(2),
+            energy: self.energy.min(2),
+            wing: trim(self.wing),
+            ratio: trim(self.ratio),
+            balance: trim(self.balance),
         }
     }
 
-    pub fn stats(&self) -> [f32; 5] {
+    pub fn tune(&self) -> Tune {
+        let safe = self.sane();
+        let of = |values: [f32; 3], choice: usize| values[choice];
+        let ratio = safe.ratio;
+        Tune {
+            downforce: of([0.94, 1.0, 1.06], safe.aero) * (1.0 + 0.015 * safe.wing),
+            drag: of([0.89, 1.0, 1.11], safe.aero) * (1.0 + 0.0275 * safe.wing),
+            gearing: of([1.06, 1.0, 0.95], safe.gearbox) * (1.0 - 0.02 * ratio),
+            thrust: of([0.11, 0.0, -0.11], safe.gearbox) - 0.03 * ratio,
+            mechanical: of([0.02, 0.0, -0.02], safe.suspension),
+            springs: of([1.15, 1.0, 0.88], safe.suspension),
+            kerbs: of([0.93, 1.0, 1.05], safe.suspension),
+            wear: of([1.07, 1.0, 0.92], safe.suspension),
+            surge: of([1.35, 1.0, 0.80], safe.energy),
+            recovery: of([0.82, 1.0, 1.25], safe.energy),
+            balance: 0.03 * safe.balance,
+        }
+    }
+
+    pub fn stats(&self) -> [f32; STATS] {
         let tune = self.tune();
         let plain = Tune::default();
         let against = |value: f32, usual: f32, reach: f32| (0.5 + (value / usual - 1.0) / reach * 0.5).clamp(0.0, 1.0);
@@ -135,7 +142,8 @@ pub struct Advice {
     pub pick: usize,
     pub setup: Setup,
     pub lap: f32,
-    pub reason: String,
+    pub straights: usize,
+    pub mean: f32,
 }
 
 fn trimmed(course: &Course, setup: Setup) -> (Setup, f32) {
@@ -182,17 +190,5 @@ pub fn advise(course: &Course, kit: &Kit) -> Advice {
         .enumerate()
         .min_by(|a, b| a.1 .1.total_cmp(&b.1 .1))
         .expect("three setups");
-    let straights = course.straights(LONG_STRAIGHT);
-    let mean = course.length / lap * 3.6;
-    let wing = match setup.wing {
-        w if w < 0.0 => "LESS WING HELPS OVERTAKING",
-        w if w > 0.0 => "MORE WING PAYS IN THE CORNERS",
-        _ => "THE WING STAYS IN THE MIDDLE",
-    };
-    let place = match straights {
-        0 => format!("NO LONG STRAIGHT, {mean:.0} KM/H ON AVERAGE"),
-        1 => format!("ONE LONG STRAIGHT, {mean:.0} KM/H ON AVERAGE"),
-        n => format!("{n} LONG STRAIGHTS, {mean:.0} KM/H ON AVERAGE"),
-    };
-    Advice { pick, setup, lap, reason: format!("{place}. {wing}.") }
+    Advice { pick, setup, lap, straights: course.straights(LONG_STRAIGHT), mean: course.length / lap * 3.6 }
 }

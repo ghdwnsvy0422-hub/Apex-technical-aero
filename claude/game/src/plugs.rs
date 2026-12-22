@@ -88,6 +88,9 @@ fn translate(device: usize, event: EventType) -> Option<Signal> {
     let button = |button: Button, code: gilrs::ev::Code, down: bool| {
         let part = match button {
             Button::North => Part::View,
+            Button::West => Part::Pit,
+            Button::RightTrigger => Part::ShiftUp,
+            Button::LeftTrigger => Part::ShiftDown,
             Button::Select => Part::Reset,
             Button::South => Part::Accept,
             Button::East => Part::Back,

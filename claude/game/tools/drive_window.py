@@ -335,15 +335,26 @@ def menu(session, pictures):
     session.xdo("key", "Right")
     for _ in range(3):
         session.xdo("key", "s")
-    for key in ["Up", "Up", "Right", "Right", "Down", "Down", "Down", "d", "Down", "Left", "Down", "Left", "Down", "Right"]:
+    for key in ["Up", "Up", "Right", "Right", "Down", "Down", "Down", "d", "Down", "Left", "Down", "Left", "Down", "Right", "Down", "Down"]:
         session.xdo("key", key)
-    wanted = {"circuit": "melbourne", "team": 2, "driver": 0, "tyre": 0, "level": 65.0, "cars": 7, "laps": 4, "time": "sunset"}
+    wanted = {"circuit": "melbourne", "team": 2, "driver": 0, "tyre": 0, "level": 65.0, "cars": 7, "laps": 4, "time": "sunset", "qualifying": True}
     session.wait(lambda: {k: saved(session).get(k) for k in wanted} == wanted, 20, f"{wanted} to be saved")
     session.wait(lambda: session.frame["team"] == "2" and session.frame["sky"] == "sunset", 60, "the scene to follow the choices")
     if session.frame["time"] != clock or session.frame["track"] != "aurora_speedway":
         raise SystemExit(f"the menu moved the race: {session.frame}")
     picture("race")
-    print("choices ok")
+    print("choices ok", flush=True)
+    page(session, "Return", to="Garage")
+    session.xdo("key", "Down", "Right")
+    session.wait(lambda: saved(session)["kit"]["setups"][1]["aero"] == 2, 20, "the setup to be saved")
+    picture("garage")
+    page(session, "Up", "Up", "Up", "Return", to="Garage")
+    session.wait(lambda: saved(session)["slot"] != 1 or any(setup["wing"] or setup["ratio"] for setup in saved(session)["kit"]["setups"]), 20, "the advice to be taken")
+    page(session, "Escape", to="Race")
+    session.xdo("key", "Up", "Right", "Down")
+    wanted["qualifying"] = False
+    session.wait(lambda: saved(session)["qualifying"] is False, 20, "qualifying to be switched off")
+    print("garage ok")
     session.xdo("key", "Down", "Return")
     if pictures:
         time.sleep(2.5)
@@ -351,6 +362,10 @@ def menu(session, pictures):
     page(session, to="None")
     if session.frame["track"] != "melbourne" or session.frame["cars"] != "7" or session.frame["level"] != "65":
         raise SystemExit(f"the race does not match the choices: {session.frame}")
+    if float(session.frame["waiting"]) < 1:
+        raise SystemExit(f"no time to choose tyres: {session.frame}")
+    session.xdo("key", "Return")
+    session.wait(lambda: float(session.frame["waiting"]) == 0, 10, "enter to start the lights")
     session.wait(lambda: session.frame["phase"] == "Green", 90, "the lights to go out")
     session.hold({"w"})
     session.wait(lambda: float(session.frame["kph"]) > 40, 60, "speed")
@@ -382,9 +397,13 @@ def menu(session, pictures):
                 session.send("Button", device=1, code=pad[part], down=down, part=part)
         session.wait(lambda: session.frame["page"] == to, 120, f"the {to} page after {parts}")
 
-    tap("Down", "Down", "Accept", to="Settings")
-    tap("Down", "Right", "Back", to="Main")
+    tap("Down", "Down", "Down", "Accept", to="Settings")
+    tap("Down", "Down", "Down", "Accept", to="Sound")
+    tap("Right", "Back", to="Settings")
+    tap("Back", to="Main")
     session.wait(lambda: saved(session).get("volume") == 85, 20, "the volume to be saved")
+    tap("Up", "Accept", to="Records")
+    tap("Back", to="Main")
     tap("Up", "Accept", to="Free")
     session.axis(1, 1, -1, "Along")
     session.axis(1, 1, 0, "Along")
@@ -399,7 +418,7 @@ def menu(session, pictures):
     middle(session, 402, 452)
     session.xdo("click", 1)
     session.wait(lambda: session.frame["page"] == "Race", 20, "a click to open the race page")
-    middle(session, 718, 490)
+    middle(session, 718, 442)
     session.xdo("click", 1)
     session.wait(lambda: saved(session).get("level") == 70, 20, "a click on the arrow to raise the level")
     page(session, "Escape", to="Main")

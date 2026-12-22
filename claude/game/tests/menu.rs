@@ -5,6 +5,9 @@ use apex::input::{menu_key, Command, Keyboard};
 use apex::menu::{circuits, Act, Item, Menu, Mode, Page, Press, Repeat, Settings};
 use apex::pads::{Devices, Part, Signal};
 use apex::pages::{hit, slots, stage, Standing, View};
+use apex::profile::{Line, Outcome, Profile, Summary};
+use apex::report::{Loss, Report, Tip};
+use apex::setup::Setup;
 use apex::store::Store;
 use apex::teams::Season;
 use apex::track::Track;
@@ -12,7 +15,9 @@ use glam::{Mat4, Vec2, Vec3};
 use serde_json::json;
 use winit::keyboard::KeyCode;
 
-const PAGES: [Page; 5] = [Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause];
+const PAGES: [Page; 10] = [
+    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result,
+];
 const SIZES: [(f32, f32); 7] = [(1280.0, 720.0), (1920.0, 1080.0), (3840.0, 2160.0), (3440.0, 1440.0), (5120.0, 1440.0), (1024.0, 768.0), (800.0, 1200.0)];
 
 fn menu() -> Menu {
@@ -38,11 +43,33 @@ fn standing() -> Standing {
     Standing { place: Some((22, 22)), lap: 57, laps: Some(70), current: 754.123, best: Some(83.456) }
 }
 
+fn raced() -> Profile {
+    let mut profile = Profile::default();
+    for (id, _) in BUNDLED {
+        for place in [21, 22] {
+            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0 });
+        }
+    }
+    profile.rating.value = 2088.0;
+    profile
+}
+
+fn summary() -> Summary {
+    let line = |k: usize| Line { code: "HUL".into(), colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21 };
+    Summary {
+        report: Report { place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { turn: 18, seconds: 0.88, tip: Tip::BrakeEarlier }) },
+        rows: (0..22).map(line).collect(),
+        ahead: Some("HUL".into()),
+        gained: Some(-28.4),
+        record: true,
+    }
+}
+
 #[test]
 fn a_fresh_menu_starts_a_race_or_a_free_drive() {
     let mut menu = menu();
     assert_eq!(menu.page(), Some(Page::Main));
-    assert_eq!(menu.items(), [Item::Race, Item::Free, Item::Settings, Item::Quit]);
+    assert_eq!(menu.items(), [Item::Race, Item::Free, Item::Records, Item::Settings, Item::Quit]);
     assert_eq!(choose(&mut menu, Item::Race), None);
     assert_eq!(menu.page(), Some(Page::Race));
     assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(Mode::Race)));
@@ -50,7 +77,7 @@ fn a_fresh_menu_starts_a_race_or_a_free_drive() {
     let mut menu = Menu::new(Settings::default());
     choose(&mut menu, Item::Free);
     assert_eq!(menu.page(), Some(Page::Free));
-    for item in [Item::Level, Item::Cars, Item::Laps] {
+    for item in [Item::Level, Item::Cars, Item::Laps, Item::Qualifying] {
         assert!(!menu.items().contains(&item));
     }
     assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(Mode::Free)));
@@ -137,7 +164,14 @@ fn choices_step_and_stay_inside_their_limits() {
     assert_eq!(ends(&mut menu, Item::Laps, |s| s.laps as f32), (1.0, 1.0, most));
     menu.press(Press::Back);
     choose(&mut menu, Item::Settings);
+    choose(&mut menu, Item::Sound);
     assert_eq!(ends(&mut menu, Item::Volume, |s| s.volume as f32), (5.0, 0.0, 100.0));
+    for item in [Item::Engine, Item::Others, Item::Effects, Item::Crowd] {
+        to(&mut menu, item);
+        menu.press(Press::Left);
+    }
+    let chosen = &menu.settings;
+    assert_eq!([chosen.engine, chosen.others, chosen.effects, chosen.crowd], [95; 4]);
 }
 
 #[test]
@@ -167,6 +201,7 @@ fn every_circuit_team_and_time_can_be_reached_and_wraps() {
     menu.press(Press::Back);
     choose(&mut menu, Item::Settings);
     assert_eq!(round(&mut menu, Item::Quality, |s| s.quality.clone()).len(), 4);
+    choose(&mut menu, Item::Sound);
     let muted = menu.settings.muted;
     choose(&mut menu, Item::Mute);
     assert_ne!(menu.settings.muted, muted);
@@ -319,7 +354,7 @@ fn the_mouse_finds_every_row_and_its_arrows() {
                 menu.point(slot.item);
                 assert_eq!(menu.item(), Some(slot.item));
             }
-            assert_eq!(hit(size, &menu, Vec2::new(w * 0.7, h * 0.8)), None);
+            assert_eq!(hit(size, &menu, Vec2::new(w * 0.9, h * 0.8)), None);
         }
     }
 }
@@ -338,6 +373,7 @@ fn inspect(canvas: &Canvas, size: Vec2, what: &str) {
 fn nothing_overlaps_or_leaves_the_screen() {
     let season = Season::load().unwrap();
     let mut canvas = Canvas::new().unwrap();
+    let (profile, summary) = (raced(), summary());
     for (k, circuit) in circuits().iter().enumerate() {
         let size = Vec2::from(SIZES[k % SIZES.len()]);
         let settings = Settings { circuit: circuit.id.clone(), team: k % 11, driver: k % 2, level: 100.0, cars: 22, laps: circuit.laps, volume: 100, ..Default::default() };
@@ -348,14 +384,14 @@ fn nothing_overlaps_or_leaves_the_screen() {
                 for item in menu.items() {
                     menu.point(*item);
                     canvas.begin();
-                    View { size, pad, standing: Some(&standing()), season: &season }.draw(&mut canvas, &menu);
+                    View { size, pad, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary) }.draw(&mut canvas, &menu);
                     assert!(canvas.written.len() > 4);
                     inspect(&canvas, size, &format!("{page:?} {item:?} {}", circuit.id));
                 }
             }
         }
         canvas.begin();
-        View { size, pad: false, standing: None, season: &season }.loading(&mut canvas, circuit, 1.5);
+        View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None }.loading(&mut canvas, circuit, 1.5);
         inspect(&canvas, size, "loading");
     }
 }
@@ -412,4 +448,90 @@ fn the_swinging_camera_keeps_the_car_beside_the_menu_and_stays_on_the_track() {
             }
         }
     }
+}
+
+#[test]
+fn the_garage_keeps_three_setups() {
+    let mut menu = menu();
+    choose(&mut menu, Item::Race);
+    choose(&mut menu, Item::Garage);
+    assert_eq!(menu.page(), Some(Page::Garage));
+    let before = menu.settings.kit.clone();
+    to(&mut menu, Item::Slot);
+    menu.press(Press::Right);
+    let slot = menu.settings.slot;
+    for (item, part) in [(Item::Aero, 0), (Item::Gearbox, 1), (Item::Suspension, 2), (Item::Energy, 3)] {
+        to(&mut menu, item);
+        menu.press(Press::Right);
+        assert_eq!(menu.settings.setup().get(part), (before.setups[slot].get(part) + 1) % 3);
+    }
+    for item in [Item::Wing, Item::Ratio, Item::Balance] {
+        to(&mut menu, item);
+        (0..20).for_each(|_| assert_eq!(menu.press(Press::Right), None));
+    }
+    let made = *menu.settings.setup();
+    assert_eq!((made.wing, made.ratio, made.balance), (1.0, 1.0, 1.0));
+    for other in (0..3).filter(|other| *other != slot) {
+        assert_eq!(menu.settings.kit.setups[other], before.setups[other]);
+    }
+    menu.press(Press::Back);
+    assert_eq!((menu.page(), menu.item()), (Some(Page::Race), Some(Item::Garage)));
+}
+
+#[test]
+fn the_engineer_picks_a_setup_for_the_circuit() {
+    let picked = |circuit: &str| {
+        let mut menu = Menu::new(Settings { circuit: circuit.into(), ..Default::default() });
+        choose(&mut menu, Item::Race);
+        choose(&mut menu, Item::Garage);
+        let advice = menu.advice().unwrap().clone();
+        assert_eq!(choose(&mut menu, Item::Advise), None);
+        assert_eq!(menu.page(), Some(Page::Garage));
+        assert_eq!((menu.settings.slot, *menu.settings.setup()), (advice.pick, advice.setup));
+        advice.pick
+    };
+    assert_eq!((picked("monza"), picked("monaco")), (0, 2));
+}
+
+#[test]
+fn a_preset_sets_every_aid_and_single_aids_make_it_custom() {
+    let mut menu = menu();
+    choose(&mut menu, Item::Settings);
+    choose(&mut menu, Item::Aids);
+    let aids = |menu: &Menu| { let a = menu.settings.aids; [a.brake, a.steer, a.grip, a.line] };
+    to(&mut menu, Item::Preset);
+    menu.press(Press::Left);
+    assert_eq!(aids(&menu), [true; 4]);
+    menu.press(Press::Left);
+    assert_eq!(aids(&menu), [false; 4]);
+    choose(&mut menu, Item::Line);
+    assert_eq!(aids(&menu), [false, false, false, true]);
+    to(&mut menu, Item::Preset);
+    menu.press(Press::Right);
+    assert_eq!(aids(&menu), [true; 4]);
+}
+
+#[test]
+fn a_finished_race_shows_its_result_and_can_be_run_again() {
+    for (item, act, after) in [(Item::Again, Some(Act::Restart), None), (Item::Leave, Some(Act::Leave), Some(Page::Main)), (Item::Change, None, Some(Page::Race))] {
+        let mut menu = Menu::driving(Settings::default(), Mode::Race);
+        menu.open(Page::Result);
+        assert!(menu.is_paused());
+        assert_eq!(choose(&mut menu, item), act);
+        assert_eq!(menu.page(), after);
+    }
+    let mut menu = Menu::driving(Settings::default(), Mode::Race);
+    menu.open(Page::Result);
+    assert_eq!(menu.press(Press::Back), Some(Act::Resume));
+}
+
+#[test]
+fn a_damaged_kit_falls_back_to_one_that_works() {
+    let read = Settings::read(&json!({
+        "slot": 9, "aids": { "brake": true }, "engine": 400,
+        "kit": { "setups": [{ "aero": 7, "wing": 50.0 }, {}, {}] },
+    }));
+    assert!(read.slot < 3 && read.engine == 100 && read.aids.brake && read.aids.grip);
+    assert_eq!(read.kit.setups[0], Setup { aero: 2, wing: 1.0, ..Setup::default() });
+    assert_eq!(Settings::read(&json!({ "kit": { "setups": [] } })).kit, Settings::default().kit);
 }

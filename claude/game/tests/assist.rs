@@ -1,4 +1,5 @@
-use apex::assist::{help, Aids};
+use apex::assist::{guide, help, Aids, GUIDES};
+use apex::skids::Mark;
 use apex::driver::LapTimer;
 use apex::rival::Ladder;
 use apex::sim::{Car, Controls, Device, TICK};
@@ -111,4 +112,32 @@ fn the_game_brakes_for_a_driver_who_never_does() {
     }
     assert!(hardest < 1.0 && game.car.aided, "{hardest}");
     assert!(game.track.locate(game.car.position.x, game.car.position.z, None).s > 2000.0);
+}
+
+#[test]
+fn the_driving_line_warns_before_a_corner_only_when_too_fast() {
+    let track = Track::named("monza").unwrap();
+    let ladder = Ladder::new(&track);
+    let slow = (0..track.length as usize).min_by(|a, b| ladder.fastest(*a as f32).total_cmp(&ladder.fastest(*b as f32))).unwrap() as f32;
+    let from = slow - 150.0;
+    let fast = guide(&track, &ladder, from, 75.0);
+    let calm = guide(&track, &ladder, from, 12.0);
+    assert!(fast.len() > 20 && fast.len() <= GUIDES);
+    let near = |marks: &[Mark]| marks.iter().map(|m| m.along).fold(0.0, f32::max);
+    assert!(near(&fast) > 0.95 && near(&calm) < 0.05, "{} {}", near(&fast), near(&calm));
+    for mark in fast.iter().chain(&calm) {
+        let place = track.locate(mark.from[0], mark.from[2], None);
+        assert!((place.d - track.at(place.s).line).abs() < 0.3, "{place:?}");
+        let (height, ..) = track.ground(mark.from[0], mark.from[2], None);
+        assert!((mark.from[1] - height).abs() < 0.03, "{} {height}", mark.from[1]);
+    }
+}
+
+#[test]
+fn the_dashes_stay_where_they_are_on_the_road() {
+    let track = Track::aurora();
+    let ladder = Ladder::new(&track);
+    let first = guide(&track, &ladder, 100.0, 40.0);
+    let next = guide(&track, &ladder, 101.0, 40.0);
+    assert!(next.iter().filter(|m| first.iter().any(|old| old.from == m.from)).count() > next.len() - 3);
 }

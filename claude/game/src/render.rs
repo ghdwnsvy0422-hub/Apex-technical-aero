@@ -7,6 +7,7 @@ use crate::hud::{Hud, HudVertex, PANEL_SIZE};
 use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
 use crate::sim::wheel_centre;
+use crate::assist::GUIDES;
 use crate::skids::{Mark, Skids, CAPACITY};
 use crate::track::Track;
 use crate::world::{Chunk, Plant, PlantPatch, World};
@@ -145,6 +146,7 @@ pub struct Scene<'a> {
     pub cars: &'a [CarView],
     pub particles: &'a [Particle],
     pub skids: &'a Skids,
+    pub guide: &'a [Mark],
     pub time: f32,
     pub shutter: f32,
     pub start_lights: f32,
@@ -276,6 +278,8 @@ pub struct Renderer {
     skid_buffer: Buffer,
     skid_seen: u64,
     skid_count: u32,
+    guide_buffer: Buffer,
+    guide_count: u32,
     ao_pipeline: RenderPipeline,
     ao_blur_pipeline: RenderPipeline,
     motion_pipeline: RenderPipeline,
@@ -1181,6 +1185,8 @@ impl Renderer {
             skid_buffer: vertex_buffer((CAPACITY * std::mem::size_of::<Mark>()) as u64),
             skid_seen: 0,
             skid_count: 0,
+            guide_buffer: vertex_buffer((GUIDES * std::mem::size_of::<Mark>()) as u64),
+            guide_count: 0,
             ao_pipeline: post("occlusion_fragment", ao_format),
             ao_blur_pipeline: post("occlusion_blur_fragment", ao_format),
             motion_pipeline: post("motion_fragment", HDR),
@@ -1667,6 +1673,9 @@ impl Renderer {
         let particles = &scene.particles[..scene.particles.len().min(MAX_PARTICLES as usize)];
         self.queue.write_buffer(&self.particle_buffer, 0, bytemuck::cast_slice(particles));
         self.upload_skids(scene.skids);
+        let guide = &scene.guide[..scene.guide.len().min(GUIDES)];
+        self.guide_count = guide.len() as u32;
+        self.queue.write_buffer(&self.guide_buffer, 0, bytemuck::cast_slice(guide));
         let hud_count = self.hud.vertices.len().min(MAX_HUD as usize);
         self.queue.write_buffer(&self.overlay_buffer, 0, bytemuck::cast_slice(&self.hud.vertices[..hud_count]));
         let canvas = [size.0 as f32, size.1 as f32, 0.0, 0.0];
@@ -1873,6 +1882,11 @@ impl Renderer {
             pass.set_pipeline(&self.skid);
             pass.set_vertex_buffer(0, self.skid_buffer.slice(..));
             pass.draw(0..6, 0..self.skid_count);
+        }
+        if self.guide_count > 0 {
+            pass.set_pipeline(&self.skid);
+            pass.set_vertex_buffer(0, self.guide_buffer.slice(..));
+            pass.draw(0..6, 0..self.guide_count);
         }
         pass.set_pipeline(&self.grass);
         self.draw_plants(&mut pass, &self.grass_plants, 27, matrix, eye, self.quality.grass_distance);

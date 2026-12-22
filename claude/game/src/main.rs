@@ -9,6 +9,8 @@ use apex::hud::Status;
 use apex::light::{Effects, Time};
 use apex::menu::{Asked, Menu, Mode, Page, Settings};
 use apex::overlay::Overlay;
+use apex::profile::{Profile, Summary};
+use apex::assist::Aids;
 use apex::pages::{stage, Standing, View as Pages};
 use apex::render::{Glass, Quality, Renderer, Scene};
 use apex::sim::Controls;
@@ -36,6 +38,7 @@ struct Options {
     hud: bool,
     quality: String,
     autopilot: bool,
+    line: bool,
     teams: Vec<usize>,
     driver: usize,
     trace: bool,
@@ -71,6 +74,7 @@ fn defaults() -> Options {
         hud: true,
         quality: "high".into(),
         autopilot: false,
+        line: false,
         teams: vec![0],
         driver: 0,
         trace: false,
@@ -151,6 +155,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--laps" => options.laps = value.parse().unwrap_or(5).max(1),
             "--level" => options.level = value.parse().ok(),
             "--autopilot" => options.autopilot = true,
+            "--line" => options.line = true,
             "--menu" => options.menu = Some(value.into()),
             "--pad-hints" => options.pad = true,
             _ => eprintln!("unknown option {key}"),
@@ -224,6 +229,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         game.team = options.teams.first().copied().unwrap_or(0);
         game.line_up(cars.min(22), options.level.unwrap_or(60.0), options.laps, 1);
     }
+    game.set_aids(Aids { line: options.line, ..game.aids });
     let (width, height) = options.size;
     renderer.resize(width, height);
     renderer.forget();
@@ -273,6 +279,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 _ => game.camera(),
             };
             let cars = parade(&game, options.grid);
+            let guide = game.guide();
             renderer.hud.display(&game.car, &game.timer);
             renderer.hud.vertices.clear();
             if options.hud && shown.is_none() {
@@ -285,6 +292,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 cars: &cars,
                 particles: &game.particles,
                 skids: &game.skids,
+                guide: &guide,
                 time: game.time,
                 shutter: 0.5,
                 start_lights: if moving { 0.0 } else { 1.0 },
@@ -297,7 +305,8 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         if let Some(Shown { menu, canvas, overlay, season }) = &mut shown {
             canvas.begin();
             let standing = Standing::of(&game);
-            Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season }.draw(canvas, menu);
+            let summary = Summary::of(&game, Some(12.0), false);
+            Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile::default(), summary: summary.as_ref() }.draw(canvas, menu);
             overlay.draw(&view, options.size, canvas, false);
         }
         let device = renderer.device();

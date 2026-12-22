@@ -40,10 +40,10 @@ pub enum Tip {
 impl Tip {
     pub fn text(self) -> &'static str {
         match self {
-            Tip::BrakeLater => "BRAKE LATER",
-            Tip::BrakeEarlier => "BRAKE EARLIER AND GET BACK ON THE POWER",
-            Tip::MoreSpeed => "CARRY MORE SPEED THROUGH THE MIDDLE",
-            Tip::PowerEarlier => "GET ON THE POWER EARLIER",
+            Tip::BrakeLater => "브레이크를 더 늦게 밟으세요.",
+            Tip::BrakeEarlier => "조금 일찍 멈추고 빨리 다시 밟으세요.",
+            Tip::MoreSpeed => "코너 가운데 속도를 더 높이세요.",
+            Tip::PowerEarlier => "가속 페달을 더 일찍 밟으세요.",
         }
     }
 }
