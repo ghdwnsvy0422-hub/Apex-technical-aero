@@ -1,4 +1,4 @@
-use crate::track::{Surface, Track};
+use crate::track::{mix, smoothstep, Surface, Track};
 use glam::{EulerRot, Mat3, Mat4, Quat, Vec3};
 
 pub const TICK: f32 = 1.0 / 240.0;
@@ -8,7 +8,7 @@ pub const WHEEL_RADIUS: f32 = 0.355;
 pub const FRONT_AXLE_Z: f32 = -WHEELBASE * 0.54;
 pub const REAR_AXLE_Z: f32 = WHEELBASE * 0.46;
 pub const GEARS: usize = 8;
-const MASS: f32 = 800.0;
+const MASS: f32 = 780.0;
 const GRAVITY: f32 = 9.81;
 const REST_LENGTH: f32 = 0.12;
 const TRAVEL: f32 = 0.10;
@@ -21,25 +21,40 @@ const COM_OFFSET: f32 = 0.28 - CONTACT_DEPTH;
 const STATIC_COMPRESSION: f32 = MASS * GRAVITY * 0.25 / STIFFNESS;
 const WHEEL_INERTIA: f32 = 0.9 * 12.0 * WHEEL_RADIUS * WHEEL_RADIUS;
 const ENGINE_INERTIA: f32 = 0.10;
-const TYRE_FRICTION: f32 = 1.70;
-const LOAD_SENSITIVITY: f32 = 0.85;
+const TYRE_FRICTION: f32 = 2.36;
+const LOAD_SENSITIVITY: f32 = 0.88;
 const REFERENCE_LOAD: f32 = 2000.0;
 const ROLLING_RESISTANCE: f32 = 0.014;
 const IDLE_RPM: f32 = 3500.0;
+const TO_RADIANS: f32 = std::f32::consts::TAU / 60.0;
+const CRUISE_SHARE: f32 = 0.6;
 pub const MAX_RPM: f32 = 13_000.0;
-const PEAK_RPM: f32 = 10_500.0;
-const PEAK_TORQUE: f32 = 480.0;
+const FULL_POWER_RPM: f32 = 10_500.0;
+const ENGINE_POWER: f32 = 400_000.0;
+const MOTOR_POWER: f32 = 350_000.0;
+const MOTOR_RPM: f32 = 7000.0;
+const BATTERY: f32 = 4_000_000.0;
+const RESERVE: f32 = 0.35;
 const RATIOS: [f32; GEARS] = [3.90, 3.10, 2.60, 2.25, 1.98, 1.76, 1.58, 1.41];
 const FINAL_DRIVE: f32 = 3.40;
 const EFFICIENCY: f32 = 0.95;
+const HARVEST: f32 = 250_000.0;
 const SHIFT_UP: f32 = 12_400.0;
 const SHIFT_DOWN: f32 = 8200.0;
 const SHIFT_TIME: f32 = 0.06;
 const SHIFT_COOLDOWN: f32 = 0.30;
-const MAX_BRAKE: f32 = 9000.0;
+const MAX_BRAKE: f32 = 15_000.0;
+const HOLD_SLIP: f32 = 0.075;
 pub const BRAKE_BALANCE: f32 = 0.58;
-const DOWNFORCE_AREA: f32 = 4.0;
-const DRAG_AREA: f32 = 0.70 + 0.16 * DOWNFORCE_AREA;
+const DOWNFORCE_AREA: f32 = 4.95;
+const DRAG_AREA: f32 = 1.12;
+const OPEN_DRAG: f32 = 0.64;
+const OPEN_DOWNFORCE: f32 = 0.55;
+const TOW_DRAG: f32 = 0.35;
+const TOW_DOWNFORCE: f32 = 0.12;
+const WING_TIME: f32 = 0.30;
+const WING_SPEED: f32 = 45.0;
+const STRAIGHT: f32 = 0.0022;
 const AIR: f32 = 1.225;
 const AERO_BALANCE: f32 = 0.43;
 pub const MAX_STEER: f32 = 0.36;
@@ -121,6 +136,9 @@ pub struct Car {
     pub rpm: f32,
     pub acceleration: Vec3,
     pub impact: f32,
+    pub wing: f32,
+    pub charge: f32,
+    pub tow: f32,
     shift_timer: f32,
     cooldown: f32,
     hint: usize,
@@ -139,12 +157,18 @@ pub fn lateral_grip(slip: f32) -> f32 {
     magic(slip, 23.0, 1.40, 0.60)
 }
 
-fn torque_share(rpm: f32) -> f32 {
+fn engine_torque(rpm: f32) -> f32 {
     if rpm > MAX_RPM {
         return 0.0;
     }
-    let x = (rpm - PEAK_RPM) / (PEAK_RPM - IDLE_RPM);
-    (1.0 - 0.55 * x * x).clamp(0.0, 1.0)
+    let low = 0.72 + 0.28 * (rpm / FULL_POWER_RPM).min(1.0);
+    ENGINE_POWER * low / (rpm.max(FULL_POWER_RPM) * TO_RADIANS)
+}
+
+fn motor_torque(rpm: f32, speed: f32) -> f32 {
+    let kph = speed * 3.6;
+    let taper = (1800.0 - 5.0 * kph).min(6900.0 - 20.0 * kph) * 1000.0;
+    if rpm > MAX_RPM { 0.0 } else { taper.clamp(0.0, MOTOR_POWER) / (rpm.max(MOTOR_RPM) * TO_RADIANS) }
 }
 
 pub fn cornering(speed: f32) -> f32 {
@@ -163,7 +187,7 @@ pub fn pull(speed: f32) -> f32 {
         .map(|gear| {
             let ratio = RATIOS[gear] * FINAL_DRIVE;
             let rpm = speed / WHEEL_RADIUS * ratio * 60.0 / std::f32::consts::TAU;
-            PEAK_TORQUE * torque_share(rpm.max(IDLE_RPM)) * ratio * EFFICIENCY / WHEEL_RADIUS
+            (engine_torque(rpm.max(IDLE_RPM)) + motor_torque(rpm.max(IDLE_RPM), speed) * CRUISE_SHARE) * ratio * EFFICIENCY / WHEEL_RADIUS
         })
         .fold(0.0, f32::max);
     (push - air_drag(speed)) / MASS - ROLLING_RESISTANCE * GRAVITY
@@ -174,7 +198,7 @@ pub fn stopping(speed: f32) -> f32 {
 }
 
 fn air_drag(speed: f32) -> f32 {
-    0.5 * AIR * speed * speed * DRAG_AREA
+    0.5 * AIR * speed * speed * DRAG_AREA * mix(1.0, OPEN_DRAG, smoothstep(55.0, 75.0, speed))
 }
 
 pub fn wheel_centre(index: usize) -> Vec3 {
@@ -208,6 +232,9 @@ impl Car {
             rpm: IDLE_RPM,
             acceleration: Vec3::ZERO,
             impact: 0.0,
+            wing: 0.0,
+            charge: 1.0,
+            tow: 0.0,
             shift_timer: 0.0,
             cooldown: 0.0,
             hint: index,
@@ -273,8 +300,9 @@ impl Car {
         }
 
         let pressure = 0.5 * AIR * speed;
-        force -= self.velocity * pressure * DRAG_AREA;
-        let down = -self.up() * pressure * speed * DOWNFORCE_AREA;
+        self.move_wings(track, speed);
+        force -= self.velocity * pressure * DRAG_AREA * mix(1.0, OPEN_DRAG, self.wing) * (1.0 - TOW_DRAG * self.tow);
+        let down = -self.up() * pressure * speed * DOWNFORCE_AREA * mix(1.0, OPEN_DOWNFORCE, self.wing) * (1.0 - TOW_DOWNFORCE * self.tow);
         let origin = self.mount_origin();
         for (z, share) in [(FRONT_AXLE_Z, AERO_BALANCE), (REAR_AXLE_Z, 1.0 - AERO_BALANCE)] {
             let arm = origin + self.rotation * Vec3::new(0.0, 0.0, z) - self.position;
@@ -342,7 +370,29 @@ impl Car {
             }
         }
         let throttle = if self.shift_timer > 0.0 { 0.0 } else { self.controls.throttle.clamp(0.0, 1.0) };
-        PEAK_TORQUE * torque_share(self.rpm) * throttle * ratio * EFFICIENCY * 0.5
+        let speed = self.velocity.length();
+        let share = smoothstep(0.0, RESERVE, self.charge);
+        let motor = motor_torque(self.rpm, speed) * throttle * share;
+        let spent = motor * self.rpm * TO_RADIANS;
+        let regained = self.wheels[2..].iter().map(|w| w.spin.abs()).sum::<f32>() * MAX_BRAKE * (1.0 - BRAKE_BALANCE) * 0.5 * self.controls.brake.clamp(0.0, 1.0);
+        let coasting = if speed > 12.0 { HARVEST * (1.0 - smoothstep(0.55, 0.95, self.controls.throttle)) } else { 0.0 };
+        let gained = regained.min(MOTOR_POWER).max(coasting);
+        self.charge = (self.charge + (gained - spent) / BATTERY * TICK).clamp(0.0, 1.0);
+        let slip = self.wheels[2].slip_ratio.max(self.wheels[3].slip_ratio);
+        let held = if self.controls.device == Device::Keys { 1.0 - smoothstep(HOLD_SLIP * 0.7, HOLD_SLIP * 1.6, slip) } else { 1.0 };
+        (engine_torque(self.rpm) * throttle + motor) * held * ratio * EFFICIENCY * 0.5
+    }
+
+    fn move_wings(&mut self, track: &Track, speed: f32) {
+        let open = self.controls.throttle > 0.9
+            && self.controls.brake < 0.02
+            && speed > WING_SPEED
+            && (0..5).all(|k| {
+                let ahead = (speed * 0.15 * k as f32 / track.step) as usize;
+                track.samples[(self.hint + ahead) % track.samples.len()].curvature.abs() < STRAIGHT
+            });
+        let step = TICK / WING_TIME;
+        self.wing = if open { (self.wing + step).min(1.0) } else { (self.wing - step * 2.0).max(0.0) };
     }
 
     fn simulate_wheel(&mut self, index: usize, drive: f32, track: &Track, force: &mut Vec3, torque: &mut Vec3) {
@@ -352,7 +402,11 @@ impl Car {
         let (height, normal, surface, _) = track.ground(mount.x, mount.z, Some(self.hint));
         let distance = (mount.y - height) * normal.y / up.dot(normal).max(0.2);
         let share = if front { BRAKE_BALANCE } else { 1.0 - BRAKE_BALANCE };
-        let brake = MAX_BRAKE * share * 0.5 * self.controls.brake.clamp(0.0, 1.0);
+        let eased = match self.controls.device {
+            Device::Keys => 1.0 - smoothstep(HOLD_SLIP * 0.7, HOLD_SLIP * 1.6, -self.wheels[index].slip_ratio),
+            _ => 1.0,
+        };
+        let brake = MAX_BRAKE * share * 0.5 * self.controls.brake.clamp(0.0, 1.0) * eased;
         let ratio = RATIOS[self.gear] * FINAL_DRIVE;
         let inertia = if front {
             WHEEL_INERTIA

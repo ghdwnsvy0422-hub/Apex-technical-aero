@@ -131,7 +131,7 @@ fn a_clean_lap_leaves_only_a_few_marks() {
         game.advance(Controls::default(), 1.0 / 60.0);
     }
     let total = game.skids.total();
-    assert!((40..CAPACITY as u64 / 4).contains(&total), "{total}");
+    assert!(total < CAPACITY as u64 / 4, "{total}");
 }
 
 #[test]

@@ -92,7 +92,7 @@ fn autopilot_completes_a_flying_lap_on_the_road() {
     }
     let lap = timer.best.expect("no completed lap");
     println!("lap {lap:.3} widest {widest:.2} fastest {fastest:.0}");
-    assert!((57.0..67.0).contains(&lap), "{lap}");
+    assert!((50.0..60.0).contains(&lap), "{lap}");
     assert!(widest < 8.2, "{widest}");
     assert!(fastest > 270.0, "{fastest}");
 }

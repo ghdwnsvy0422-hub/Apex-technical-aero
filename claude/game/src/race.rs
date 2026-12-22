@@ -1,13 +1,14 @@
 use crate::rival::{Near, Pace, Rival};
 use crate::sim::{collide, Car, Controls, TICK};
-use crate::track::Track;
+use crate::track::{smoothstep, Track};
 use std::sync::Arc;
 
 pub const SLOT: f32 = 8.0;
 pub const FRONT_ROW: f32 = 12.0;
 const LIGHTS: f32 = 5.0;
 const LAST_CALL: f32 = 60.0;
-const SPREAD: f32 = 2.0;
+const SPREAD: f32 = 0.8;
+const TOW_REACH: f32 = 70.0;
 const STUCK_SECONDS: f32 = 6.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -26,6 +27,7 @@ pub struct Racer {
     pub s: f32,
     pub d: f32,
     slow: f32,
+    drift: f32,
 }
 
 pub struct Race {
@@ -42,6 +44,20 @@ pub struct Race {
 pub fn slot(track: &Track, place: usize) -> (f32, f32) {
     let side = if place % 2 == 0 { -1.0 } else { 1.0 };
     (track.length - FRONT_ROW - place as f32 * SLOT, side * track.grid_offset())
+}
+
+fn tow(track: &Track, near: &[Near], me: usize) -> f32 {
+    let own = near[me];
+    near.iter()
+        .enumerate()
+        .filter(|(k, _)| *k != me)
+        .map(|(_, other)| {
+            let gap = (other.s - own.s).rem_euclid(track.length);
+            let share = 1.0 - smoothstep(6.0, TOW_REACH, gap);
+            let aligned = 1.0 - smoothstep(0.9, 2.2, (other.d - own.d).abs());
+            share * aligned * smoothstep(20.0, 55.0, other.speed)
+        })
+        .fold(0.0, f32::max)
 }
 
 fn paces(track: &Track, difficulty: f32, count: usize) -> Vec<Arc<Pace>> {
@@ -64,6 +80,7 @@ impl Race {
                     s,
                     d,
                     slow: 0.0,
+                    drift: 0.0,
                 }
             })
             .collect();
@@ -126,11 +143,12 @@ impl Race {
         let near: Vec<Near> = self
             .racers
             .iter()
-            .map(|r| Near { s: r.s, d: r.d, speed: r.car.velocity.length() })
+            .map(|r| Near { s: r.s, d: r.d, speed: r.car.velocity.length(), drift: r.drift })
             .collect();
         for (k, racer) in self.racers.iter_mut().enumerate() {
+            racer.car.tow = tow(track, &near, k);
             racer.car.controls = match &mut racer.rival {
-                _ if grid => Controls { brake: 1.0, ..player },
+                _ if grid => Controls { brake: 1.0, throttle: 0.0, ..player },
                 Some(rival) => rival.drive(&racer.car, track, &near, k),
                 None => player,
             };
@@ -148,6 +166,7 @@ impl Race {
             let place = track.locate(racer.car.position.x, racer.car.position.z, Some(racer.car.track_index()));
             let moved = (place.s - racer.s + length * 1.5).rem_euclid(length) - length * 0.5;
             racer.distance += moved;
+            racer.drift += ((place.d - racer.d) / TICK - racer.drift) * 0.05;
             (racer.s, racer.d) = (place.s, place.d);
             if racer.distance >= goal && racer.finish.is_none() {
                 let late = (racer.distance - goal) / racer.car.velocity.length().max(1.0);

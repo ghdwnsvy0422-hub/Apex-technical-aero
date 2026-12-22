@@ -4,17 +4,19 @@ use crate::track::{mix, smoothstep, Track};
 use std::sync::Arc;
 
 pub const HARDEST: f32 = 100.0;
-const SLOWEST: f32 = 1.12;
-const LIMIT: f32 = 0.88;
-const TOP_SPEED: f32 = 95.0;
+const SLOWEST: f32 = 1.22;
+const LIMIT: f32 = 0.95;
+const TOP_SPEED: f32 = 99.0;
 const LENGTH: f32 = 5.3;
 const WIDTH: f32 = 1.95;
 const BESIDE: f32 = 2.7;
 const APART: f32 = 2.35;
 const ROOM: f32 = 1.3;
-const DRIFT: f32 = 4.5;
+const DRIFT: f32 = 3.0;
+const FORESIGHT: f32 = 0.45;
 const OFF_LINE: f32 = 0.05;
 const EASY_BRAKING: f32 = 9.0;
+const WASH: f32 = 0.05;
 const COMMIT: f32 = 1.2;
 const BEND_REACH: usize = 6;
 
@@ -112,6 +114,7 @@ pub struct Near {
     pub s: f32,
     pub d: f32,
     pub speed: f32,
+    pub drift: f32,
 }
 
 pub struct Rival {
@@ -122,11 +125,12 @@ pub struct Rival {
     shift: f32,
     aim: f32,
     wait: f32,
+    settled: bool,
 }
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0 }
+        Rival { pace, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, settled: false }
     }
 
     pub fn alone(&mut self, car: &Car, track: &Track) -> Controls {
@@ -136,14 +140,19 @@ impl Rival {
     pub fn drive(&mut self, car: &Car, track: &Track, near: &[Near], me: usize) -> Controls {
         let located = track.locate(car.position.x, car.position.z, Some(car.track_index()));
         self.settle(located.s);
+        if !self.settled {
+            self.settled = true;
+            self.shift = located.d - track.at(located.s).line;
+        }
         let speed = car.velocity.length();
         let limit = self.look(track, near, me, located.s, located.d, speed);
-        self.shift += (self.aim - self.shift).clamp(-DRIFT * TICK, DRIFT * TICK);
-        let care = 1.0 - OFF_LINE * (self.shift.abs() / 4.0).min(1.0);
+        let drift = (0.4 + speed * 0.10).min(DRIFT) * TICK;
+        self.shift += (self.aim - self.shift).clamp(-drift, drift);
+        let care = (1.0 - OFF_LINE * (self.shift.abs() / 4.0).min(1.0)) * (1.0 - WASH * car.tow);
         let pace = &self.pace;
         let target = (pace.at(located.s + speed * 0.12) * self.nerve * care).min(limit);
         let soon = (pace.at(located.s + speed * 0.30) * self.nerve * care).min(limit);
-        let mut controls = steer_along(car, track, located.s, self.shift);
+        let mut controls = steer_along(car, track, &located, self.shift);
         if speed - target > 0.4 {
             controls.brake = ((speed - target.min(soon + 1.0)) * 0.35).clamp(0.0, 1.0);
             controls.throttle = 0.0;
@@ -188,10 +197,11 @@ impl Rival {
         let mut lane = wanted.clamp(-room.max(line.abs()), room.max(line.abs()));
         for (g, other) in others().filter(|(g, _)| g.abs() < LENGTH + 2.5) {
             if (other.d - d).abs() > WIDTH * 0.8 || g.abs() < LENGTH * 0.8 {
+                let soon = other.d + other.drift * FORESIGHT;
                 if other.d > d {
-                    lane = lane.min(other.d - APART);
+                    lane = lane.min(other.d.min(soon) - APART);
                 } else {
-                    lane = lane.max(other.d + APART);
+                    lane = lane.max(other.d.max(soon) + APART);
                 }
             }
         }

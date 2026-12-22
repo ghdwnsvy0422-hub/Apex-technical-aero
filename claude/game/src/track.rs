@@ -15,8 +15,10 @@ const GRAVITY: f32 = 9.81;
 const LATERAL_G: f32 = 2.3;
 const BRAKING_G: f32 = 2.1;
 const TOP_SPEED: f32 = 86.0;
-const STRAIGHTENINGS: usize = 12000;
-const LINE_MARGIN: f32 = 1.1;
+const LINE_STAGES: [(usize, usize); 4] = [(24, 4000), (12, 3000), (6, 2000), (3, 1500)];
+const KERBED: f32 = 0.0022;
+const CLEAN_MARGIN: f32 = 1.2;
+const LINE_MARGIN: f32 = 0.6;
 const STREET_GRIP: f32 = 14.0;
 const STREET_DOWNFORCE: f32 = 0.0040;
 const PASSING_DROP: f32 = 85.0 / 3.6;
@@ -204,54 +206,59 @@ impl Track {
     }
 
     fn plan_line(&mut self) {
-        let stride = if self.fine() { 2 } else { 4 };
-        let coarse: Vec<usize> = (0..self.samples.len()).step_by(stride).collect();
-        let n = coarse.len();
-        let limit = self.half_width - LINE_MARGIN;
-        let mut offsets = vec![0.0f32; n];
-        for _ in 0..500 {
-            for i in 0..n {
-                let at = |k: usize, o: &[f32]| {
-                    let sample = &self.samples[coarse[k]];
-                    sample.pos + sample.right * o[k]
-                };
-                let middle = (at((i + n - 1) % n, &offsets) + at((i + 1) % n, &offsets)) * 0.5;
-                let sample = &self.samples[coarse[i]];
-                let wanted = (middle - sample.pos).dot(sample.right);
-                offsets[i] = (offsets[i] + (wanted - offsets[i]) * 0.9).clamp(-limit, limit);
+        let count = self.samples.len();
+        let limits = self.line_limits();
+        let mut fine = vec![0.0f32; count];
+        for (stride, rounds) in LINE_STAGES {
+            let coarse: Vec<usize> = (0..count / stride).map(|k| k * count / (count / stride)).collect();
+            let mut offsets: Vec<f32> = coarse.iter().map(|&i| fine[i]).collect();
+            self.straighten(&coarse, &mut offsets, &limits, rounds);
+            let n = coarse.len();
+            for k in 0..n {
+                let (from, to) = (coarse[k], if k + 1 < n { coarse[k + 1] } else { count });
+                for (i, value) in fine[from..to].iter_mut().enumerate() {
+                    let t = i as f32 / (to - from) as f32;
+                    let (p, q) = (offsets[(k + n - 1) % n], offsets[(k + 2) % n]);
+                    let (a, b) = (offsets[k], offsets[(k + 1) % n]);
+                    let bow = t * (1.0 - t) * ((1.0 - t) * (2.0 * a - p - b) + t * (2.0 * b - a - q)) * 0.25;
+                    let limit = limits[from + i];
+                    *value = (mix(a, b, t) + bow).clamp(-limit, limit);
+                }
             }
         }
-        let count = self.samples.len();
-        if self.fine() {
-            self.straighten(&coarse, &mut offsets, limit);
-        }
-        let mut fine: Vec<f32> = (0..count)
-            .map(|i| {
-                let base = i / stride;
-                let t = (i % stride) as f32 / stride as f32;
-                mix(offsets[base % n], offsets[(base + 1) % n], t)
-            })
-            .collect();
-        blur(&mut fine, 4, 2);
+        blur(&mut fine, 2, 1);
         for (sample, offset) in self.samples.iter_mut().zip(fine) {
             sample.line = offset;
             sample.line_pos = sample.pos + sample.right * offset;
         }
     }
 
-    fn straighten(&self, coarse: &[usize], offsets: &mut [f32], limit: f32) {
+    fn line_limits(&self) -> Vec<f32> {
+        let n = self.samples.len();
+        let mut limits: Vec<f32> = (0..n)
+            .map(|i| {
+                let kerbed = (0..31).any(|k| self.samples[(i + n + k - 15) % n].curvature.abs() > KERBED);
+                self.half_width - if kerbed { LINE_MARGIN } else { CLEAN_MARGIN }
+            })
+            .collect();
+        blur(&mut limits, 8, 1);
+        limits
+    }
+
+    fn straighten(&self, coarse: &[usize], offsets: &mut [f32], limits: &[f32], rounds: usize) {
         let n = coarse.len();
         let place = |k: usize, offsets: &[f32]| {
             let sample = &self.samples[coarse[k % n]];
             (sample.pos + sample.right * offsets[k % n]) * Vec3::new(1.0, 0.0, 1.0)
         };
-        for _ in 0..STRAIGHTENINGS {
+        for _ in 0..rounds {
             for i in 0..n {
                 let near = place(i + n - 1, offsets) + place(i + 1, offsets);
                 let far = place(i + n - 2, offsets) + place(i + 2, offsets);
                 let smooth = (near * 4.0 - far) / 6.0;
                 let sample = &self.samples[coarse[i]];
                 let wanted = (smooth - sample.pos).dot(sample.right);
+                let limit = limits[coarse[i]];
                 offsets[i] = (offsets[i] + (wanted - offsets[i]) * 1.3).clamp(-limit, limit);
             }
         }
@@ -321,7 +328,7 @@ impl Track {
             let sign = if side == 0 { -1.0 } else { 1.0 };
             let mut kerb: Vec<f32> = (0..n)
                 .map(|i| {
-                    let near = (0..40).any(|k| self.samples[(i + n + k - 20) % n].curvature.abs() > 0.0022);
+                    let near = (0..40).any(|k| self.samples[(i + n + k - 20) % n].curvature.abs() > KERBED);
                     let close = self.samples[i].line * sign > limit * 0.62;
                     (near && close) as u32 as f32
                 })

@@ -6,6 +6,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+from scipy import sparse
+from scipy.sparse.linalg import spsolve as sparse_solve
 from PIL import Image
 
 import survey
@@ -16,7 +18,7 @@ STAND_REACH = 75.0
 GARAGE = 7.0
 GARAGES = 44
 CIRCUITS = {
-    "melbourne": {"title": "Albert Park Circuit", "length": 5278, "laps": 58, "width": 13, "relation": 280443, "clockwise": True, "kind": "countryside", "calm": 90, "floor": 2.2, "sea": 0},
+    "melbourne": {"title": "Albert Park Circuit", "length": 5278, "laps": 58, "width": 13, "relation": 280443, "clockwise": True, "kind": "countryside", "calm": 90, "floor": 2.2, "sea": 0, "least": 30},
     "shanghai": {"title": "Shanghai International Circuit", "length": 5451, "laps": 56, "width": 14, "relation": 2094941, "clockwise": True, "kind": "countryside", "calm": 120, "floor": 2.2, "sea": 0},
     "suzuka": {"title": "Suzuka Circuit", "length": 5807, "laps": 53, "width": 12, "without": [183309794, 183391637], "start": (34.8431, 136.5407), "clockwise": True, "kind": "countryside"},
     "bahrain": {"title": "Bahrain International Circuit", "length": 5412, "laps": 57, "width": 14, "relation": 284538, "start": (26.0325, 50.5106), "clockwise": True, "kind": "countryside", "calm": 50},
@@ -24,21 +26,21 @@ CIRCUITS = {
     "miami": {"title": "Miami International Autodrome", "length": 5412, "laps": 57, "width": 13, "start": "pits", "clockwise": False, "kind": "street", "calm": 150, "floor": 2.2, "sea": 0},
     "montreal": {"title": "Circuit Gilles Villeneuve", "length": 4361, "laps": 70, "width": 12, "relation": 284595, "clockwise": True, "kind": "countryside", "calm": 110},
     "barcelona": {"title": "Circuit de Barcelona-Catalunya", "length": 4657, "laps": 66, "width": 13, "relation": 284540, "clockwise": True, "kind": "countryside", "calm": 45},
-    "spielberg": {"title": "Red Bull Ring", "length": 4326, "laps": 71, "width": 13, "without": [1077423714, 823820476, 289111668], "start": "pits", "pit": [289111668], "clockwise": True, "kind": "countryside"},
+    "spielberg": {"title": "Red Bull Ring", "length": 4326, "laps": 71, "width": 13, "without": [1077423714, 823820476, 289111668], "start": "pits", "pit": [289111668], "clockwise": True, "kind": "countryside", "least": 15},
     "silverstone": {"title": "Silverstone Circuit", "length": 5891, "laps": 52, "width": 14, "without": [227820536, 227820535, 227332439, 169733771, 1588401721, 227820537, 227838385, 227902927], "start": (52.0689, -1.0222), "clockwise": True, "kind": "countryside", "calm": 60},
     "spa": {"title": "Circuit de Spa-Francorchamps", "length": 7004, "laps": 44, "width": 13, "relation": 284560, "clockwise": True, "kind": "countryside"},
     "budapest": {"title": "Hungaroring", "length": 4381, "laps": 70, "width": 13, "start": (47.5789, 19.2486), "clockwise": True, "kind": "countryside"},
     "zandvoort": {"title": "Circuit Zandvoort", "length": 4259, "laps": 72, "width": 12, "relation": 13545573, "clockwise": True, "kind": "countryside", "calm": 30, "sea": 0},
     "monza": {"title": "Autodromo Nazionale Monza", "length": 5793, "laps": 53, "width": 12, "relation": 284565, "clockwise": True, "kind": "countryside", "calm": 50},
-    "madrid": {"title": "Madring", "length": 5416, "laps": 57, "width": 12, "relation": 18813472, "start": (40.4655, -3.6153), "clockwise": True, "kind": "street"},
+    "madrid": {"title": "Madring", "length": 5416, "laps": 57, "width": 12, "relation": 18813472, "start": (40.4655, -3.6153), "clockwise": True, "kind": "street", "least": 15},
     "baku": {"title": "Baku City Circuit", "length": 6003, "laps": 51, "width": 11, "relation": 11266687, "clockwise": False, "kind": "street", "calm": 60, "sea": -28},
     "singapore": {"title": "Marina Bay Street Circuit", "length": 4927, "laps": 62, "width": 12, "relation": 421263, "clockwise": False, "kind": "street", "calm": 220, "floor": 2.5, "sea": 0},
-    "austin": {"title": "Circuit of the Americas", "length": 5513, "laps": 56, "width": 14, "relation": 6537729, "clockwise": False, "kind": "countryside"},
+    "austin": {"title": "Circuit of the Americas", "length": 5513, "laps": 56, "width": 14, "relation": 6537729, "clockwise": False, "kind": "countryside", "least": 16},
     "mexico": {"title": "Autodromo Hermanos Rodriguez", "length": 4304, "laps": 71, "width": 13, "relation": 16251935, "clockwise": True, "kind": "countryside", "calm": 120},
     "interlagos": {"title": "Autodromo Jose Carlos Pace", "length": 4309, "laps": 71, "width": 13, "without": [189535481, 638329117], "start": "pits", "clockwise": False, "kind": "countryside"},
     "las_vegas": {"title": "Las Vegas Strip Circuit", "length": 6201, "laps": 50, "width": 13, "relation": 16696508, "without": [1364789153], "clockwise": False, "kind": "street", "calm": 90},
     "lusail": {"title": "Lusail International Circuit", "length": 5419, "laps": 57, "width": 13, "relation": 21297662, "without": [196193732, 1037707300, 1004121313], "start": "pits", "pit": [196193732], "clockwise": True, "kind": "countryside", "calm": 70},
-    "yas_marina": {"title": "Yas Marina Circuit", "length": 5281, "laps": 58, "width": 13, "relation": 11378665, "start": "pits", "clockwise": False, "kind": "countryside", "calm": 120, "floor": 2.2, "sea": 0},
+    "yas_marina": {"title": "Yas Marina Circuit", "length": 5281, "laps": 58, "width": 13, "relation": 11378665, "start": "pits", "clockwise": False, "kind": "countryside", "calm": 120, "floor": 2.2, "sea": 0, "least": 17},
 }
 
 
@@ -193,6 +195,37 @@ def pit_middle(data, plan):
     return tuple(float(np.interp(steps[-1] * 0.5, steps, longest[:, k])) for k in (0, 1))
 
 
+def dense(points, gap=9.0):
+    out = []
+    for a, b in zip(points, np.roll(points, -1, axis=0)):
+        count = max(int(np.linalg.norm(b - a) / gap), 1)
+        out.extend(a + (b - a) * k / count for k in range(count))
+    return np.array(out)
+
+
+def fair(points, stiffness=2.0e4, reach=1.0):
+    points = dense(points)
+    closed = np.vstack([points, points[:1]])
+    passed = np.r_[0, np.cumsum(np.linalg.norm(np.diff(closed, axis=0), axis=1))]
+    size = round(passed[-1])
+    gap = passed[-1] / size
+    at = passed[:-1] / gap
+    low, share = at.astype(int) % size, at % 1
+    rows = np.arange(len(points))
+    pick = sparse.csr_matrix((np.r_[1 - share, share], (np.r_[rows, rows], np.r_[low, (low + 1) % size])), shape=(len(points), size))
+    step = sparse.diags([-np.ones(size), np.ones(size - 1), [1.0]], [0, 1, 1 - size], format="csr") / gap
+    stiff = stiffness * (step @ step @ step).T @ (step @ step @ step)
+    weight = np.ones(len(points))
+    for _ in range(12):
+        held = pick.T @ sparse.diags(weight)
+        line = sparse_solve((stiff + held @ pick).tocsc(), held @ points)
+        away = np.linalg.norm(pick @ line - points, axis=1)
+        if away.max() < reach:
+            break
+        weight *= np.where(away > reach * 0.9, 2.5, 1.0)
+    return survey.resample(line, 1.0), float(away.max())
+
+
 def rounder(line, least):
     for _ in range(60):
         turn = np.abs(bends(line, 4))
@@ -205,7 +238,7 @@ def rounder(line, least):
 
 def roomy(line, plan):
     room = plan["width"] + 5.5
-    line = rounder(line, 10.5)
+    line = rounder(line, plan.get("least", 10.5))
     for _ in range(80):
         size = len(line)
         push = np.zeros_like(line)
@@ -222,7 +255,7 @@ def roomy(line, plan):
                     push[i] = away[k] / max(gap[k], 0.1) * (room - gap[k]) * 0.5
         if not push.any():
             break
-        line = rounder(survey.resample(line + survey.soften(push, 6.0) * 1.3, 1.0), 10.5)
+        line = rounder(survey.resample(line + survey.soften(push, 6.0) * 1.3, 1.0), plan.get("least", 10.5))
     return line
 
 
@@ -239,10 +272,10 @@ def survey_circuit(name):
     plane = survey.Plane(start[1], start[0])
     spot = lambda ref: tuple(plane.put(*data.nodes[ref][:2]))
     points, off = loop(data, plan, spot)
-    line = survey.resample(points, 1.0)
-    line = roomy(survey.resample(survey.soften(line, 3.0), 1.0), plan)
+    line, away = fair(np.asarray(points, float))
+    line = roomy(line, plan)
     first = int(np.argmin(np.linalg.norm(line, axis=1)))
-    print(name, "start is", round(float(np.linalg.norm(line[first])), 1), "m off the road, length", len(line), "official", plan["length"])
+    print(name, "start is", round(float(np.linalg.norm(line[first])), 1), "m off the road, bent", round(away, 1), "m, length", len(line), "official", plan["length"])
     line = np.roll(line, -first, axis=0)
     return plan, data, plane, spot, line
 

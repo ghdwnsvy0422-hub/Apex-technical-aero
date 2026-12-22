@@ -302,7 +302,7 @@ fn a_wheel_can_drive_a_clean_lap() {
         devices.controls().unwrap()
     });
     println!("wheel lap {time:.3}");
-    assert!((57.0..70.0).contains(&time), "{time}");
+    assert!((50.0..66.0).contains(&time), "{time}");
 }
 
 #[test]

@@ -1,10 +1,11 @@
 use crate::sim::{steer_lock, Car, Controls, Device};
-use crate::track::{mix, smoothstep, Track};
+use crate::track::{mix, smoothstep, Located, Track};
 use glam::Vec3;
 
 const WHEELBASE: f32 = 3.4;
 const UNDERSTEER: f32 = 0.0006;
 const SLIDE_CATCH: f32 = 0.22;
+const STRAY: f32 = 0.16;
 const LINE_ROOM: f32 = 1.3;
 const RETREAT: f32 = 3.0;
 
@@ -14,7 +15,7 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
     let target = track.at(located.s + speed * 0.45).speed;
     let braking_target = track.at(located.s + speed * 0.20).speed;
     let planned = target - track.at(located.s).speed;
-    let mut controls = steer_along(car, track, located.s, 0.0);
+    let mut controls = steer_along(car, track, &located, 0.0);
 
     controls.brake = if speed < braking_target + 0.6 {
         0.0
@@ -30,7 +31,8 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
     controls
 }
 
-pub fn steer_along(car: &Car, track: &Track, s: f32, shift: f32) -> Controls {
+pub fn steer_along(car: &Car, track: &Track, place: &Located, shift: f32) -> Controls {
+    let s = place.s;
     let speed = car.velocity.length();
     let bend = (-10..9).map(|k| track.at(s + k as f32 * 4.0).curvature.abs()).fold(0.0, f32::max);
     let tight = smoothstep(0.010, 0.022, bend);
@@ -46,7 +48,8 @@ pub fn steer_along(car: &Car, track: &Track, s: f32, shift: f32) -> Controls {
     let pursuit = (2.0 * WHEELBASE * across / to_aim.length().max(1.0)).atan() * (1.0 + speed * speed * UNDERSTEER) / steer_lock(speed);
     let wanted = 2.0 * across / to_aim.length().max(1.0) * speed;
     let slide = -car.spin.y - wanted;
-    let steer = mix(across * 2.6, pursuit - slide * SLIDE_CATCH, tight).clamp(-1.0, 1.0);
+    let astray = (place.d - (track.at(s).line + shift).clamp(-room, room)).clamp(-3.0, 3.0);
+    let steer = (mix(across * 2.6, pursuit - slide * SLIDE_CATCH, tight) - astray * STRAY).clamp(-1.0, 1.0);
 
     let mut throttle = 1.0;
     if speed > 5.0 {

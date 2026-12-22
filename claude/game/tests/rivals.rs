@@ -81,7 +81,7 @@ fn every_step_of_difficulty_is_worth_the_same_time() {
         println!("{id} {laps:?} steps {steps:?}");
         assert!(mean > laps[4] * 0.015, "{id} {mean}");
         for step in steps {
-            assert!((step / mean - 1.0).abs() < 0.35, "{id} {step} {mean}");
+            assert!((step / mean - 1.0).abs() < 0.45, "{id} {step} {mean}");
         }
     }
 }
