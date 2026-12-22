@@ -125,7 +125,7 @@ fn label(item: Item, mode: Mode) -> &'static str {
     }
 }
 
-fn advice(item: Item, mode: Mode) -> &'static str {
+fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
     match item {
         Item::Race => "상대 차들과 순위를 겨룹니다.",
         Item::Free => "혼자서 원하는 만큼 달립니다.",
@@ -134,7 +134,8 @@ fn advice(item: Item, mode: Mode) -> &'static str {
         Item::Circuit => "실제 서킷 24곳과 가상 서킷 1곳이 있습니다.",
         Item::Team => "차체와 도색이 팀마다 다릅니다.",
         Item::Driver => "헬멧과 차 번호가 바뀝니다.",
-        Item::Tyre => "출발할 때 끼울 타이어입니다.",
+        Item::Tyre if page == Page::Free => "자유 주행에서는 닳지 않고 모양만 다릅니다.",
+        Item::Tyre => "소프트는 빠르지만 빨리 닳고, 하드는 느리지만 오래갑니다.",
         Item::Level => "숫자가 클수록 상대가 빠릅니다.",
         Item::Cars => "내 차까지 더한 수입니다. 맨 뒤에서 출발합니다.",
         Item::Laps => "이 서킷의 실제 레이스 거리까지 고를 수 있습니다.",
@@ -278,7 +279,7 @@ impl View<'_> {
         for slot in slots(self.size, menu) {
             self.slot(canvas, menu, &slot, slot.item == focus, tint, page);
         }
-        let advice = advice(focus, menu.mode());
+        let advice = advice(focus, menu.mode(), page);
         canvas.text(advice, grid.at(MARGIN, 960.0), Face::Text, 24.0 * u, 0.0, white);
         self.hints(canvas, page, grid, soft);
         match page {

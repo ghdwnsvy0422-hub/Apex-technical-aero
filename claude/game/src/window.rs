@@ -34,7 +34,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-const HELP: &str = "W S A D   C  VIEW   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   K  SOUND   R  RESET   ESC  MENU";
+const HELP: &str = "W S A D   SPACE  BOOST   P  PIT STOP   C  VIEW   R  RESET   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   K  SOUND   ESC  MENU";
 const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   Y  VIEW   BACK  RESET   START  MENU";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
 const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
@@ -630,6 +630,9 @@ impl App {
             Command::Skip => {
                 self.devices.skip();
                 self.keep_binding();
+            }
+            Command::Pit => {
+                self.game.call_pit();
             }
             Command::Mute => {
                 let muted = self.sound.toggle_mute();

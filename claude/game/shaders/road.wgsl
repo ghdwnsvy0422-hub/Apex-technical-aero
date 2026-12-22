@@ -93,6 +93,10 @@ fn spots(uv: vec2f, cell: f32, share: f32, seed: f32) -> f32 {
   return (1.0 - smoothstep(0.10, 0.28, length(place) + (noise(uv * 30.0) - 0.5) * 0.12)) * (0.4 + 0.6 * pick.y);
 }
 
+fn pit_wall() -> f32 {
+  return frame.blob.x + select(3.7, 2.4, frame.marks.w > 0.5);
+}
+
 fn painted_lines(uv: vec2f, is_road: f32, pit: f32, pw: vec2f) -> f32 {
   let d = uv.x;
   let a = abs(d);
@@ -107,11 +111,10 @@ fn painted_lines(uv: vec2f, is_road: f32, pit: f32, pw: vec2f) -> f32 {
   let slot_x = abs(d - slot);
   paint = max(paint, on_grid * band(grid_from_line, 6.6, 6.78, pw.y) * step(slot_x, 1.45));
   paint = max(paint, on_grid * band(slot_x, 1.33, 1.45, pw.x) * band(grid_from_line, 5.7, 6.78, pw.y));
-  if (pit > 0.5) {
-    paint = max(paint, band(a, 15.8, 15.95, pw.x));
-    paint = max(paint, band(a, 23.6, 23.75, pw.x));
-    let box_line = abs(fract(uv.y / 7.0) * 7.0 - 3.5);
-    paint = max(paint, (1.0 - smoothstep(0.05, 0.06 + pw.y, box_line)) * band(a, 23.7, 27.9, pw.x));
+  if (pit > 1.5) {
+    let wall = pit_wall();
+    paint = max(paint, band(a, wall + 4.60, wall + 4.75, pw.x));
+    paint = max(paint, band(a, wall + 12.00, wall + 12.15, pw.x));
   }
   return paint;
 }

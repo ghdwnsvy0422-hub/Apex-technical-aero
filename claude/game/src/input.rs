@@ -16,6 +16,7 @@ pub enum Command {
     Easier,
     Harder,
     Mute,
+    Pit,
     Pause,
     Press(Press),
 }
@@ -53,6 +54,7 @@ impl Keyboard {
             KeyCode::Minus => Some(Command::Easier),
             KeyCode::Equal => Some(Command::Harder),
             KeyCode::KeyK => Some(Command::Mute),
+            KeyCode::KeyP => Some(Command::Pit),
             KeyCode::Enter => Some(Command::Skip),
             _ => None,
         }
@@ -77,6 +79,7 @@ impl Keyboard {
             throttle: down([KeyCode::KeyW, KeyCode::ArrowUp]),
             brake: down([KeyCode::KeyS, KeyCode::ArrowDown]),
             steer: down([KeyCode::KeyD, KeyCode::ArrowRight]) - down([KeyCode::KeyA, KeyCode::ArrowLeft]),
+            boost: self.held.contains(&KeyCode::Space),
             ..Default::default()
         }
     }
@@ -84,5 +87,6 @@ impl Keyboard {
 
 pub fn choose(keys: Controls, controller: Option<Controls>) -> Controls {
     let pressed = keys.throttle != 0.0 || keys.brake != 0.0 || keys.steer != 0.0;
+    let controller = controller.map(|found| Controls { boost: found.boost || keys.boost, ..found });
     controller.filter(|_| !pressed).unwrap_or(keys)
 }

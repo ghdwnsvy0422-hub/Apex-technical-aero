@@ -210,7 +210,7 @@ fn rivals_drive_around_a_parked_player() {
 fn the_pace_can_be_shared_and_swapped_during_a_race() {
     let track = Track::aurora();
     let mut race = Race::new(&track, 4, Some(3), 20.0, 3, 1);
-    race.set_difficulty(&track, 90.0);
+    race.set_difficulty(90.0);
     let expected = Pace::new(&track, 90.0).lap;
     let fastest = race.racers.iter().filter_map(|r| r.rival.as_ref()).map(|r| r.pace.lap).fold(f32::MAX, f32::min);
     assert!((fastest / expected - 1.0).abs() < 0.01, "{fastest} {expected}");
@@ -306,4 +306,24 @@ fn a_finished_race_can_be_started_again() {
     assert_eq!(race.phase(), Phase::Grid);
     assert_eq!(race.racers.len(), 4);
     assert!(game.car.velocity.length() < 0.1 && game.timer.lap == 0);
+}
+
+#[test]
+fn a_blocked_road_clears_itself() {
+    let track = Track::named("monaco").unwrap();
+    let mut race = Race::new(&track, 8, None, 70.0, 2, 4);
+    while race.phase() == Phase::Grid {
+        race.step(&track, Controls::default());
+    }
+    for (k, racer) in race.racers.iter_mut().enumerate() {
+        racer.put(&track, 700.0 + k as f32 * 2.6, 2.4 * if k % 2 == 0 { 1.0 } else { -1.0 });
+        racer.car.rotation = Quat::from_rotation_y(if k % 3 == 0 { 1.5 } else { -1.2 }) * racer.car.rotation;
+    }
+    for _ in 0..(45.0 / TICK) as usize {
+        race.step(&track, Controls::default());
+    }
+    let places: Vec<f32> = race.racers.iter().map(|r| r.s).collect();
+    let deepest = (0..8).flat_map(|a| (0..a).map(move |b| (a, b))).filter_map(|(a, b)| overlap(&race.racers[a].car, &race.racers[b].car)).map(|hit| hit.depth).fold(0.0, f32::max);
+    println!("{places:?} rescues {:?} deepest {deepest}", race.racers.iter().map(|r| r.rescues).collect::<Vec<_>>());
+    assert!(race.racers.iter().all(|r| r.car.velocity.length() > 5.0 && r.rescues <= 2));
 }

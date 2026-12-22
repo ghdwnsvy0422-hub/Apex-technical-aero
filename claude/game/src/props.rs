@@ -13,6 +13,7 @@ struct Props<'a> {
     track: &'a Track,
     meshes: Vec<Mesh>,
     random: Random,
+    edge: Option<f32>,
 }
 
 impl Props<'_> {
@@ -42,7 +43,7 @@ impl Props<'_> {
     fn wall_point(&self, s: f32, side: usize, extra: f32) -> (Vec3, Sample) {
         let sample = self.track.at(s);
         let sign = if side == 0 { -1.0 } else { 1.0 };
-        let d = sign * (sample.barrier[side] + extra);
+        let d = sign * (self.edge.unwrap_or(sample.barrier[side]) + extra);
         let height = self.track.verge(&sample, d);
         let mut p = sample.pos + sample.right * d;
         p.y = height;
@@ -95,6 +96,10 @@ impl Props<'_> {
             let sign = if side == 0 { -1.0 } else { 1.0 };
             for i in 0..count {
                 let s = i as f32 * step;
+                let covered = |s: f32| self.track.lane.is_some_and(|lane| lane.side == side && (0.0..lane.end).contains(&lane.along(s)));
+                if covered(s) {
+                    continue;
+                }
                 let sample = self.track.at(s);
                 let pit = self.track.pit_share(&sample, side) > 0.5;
                 let straight = !(900.0..=self.track.length - 260.0).contains(&s);
@@ -107,9 +112,7 @@ impl Props<'_> {
                 } else if straight || pit || bridge {
                     let wall = [(0.0, 0.0), (0.02, 0.30), (0.10, 0.42), (0.14, 1.05), (0.36, 1.05), (0.40, 0.0)];
                     self.ribbon(s, s + step, side, &wall, m::CONCRETE, u);
-                    if pit {
-                        self.pit_rail(s, step, u);
-                    } else if !bridge || self.track.on_bridge(s) {
+                    if !bridge || self.track.on_bridge(s) {
                         self.fence_section(s, step, side, 0.25, u);
                     }
                 } else {
@@ -163,9 +166,79 @@ impl Props<'_> {
         mesh.rod(lean_a, lean_b, 0.011, 4, m::STEEL);
     }
 
+    fn stretch(&mut self, from: f32, to: f32, mut draw: impl FnMut(&mut Self, f32, f32)) {
+        let Some(lane) = self.track.lane else { return };
+        let count = ((to - from) / 4.0).ceil().max(1.0) as usize;
+        let step = (to - from) / count as f32;
+        for k in 0..count {
+            draw(self, lane.at(from + k as f32 * step), step);
+        }
+    }
+
+    fn pit_lane(&mut self) {
+        let Some(lane) = self.track.lane else { return };
+        let wall = [(0.0, 0.0), (0.02, 0.30), (0.10, 0.42), (0.14, 1.05), (0.36, 1.05), (0.40, 0.0)];
+        self.edge = Some(lane.wall);
+        self.stretch(lane.walled.0, lane.walled.1, |props, s, step| {
+            props.ribbon(s, s + step, lane.side, &wall, m::CONCRETE, s);
+            props.pit_rail(s, step, s);
+        });
+        for (along, away) in [(lane.walled.0, -1.0), (lane.walled.1, 1.0)] {
+            let frame = self.pit_frame(lane.at(along), lane.wall + 0.2);
+            let forward = if lane.side == 1 { -away } else { away };
+            let mesh = self.bucket(lane.at(along));
+            mesh.block(frame, Vec3::new(-0.2, 0.0, -0.06), Vec3::new(0.2, 1.05, 0.06), m::RED);
+            for k in 0..3 {
+                for side in 0..if k == 2 { 1 } else { 2 } {
+                    let x = if k == 2 { 0.0 } else { side as f32 * 0.74 - 0.37 };
+                    tyre_stack(mesh, frame, Vec3::new(x, 0.0, forward * (0.46 + k as f32 * 0.70)), 3, (k + side) as f32 * 0.5);
+                }
+            }
+        }
+        let building = lane.building;
+        self.edge = Some(lane.outer + 0.1);
+        for (from, to) in [(0.0, building.0 - 0.4), (building.1 + 0.4, lane.end)] {
+            if to - from > 3.0 {
+                self.stretch(from, to, |props, s, step| {
+                    props.ribbon(s, s + step, lane.side, &wall, m::CONCRETE, s);
+                    props.fence_section(s, step, lane.side, 0.25, s);
+                });
+            }
+        }
+        self.edge = None;
+        for along in [lane.limited.0, lane.limited.1] {
+            let frame = self.pit_frame(lane.at(along), lane.wall + 0.6);
+            self.paint(frame, lane.at(along), [0.0, lane.outer - lane.wall - 1.0], [-0.2, 0.2]);
+        }
+        for stall in 0..crate::pits::STALLS {
+            let (along, d) = lane.stall(stall);
+            let s = lane.at(along);
+            let frame = self.pit_frame(s, d.abs());
+            let (wide, long, line) = (1.45, 3.3, 0.06);
+            for x in [-wide, wide] {
+                self.paint(frame, s, [x - line, x + line], [-long, long]);
+            }
+            for z in [-long, long] {
+                self.paint(frame, s, [-wide, wide], [z - line, z + line]);
+            }
+        }
+    }
+
+    fn paint(&mut self, frame: Frame, s: f32, x: [f32; 2], z: [f32; 2]) {
+        let p = |x: f32, z: f32| {
+            let mut at = frame.at(Vec3::new(x, 0.0, z));
+            let hint = self.track.sample_at(s).0;
+            at.y = self.track.ground(at.x, at.z, Some(hint)).0 + 0.035;
+            at
+        };
+        let corners = [p(x[0], z[1]), p(x[1], z[1]), p(x[1], z[0]), p(x[0], z[0])];
+        self.bucket(s).panel(corners, m::WHITE);
+    }
+
     fn pit_rail(&mut self, s: f32, step: f32, u: f32) {
-        let (a, first) = self.wall_point(s, 1, 0.25);
-        let (b, second) = self.wall_point(s + step, 1, 0.25);
+        let side = self.track.pit_side;
+        let (a, first) = self.wall_point(s, side, 0.25);
+        let (b, second) = self.wall_point(s + step, side, 0.25);
         let mesh = self.bucket(s);
         let length = a.distance(b);
         let uv = [Vec2::new(u, 1.0), Vec2::new(u + length, 1.0), Vec2::new(u + length, 2.0), Vec2::new(u, 2.0)];
@@ -382,7 +455,7 @@ impl Props<'_> {
             mesh.rod(frame.at(b(-6.2, boom + 0.14, 0.0)), frame.at(b(-6.2, 1.3, z)), 0.012, 5, m::DARK);
         }
         for (k, [x, z, tone, turn]) in crew.into_iter().enumerate() {
-            let at = if k == 3 { b(-0.4 - x * 1.5, 0.0, (z - 0.5) * 5.0) } else { b(1.2 + x * 6.0, 0.03, (z - 0.42) * 4.0) };
+            let at = if k == 3 { b(-0.3 - x * 0.9, 0.0, (z - 0.5) * 5.0) } else { b(1.2 + x * 6.0, 0.03, (z - 0.42) * 4.0) };
             person(mesh, turned(frame, at, turn * std::f32::consts::TAU), Vec2::new(6.0 + tone * 0.9, team as f32), tone);
         }
     }
@@ -457,7 +530,7 @@ impl Props<'_> {
             let deck = |x: f32, z: f32| frame.at(b(x, 0.06, z));
             let yard = if track.street { 14.6 } else { 62.0 };
             mesh.panel([deck(14.0, half), deck(yard, half), deck(yard, -half), deck(14.0, -half)], m::PAVING);
-            if i % 4 == 1 {
+            if i % 4 == 1 && track.lane.is_some_and(|lane| (lane.walled.0 + 4.0..lane.walled.1 - 4.0).contains(&lane.along(s + bay * 0.5))) {
                 let stand = self.pit_frame(s + bay * 0.5, self.track.pit_wall + 1.6);
                 self.pit_wall_desk(stand, s, team);
             }
@@ -660,9 +733,14 @@ impl Props<'_> {
         let half = self.track.half_width;
         let frame = self.frame(s, 0.0);
         let pit_side = self.track.pit_side;
+        let beside = self.track.lane.filter(|lane| (-20.0..lane.end + 20.0).contains(&lane.along(s))).map(|lane| lane.outer - half + 1.0);
         let mesh = self.bucket(s);
         let b = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
-        let close = |side: usize| if start && pit_side == side { 4.4 } else { 6.8 };
+        let close = |side: usize| match beside {
+            _ if start && pit_side == side => 4.4,
+            Some(room) if pit_side == side => room,
+            _ => 6.8,
+        };
         let left = -half - close(0);
         let right = half + close(1);
         for x in [left, right] {
@@ -838,8 +916,10 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
         track,
         meshes: vec![Mesh::default(); (track.length / 60.0) as usize],
         random: Random::new(11),
+        edge: None,
     };
     props.barriers();
+    props.pit_lane();
     props.boards();
     for stand in track.surroundings.stands.iter().filter(|stand| !stand.open) {
         props.grandstand(stand.at_m, stand.length_m, stand.side.index(), stand.gap_m, stand.rows);

@@ -1,10 +1,13 @@
 use glam::{Vec2, Vec3};
 use crate::city::City;
 use crate::course::{Course, Pit, Surroundings};
+use crate::pits::Lane;
 use crate::overpass::{self, Crossing};
 use std::sync::Arc;
 pub use crate::course::KERB_WIDTH;
 
+const OVER: f32 = 1.35;
+const BESIDE: f32 = 60.0;
 const PIT_GAP: f32 = 3.7;
 const STREET_PIT_GAP: f32 = 2.4;
 const PIT_REACH: f32 = 40.6;
@@ -90,6 +93,7 @@ pub struct Track {
     pub pit: Option<Pit>,
     pub pit_wall: f32,
     pub pit_side: usize,
+    pub lane: Option<Lane>,
     pub surveyed: bool,
     pub seaward: usize,
     pub half_width: f32,
@@ -189,6 +193,7 @@ impl Track {
             surroundings: course.surroundings,
             pit_side: course.pit.as_ref().map_or(1, |pit| pit.side.index()),
             surveyed,
+            lane: None,
             pit: course.pit,
             pit_wall: course.width_m * 0.5 + if street { STREET_PIT_GAP } else { PIT_GAP },
             seaward: 0,
@@ -198,6 +203,7 @@ impl Track {
             length,
             step,
         };
+        track.lane = track.pit.as_ref().map(|pit| Lane::new(pit, track.pit_wall, track.length));
         track.seaward = track.sea_side();
         track.plan_line();
         track.plan_speed();
@@ -368,6 +374,7 @@ impl Track {
         if self.street || self.surveyed {
             self.share_room();
         } else {
+            self.open_pits();
             self.samples.iter_mut().for_each(|sample| sample.reach = [STRIP; 2]);
         }
     }
@@ -396,6 +403,7 @@ impl Track {
                 sample.barrier[side] = room;
             }
         }
+        self.open_pits();
         for side in 0..2 {
             let sign = if side == 0 { -1.0 } else { 1.0 };
             let mut reach: Vec<f32> = (0..n)
@@ -420,6 +428,39 @@ impl Track {
                 sample.reach[side] = reach;
             }
         }
+    }
+
+    fn open_pits(&mut self) {
+        let Some(lane) = self.lane else { return };
+        for (i, sample) in self.samples.iter_mut().enumerate() {
+            let along = lane.along(i as f32 * self.step);
+            let open = smoothstep(-30.0, 0.0, along) * (1.0 - smoothstep(lane.end, lane.end + 30.0, along));
+            let barrier = &mut sample.barrier[lane.side];
+            *barrier = if lane.is_walled(along) { lane.wall } else { mix(*barrier, lane.outer, open) };
+        }
+    }
+
+    pub fn is_outside(&self, place: &Located) -> bool {
+        let beside = self.lane.is_some_and(|lane| (-BESIDE..lane.end + BESIDE).contains(&lane.along(place.s)) && place.d * lane.sign() > 0.0);
+        !beside && place.d.abs() > self.half_width + OVER
+    }
+
+    pub fn bounds(&self, s: f32, d: f32) -> (f32, f32) {
+        self.bounds_from(&self.at(s), s, d)
+    }
+
+    pub fn bounds_from(&self, sample: &Sample, s: f32, d: f32) -> (f32, f32) {
+        let mut barrier = sample.barrier;
+        let Some(lane) = &self.lane else { return (-barrier[0], barrier[1]) };
+        let along = lane.along(s);
+        let walled = lane.is_walled(along);
+        if walled && d * lane.sign() > lane.wall {
+            return if lane.side == 1 { (lane.wall, lane.outer) } else { (-lane.outer, -lane.wall) };
+        }
+        if along > 0.0 && along < lane.end {
+            barrier[lane.side] = if walled { lane.wall } else { lane.outer };
+        }
+        (-barrier[0], barrier[1])
     }
 
     fn neighbour(&self, i: usize, sign: f32, apart: usize) -> Option<(f32, usize, usize)> {
@@ -629,7 +670,7 @@ impl Track {
             height += kerb * lip * (t * std::f32::consts::PI * 0.62).sin();
             let surface = if kerb > 0.3 {
                 Surface::Kerb
-            } else if self.street {
+            } else if self.street || self.pit_share(sample, side) > 0.5 {
                 Surface::Asphalt
             } else {
                 Surface::Grass

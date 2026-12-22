@@ -2,8 +2,10 @@ use crate::cockpit::{lights, Readout};
 use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
 use crate::pads::Prompt;
+use crate::rules::{Verdict, WARNINGS};
 use crate::sim::{Car, BRAKE_BALANCE, MAX_RPM};
 use crate::track::Track;
+use crate::tyres::Compound;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
 
@@ -40,6 +42,19 @@ pub fn clock(seconds: f32) -> String {
     format!("{}:{:02}.{:03}", millis / 60_000, millis / 1000 % 60, millis % 1000)
 }
 
+pub fn rubber(compound: Compound) -> [f32; 4] {
+    [[1.0, 0.14, 0.10, 1.0], [0.95, 0.62, 0.02, 1.0], WHITE][compound.index()]
+}
+
+fn warmth(heat: f32) -> [f32; 4] {
+    match heat {
+        h if h < 70.0 => BLUE,
+        h if h < 128.0 => GREEN,
+        h if h < 145.0 => AMBER,
+        _ => SIGNAL,
+    }
+}
+
 pub struct Status<'a> {
     pub car: &'a Car,
     pub track: &'a Track,
@@ -59,11 +74,25 @@ pub struct Row {
     pub place: Vec2,
     pub player: bool,
     pub finished: bool,
+    pub compound: Compound,
+    pub pitting: bool,
+    pub penalty: f32,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct PitCall {
+    pub call: Option<Compound>,
+    pub away: Option<f32>,
+    pub service: Option<f32>,
+    pub inside: bool,
+    pub limited: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct Board {
     pub rows: Vec<Row>,
+    pub pit: PitCall,
+    pub verdict: Option<Verdict>,
     pub lap: u32,
     pub laps: u32,
     pub lights: f32,
@@ -129,13 +158,17 @@ impl Hud {
         self.map(status);
         if let Some(board) = status.board {
             self.standings(board);
+            self.pit_call(&board.pit);
+            self.verdict(board);
+            self.tyres(status.car);
         }
         let u = self.unit;
         if let Some(fps) = status.fps {
             self.text(&format!("{fps:.0} FPS"), size.x - 24.0 * u, 34.0 * u, 0, 22.0 * u, 1.0, MUTED);
         }
         if let Some(note) = status.note {
-            self.text(note, size.x * 0.5, size.y * 0.24, 1, 40.0 * u, 0.5, WHITE);
+            let height = 40.0 * u * (size.x * 0.94 / self.width(note, 1, 40.0 * u)).min(1.0);
+            self.text(note, size.x * 0.5, size.y * 0.24, 1, height, 0.5, WHITE);
         }
         if let Some(prompt) = status.prompt {
             self.setup(prompt);
@@ -227,7 +260,11 @@ impl Hud {
             self.text(&format!("{}", k + 1), x + 42.0 * u, base, 0, 24.0 * u, 1.0, WHITE);
             self.rect(x + 54.0 * u, top + 6.0 * u, 5.0 * u, row - 12.0 * u, [r, g, b, 1.0]);
             self.text(&entry.code, x + 70.0 * u, base, 0, 24.0 * u, 0.0, WHITE);
-            let gap = if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else { format!("+{:.1}", entry.gap) };
+            self.text(entry.compound.letter(), x + 138.0 * u, base, 0, 22.0 * u, 0.0, rubber(entry.compound));
+            if entry.penalty > 0.0 {
+                self.text(&format!("+{:.0}S", entry.penalty), x + 188.0 * u, base, 0, 18.0 * u, 1.0, AMBER);
+            }
+            let gap = if entry.pitting { "PIT".to_string() } else if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else { format!("+{:.1}", entry.gap) };
             self.text(&gap, x + 248.0 * u, base, 0, 22.0 * u, 1.0, if entry.finished { GREEN } else { MUTED });
         }
         if board.lights > 0.0 {
@@ -246,11 +283,93 @@ impl Hud {
         }
     }
 
+    fn verdict(&mut self, board: &Board) {
+        let u = self.unit;
+        let text = match board.verdict {
+            Some(Verdict::Warned(count)) => format!("TRACK LIMITS  {count} / {WARNINGS}"),
+            Some(Verdict::Penalised) => "TRACK LIMITS  +5 SECONDS".to_string(),
+            Some(Verdict::WrongWay) => "WRONG WAY".to_string(),
+            Some(Verdict::CausedCollision) => "CAUSING A COLLISION  +5 SECONDS".to_string(),
+            None => return,
+        };
+        let colour = if matches!(board.verdict, Some(Verdict::Warned(_))) { AMBER } else { SIGNAL };
+        let w = self.width(&text, 1, 34.0 * u) + 48.0 * u;
+        let (x, y) = (self.size.x * 0.5 - w * 0.5, 262.0 * u);
+        self.rect(x, y, w, 58.0 * u, PANEL);
+        self.rect(x, y, w, 4.0 * u, colour);
+        self.text(&text, self.size.x * 0.5, y + 42.0 * u, 1, 34.0 * u, 0.5, WHITE);
+    }
+
+    fn pit_call(&mut self, pit: &PitCall) {
+        if pit.call.is_none() && !pit.inside {
+            return;
+        }
+        let u = self.unit;
+        let (w, h) = (330.0 * u, 84.0 * u);
+        let (x, y) = (self.size.x * 0.5 - w * 0.5, 160.0 * u);
+        self.rect(x, y, w, h, PANEL);
+        self.rect(x, y, 4.0 * u, h, if pit.limited { BLUE } else { AMBER });
+        let title = match (pit.service, pit.limited) {
+            (Some(_), _) => "STOPPED",
+            (None, true) => "PIT LIMITER",
+            _ if pit.call.is_none() => "PIT LANE",
+            _ => "BOX THIS LAP",
+        };
+        self.text(title, x + 20.0 * u, y + 34.0 * u, 1, 30.0 * u, 0.0, WHITE);
+        if let Some(compound) = pit.call {
+            self.text(compound.letter(), x + w - 22.0 * u, y + 36.0 * u, 1, 36.0 * u, 1.0, rubber(compound));
+        }
+        match (pit.service, pit.away) {
+            (Some(left), _) => self.text(&format!("{:.1}", left.max(0.0)), x + 20.0 * u, y + 70.0 * u, 0, 30.0 * u, 0.0, GREEN),
+            (None, Some(away)) => {
+                self.text(&format!("BOX {away:.0} M"), x + 20.0 * u, y + 70.0 * u, 0, 28.0 * u, 0.0, if away < 40.0 { GREEN } else { MUTED });
+                self.rect(x + 150.0 * u, y + 56.0 * u, 158.0 * u, 10.0 * u, [0.05, 0.055, 0.065, 1.0]);
+                self.rect(x + 150.0 * u, y + 56.0 * u, 158.0 * u * (1.0 - away / 150.0).clamp(0.0, 1.0), 10.0 * u, GREEN);
+            }
+            _ => {}
+        }
+    }
+
+    fn tyres(&mut self, car: &Car) {
+        let u = self.unit;
+        let (w, h) = (196.0 * u, 172.0 * u);
+        let (x, y) = (self.size.x - w - 36.0 * u, self.size.y - h - 30.0 * u);
+        self.rect(x, y, w, h, PANEL);
+        let tyres = &car.tyres;
+        for k in 0..4 {
+            let (tx, ty) = (x + if k % 2 == 0 { 16.0 } else { 152.0 } * u, y + if k < 2 { 14.0 } else { 94.0 } * u);
+            let (tw, th) = (28.0 * u, 64.0 * u);
+            self.rect(tx, ty, tw, th, warmth(tyres.heat[k]));
+            self.rect(tx, ty, tw, th * tyres.wear(), [0.0, 0.0, 0.0, 0.55]);
+        }
+        self.text(tyres.compound.letter(), x + w * 0.5, y + 62.0 * u, 2, 56.0 * u, 0.5, rubber(tyres.compound));
+        let life = tyres.life();
+        let colour = if life > 0.5 { WHITE } else if life > 0.2 { AMBER } else { SIGNAL };
+        self.text(&format!("{:.0}%", life * 100.0), x + w * 0.5, y + 108.0 * u, 1, 34.0 * u, 0.5, colour);
+        let broken = [("WING", car.damage.wing), ("SUSP", car.damage.suspension)];
+        for (k, (part, level)) in broken.into_iter().filter(|(_, level)| *level > 0).enumerate() {
+            let top = y - (44.0 + k as f32 * 42.0) * u;
+            self.rect(x, top, w, 36.0 * u, PANEL);
+            self.rect(x, top, 4.0 * u, 36.0 * u, if level > 1 { SIGNAL } else { AMBER });
+            self.text(part, x + 18.0 * u, top + 26.0 * u, 0, 24.0 * u, 0.0, WHITE);
+            self.text(if level > 1 { "BROKEN" } else { "BENT" }, x + w - 14.0 * u, top + 26.0 * u, 0, 24.0 * u, 1.0, if level > 1 { SIGNAL } else { AMBER });
+        }
+        let heat = tyres.heat.iter().sum::<f32>() / 4.0;
+        self.text(&format!("{heat:.0} C"), x + w * 0.5, y + 142.0 * u, 0, 24.0 * u, 0.5, MUTED);
+    }
+
     fn dash(&mut self, car: &Car) {
         let u = self.unit;
         let (w, h) = (430.0 * u, 128.0 * u);
         let (x, y) = (self.size.x * 0.5 - w * 0.5, self.size.y - h - 30.0 * u);
         self.rect(x, y, w, h, PANEL);
+        for (k, (label, share, colour)) in [("BATTERY", car.charge, BLUE), ("BOOST", car.boost, PURPLE)].into_iter().enumerate() {
+            let left = x + k as f32 * w * 0.5;
+            self.rect(left, y - 26.0 * u, w * 0.5 - 3.0 * u, 22.0 * u, PANEL);
+            self.text(label, left + 8.0 * u, y - 9.0 * u, 0, 15.0 * u, 0.0, MUTED);
+            self.rect(left + 76.0 * u, y - 19.0 * u, 126.0 * u, 8.0 * u, [0.05, 0.055, 0.065, 1.0]);
+            self.rect(left + 76.0 * u, y - 19.0 * u, 126.0 * u * share.clamp(0.0, 1.0), 8.0 * u, if k == 1 && car.controls.boost { WHITE } else { colour });
+        }
         let share = ((car.rpm - 6000.0) / (MAX_RPM - 6000.0)).clamp(0.0, 1.0);
         for i in 0..15 {
             let lit = share * 15.0 > i as f32 + 0.2;

@@ -1,11 +1,14 @@
-use crate::driver::steer_along;
+use crate::driver::{steer_along, steer_towards};
+use crate::pits::Lane;
 use crate::sim::{cornering, pull, stopping, Car, Controls, TICK};
-use crate::track::{mix, smoothstep, Track};
+use crate::track::{mix, smoothstep, Located, Track};
 use std::sync::Arc;
 
 pub const HARDEST: f32 = 100.0;
 const SLOWEST: f32 = 1.22;
 const LIMIT: f32 = 0.95;
+const LOWEST: f32 = 0.24;
+const RUNGS: usize = 24;
 const TOP_SPEED: f32 = 99.0;
 const LENGTH: f32 = 5.3;
 const WIDTH: f32 = 1.95;
@@ -13,47 +16,86 @@ const BESIDE: f32 = 2.7;
 const APART: f32 = 2.35;
 const ROOM: f32 = 1.3;
 const DRIFT: f32 = 3.0;
+const BOOSTING: f32 = 80.0;
 const FORESIGHT: f32 = 0.45;
 const OFF_LINE: f32 = 0.05;
 const EASY_BRAKING: f32 = 9.0;
 const WASH: f32 = 0.05;
 const COMMIT: f32 = 1.2;
+pub const LAPPED: f32 = 0.6;
 const BEND_REACH: usize = 6;
 
 pub struct Pace {
     pub difficulty: f32,
     pub grip: f32,
     pub lap: f32,
-    speed: Vec<f32>,
+    ladder: Arc<Ladder>,
+}
+
+pub struct Ladder {
+    pub length: f32,
     step: f32,
+    rungs: Vec<(Vec<f32>, f32)>,
+}
+
+impl Ladder {
+    pub fn new(track: &Track) -> Ladder {
+        let bend = bends(track);
+        let rungs = (0..RUNGS).map(|k| plan(track, &bend, mix(LOWEST, LIMIT, k as f32 / (RUNGS - 1) as f32))).collect();
+        Ladder { length: track.length, step: track.step, rungs }
+    }
+
+    fn between(&self, grip: f32) -> (&(Vec<f32>, f32), &(Vec<f32>, f32), f32) {
+        let place = ((grip - LOWEST) / (LIMIT - LOWEST) * (RUNGS - 1) as f32).clamp(0.0, (RUNGS - 1) as f32);
+        let k = (place as usize).min(RUNGS - 2);
+        (&self.rungs[k], &self.rungs[k + 1], place - k as f32)
+    }
+
+    pub fn lap(&self, share: f32) -> f32 {
+        let (low, high, t) = self.between(LIMIT * share);
+        mix(low.1, high.1, t)
+    }
+
+    pub fn speed(&self, s: f32, grip: f32) -> f32 {
+        let (low, high, t) = self.between(grip);
+        let n = low.0.len();
+        let place = s.rem_euclid(n as f32 * self.step) / self.step;
+        let i = place as usize % n;
+        let j = (i + 1) % n;
+        let f = place.fract();
+        mix(mix(low.0[i], low.0[j], f), mix(high.0[i], high.0[j], f), t)
+    }
+
+    pub fn fastest(&self, s: f32) -> f32 {
+        self.speed(s, LIMIT)
+    }
+
+    pub fn pace(self: &Arc<Self>, difficulty: f32) -> Pace {
+        let difficulty = difficulty.clamp(0.0, HARDEST);
+        let wanted = self.lap(1.0) * mix(SLOWEST, 1.0, difficulty / HARDEST);
+        let k = (1..RUNGS - 1).find(|k| self.rungs[*k].1 <= wanted).unwrap_or(RUNGS - 1);
+        let (slow, fast) = (self.rungs[k - 1].1, self.rungs[k].1);
+        let place = (k - 1) as f32 + ((slow - wanted) / (slow - fast).max(1e-4)).clamp(0.0, 1.0);
+        Pace { difficulty, grip: mix(LOWEST, LIMIT, place / (RUNGS - 1) as f32), lap: wanted, ladder: self.clone() }
+    }
 }
 
 impl Pace {
     pub fn new(track: &Track, difficulty: f32) -> Pace {
-        let difficulty = difficulty.clamp(0.0, HARDEST);
-        let bend = bends(track);
-        let (best, fastest) = plan(track, &bend, LIMIT);
-        let wanted = fastest * mix(SLOWEST, 1.0, difficulty / HARDEST);
-        let (mut low, mut high) = (0.3, LIMIT);
-        let mut found = (best, fastest);
-        while high - low > 0.002 && difficulty < HARDEST {
-            let middle = (low + high) * 0.5;
-            found = plan(track, &bend, middle);
-            if found.1 > wanted {
-                low = middle;
-            } else {
-                high = middle;
-            }
-        }
-        Pace { difficulty, grip: high, lap: found.1, speed: found.0, step: track.step }
+        Arc::new(Ladder::new(track)).pace(difficulty)
     }
 
     pub fn at(&self, s: f32) -> f32 {
-        let n = self.speed.len();
-        let place = s.rem_euclid(n as f32 * self.step) / self.step;
-        let i = place as usize % n;
-        mix(self.speed[i], self.speed[(i + 1) % n], place.fract())
+        self.with(s, 1.0)
     }
+
+    pub fn with(&self, s: f32, share: f32) -> f32 {
+        self.ladder.speed(s, self.grip * share)
+    }
+}
+
+fn done(near: &[Near], me: usize) -> f32 {
+    near.get(me).map_or(f32::MIN, |own| own.distance)
 }
 
 fn bends(track: &Track) -> Vec<f32> {
@@ -115,6 +157,7 @@ pub struct Near {
     pub d: f32,
     pub speed: f32,
     pub drift: f32,
+    pub distance: f32,
 }
 
 pub struct Rival {
@@ -145,13 +188,14 @@ impl Rival {
             self.shift = located.d - track.at(located.s).line;
         }
         let speed = car.velocity.length();
-        let limit = self.look(track, near, me, located.s, located.d, speed);
+        let limit = self.look(track, near, me, &located, speed, car.pace());
         let drift = (0.4 + speed * 0.10).min(DRIFT) * TICK;
         self.shift += (self.aim - self.shift).clamp(-drift, drift);
         let care = (1.0 - OFF_LINE * (self.shift.abs() / 4.0).min(1.0)) * (1.0 - WASH * car.tow);
         let pace = &self.pace;
-        let target = (pace.at(located.s + speed * 0.12) * self.nerve * care).min(limit);
-        let soon = (pace.at(located.s + speed * 0.30) * self.nerve * care).min(limit);
+        let tyres = car.pace();
+        let target = (pace.with(located.s + speed * 0.12, tyres) * self.nerve * care).min(limit);
+        let soon = (pace.with(located.s + speed * 0.30, tyres) * self.nerve * care).min(limit);
         let mut controls = steer_along(car, track, &located, self.shift);
         if speed - target > 0.4 {
             controls.brake = ((speed - target.min(soon + 1.0)) * 0.35).clamp(0.0, 1.0);
@@ -159,16 +203,48 @@ impl Rival {
         } else {
             let demand = (soon.max(target) - speed) * 0.5 + (soon - target).max(0.0) * 2.0;
             controls.throttle *= demand.clamp(0.0, (0.30 + speed / 16.0).min(1.0));
+            controls.boost = speed > BOOSTING && (car.tow > 0.15 || near.iter().any(|o| (-18.0..0.0).contains(&(o.distance - done(near, me)))));
         }
         controls
     }
 
-    fn look(&mut self, track: &Track, near: &[Near], me: usize, s: f32, d: f32, speed: f32) -> f32 {
+    pub fn visit(&mut self, car: &Car, track: &Track, lane: &Lane, stall: Option<usize>, near: &[Near], me: usize) -> Controls {
+        let located = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+        self.settled = false;
+        let along = lane.along(located.s);
+        let speed = car.velocity.length();
+        let drift = DRIFT * TICK;
+        self.shift -= self.shift.clamp(-drift, drift);
+        let shift = if along < 0.0 { self.shift } else { 0.0 };
+        let path = |s: f32| lane.path(lane.along(s), track.at(s).line, track.half_width, stall) + shift;
+        let mut controls = steer_towards(car, track, &located, (along > -20.0) as u8 as f32, path);
+        let queue = near
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| *k != me)
+            .map(|(_, other)| (lane.along(other.s) - along, other))
+            .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && (other.d - located.d).abs() < 2.3)
+            .map(|(gap, other)| (other.speed.powi(2) + 2.0 * EASY_BRAKING * (gap - LENGTH - 1.5).max(0.0)).sqrt())
+            .fold(f32::MAX, f32::min);
+        let pace = self.pace.with(located.s + speed * 0.12, car.pace()) * 0.97;
+        let target = lane.speed(along + speed * 0.05, stall).min(queue).min(pace);
+        if speed > target + 0.1 || target < 0.4 {
+            controls.brake = ((speed - target) * 0.35 + if target < 1.0 { 0.4 } else { 0.0 }).clamp(0.0, 1.0);
+            controls.throttle = 0.0;
+        } else {
+            controls.throttle *= ((target - speed) * 0.4).clamp(0.0, (0.25 + speed / 20.0).min(1.0));
+        }
+        controls
+    }
+
+    fn look(&mut self, track: &Track, near: &[Near], me: usize, place: &Located, speed: f32, tyres: f32) -> f32 {
+        let (s, d) = (place.s, place.d);
         self.wait = (self.wait - TICK).max(0.0);
         let line = track.at(s + speed * 0.5).line;
         let room = track.half_width - ROOM;
         let gap = |other: &Near| (other.s - s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5;
-        let others = || near.iter().enumerate().filter(move |(k, _)| *k != me).map(|(_, o)| (gap(o), o));
+        let done = done(near, me);
+        let others = || near.iter().enumerate().filter(move |(k, o)| *k != me && (o.distance - done).abs() < track.length * LAPPED).map(|(_, o)| (gap(o), o));
         let mut wanted = line + if self.wait > 0.0 { self.aim } else { 0.0 };
         let sight = 14.0 + speed * 0.9;
         let ahead = others()
@@ -176,7 +252,7 @@ impl Rival {
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((g, other)) = ahead {
             let closing = speed - other.speed;
-            let free = self.pace.at(s + speed * 0.3) * self.nerve;
+            let free = self.pace.with(s + speed * 0.3, tyres) * self.nerve;
             let quicker = free > other.speed + 1.5 || other.speed < 8.0;
             if quicker && self.wait <= 0.0 && g < 10.0 + speed * 0.5 + closing.max(0.0) * 2.5 {
                 let side = |sign: f32| {

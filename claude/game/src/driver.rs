@@ -32,14 +32,21 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
 }
 
 pub fn steer_along(car: &Car, track: &Track, place: &Located, shift: f32) -> Controls {
+    steer_towards(car, track, place, 0.0, |s| {
+        let line = track.at(s).line;
+        let room = (track.half_width - LINE_ROOM).max(line.abs());
+        (line + shift).clamp(-room, room)
+    })
+}
+
+pub fn steer_towards(car: &Car, track: &Track, place: &Located, close: f32, path: impl Fn(f32) -> f32) -> Controls {
     let s = place.s;
     let speed = car.velocity.length();
     let bend = (-10..9).map(|k| track.at(s + k as f32 * 4.0).curvature.abs()).fold(0.0, f32::max);
-    let tight = smoothstep(0.010, 0.022, bend);
+    let tight = smoothstep(0.010, 0.022, bend).max(close);
     let reach = mix((speed * 0.62).clamp(14.0, 75.0), (speed * 0.34).clamp(6.5, 24.0), tight);
     let ahead = track.at(s + reach);
-    let room = (track.half_width - LINE_ROOM).max(ahead.line.abs());
-    let aim = ahead.pos + ahead.right * (ahead.line + shift).clamp(-room, room);
+    let aim = ahead.pos + ahead.right * path(s + reach);
     let mut to_aim = aim - car.position;
     to_aim.y = 0.0;
     let forward = car.forward();
@@ -48,7 +55,7 @@ pub fn steer_along(car: &Car, track: &Track, place: &Located, shift: f32) -> Con
     let pursuit = (2.0 * WHEELBASE * across / to_aim.length().max(1.0)).atan() * (1.0 + speed * speed * UNDERSTEER) / steer_lock(speed);
     let wanted = 2.0 * across / to_aim.length().max(1.0) * speed;
     let slide = -car.spin.y - wanted;
-    let astray = (place.d - (track.at(s).line + shift).clamp(-room, room)).clamp(-3.0, 3.0);
+    let astray = (place.d - path(s)).clamp(-3.0, 3.0);
     let steer = (mix(across * 2.6, pursuit - slide * SLIDE_CATCH, tight) - astray * STRAY).clamp(-1.0, 1.0);
 
     let mut throttle = 1.0;
@@ -82,6 +89,7 @@ impl Smoother {
             throttle: approach(self.current.throttle, target.throttle, pedal * dt),
             brake: approach(self.current.brake, target.brake, pedal * dt),
             device: target.device,
+            boost: target.boost,
         };
         self.current
     }

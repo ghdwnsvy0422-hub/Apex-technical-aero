@@ -1,0 +1,181 @@
+use apex::course::BUNDLED;
+use apex::pits::{self, STALLS};
+use apex::race::{Phase, Race};
+use apex::rival::Ladder;
+use apex::sim::{Car, Controls, TICK};
+use apex::track::{Surface, Track};
+use apex::tyres::Compound;
+
+fn everywhere(check: impl Fn(&str, &Track) + Sync) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                while let Some((id, _)) = BUNDLED.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    check(id, &Track::named(id).unwrap());
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn every_circuit_has_a_clear_way_through_the_pits() {
+    everywhere(|id, track| {
+        let lane = track.lane.unwrap();
+        assert!(lane.limited.1 - lane.limited.0 > 150.0, "{id} {lane:?}");
+        let stalls: Vec<f32> = (0..STALLS).map(|k| lane.stall(k).0).collect();
+        for (k, place) in stalls.iter().enumerate() {
+            assert!(*place > lane.walled.0 + 20.0 && *place < lane.walled.1 - 10.0, "{id} stall {k} at {place} outside {:?}", lane.walled);
+            assert!(stalls[..k].iter().all(|other| (other - place).abs() > 7.5), "{id} stall {k}");
+        }
+        for stall in [0, 9, STALLS - 1] {
+            let mut along = -80.0;
+            while along < lane.end + 60.0 {
+                let s = lane.at(along);
+                let sample = track.at(s);
+                let d = lane.path(along, sample.line, track.half_width, Some(stall));
+                let (low, high) = track.bounds(s, d);
+                assert!(d - low > 1.1 && high - d > 1.1, "{id} stall {stall} along {along} d {d:.1} between {low:.1} and {high:.1}");
+                let (_, surface) = track.profile(&sample, d);
+                assert!(matches!(surface, Surface::Road | Surface::Asphalt | Surface::Kerb), "{id} along {along} {surface:?}");
+                along += 3.0;
+            }
+        }
+    });
+}
+
+#[test]
+fn the_pit_wall_stops_cars_from_both_sides() {
+    let track = Track::named("monza").unwrap();
+    let lane = track.lane.unwrap();
+    let s = lane.at((lane.walled.0 + lane.walled.1) * 0.5);
+    for (d, push) in [(lane.wall - 3.0, 1.0), (lane.wall + 5.0, -1.0), (lane.outer - 3.0, 1.0)] {
+        let mut car = Car::on_grid(&track, s, d * lane.sign());
+        car.velocity = car.forward() * 20.0 + track.at(s).right * push * lane.sign() * 15.0;
+        for _ in 0..(1.5 / TICK) as usize {
+            car.controls = Controls::default();
+            car.step(&track);
+        }
+        let end = track.locate(car.position.x, car.position.z, Some(car.track_index())).d * lane.sign();
+        assert!((end > lane.wall) == (d > lane.wall) && end < lane.outer, "{d} {end} {lane:?}");
+        assert!(!car.needs_rescue());
+    }
+}
+
+#[test]
+fn a_stop_costs_a_believable_time_everywhere() {
+    everywhere(|id, track| {
+        let loss = pits::loss(track, &Ladder::new(track));
+        println!("{id} {loss:.1}");
+        assert!((10.0..27.0).contains(&loss), "{id} {loss}");
+    });
+}
+
+#[test]
+fn a_rival_stops_changes_tyres_and_carries_on() {
+    std::thread::scope(|scope| {
+        for id in ["monza", "monaco", "baku", "silverstone"] {
+            scope.spawn(move || {
+                let track = Track::named(id).unwrap();
+                let lane = track.lane.unwrap();
+                let times = [false, true].map(|stopping| {
+                    let mut race = Race::new(&track, 1, None, 90.0, 3, 1);
+                    race.racers[0].plan = stopping.then_some((1, Compound::Hard)).into_iter().collect();
+                    let mut fastest = 0.0f32;
+                    let mut hits = 0.0f32;
+                    for _ in 0..(500.0 / TICK) as usize {
+                        race.step(&track, Controls::default());
+                        let racer = &race.racers[0];
+                        if lane.is_limited(racer.s, racer.d) {
+                            fastest = fastest.max(racer.car.velocity.length());
+                        }
+                        hits = hits.max(racer.car.impact);
+                        if race.phase() == Phase::Over {
+                            break;
+                        }
+                    }
+                    let racer = &race.racers[0];
+                    println!("{id} stopping {stopping} stops {} fastest {:.1} limit {:.1} hits {hits:.1} finish {:?}", racer.stops, fastest * 3.6, lane.limit * 3.6, racer.finish);
+                    assert_eq!(racer.stops, stopping as u32, "{id}");
+                    assert_eq!(racer.rescues, 0, "{id}");
+                    assert!(hits < 0.5, "{id} {hits}");
+                    assert!(fastest <= lane.limit + 0.3, "{id} {fastest}");
+                    if stopping {
+                        assert_eq!(racer.car.tyres.compound, Compound::Hard);
+                    }
+                    racer.finish.expect("unfinished")
+                });
+                let planned = pits::loss(&track, &Ladder::new(&track));
+                println!("{id} lost {:.1} planned {planned:.1}", times[1] - times[0]);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_player_who_parks_badly_waits_longer() {
+    let track = Track::named("monza").unwrap();
+    let lane = track.lane.unwrap();
+    let wait = |miss: f32| {
+        let mut race = Race::new(&track, 1, Some(0), 90.0, 3, 1);
+        while race.phase() == Phase::Grid {
+            race.step(&track, Controls::default());
+        }
+        race.call(Some(Compound::Medium));
+        let (along, d) = lane.stall(race.racers[0].stall);
+        race.racers[0].put(&track, lane.at(along + miss), d);
+        let mut time = 0.0;
+        while race.racers[0].stops == 0 && time < 20.0 {
+            race.step(&track, Controls { throttle: 1.0, ..Default::default() });
+            time += TICK;
+        }
+        assert_eq!(race.racers[0].car.tyres.compound, Compound::Medium);
+        time
+    };
+    let (good, bad) = (wait(0.1), wait(1.8));
+    println!("good {good:.2} bad {bad:.2}");
+    assert!((good - pits::SERVICE).abs() < 0.3 && bad > good + 0.7 && bad < good + 4.0);
+}
+
+#[test]
+fn the_limiter_holds_a_player_in_the_lane() {
+    let track = Track::named("monza").unwrap();
+    let lane = track.lane.unwrap();
+    let mut race = Race::new(&track, 1, Some(0), 90.0, 3, 1);
+    while race.phase() == Phase::Grid {
+        race.step(&track, Controls::default());
+    }
+    race.racers[0].put(&track, lane.at(lane.limited.0 + 5.0), lane.path(lane.limited.0, 0.0, track.half_width, None));
+    let mut fastest = 0.0f32;
+    for _ in 0..(8.0 / TICK) as usize {
+        race.step(&track, Controls { throttle: 1.0, ..Default::default() });
+        fastest = fastest.max(race.racers[0].car.velocity.length());
+    }
+    assert!(fastest > lane.limit * 0.9 && fastest < lane.limit + 0.5, "{fastest} {}", lane.limit);
+}
+
+#[test]
+fn a_player_calls_the_crew_with_one_key() {
+    use apex::input::{Command, Keyboard};
+    assert_eq!(Keyboard::default().press(winit::keyboard::KeyCode::KeyP), Some(Command::Pit));
+    let mut game = apex::game::Game::on(Track::named("monza").unwrap(), None);
+    assert_eq!(game.call_pit(), None);
+    game.tyre = 2;
+    game.line_up(4, 60.0, 5, 1);
+    assert_eq!(game.car.tyres.compound, Compound::Hard);
+    let calls: Vec<_> = (0..4).map(|_| game.call_pit()).collect();
+    assert_eq!(calls, [Some(Compound::Soft), Some(Compound::Medium), Some(Compound::Hard), None]);
+    game.call_pit();
+    let board = game.board().unwrap();
+    assert_eq!(board.pit.call, Some(Compound::Soft));
+    assert_eq!(board.rows.iter().find(|row| row.player).unwrap().compound, Compound::Hard);
+    let race = game.race.as_ref().unwrap();
+    let mut stalls: Vec<usize> = race.racers.iter().map(|racer| racer.stall).collect();
+    stalls.sort();
+    stalls.dedup();
+    assert_eq!(stalls.len(), 4);
+    game.car.tyres.used = [2.0; 4];
+    game.reset();
+    assert_eq!(game.car.tyres.compound, Compound::Hard);
+}

@@ -310,7 +310,7 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
 
   let paved = max(is_road, in_asphalt);
   if (paved > 0.0) {
-    var r = road_surface(in.world, n, uv, worn, is_road, pit, near, vec2f(pw, length_width));
+    var r = road_surface(in.world, n, uv, worn, is_road, pit * (1.0 + step(barrier, pit_wall() + 0.5)), near, vec2f(pw, length_width));
     let painted = band(a, kerb_edge + 0.35, kerb_edge + 1.75, pw) * in_asphalt * step(0.05, kerb) * (1.0 - step(0.5, pit)) * select(1.0, 0.0, street);
     let chipped = smoothstep(0.28, 0.60, layered_noise(uv * vec2f(3.1, 1.3)) + 0.12 - worn.x * 0.6);
     let slant = segment_mask(s_along + a * 1.0, 3.2, 0.5, max(length_width + pw, 0.004));

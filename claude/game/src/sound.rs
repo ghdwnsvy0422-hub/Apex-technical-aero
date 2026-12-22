@@ -5,13 +5,13 @@ mod engine;
 mod recording;
 mod tone;
 
-use crate::sim::{lateral_grip, longitudinal_grip, Car};
+use crate::sim::Car;
 use crate::track::Surface;
 use contact::{Contact, Crash, Wind};
 use engine::Engine;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use tone::Ease;
 
 const TUNE_EVERY: usize = 32;
@@ -21,13 +21,6 @@ const STALE_SECONDS: f32 = 0.25;
 const SURFACES: [Surface; 5] = [Surface::Road, Surface::Kerb, Surface::Asphalt, Surface::Gravel, Surface::Grass];
 const TOUCHING: u32 = 1 << 8;
 const FIELDS: usize = 17;
-
-static PEAK_RATIO: LazyLock<f32> = LazyLock::new(|| peak(longitudinal_grip));
-static PEAK_ANGLE: LazyLock<f32> = LazyLock::new(|| peak(lateral_grip));
-
-fn peak(grip: fn(f32) -> f32) -> f32 {
-    (1..1000).map(|k| k as f32 * 0.001).max_by(|a, b| grip(*a).total_cmp(&grip(*b))).unwrap()
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Tyre {
@@ -66,7 +59,7 @@ impl State {
             speed: car.velocity.length(),
             impact: car.impact,
             tyres: car.wheels.map(|wheel| Tyre {
-                slip: (wheel.slip_ratio / *PEAK_RATIO).hypot(wheel.slip_angle / *PEAK_ANGLE),
+                slip: wheel.strain(),
                 sliding: wheel.sliding,
                 surface: wheel.surface,
                 grounded: wheel.grounded,
