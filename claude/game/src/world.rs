@@ -35,6 +35,7 @@ pub struct World {
     pub trees: Vec<PlantPatch>,
     pub grass: Vec<PlantPatch>,
     pub lamps: Vec<crate::light::Lamp>,
+    pub berths: Vec<crate::street::Berth>,
 }
 
 pub struct Random(u64);
@@ -60,17 +61,41 @@ impl Random {
 impl World {
     pub fn build(track: &Track) -> World {
         let mut ground = road_strip(track);
-        ground.extend(terrain(track));
-        let (props, lamps) = crate::props::build(track);
+        ground.extend(if track.city.is_some() { crate::shore::ground(track) } else { terrain(track) });
+        let (mut props, mut lamps) = crate::props::build(track);
+        let mut berths = Vec::new();
+        if let Some(city) = &track.city {
+            let street = crate::street::build(track, city);
+            props.extend(street.props);
+            lamps.extend(street.lamps);
+            berths = street.berths;
+        }
         World {
             marks: Marks::build(track),
             ground,
             props,
             lamps,
-            trees: trees(track),
-            grass: grass(track),
+            berths,
+            trees: if let Some(city) = &track.city { crate::street::trees(track, city) } else { trees(track) },
+            grass: if track.street { Vec::new() } else { grass(track) },
         }
     }
+}
+
+fn street_stations(track: &Track, i: usize) -> Vec<f32> {
+    let half = track.half_width;
+    let kerb = half + KERB_WIDTH;
+    let sample = &track.samples[i % track.samples.len()];
+    let inner = [half, half + 0.15, half + 0.35, half + 0.6, half + 0.85, half + 1.1, kerb, kerb + 0.15];
+    let shares = [0.10, 0.22, 0.35, 0.48, 0.61, 0.74, 0.87, 1.0, 1.0];
+    let outer = |side: usize| -> Vec<f32> {
+        let first = kerb + 0.15;
+        inner.iter().copied().chain(shares.iter().map(|t| mix(first, sample.reach[side], *t))).collect()
+    };
+    let mut stations: Vec<f32> = outer(0).iter().rev().map(|d| -d).collect();
+    stations.extend((1..12).map(|i| mix(-half, half, i as f32 / 12.0)));
+    stations.extend(outer(1));
+    stations
 }
 
 fn lateral_stations(half: f32) -> Vec<f32> {
@@ -86,17 +111,25 @@ fn lateral_stations(half: f32) -> Vec<f32> {
 }
 
 fn road_strip(track: &Track) -> Vec<Chunk<GroundVertex>> {
-    let stations = lateral_stations(track.half_width);
-    let columns = stations.len();
+    let common = lateral_stations(track.half_width);
+    let stations = |i: usize| if track.street { street_stations(track, i) } else { common.clone() };
+    let columns = stations(0).len();
     let rows = track.samples.len();
     let row = |i: usize| -> Vec<Vec3> {
         let sample = &track.samples[i % rows];
-        stations
+        stations(i)
             .iter()
-            .map(|&d| {
+            .enumerate()
+            .map(|(c, &d)| {
+                let p = sample.pos + sample.right * d;
+                if track.street {
+                    let skirt = c == 0 || c == columns - 1;
+                    let beyond = d.abs() > sample.barrier[(d > 0.0) as usize] + 1.0;
+                    let height = if beyond { track.beside(i % rows, d) } else { track.profile(sample, d).0 };
+                    return Vec3::new(p.x, height + if skirt { -6.0 } else { 0.02 }, p.z);
+                }
                 let (height, _) = track.profile(sample, d);
                 let sink = if d.abs() > 41.0 { 1.0 } else { -0.02 };
-                let p = sample.pos + sample.right * d;
                 Vec3::new(p.x, height - sink, p.z)
             })
             .collect()
@@ -112,10 +145,11 @@ fn road_strip(track: &Track) -> Vec<Chunk<GroundVertex>> {
             let ahead = &positions[(i + 1) % rows];
             let behind = &positions[(i + rows - 1) % rows];
             let here = &positions[i % rows];
-            for (c, &d) in stations.iter().enumerate() {
+            for (c, &d) in stations(i).iter().enumerate() {
                 let side = (d > 0.0) as usize;
                 let along = ahead[c] - behind[c];
-                let across = here[(c + 1).min(columns - 1)] - here[c.saturating_sub(1)];
+                let outermost = if track.street { 1 } else { 0 };
+                let across = here[(c + 1).min(columns - 1 - outermost)] - here[c.saturating_sub(1).max(outermost)];
                 let normal = across.cross(along).normalize();
                 vertices.push(GroundVertex {
                     pos: here[c].into(),
@@ -142,7 +176,7 @@ fn road_strip(track: &Track) -> Vec<Chunk<GroundVertex>> {
     chunks
 }
 
-fn ground_chunk(vertices: Vec<GroundVertex>, indices: Vec<u32>) -> Chunk<GroundVertex> {
+pub fn ground_chunk(vertices: Vec<GroundVertex>, indices: Vec<u32>) -> Chunk<GroundVertex> {
     let bounds = Bounds::around(vertices.iter().map(|v| &v.pos));
     Chunk { vertices, indices, bounds }
 }
@@ -208,7 +242,7 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
     chunks
 }
 
-fn patches(plants: Vec<Plant>, size: f32, margin: f32) -> Vec<PlantPatch> {
+pub fn patches(plants: Vec<Plant>, size: f32, margin: f32) -> Vec<PlantPatch> {
     let mut cells: std::collections::BTreeMap<(i32, i32), Vec<Plant>> = Default::default();
     for plant in plants {
         let key = ((plant.pos[0] / size).floor() as i32, (plant.pos[2] / size).floor() as i32);
@@ -298,7 +332,7 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
     patches(plants, 160.0, 14.0)
 }
 
-fn planted(pos: [f32; 3], kind: f32, size: f32, random: &mut Random) -> Plant {
+pub fn planted(pos: [f32; 3], kind: f32, size: f32, random: &mut Random) -> Plant {
     Plant { pos, size, kind, turn: random.next() * std::f32::consts::TAU, tint: random.next(), spare: 0.0 }
 }
 

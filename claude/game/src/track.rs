@@ -1,8 +1,13 @@
 use glam::{Vec2, Vec3};
-use crate::course::{Course, Surroundings, Pit};
+use crate::city::City;
+use crate::course::{Course, Pit, Surroundings};
+use std::sync::Arc;
 pub use crate::course::KERB_WIDTH;
 
 const PIT_GAP: f32 = 3.7;
+const STREET_PIT_GAP: f32 = 2.4;
+const PIT_REACH: f32 = 40.6;
+const OPEN_REACH: f32 = 9.0;
 const STREET_ROOM: f32 = 2.4;
 const STREET_ESCAPE: f32 = 3.0;
 const GRAVITY: f32 = 9.81;
@@ -31,6 +36,7 @@ pub struct Sample {
     pub runoff: [f32; 2],
     pub barrier: [f32; 2],
     pub pit: f32,
+    pub reach: [f32; 2],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -76,6 +82,7 @@ pub struct Track {
     pub name: String,
     pub street: bool,
     pub surroundings: Surroundings,
+    pub city: Option<Arc<City>>,
     pub pit: Option<Pit>,
     pub pit_wall: f32,
     pub half_width: f32,
@@ -164,12 +171,13 @@ impl Track {
             sample.curvature = k;
         }
         let mut track = Track {
+            city: City::named(&course.id).map(Arc::new),
             id: course.id,
             name: course.name,
             street,
             surroundings: course.surroundings,
             pit: course.pit,
-            pit_wall: course.width_m * 0.5 + PIT_GAP,
+            pit_wall: course.width_m * 0.5 + if street { STREET_PIT_GAP } else { PIT_GAP },
             half_width: course.width_m * 0.5,
             samples,
             length,
@@ -339,20 +347,17 @@ impl Track {
         let n = self.samples.len();
         let apart = (45.0 / self.step) as usize;
         let least = self.half_width + KERB_WIDTH + 0.25;
+        let spread = (12.0 / self.step) as usize;
         for side in 0..2 {
             let sign = if side == 0 { -1.0 } else { 1.0 };
-            let mut limit = vec![f32::MAX; n];
-            for (i, room) in limit.iter_mut().enumerate() {
-                let sample = &self.samples[i];
-                for k in i + apart..n + i - apart {
-                    let other = (self.samples[k % n].pos - sample.pos) * Vec3::new(1.0, 0.0, 1.0);
-                    let away = other.length();
-                    if away < 40.0 && other.dot(sample.right) * sign > away * 0.5 {
-                        *room = room.min(away * 0.5 - 0.35);
-                    }
-                }
-            }
-            let spread = (12.0 / self.step) as usize;
+            let neighbours: Vec<Option<(f32, usize, usize)>> = (0..n).map(|i| self.neighbour(i, sign, apart)).collect();
+            let limit: Vec<f32> = (0..n)
+                .map(|i| {
+                    let mut room = neighbours[i].map_or(f32::MAX, |(away, _, _)| if away < 40.0 { away * 0.5 - 0.35 } else { f32::MAX });
+                    room = room.min(self.bend_room(i, sign) * 0.85);
+                    room.min(self.dry_room(i, sign) - 0.6).min(self.built_room(i, sign) - 0.9)
+                })
+                .collect();
             let mut barrier: Vec<f32> = (0..n)
                 .map(|i| (0..=2 * spread).map(|k| limit[(i + n + k - spread) % n]).fold(self.samples[i].barrier[side], f32::min).max(least))
                 .collect();
@@ -361,6 +366,97 @@ impl Track {
                 sample.barrier[side] = room;
             }
         }
+        for side in 0..2 {
+            let sign = if side == 0 { -1.0 } else { 1.0 };
+            let reach: Vec<f32> = (0..n)
+                .map(|i| {
+                    let sample = &self.samples[i];
+                    let pit = if side == 1 { sample.pit } else { 0.0 };
+                    let own = sample.barrier[side] + 0.4;
+                    let wanted = mix(sample.barrier[side] + OPEN_REACH, PIT_REACH, pit);
+                    let mut reach = wanted.min(self.bend_room(i, sign) * 0.92).min(self.dry_room(i, sign) - 0.1);
+                    if let Some((away, other, facing)) = self.neighbour(i, sign, apart) {
+                        let theirs = &self.samples[other];
+                        let their_pit = if facing == 1 { theirs.pit } else { 0.0 };
+                        let share = if pit > 0.0 || their_pit > 0.0 { away - mix(theirs.barrier[facing] + 0.4, PIT_REACH, their_pit) } else { away * 0.5 };
+                        reach = reach.min(share);
+                    }
+                    reach.max(own)
+                })
+                .collect();
+            for (sample, reach) in self.samples.iter_mut().zip(reach) {
+                sample.reach[side] = reach;
+            }
+        }
+    }
+
+    fn neighbour(&self, i: usize, sign: f32, apart: usize) -> Option<(f32, usize, usize)> {
+        let n = self.samples.len();
+        let sample = &self.samples[i];
+        (i + apart..n + i - apart)
+            .filter_map(|k| {
+                let other = &self.samples[k % n];
+                let toward = (other.pos - sample.pos) * Vec3::new(1.0, 0.0, 1.0);
+                let away = toward.length();
+                let facing = (-toward.dot(other.right) > 0.0) as usize;
+                (away < 90.0 && toward.dot(sample.right) * sign > away * 0.5).then_some((away, k % n, facing))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    fn bend_room(&self, i: usize, sign: f32) -> f32 {
+        let n = self.samples.len();
+        let tightest = (0..9).map(|k| self.samples[(i + n + k - 4) % n].curvature * sign).fold(1e-4, f32::max);
+        1.0 / tightest
+    }
+
+    fn dry_room(&self, i: usize, sign: f32) -> f32 {
+        let Some(city) = &self.city else { return f32::MAX };
+        let sample = &self.samples[i];
+        (12..90)
+            .map(|k| k as f32 * 0.5)
+            .find(|d| {
+                let p = sample.pos + sample.right * sign * *d;
+                city.sea(p.x, p.z) > -0.3
+            })
+            .unwrap_or(f32::MAX)
+    }
+
+    fn built_room(&self, i: usize, sign: f32) -> f32 {
+        let Some(city) = &self.city else { return f32::MAX };
+        let sample = &self.samples[i];
+        (12..30)
+            .map(|k| k as f32 * 0.5)
+            .find(|d| {
+                let p = sample.pos + sample.right * sign * *d;
+                let p = Vec2::new(p.x, p.z);
+                city.blocks_near(p).any(|block| !block.over && block.holds(p))
+            })
+            .unwrap_or(f32::MAX)
+    }
+
+    pub fn beside(&self, index: usize, d: f32) -> f32 {
+        let sample = &self.samples[index];
+        let Some(city) = &self.city else { return self.profile(sample, d).0 };
+        let p = sample.pos + sample.right * d;
+        self.city_height(city, sample, index as f32 * self.step, d, p.x, p.z)
+    }
+
+    pub fn in_tunnel(&self, s: f32, margin: f32) -> bool {
+        self.surroundings.tunnel.is_some_and(|t| s > t.from_m - margin && s < t.to_m + margin)
+    }
+
+    fn city_height(&self, city: &City, sample: &Sample, s: f32, signed: f32, x: f32, z: f32) -> f32 {
+        let side = (signed >= 0.0) as usize;
+        let (base, _) = self.profile(sample, signed);
+        let edge = sample.barrier[side];
+        let raw = city.height(x, z).max(0.9);
+        if side == 1 && sample.pit > 0.5 {
+            return mix(base, raw, smoothstep(PIT_REACH, PIT_REACH + 6.0, signed));
+        }
+        let covered = self.in_tunnel(s, 14.0);
+        let raw = if covered { raw.min(base + 1.0) } else { raw };
+        mix(base, raw, smoothstep(edge + 1.0, edge + OPEN_REACH, signed.abs()))
     }
 
     pub fn grid_offset(&self) -> f32 {
@@ -415,6 +511,7 @@ impl Track {
             runoff: pair(a.runoff, b.runoff),
             barrier: pair(a.barrier, b.barrier),
             pit: mix(a.pit, b.pit, t),
+            reach: pair(a.reach, b.reach),
         }
     }
 
@@ -546,6 +643,9 @@ impl Track {
         let sample = self.interpolated(located.index, located.blend);
         let nearest = Vec2::new(x - sample.pos.x, z - sample.pos.z).length();
         let signed = if located.d >= 0.0 { nearest } else { -nearest };
+        if let Some(city) = &self.city {
+            return (self.city_height(city, &sample, located.s, signed, x, z), nearest);
+        }
         let (base, _) = self.profile(&sample, signed);
         let rise = smoothstep(60.0, 420.0, nearest);
         let far = smoothstep(350.0, 1500.0, nearest);

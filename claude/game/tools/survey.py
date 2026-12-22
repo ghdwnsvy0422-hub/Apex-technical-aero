@@ -21,7 +21,10 @@ CIRCUITS = {
         "skip": ["Sortie des stands"],
         "box": [7.415, 43.729, 7.435, 43.744],
         "clockwise": True,
-        "heights": "ign",
+        "tall": {
+            "Casino de Monte-Carlo": 21.0, "Auditorium Rainier III": 15.0, "Monte Carlo Star": 24.0, "Fairmont Monte Carlo": 26.0,
+            "Hôtel de Paris": 34.0, "Hôtel Hermitage": 28.0, "Yacht Club de Monaco": 19.0,
+        },
     },
 }
 
