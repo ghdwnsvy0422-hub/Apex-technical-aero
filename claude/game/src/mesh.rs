@@ -88,6 +88,7 @@ pub mod material {
     pub const GLASS: u32 = 38;
     pub const SEAT: u32 = 39;
     pub const PERSON: u32 = 40;
+    pub const FAR_PERSON: u32 = 1040;
     pub const BELT: u32 = 41;
     pub const ROOF: u32 = 42;
     pub const RED_LAMP: u32 = 43;
@@ -431,7 +432,12 @@ impl Mesh {
             for c in 0..columns {
                 let k = base + r * (columns + 1) + c;
                 let up = k + columns + 1;
-                self.indices.extend([k, up, k + 1, k + 1, up, up + 1]);
+                if r > 0 {
+                    self.indices.extend([k, up, k + 1]);
+                }
+                if r + 1 < rows {
+                    self.indices.extend([k + 1, up, up + 1]);
+                }
             }
         }
     }

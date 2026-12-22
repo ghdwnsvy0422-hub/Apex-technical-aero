@@ -115,7 +115,7 @@ impl Builder<'_> {
         self.cells
             .into_iter()
             .filter(|(_, mesh)| !mesh.indices.is_empty())
-            .map(|((_, _, fine), mesh)| Chunk { reach: if fine { FINE_REACH } else { f32::MAX }, bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)), vertices: mesh.vertices, indices: mesh.indices })
+            .map(|((_, _, fine), mesh)| Chunk { from: 0.0, reach: if fine { FINE_REACH } else { f32::MAX }, bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)), vertices: mesh.vertices, indices: mesh.indices })
             .collect()
     }
 

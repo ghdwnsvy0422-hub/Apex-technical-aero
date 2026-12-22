@@ -7,7 +7,8 @@ use glam::{Vec2, Vec3};
 
 const GROUND_FLOOR: f32 = 4.6;
 const STOREY: f32 = 3.7;
-pub const CROWD_REACH: f32 = 320.0;
+pub const CROWD_PLAIN: f32 = 80.0;
+pub const CROWD_REACH: f32 = 1100.0;
 const DROPPED: f32 = 1.2;
 const PARKED: f32 = 39.0;
 const OASIS: f32 = 140.0;
@@ -466,7 +467,7 @@ impl Props<'_> {
         }
         for (k, [x, z, tone, turn]) in crew.into_iter().enumerate() {
             let at = if k == 3 { b(-0.3 - x * 0.9, 0.0, (z - 0.5) * 5.0) } else { b(1.2 + x * 6.0, 0.03, (z - 0.42) * 4.0) };
-            person(mesh, turned(frame, at, turn * std::f32::consts::TAU), Vec2::new(6.0 + tone * 0.9, team as f32), tone);
+            bystander(mesh, turned(frame, at, turn * std::f32::consts::TAU), Vec2::new(6.0 + tone * 0.9, team as f32), tone);
         }
     }
 
@@ -520,7 +521,7 @@ impl Props<'_> {
                 let (level, z) = ((tone * 7.0).fract() * house.floors as f32, (z - 0.5) * bay * 0.9);
                 let y = GROUND_FLOOR + level.floor() * STOREY;
                 let at = if turn < 0.6 { b(-1.9 + x * 0.5, y, z) } else { b(1.0 + x * 3.4, y, z) };
-                person(mesh, turned(frame, at, (turn - 0.3) * 1.5), Vec2::new(tone, x), turn);
+                bystander(mesh, turned(frame, at, (turn - 0.3) * 1.5), Vec2::new(tone, x), turn);
             }
             pit_roof(mesh, frame, house, top, half, [i as f32 / bays as f32, (i + 1) as f32 / bays as f32]);
             if i % 5 == 2 && house.roof == Roof::Flat {
@@ -750,7 +751,7 @@ impl Props<'_> {
                     let sign = if side == 0 { -1.0 } else { 1.0 };
                     let frame = Frame { origin: p, right: sample.right * sign, back: -sample.tangent };
                     let (turn, tone, shade) = (self.random.range(-0.7, 0.7), self.random.next(), self.random.next());
-                    person(self.bucket(s), turned(frame, Vec3::ZERO, turn), Vec2::new(tone, shade), turn.abs());
+                    bystander(self.bucket(s), turned(frame, Vec3::ZERO, turn), Vec2::new(tone, shade), turn.abs());
                 }
             }
         }
@@ -912,7 +913,7 @@ impl Props<'_> {
                     mesh.rod(frame.at(b(x, 1.0, z)), frame.at(b(x, 3.1, z)), 0.035, 6, m::STEEL);
                 }
                 mesh.block(frame, b(0.5, 3.1, -1.4), b(3.1, 3.22, 1.4), m::RED);
-                person(mesh, turned(frame, b(1.35, 1.0, 0.1), 0.2), Vec2::new(0.07, 0.5), 0.3);
+                bystander(mesh, turned(frame, b(1.35, 1.0, 0.1), 0.2), Vec2::new(0.07, 0.5), 0.3);
                 mesh.rod(frame.at(b(4.2, -0.5, 0.0)), frame.at(b(4.2, 13.0, 0.0)), 0.13, 8, m::STEEL);
                 mesh.block(frame, b(3.3, 12.8, -1.2), b(3.6, 13.6, 1.2), m::DARK);
                 mesh.block(frame, b(3.26, 12.9, -1.1), b(3.30, 13.5, 1.1), m::LAMP);
@@ -1042,6 +1043,8 @@ pub(crate) fn spectator(mesh: &mut Mesh, frame: Frame, colour: f32, tone: f32, p
     mesh.blob(frame, b(lean, 0.30, 0.0), b(0.13, 0.33, 0.20), 3, 6, uv, m::PERSON);
     mesh.blob(frame, b(lean - 0.02, 0.74, 0.0), b(0.10, 0.125, 0.09), 3, 6, uv + Vec2::X * 2.0, m::PERSON);
     mesh.blob(frame, b(-0.24, 0.06, 0.0), b(0.24, 0.08, 0.15), 2, 6, uv + Vec2::X * 4.0, m::PERSON);
+    mesh.blob(frame, b(lean, 0.30, 0.0), b(0.16, 0.36, 0.25), 2, 3, uv, m::FAR_PERSON);
+    mesh.blob(frame, b(lean - 0.02, 0.74, 0.0), b(0.11, 0.14, 0.10), 2, 3, uv + Vec2::X * 2.0, m::FAR_PERSON);
     if pose > 0.84 && colour < 6.0 {
         for z in [-0.2, 0.2] {
             mesh.rod(frame.at(b(lean, 0.52, z)), frame.at(b(lean - 0.18, 1.02, z * 1.5)), 0.045, 5, m::SKIN);
@@ -1051,6 +1054,14 @@ pub(crate) fn spectator(mesh: &mut Mesh, frame: Frame, colour: f32, tone: f32, p
 
 pub(crate) fn toned(mesh: &mut Mesh, first: usize, uv: [f32; 2]) {
     mesh.vertices[first..].iter_mut().for_each(|v| v.uv = uv);
+}
+
+fn bystander(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
+    let b = Vec3::new;
+    person(mesh, frame, uv, pose);
+    mesh.blob(frame, b(0.0, 0.42, 0.0), b(0.10, 0.48, 0.18), 2, 4, uv + Vec2::X * 4.0, m::FAR_PERSON);
+    mesh.blob(frame, b(0.0, 1.17, 0.0), b(0.13, 0.37, 0.26), 2, 4, uv, m::FAR_PERSON);
+    mesh.blob(frame, b(-0.01, 1.63, 0.0), b(0.11, 0.14, 0.10), 2, 3, uv + Vec2::X * 2.0, m::FAR_PERSON);
 }
 
 pub(crate) fn person(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
@@ -1086,7 +1097,7 @@ pub(crate) fn part(mesh: &Mesh, reach: f32, wanted: impl Fn(u32) -> bool) -> Chu
         }
         indices.push(*place);
     }
-    Chunk { bounds: Bounds::around(vertices.iter().map(|v| &v.pos)), vertices, indices, reach }
+    Chunk { bounds: Bounds::around(vertices.iter().map(|v| &v.pos)), vertices, indices, from: 0.0, reach }
 }
 
 pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
@@ -1120,8 +1131,11 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
         .into_iter()
         .filter(|mesh| !mesh.indices.is_empty())
         .flat_map(|mesh| {
-            let crowd = |kind: u32| matches!(kind, m::PERSON | m::SKIN);
-            [(true, CROWD_REACH), (false, f32::MAX)].map(|(wanted, reach)| part(&mesh, reach, |kind| crowd(kind) == wanted))
+            let near = |kind: u32| matches!(kind, m::PERSON | m::SKIN);
+            let mut far = part(&mesh, CROWD_REACH, |kind| kind == m::FAR_PERSON);
+            far.from = CROWD_PLAIN;
+            far.vertices.iter_mut().for_each(|v| v.material = m::PERSON);
+            [part(&mesh, CROWD_PLAIN, near), far, part(&mesh, f32::MAX, |kind| kind != m::FAR_PERSON && !near(kind))]
         })
         .filter(|chunk| !chunk.indices.is_empty())
         .collect();

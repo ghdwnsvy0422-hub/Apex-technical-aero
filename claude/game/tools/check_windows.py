@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -14,9 +15,18 @@ from drive_window import GAME, Session, controls, quit_key
 WINE = os.environ.get("WINE", "/usr/lib/wine/wine64")
 KEPT = ["PATH", "LANG", "WGPU_BACKEND", "WGPU_DX12_COMPILER", "WINEDLLOVERRIDES", "LP_NUM_THREADS"]
 
+RECORDS = {
+    "profile.json": {
+        "races": 12,
+        "wins": 3,
+        "podiums": 7,
+        "circuits": {"monaco": {"races": 4, "place": 1, "lap": 75.321}},
+    },
+}
+
 
 class Windows(Session):
-    def __init__(self, archive, options, clicked, bare):
+    def __init__(self, archive, options, clicked, bare, records):
         self.home = tempfile.TemporaryDirectory(prefix="apex windows ")
         home = Path(self.home.name)
         with zipfile.ZipFile(archive) as packed:
@@ -31,10 +41,21 @@ class Windows(Session):
         time.sleep(1.0)
         self.manager = subprocess.Popen(["openbox"], env=self.env, stderr=subprocess.DEVNULL)
         subprocess.run([WINE, "wineboot", "-i"], env=self.env, check=True, capture_output=True, timeout=300)
+        if records:
+            self.keep(records)
+            with zipfile.ZipFile(archive) as packed:
+                packed.extractall(self.folder.parent)
         self.output, self.frame, self.count, self.held, self.window = [], {}, 0, set(), ""
         command = [WINE, "start", "/wait", "/unix", str(self.folder / "Apex.exe")] if clicked else [WINE, str(self.folder / "Apex.exe"), "--trace"]
         self.game = subprocess.Popen([*command, *options], cwd=home, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         threading.Thread(target=self.listen, daemon=True).start()
+
+    def keep(self, records):
+        user = next(p for p in (Path(self.home.name) / "prefix/drive_c/users").iterdir() if (p / "AppData/Roaming").exists())
+        folder = user / "AppData/Roaming/Apex"
+        folder.mkdir()
+        for name, value in records.items():
+            (folder / name).write_text(json.dumps(value), encoding="utf-8")
 
     def settings(self):
         return next((Path(self.home.name) / "prefix/drive_c/users").glob("*/AppData/Roaming/Apex"), None)
@@ -68,6 +89,22 @@ def clicked(session, pictures, limit):
     session.xdo("windowactivate", "--sync", session.window, "key", "Escape")
 
 
+def upgraded(session, pictures, limit):
+    session.appear(limit)
+    time.sleep(20)
+    session.xdo("windowactivate", "--sync", session.window)
+    for key in ["Down"] * 5 + ["Return"]:
+        session.xdo("key", key)
+        time.sleep(3)
+    time.sleep(6)
+    session.picture(Path(pictures) / "upgraded.png")
+    broken = [p.name for p in session.settings().iterdir() if p.name.endswith(".broken")]
+    found = json.loads((session.settings() / "profile.json").read_text(encoding="utf-8"))
+    if broken or found["races"] != RECORDS["profile.json"]["races"]:
+        raise SystemExit(f"the records were lost: {broken} {found}")
+    print("records ok")
+
+
 def lost(session, pictures):
     session.wait(lambda: "Apex" in session.titles(), 60, "the message box")
     time.sleep(2)
@@ -95,16 +132,18 @@ def driven(session, pictures, limit):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["clicked", "driven", "lost"])
+    parser.add_argument("check", choices=["clicked", "driven", "lost", "upgraded"])
     parser.add_argument("--archive", default=GAME / "dist/apex-windows.zip")
     parser.add_argument("--pictures", default=".")
     parser.add_argument("--limit", type=float, default=600)
     parser.add_argument("options", nargs="*")
     found = parser.parse_args()
-    session = Windows(found.archive, found.options, found.check != "driven", found.check == "lost")
+    session = Windows(found.archive, found.options, found.check != "driven", found.check == "lost", RECORDS if found.check == "upgraded" else None)
     try:
         if found.check == "clicked":
             clicked(session, found.pictures, found.limit)
+        elif found.check == "upgraded":
+            upgraded(session, found.pictures, found.limit)
         elif found.check == "lost":
             lost(session, found.pictures)
         else:

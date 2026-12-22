@@ -1,4 +1,4 @@
-use apex::{assets, track::Track, world::World};
+use apex::{assets, mesh::material, track::Track, world::World};
 use std::sync::OnceLock;
 
 fn world() -> &'static (Track, World) {
@@ -197,11 +197,41 @@ fn the_scenery_fits_the_triangle_budget() {
     for (track, world) in [(&world().0, &world().1), (&street, city())] {
         let largest = world.props.iter().map(|c| c.indices.len() / 3).max().unwrap();
         let drawn = |eye: glam::Vec3| -> usize {
-            let near = world.props.iter().filter(|c| eye.clamp(c.bounds.low, c.bounds.high).distance(eye) < c.reach);
+            let near = world.props.iter().filter(|c| eye.clamp(c.bounds.low, c.bounds.high).distance(eye) >= c.from && eye.clamp(c.bounds.low, c.bounds.high).distance(eye) < c.reach);
             near.map(|c| c.indices.len() / 3).sum()
         };
         let most = (0..track.length as usize / 40).map(|k| drawn(track.at(k as f32 * 40.0).pos)).max().unwrap();
         println!("{most} triangles, {largest} in one stretch");
         assert!(most < 2_500_000 && largest < 260_000);
     }
+}
+
+#[test]
+fn a_distant_crowd_is_drawn_plainly_and_does_not_vanish() {
+    let track = Track::named("bahrain").unwrap();
+    let world = World::build(&track);
+    let people = |far: bool| -> Vec<_> { world.props.iter().filter(|c| c.vertices.iter().all(|v| matches!(v.material, material::PERSON | material::SKIN)) && (c.from > 0.0) == far).collect() };
+    let (close, distant) = (people(false), people(true));
+    let count = |chunks: &[&apex::world::Chunk<apex::mesh::Vertex>]| chunks.iter().map(|c| c.indices.len() / 3).sum::<usize>();
+    assert!(count(&distant) > 20_000 && count(&distant) * 4 < count(&close), "{} {}", count(&close), count(&distant));
+    let lost = close.iter().filter(|c| !distant.iter().any(|d| (d.bounds.low - c.bounds.low).abs().max_element() < 1.0 && (d.bounds.high - c.bounds.high).abs().max_element() < 1.0)).count();
+    assert_eq!(lost, 0, "of {}", close.len());
+    let edge = close[0].reach;
+    assert!(close.iter().all(|c| c.reach == edge) && distant.iter().all(|c| c.from == edge && c.reach >= 800.0));
+    let drawn = |eye: glam::Vec3| -> usize {
+        let away = |c: &apex::world::Chunk<apex::mesh::Vertex>| eye.clamp(c.bounds.low, c.bounds.high).distance(eye);
+        world.props.iter().filter(|c| (c.from..c.reach).contains(&away(c))).map(|c| c.indices.len() / 3).sum()
+    };
+    let most = (0..track.length as usize / 40).map(|k| drawn(track.at(k as f32 * 40.0).pos)).max().unwrap();
+    assert!(most < 2_300_000, "{most}");
+}
+
+#[test]
+fn round_shapes_waste_no_triangles_at_their_poles() {
+    let mut mesh = apex::mesh::Mesh::default();
+    let frame = apex::mesh::Frame { origin: glam::Vec3::ZERO, right: glam::Vec3::X, back: glam::Vec3::Z };
+    mesh.blob(frame, glam::Vec3::ZERO, glam::Vec3::ONE, 3, 6, glam::Vec2::ZERO, material::PERSON);
+    let at = |i: u32| glam::Vec3::from(mesh.vertices[i as usize].pos);
+    let thin = mesh.indices.chunks(3).filter(|t| (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length() < 1e-5).count();
+    assert_eq!((thin, mesh.indices.len() / 3), (0, 24));
 }

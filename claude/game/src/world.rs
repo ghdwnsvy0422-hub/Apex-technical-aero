@@ -12,6 +12,7 @@ pub struct Chunk<V> {
     pub vertices: Vec<V>,
     pub indices: Vec<u32>,
     pub bounds: Bounds,
+    pub from: f32,
     pub reach: f32,
 }
 
@@ -213,7 +214,7 @@ fn road_strip(track: &Track) -> Vec<Chunk<GroundVertex>> {
 
 pub fn ground_chunk(vertices: Vec<GroundVertex>, indices: Vec<u32>) -> Chunk<GroundVertex> {
     let bounds = Bounds::around(vertices.iter().map(|v| &v.pos));
-    Chunk { vertices, indices, bounds, reach: f32::MAX }
+    Chunk { vertices, indices, bounds, from: 0.0, reach: f32::MAX }
 }
 
 fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {

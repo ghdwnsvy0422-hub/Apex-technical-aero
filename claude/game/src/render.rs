@@ -191,6 +191,7 @@ struct Span {
     solid: u32,
     count: u32,
     bounds: Bounds,
+    from: f32,
     reach: f32,
 }
 
@@ -517,6 +518,7 @@ fn span(device: &Device, vertices: &[u8], indices: &[u32], solid: u32, bounds: B
         solid,
         count: indices.len() as u32,
         bounds,
+        from: 0.0,
         reach: f32::MAX,
     }
 }
@@ -1303,7 +1305,7 @@ impl Renderer {
             soften_cube,
             post_buffer: uniform(&device, std::mem::size_of::<PostData>() as u64),
             ground_spans: world.ground.iter().map(|chunk| ground_span(&device, chunk)).collect(),
-            prop_spans: world.props.iter().chain([&world.hall.0]).filter(|_| !quality.bare).map(|c| Span { reach: c.reach, ..object_span(&device, &c.vertices, &c.indices, c.bounds) }).collect(),
+            prop_spans: world.props.iter().chain([&world.hall.0]).filter(|_| !quality.bare).map(|c| Span { from: c.from, reach: c.reach, ..object_span(&device, &c.vertices, &c.indices, c.bounds) }).collect(),
             car_spans,
             workshop,
             spoiled: Vec::new(),
@@ -1608,7 +1610,7 @@ impl Renderer {
     }
 
     fn draw_spans<'a>(&'a self, pass: &mut RenderPass<'a>, spans: &'a [Span], matrix: &Mat4, eye: Vec3, blended: bool) {
-        let near = |span: &Span| eye.clamp(span.bounds.low, span.bounds.high).distance(eye) < self.quality.view_distance.min(span.reach);
+        let near = |span: &Span| (span.from..self.quality.view_distance.min(span.reach)).contains(&eye.clamp(span.bounds.low, span.bounds.high).distance(eye));
         for span in spans.iter().filter(|span| near(span) && span.bounds.touches(matrix)) {
             let range = if blended { span.solid..span.count } else { 0..span.solid };
             if range.is_empty() {
