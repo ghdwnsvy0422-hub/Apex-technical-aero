@@ -124,6 +124,7 @@ float nearest(const Tree& tree, V3 origin, V3 direction, float limit) {
   return limit;
 }
 
+constexpr uint32_t kVeil = 14, kDiscCover = 15;
 constexpr int kRays = 32;
 constexpr float kReach = 0.9f;
 
@@ -157,17 +158,21 @@ uint32_t to_byte(float x) { return uint32_t(clampf(x, 0.0f, 1.0f) * 255.0f + 0.5
 extern "C" Tree* apex_occlusion_tree(const Vertex* vertices, const uint32_t* indices, uint32_t index_count) {
   uint32_t count = index_count / 3;
   Tree* tree = static_cast<Tree*>(std::malloc(sizeof(Tree)));
+  uint32_t solid = 0;
   tree->nodes = static_cast<Node*>(std::malloc(sizeof(Node) * (count * 2 + 2)));
   tree->faces = static_cast<Face*>(std::malloc(sizeof(Face) * (count + 1)));
   tree->node_count = 1;
-  Node root{Box{}, 0, count};
+  Node root{Box{}, 0, 0};
   for (uint32_t i = 0; i < count; i++) {
+    uint32_t kind = vertices[indices[i * 3]].material & 255u;
+    if (kind == kVeil || kind == kDiscCover) continue;
     V3 a = vertices[indices[i * 3]].pos, b = vertices[indices[i * 3 + 1]].pos, c = vertices[indices[i * 3 + 2]].pos;
-    tree->faces[i] = {a, b - a, c - a, (a + b + c) * (1.0f / 3.0f)};
+    tree->faces[solid++] = {a, b - a, c - a, (a + b + c) * (1.0f / 3.0f)};
     root.box.grow(a);
     root.box.grow(b);
     root.box.grow(c);
   }
+  root.count = solid;
   tree->nodes[0] = root;
   split(*tree, 0);
   return tree;
@@ -177,7 +182,8 @@ extern "C" void apex_occlusion_bake(const Tree* tree, Vertex* vertices, uint32_t
   for (uint32_t i = 0; i < count; i++) {
     Vertex& vertex = vertices[i];
     uint32_t front = to_byte(blocked(*tree, vertex.pos, vertex.normal, grounded));
-    vertex.material = (vertex.material & 0xff0000ffu) | front << 8 | front << 16;
+    uint32_t back = vertex.material & 255u ? to_byte(blocked(*tree, vertex.pos, vertex.normal * -1.0f, grounded)) : front;
+    vertex.material = (vertex.material & 0xff0000ffu) | front << 8 | back << 16;
   }
 }
 

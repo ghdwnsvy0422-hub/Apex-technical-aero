@@ -157,7 +157,7 @@ void sculpt(Mesh& mesh, Field field, Field mask, V3 low, V3 high, float cell, ui
                 p = p - (far > cell * 0.5f ? shift * (cell * 0.5f / far) : shift);
               }
               uint32_t tag = material;
-              if (mask) tag |= uint32_t(clampf(128.0f + mask(p) * 2000.0f, 0.0f, 255.0f)) << 24;
+              if (mask) tag |= uint32_t(clampf(128.0f + mask(p) * 2000.0f, 1.0f, 255.0f)) << 24;
               names[slot(i, j, k)] = int32_t(mesh.add({p, normalize(slope), {p.z, p.y}, tag}));
             }
           }

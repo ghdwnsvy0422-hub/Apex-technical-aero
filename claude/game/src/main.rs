@@ -18,7 +18,7 @@ struct Options {
     hud: bool,
     quality: String,
     autopilot: bool,
-    team: usize,
+    teams: Vec<usize>,
     driver: usize,
 }
 
@@ -34,7 +34,7 @@ fn options() -> Options {
         hud: true,
         quality: "high".into(),
         autopilot: false,
-        team: 0,
+        teams: vec![0],
         driver: 0,
     };
     for argument in std::env::args().skip(1) {
@@ -53,7 +53,7 @@ fn options() -> Options {
             "--grid" => options.grid = value.parse().unwrap_or(1),
             "--no-hud" => options.hud = false,
             "--quality" => options.quality = value.into(),
-            "--team" => options.team = value.parse().unwrap_or(0),
+            "--team" => options.teams = value.split(',').filter_map(|v| v.parse().ok()).collect(),
             "--driver" => options.driver = value.parse().unwrap_or(0),
             "--autopilot" => options.autopilot = true,
             _ => eprintln!("unknown option {key}"),
@@ -66,11 +66,13 @@ fn shot(options: &Options, path: &str) -> Result<(), String> {
     let clock = Instant::now();
     let instance = Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).map_err(|e| e.to_string())?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).map_err(|e| e.to_string())?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+        required_features: adapter.features() & Features::TEXTURE_COMPRESSION_BC,
+        ..Default::default()
+    })).map_err(|e| e.to_string())?;
     let mut game = Game::new(options.start);
     game.view = options.view;
     game.autopilot = true;
-    game.team = options.team;
     game.driver = options.driver;
     let world = World::build(&game.track);
     println!("world {:?}", clock.elapsed());
@@ -97,60 +99,65 @@ fn shot(options: &Options, path: &str) -> Result<(), String> {
     });
     let view = target.create_view(&Default::default());
     let passes = if options.run > 0.0 { 2 } else { 1 };
-    for pass in 0..passes {
-        if pass > 0 {
-            game.advance(Controls::default(), frame);
-        }
-        let camera = match &options.orbit {
-            Some(v) if v.len() >= 3 => {
-                let focus = Vec3::new(*v.get(3).unwrap_or(&0.0), *v.get(4).unwrap_or(&0.45), *v.get(5).unwrap_or(&-0.3));
-                game.orbit(v[0], v[1], v[2], focus, *v.get(6).unwrap_or(&32.0))
+    let started = game.time;
+    for team in &options.teams {
+        game.team = *team;
+        let path = &path.replace("{}", &team.to_string());
+        for pass in 0..passes {
+            if pass > 0 {
+                game.advance(Controls::default(), frame);
             }
-            _ => game.camera(),
-        };
-        let cars = parade(&game, options.grid);
-        if options.hud {
-            let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None };
-            renderer.hud.build(Vec2::new(width as f32, height as f32), &status);
+            let camera = match &options.orbit {
+                Some(v) if v.len() >= 3 => {
+                    let focus = Vec3::new(*v.get(3).unwrap_or(&0.0), *v.get(4).unwrap_or(&0.45), *v.get(5).unwrap_or(&-0.3));
+                    game.orbit(v[0], v[1], v[2], focus, *v.get(6).unwrap_or(&32.0))
+                }
+                _ => game.camera(),
+            };
+            let cars = parade(&game, options.grid);
+            if options.hud {
+                let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None };
+                renderer.hud.build(Vec2::new(width as f32, height as f32), &status);
+            }
+            renderer.render(&view, options.size, &Scene {
+                camera,
+                cars: &cars,
+                particles: &game.particles,
+                time: game.time,
+                shutter: 0.5,
+                start_lights: if options.run > 0.0 { 0.0 } else { 1.0 },
+                refresh_reflections: pass == 0 && game.time == started,
+            });
         }
-        renderer.render(&view, options.size, &Scene {
-            camera,
-            cars: &cars,
-            particles: &game.particles,
-            time: game.time,
-            shutter: 0.5,
-            start_lights: if options.run > 0.0 { 0.0 } else { 1.0 },
-            refresh_reflections: pass == 0,
+        let device = renderer.device();
+        let row = (width * 4).next_multiple_of(256);
+        let buffer = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: (row * height) as u64,
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
         });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+            },
+            target.size(),
+        );
+        renderer.queue().submit([encoder.finish()]);
+        buffer.slice(..).map_async(MapMode::Read, |result| result.expect("readback"));
+        device.poll(PollType::Wait).map_err(|e| e.to_string())?;
+        let data = buffer.slice(..).get_mapped_range();
+        let pixels: Vec<u8> = data
+            .chunks(row as usize)
+            .flat_map(|line| line[..width as usize * 4].chunks(4).flat_map(|p| [p[0], p[1], p[2]]))
+            .collect();
+        let image = image::RgbImage::from_raw(width, height, pixels).ok_or("bad frame")?;
+        image.save(path).map_err(|e| e.to_string())?;
+        println!("{path} {:?} {:.0} km/h", clock.elapsed(), game.car.speed_kph());
     }
-    let device = renderer.device();
-    let row = (width * 4).next_multiple_of(256);
-    let buffer = device.create_buffer(&BufferDescriptor {
-        label: None,
-        size: (row * height) as u64,
-        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        target.as_image_copy(),
-        TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
-        },
-        target.size(),
-    );
-    renderer.queue().submit([encoder.finish()]);
-    buffer.slice(..).map_async(MapMode::Read, |result| result.expect("readback"));
-    device.poll(PollType::Wait).map_err(|e| e.to_string())?;
-    let data = buffer.slice(..).get_mapped_range();
-    let pixels: Vec<u8> = data
-        .chunks(row as usize)
-        .flat_map(|line| line[..width as usize * 4].chunks(4).flat_map(|p| [p[0], p[1], p[2]]))
-        .collect();
-    let image = image::RgbImage::from_raw(width, height, pixels).ok_or("bad frame")?;
-    image.save(path).map_err(|e| e.to_string())?;
-    println!("{path} {:?} {:.0} km/h", clock.elapsed(), game.car.speed_kph());
     Ok(())
 }
 

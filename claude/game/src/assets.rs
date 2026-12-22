@@ -95,6 +95,27 @@ fn mip_chain(base: Vec<u8>, width: u32, height: u32, srgb: bool, cutout: bool, l
     Pixels { width, height, levels }
 }
 
+extern "C" {
+    fn apex_sheet_size(width: u32, height: u32, levels: u32, packed: u32) -> u64;
+    fn apex_sheet(rgba: *const u8, width: u32, height: u32, levels: u32, packed: u32, out: *mut u8);
+}
+
+pub struct Sheet {
+    pub width: u32,
+    pub height: u32,
+    pub levels: u32,
+    pub data: Vec<u8>,
+}
+
+pub fn sheet(name: &str, levels: u32, packed: bool) -> Result<Sheet, String> {
+    let image = open(&format!("livery/{name}.png")).map_err(|e| format!("{e} (run tools/livery.py)"))?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let packed = packed as u32;
+    let mut data = vec![0u8; unsafe { apex_sheet_size(width, height, levels, packed) } as usize];
+    unsafe { apex_sheet(image.as_ptr(), width, height, levels, packed, data.as_mut_ptr()) };
+    Ok(Sheet { width, height, levels, data })
+}
+
 pub fn surface(name: &str) -> Result<(Pixels, Pixels), String> {
     let load = |suffix: &str| {
         open(&format!("{name}_{suffix}.jpg")).map(|image| {

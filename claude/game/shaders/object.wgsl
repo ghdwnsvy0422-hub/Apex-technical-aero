@@ -73,7 +73,41 @@ fn carbon(s: ptr<function, Surface>, local: vec3f, normal: vec3f, gloss: f32) {
   (*s).coat = gloss;
 }
 
-const HEADER: u32 = 13u;
+const HEADER: u32 = 12u;
+const COAT_SIZE: vec2f = vec2f(3392.0, 1008.0);
+
+fn coat_at(p: vec3f) -> vec2f {
+  let scale = 4268.0 / (7.3 - abs(p.x));
+  return vec2f(1467.0 - (p.z - 0.067) * scale, clamp(371.0 - (p.y - 0.543) * scale, 1.0, 743.0));
+}
+
+fn coat_layer(side: f32) -> i32 {
+  return i32(object.params.w * 0.5 + 0.01) * 2 + select(1, 0, side > 0.0);
+}
+
+fn coat_sample(px: vec2f, side: f32, inked: f32, dx: vec2f, dy: vec2f, limit: f32) -> vec4f {
+  let shrink = min(1.0, limit / max(max(length(dx), length(dy)), 0.001));
+  let layer = coat_layer(side);
+  let full = textureSampleGrad(coats, clamped, px / COAT_SIZE, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE);
+  let plain = textureSampleGrad(grounds, clamped, px / COAT_SIZE, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE);
+  return mix(plain, full, inked);
+}
+
+fn coat_strip(p: vec3f, box: vec4f, inner: f32, outer: f32, spin: f32, pw: f32) -> vec4f {
+  let side = sign(p.x);
+  let turn = atan2(p.y, -p.z * side) / 6.2831853;
+  let row = box.y + clamp((outer - length(p.yz)) / (outer - inner), 0.01, 0.99) * box.w;
+  let layer = coat_layer(side);
+  let level = clamp(log2(max(pw * box.z / 1.6, 1.0)), 0.0, 3.0);
+  if (spin < 0.5) {
+    return textureSampleLevel(coats, clamped, vec2f(box.x + fract(turn) * box.z, row) / COAT_SIZE, layer, level);
+  }
+  var total = vec4f(0.0);
+  for (var i = 0; i < 12; i++) {
+    total += textureSampleLevel(coats, clamped, vec2f(box.x + fract(turn + f32(i) / 12.0) * box.z, row) / COAT_SIZE, layer, 3.0);
+  }
+  return total / 12.0;
+}
 
 fn paint_slot(slot: u32) -> vec4f {
   return paint[u32(object.params.w + 0.5) * HEADER + slot];
@@ -103,7 +137,6 @@ fn seams(p: vec3f, pw: f32) -> vec2f {
   total = max(total, seam(p.z + 1.020 - x * 0.12, p.y * 0.8 + x, step(p.y, 0.60) * step(x, 0.36), pw));
   total = max(total, seam(0.330 - p.z, p.y, step(0.60, p.y) * step(x, 0.20), pw));
   total = max(total, seam(p.z - 0.905, x + p.y * 0.5, step(p.z, 1.1), pw));
-  total = max(total, seam(x - 0.205 + p.z * 0.045, p.z, step(0.33, p.z) * step(p.z, 1.45) * step(0.30, p.y), pw));
   return total;
 }
 
@@ -120,6 +153,17 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
   }
   var colour = head.rgb;
   var metal = head.w;
+  var bare = 0.0;
+  let px = coat_at(p);
+  let dx = dpdx(px);
+  let dy = dpdy(px);
+  if (part < 0.5) {
+    let side = select(sign(n.x), sign(p.x), abs(p.x) > 0.03);
+    let coat = coat_sample(px, side, smoothstep(0.10, 0.28, n.x * side), dx, dy, 64.0);
+    colour = coat.rgb;
+    metal *= 1.0 - smoothstep(0.02, 0.09, distance(colour, head.rgb));
+    bare = 1.0 - smoothstep(0.35, 0.65, coat.a);
+  }
   let first = u32(info.y);
   for (var i = 0u; i < u32(info.z); i++) {
     let at = first + i * 5u;
@@ -140,10 +184,7 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
     let ink = paint[at];
     colour = mix(colour, ink.rgb, cover);
     metal = mix(metal, ink.w, cover);
-  }
-  if (sculpted && p.y > 0.668 && p.z < 0.19 && p.z > -1.1 && (abs(p.x) > 0.2 || p.z < 0.03)) {
-    colour = paint_slot(3u).rgb;
-    metal = 0.0;
+    bare *= 1.0 - cover;
   }
   let stamps = u32(info.w);
   for (var i = 0u; i < u32(more.x); i++) {
@@ -163,9 +204,11 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
     } else if (ink.w < 1.5) {
       q = vec2f(place.x - p.x, p.z - place.y);
       facing = step(0.35, n.y);
+      let slope = turn.y * sign(place.x);
+      q = vec2f(q.x * turn.x + q.y * slope, q.y * turn.x - q.x * slope);
     } else {
       q = vec2f((place.x - p.x) * -sign(n.z), p.y - place.y);
-      facing = step(0.15, abs(n.z));
+      facing = step(0.15, select(abs(n.z), n.z, ink.w > 2.5));
     }
     if (facing < 0.5 || abs(q.x) > place.z || abs(q.y) > place.w) { continue; }
     let x = abs(p.x);
@@ -174,6 +217,7 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
     let cover = word(uv, paint[at + 4u], place.w * 2.0, pw);
     colour = mix(colour, ink.rgb, cover);
     metal *= 1.0 - cover;
+    bare *= 1.0 - cover;
   }
   let flake = hash21(floor(planar(p, n) * 1700.0));
   let flake_near = 1.0 - smoothstep(0.0004, 0.0016, pw);
@@ -182,6 +226,17 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
   (*s).metallic = metal;
   (*s).roughness = mix(0.52, 0.36, info.x);
   (*s).coat = info.x;
+  if (part > 0.5) {
+    (*s).roughness = 0.52;
+    (*s).coat *= 0.45;
+  }
+  if (bare > 0.01) {
+    var weave = *s;
+    carbon(&weave, p, n, 0.7);
+    (*s).albedo = mix(colour, weave.albedo, bare);
+    (*s).roughness = mix((*s).roughness, weave.roughness, bare);
+    (*s).coat = mix((*s).coat, weave.coat, bare);
+  }
   if (sculpted) {
     let joints = seams(p, pw);
     (*s).albedo = mix((*s).albedo, vec3f(0.006), joints.x);
@@ -189,6 +244,19 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
     (*s).metallic = mix((*s).metallic, 1.0, joints.y);
     (*s).coat *= 1.0 - max(joints.x, joints.y);
   }
+}
+
+fn plate(s: ptr<function, Surface>, p: vec3f, n: vec3f, shift: vec2f) {
+  let side = sign(p.x);
+  let px = coat_at(p) + shift;
+  let facing = n.x * side;
+  let coat = coat_sample(px, side, smoothstep(0.3, 0.6, facing), dpdx(px), dpdy(px), 10.0);
+  let info = paint_slot(1u);
+  let bare = max(1.0 - smoothstep(0.35, 0.65, coat.a), smoothstep(-0.3, -0.6, facing));
+  carbon(s, p, n, 0.7);
+  (*s).albedo = mix(coat.rgb, (*s).albedo, bare);
+  (*s).roughness = mix(mix(0.52, 0.36, info.x), (*s).roughness, bare);
+  (*s).coat = mix(info.x, (*s).coat, bare);
 }
 
 fn board_palette(kind: f32) -> array<vec3f, 2> {
@@ -264,15 +332,9 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo *= mix(mix(0.75, 1.35, graining), 1.0, max(wall, spin));
       s.roughness = mix(0.80, 0.60, wall);
       let pw = max(fwidth(radius), 0.0003);
-      let ring = band(radius, 0.297, 0.303, pw) * wall;
-      let gaps = mix(step(0.125, abs(fract(angle * 2.0 + 0.25) - 0.5)), 0.75, spin);
-      let quarter = fract(angle * 2.0 + 0.25) - 0.5;
-      let arc = quarter * sign(p.x) * PI * 0.302;
-      let cell = paint_slot(select(11u, 12u, fract(angle + 0.125) > 0.5));
-      let text_uv = vec2f(arc / (0.056 * cell.z / cell.w) + 0.5, 0.5 - (radius - 0.300) / 0.056);
-      let text = mix(word(text_uv, cell, 0.056, pw), 0.18 * band(radius, 0.284, 0.316, 0.004), spin) * wall;
+      let text = coat_strip(p, vec4f(900.0, 848.0, 2048.0, 128.0), 0.2493, 0.3522, spin, pw).r * wall * step(0.2493, radius);
       let compound = select(select(vec3f(0.72, 0.72, 0.70), vec3f(0.80, 0.52, 0.010), object.params.z < 1.5), vec3f(0.66, 0.018, 0.014), object.params.z < 0.5);
-      s.albedo = mix(s.albedo, compound, max(ring * gaps, text) * 0.92);
+      s.albedo = mix(s.albedo, compound, text * 0.92);
     }
     case 3u: {
       s.albedo = vec3f(0.028, 0.029, 0.031);
@@ -295,15 +357,36 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       alpha = select(0.0, mix(0.95, 0.5, smoothstep(0.05, 0.20, radius)), object.params.x > 0.5);
     }
     case 15u: {
+      let cover = paint_slot(11u);
       let radius = length(p.yz);
       let angle = atan2(p.y, p.z);
-      carbon(&s, vec3f(p.x, angle * 0.12, radius), vec3f(1.0, 0.0, 0.0), 0.8);
-      let spokes = abs(fract(angle / 6.28318 * 12.0) - 0.5) * 2.0;
-      let pw = max(fwidth(radius), 0.0003);
-      let blade = band(radius, 0.098, 0.184, pw) * smoothstep(0.72, 0.76 + fwidth(spokes), spokes) * (1.0 - object.params.x);
-      s.albedo = mix(s.albedo, vec3f(0.003), blade);
-      s.coat *= 1.0 - blade;
-      s.albedo = mix(s.albedo, vec3f(0.62), band(radius, 0.190, 0.1935, pw) * 0.8);
+      s.albedo = cover.rgb;
+      let fold = abs(fract(angle / 6.28318 * 12.0) - 0.5);
+      s.albedo *= mix(1.0, 0.8, (1.0 - smoothstep(0.0, 0.03, fold)) * band(radius, 0.09, 0.15, 0.004) * (1.0 - object.params.x));
+      s.roughness = 0.42;
+      s.coat = 0.35;
+      alpha = cover.w;
+    }
+    case 21u: { plate(&s, p, ln, select(vec2f(0.0), vec2f(-2502.0, 277.0), p.z < 0.0)); }
+    case 22u: { plate(&s, p, ln, vec2f(-1870.0, 317.0)); }
+    case 23u: {
+      s.albedo = paint_slot(3u).rgb;
+      s.roughness = 0.38;
+      s.coat = 0.9;
+    }
+    case 24u: {
+      let radius = length(p.yz);
+      let pw = max(length(fwidth(p)), 0.0003);
+      let ring = coat_strip(p, vec4f(900.0, 752.0, 2048.0, 80.0), 0.1552, 0.2477, object.params.x, pw);
+      s.albedo = mix(vec3f(0.012, 0.0122, 0.013), ring.rgb, ring.a);
+      s.metallic = 0.3 * (1.0 - ring.a);
+      s.roughness = mix(0.30, 0.38, ring.a);
+      s.coat = 0.6;
+    }
+    case 25u: {
+      s.albedo = paint_slot(5u).rgb;
+      s.metallic = 0.9;
+      s.roughness = 0.28;
     }
     case 16u: { s.albedo = vec3f(0.016, 0.017, 0.019); s.roughness = 0.78; }
     case 18u: {
@@ -314,7 +397,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     }
     case 19u: { s.albedo = vec3f(0.004, 0.005, 0.009); s.roughness = 0.05; s.coat = 1.0; }
     case 4u: {
-      let q = p - vec3f(0.0, 0.735, -0.180);
+      let q = p - vec3f(0.0, 0.748, -0.300);
       let pw = max(length(fwidth(q)), 0.0003);
       let base = paint_slot(7u).rgb;
       let second = paint_slot(8u).rgb;
@@ -363,8 +446,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 11u: { s.albedo = vec3f(0.86); s.metallic = 1.0; s.roughness = 0.05; }
     case 12u: {
       s.albedo = paint_slot(4u).rgb;
-      if (length(p.yz) < 0.05) { s.albedo = paint_slot(5u).rgb; }
-      else if (p.y > 0.9) { s.albedo = select(vec3f(0.012), vec3f(0.62, 0.72, 0.02), paint_slot(2u).y > 0.5); }
+      if (p.y > 0.9) { s.albedo = select(vec3f(0.012), vec3f(0.62, 0.72, 0.02), paint_slot(2u).y > 0.5); }
       s.roughness = 0.4;
       s.coat = 1.0;
     }

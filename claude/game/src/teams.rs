@@ -46,8 +46,8 @@ impl Default for Shape {
             inlet_height: 1.0,
             inlet_square: 0.0,
             inlet_rise: 0.0,
-            lip: 0.05,
-            sweep: 0.06,
+            lip: 0.075,
+            sweep: 0.13,
             pod_width: 1.0,
             pod_drop: 0.0,
             pod_tail: 1.0,
@@ -60,7 +60,7 @@ impl Default for Shape {
             horns: 0.0,
             spine_width: 1.0,
             fin_height: 1.0,
-            fin_start: 0.78,
+            fin_start: 0.20,
             fin_step: 0.0,
             pullrod: 0.0,
             anti_dive: 0.5,
@@ -117,10 +117,11 @@ pub struct Paint {
     #[serde(default)]
     pub metal: f32,
     pub coat: f32,
-    pub halo: String,
+    pub mirror: String,
     pub accent: String,
-    pub wheel: String,
+    pub nut: String,
     pub suit: String,
+    pub cover: Option<String>,
     pub layers: Vec<Layer>,
     pub decals: Vec<Stamp>,
 }
@@ -137,6 +138,7 @@ pub struct Driver {
 pub struct Team {
     pub name: String,
     pub short: String,
+    pub sheet: String,
     pub chassis: String,
     pub power_unit: String,
     #[serde(default)]
@@ -149,7 +151,6 @@ pub struct Team {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Season {
     pub season: u32,
-    pub tyre_marks: [String; 2],
     pub teams: Vec<Team>,
 }
 

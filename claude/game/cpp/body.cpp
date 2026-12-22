@@ -6,30 +6,38 @@ Shape g_shape{1, 0, 0, 0, 1, 1, 0, 0, 0.05f, 0.06f, 1, 0, 1, 1, 2, 0, 1, 1, 0, 0
 namespace {
 
 constexpr Station kTubBase[] = {
-    {-2.800f, 0, 0.030f, 0.262f, 0.248f, 0.234f, 2.2f, 2.2f}, {-2.792f, 0, 0.066f, 0.279f, 0.248f, 0.216f, 2.3f, 2.2f},
-    {-2.765f, 0, 0.096f, 0.297f, 0.250f, 0.203f, 2.5f, 2.3f}, {-2.700f, 0, 0.114f, 0.322f, 0.258f, 0.200f, 2.8f, 2.5f},
-    {-2.500f, 0, 0.128f, 0.377f, 0.290f, 0.214f, 3.2f, 2.8f}, {-2.200f, 0, 0.144f, 0.458f, 0.350f, 0.246f, 3.6f, 2.9f},
-    {-1.900f, 0, 0.164f, 0.538f, 0.410f, 0.272f, 3.9f, 2.7f}, {-1.600f, 0, 0.196f, 0.600f, 0.455f, 0.275f, 4.0f, 2.5f},
-    {-1.300f, 0, 0.240f, 0.634f, 0.475f, 0.250f, 3.9f, 2.3f}, {-1.000f, 0, 0.288f, 0.650f, 0.475f, 0.205f, 3.6f, 2.3f},
-    {-0.700f, 0, 0.326f, 0.652f, 0.465f, 0.150f, 3.4f, 2.4f}, {-0.300f, 0, 0.350f, 0.655f, 0.450f, 0.090f, 3.3f, 2.6f},
-    {0.150f, 0, 0.352f, 0.670f, 0.430f, 0.070f, 3.0f, 2.8f},  {0.600f, 0, 0.318f, 0.630f, 0.390f, 0.070f, 2.6f, 2.8f},
-    {1.050f, 0, 0.240f, 0.530f, 0.330f, 0.080f, 2.3f, 2.6f},  {1.450f, 0, 0.150f, 0.430f, 0.290f, 0.110f, 2.2f, 2.3f},
-    {1.760f, 0, 0.088f, 0.365f, 0.280f, 0.165f, 2.2f, 2.2f},
+    {-3.020f, 0, 0.026f, 0.262f, 0.244f, 0.226f, 2.2f, 2.2f}, {-3.010f, 0, 0.056f, 0.276f, 0.244f, 0.212f, 2.3f, 2.2f},
+    {-2.980f, 0, 0.080f, 0.292f, 0.247f, 0.202f, 2.6f, 2.3f}, {-2.900f, 0, 0.100f, 0.321f, 0.258f, 0.200f, 3.0f, 2.6f},
+    {-2.770f, 0, 0.112f, 0.364f, 0.286f, 0.210f, 3.4f, 2.8f}, {-2.510f, 0, 0.130f, 0.449f, 0.350f, 0.236f, 3.8f, 2.9f},
+    {-2.200f, 0, 0.150f, 0.536f, 0.418f, 0.262f, 4.1f, 2.8f}, {-1.870f, 0, 0.176f, 0.608f, 0.474f, 0.284f, 4.3f, 2.8f},
+    {-1.610f, 0, 0.198f, 0.648f, 0.500f, 0.290f, 4.4f, 2.8f}, {-1.410f, 0, 0.216f, 0.670f, 0.510f, 0.286f, 4.3f, 2.7f},
+    {-1.170f, 0, 0.240f, 0.680f, 0.505f, 0.250f, 4.0f, 2.5f}, {-0.950f, 0, 0.268f, 0.681f, 0.490f, 0.190f, 3.8f, 2.4f},
+    {-0.700f, 0, 0.296f, 0.678f, 0.470f, 0.130f, 3.7f, 2.4f}, {-0.550f, 0, 0.311f, 0.680f, 0.460f, 0.102f, 3.6f, 2.5f},
+    {-0.510f, 0, 0.314f, 0.699f, 0.462f, 0.096f, 3.5f, 2.5f}, {-0.468f, 0, 0.317f, 0.755f, 0.478f, 0.092f, 3.3f, 2.5f},
+    {-0.425f, 0, 0.320f, 0.785f, 0.488f, 0.089f, 3.1f, 2.6f}, {-0.100f, 0, 0.330f, 0.790f, 0.480f, 0.076f, 2.7f, 2.7f},
+    {0.150f, 0, 0.330f, 0.772f, 0.460f, 0.070f, 2.5f, 2.8f},  {0.500f, 0, 0.300f, 0.692f, 0.405f, 0.070f, 2.5f, 2.8f},
+    {0.900f, 0, 0.246f, 0.592f, 0.360f, 0.076f, 2.4f, 2.6f},  {1.250f, 0, 0.186f, 0.486f, 0.320f, 0.095f, 2.3f, 2.4f},
+    {1.520f, 0, 0.140f, 0.420f, 0.296f, 0.125f, 2.3f, 2.2f},  {1.760f, 0, 0.088f, 0.365f, 0.280f, 0.165f, 2.2f, 2.2f},
 };
 
 constexpr Station kSpineBase[] = {
-    {0.080f, 0, 0.122f, 0.962f, 0.860f, 0.752f, 2.5f, 2.3f}, {0.200f, 0, 0.138f, 0.970f, 0.850f, 0.690f, 2.3f, 2.2f},
-    {0.420f, 0, 0.158f, 0.952f, 0.790f, 0.520f, 2.0f, 2.2f}, {0.700f, 0, 0.176f, 0.902f, 0.690f, 0.400f, 1.8f, 2.2f},
-    {1.000f, 0, 0.180f, 0.818f, 0.580f, 0.300f, 1.7f, 2.2f}, {1.300f, 0, 0.162f, 0.712f, 0.480f, 0.240f, 1.7f, 2.2f},
-    {1.600f, 0, 0.126f, 0.596f, 0.420f, 0.250f, 1.8f, 2.2f}, {1.850f, 0, 0.092f, 0.510f, 0.400f, 0.300f, 2.0f, 2.2f},
+    {-0.118f, 0, 0.100f, 1.043f, 0.950f, 0.700f, 3.0f, 2.4f}, {0.050f, 0, 0.116f, 1.045f, 0.935f, 0.690f, 2.8f, 2.4f},
+    {0.220f, 0, 0.138f, 1.030f, 0.880f, 0.560f, 2.4f, 2.2f},  {0.440f, 0, 0.160f, 0.993f, 0.800f, 0.450f, 2.1f, 2.2f},
+    {0.780f, 0, 0.176f, 0.892f, 0.680f, 0.350f, 1.9f, 2.2f},  {1.120f, 0, 0.172f, 0.778f, 0.560f, 0.280f, 1.9f, 2.2f},
+    {1.380f, 0, 0.156f, 0.694f, 0.480f, 0.250f, 2.0f, 2.2f},  {1.580f, 0, 0.132f, 0.630f, 0.440f, 0.270f, 2.1f, 2.2f},
 };
 
 constexpr Station kPodBase[] = {
-    {-0.400f, 0.500f, 0.196f, 0.598f, 0.520f, 0.440f, 3.6f, 3.0f}, {-0.340f, 0.500f, 0.206f, 0.604f, 0.516f, 0.424f, 3.4f, 2.8f},
-    {-0.150f, 0.498f, 0.218f, 0.612f, 0.500f, 0.350f, 3.0f, 2.4f}, {0.150f, 0.484f, 0.228f, 0.606f, 0.460f, 0.210f, 2.7f, 2.1f},
-    {0.500f, 0.440f, 0.234f, 0.560f, 0.390f, 0.110f, 2.5f, 2.0f},  {0.850f, 0.360f, 0.222f, 0.470f, 0.300f, 0.080f, 2.4f, 2.0f},
-    {1.150f, 0.265f, 0.184f, 0.372f, 0.230f, 0.075f, 2.2f, 2.0f},  {1.450f, 0.170f, 0.120f, 0.285f, 0.190f, 0.090f, 2.1f, 2.0f},
+    {-0.780f, 0.500f, 0.200f, 0.600f, 0.500f, 0.392f, 3.8f, 3.0f}, {-0.700f, 0.500f, 0.206f, 0.604f, 0.496f, 0.376f, 3.6f, 2.8f},
+    {-0.480f, 0.500f, 0.214f, 0.604f, 0.480f, 0.322f, 3.2f, 2.5f}, {-0.200f, 0.494f, 0.222f, 0.590f, 0.452f, 0.262f, 2.9f, 2.2f},
+    {0.100f, 0.476f, 0.226f, 0.564f, 0.414f, 0.230f, 2.7f, 2.0f},  {0.400f, 0.440f, 0.222f, 0.524f, 0.370f, 0.205f, 2.6f, 2.0f},
+    {0.700f, 0.376f, 0.208f, 0.468f, 0.320f, 0.180f, 2.5f, 2.0f},  {0.950f, 0.300f, 0.178f, 0.400f, 0.272f, 0.150f, 2.4f, 2.0f},
+    {1.180f, 0.224f, 0.140f, 0.330f, 0.230f, 0.120f, 2.2f, 2.0f},  {1.420f, 0.150f, 0.100f, 0.270f, 0.190f, 0.105f, 2.1f, 2.0f},
 };
+
+constexpr float kPodFront = -0.780f;
+constexpr float kBoxFront = -0.118f;
+constexpr float kCoverEnd = 1.560f;
 
 constexpr Station kGearbox[] = {
     {1.300f, 0, 0.120f, 0.400f, 0.290f, 0.150f, 2.6f, 2.6f}, {1.700f, 0, 0.098f, 0.375f, 0.295f, 0.205f, 2.8f, 2.8f},
@@ -59,7 +67,7 @@ void form(const Shape& shape) {
   g_shape = shape;
   for (int i = 0; i < size_of(kTubBase); i++) {
     Station s = kTubBase[i];
-    float nose = 1.0f - smooth(-2.45f, -1.55f, s.z), tip = 1.0f - smooth(-2.80f, -2.05f, s.z);
+    float nose = 1.0f - smooth(-2.45f, -1.55f, s.z), tip = 1.0f - smooth(-3.02f, -2.20f, s.z);
     s.hw *= mixf(1.0f, shape.nose_width, nose);
     s.top_power += shape.nose_square * nose;
     s.bottom_power += shape.nose_square * nose;
@@ -69,8 +77,8 @@ void form(const Shape& shape) {
   }
   for (int i = 0; i < size_of(kSpineBase); i++) {
     Station s = kSpineBase[i];
-    float mouth = 1.0f - smooth(0.12f, 0.60f, s.z);
-    float base = s.bottom + 0.050f;
+    float mouth = 1.0f - smooth(0.02f, 0.50f, s.z);
+    float base = s.top - 0.160f;
     s.belt = mixf(s.belt, base, shape.airbox_point * mouth);
     s.top_power = mixf(s.top_power, 1.42f, shape.airbox_point * mouth);
     s.bottom_power = mixf(s.bottom_power, 3.2f, shape.airbox_point * mouth);
@@ -81,7 +89,7 @@ void form(const Shape& shape) {
   }
   for (int i = 0; i < size_of(kPodBase); i++) {
     Station s = kPodBase[i];
-    float mouth = 1.0f - smooth(-0.40f, 0.35f, s.z), tail = smooth(0.10f, 1.10f, s.z);
+    float mouth = 1.0f - smooth(kPodFront, 0.10f, s.z), tail = smooth(0.00f, 1.00f, s.z);
     float inner = s.cx - s.hw, outer = (s.cx + s.hw) * mixf(shape.pod_width, shape.pod_tail, tail);
     inner = mixf(inner, outer - s.hw * 2.0f * shape.inlet_width, mouth * 0.8f);
     s.cx = (inner + outer) * 0.5f;
@@ -90,7 +98,7 @@ void form(const Shape& shape) {
     s.top_power += shape.inlet_square * mouth;
     s.bottom_power += shape.inlet_square * mouth;
     raise(s, shape.inlet_rise * mouth);
-    float fall = shape.pod_drop * smooth(-0.25f, 0.55f, s.z) * (1.0f - 0.6f * smooth(0.95f, 1.45f, s.z));
+    float fall = shape.pod_drop * smooth(-0.55f, 0.40f, s.z) * (1.0f - 0.6f * smooth(0.90f, 1.40f, s.z));
     s.top -= fall;
     s.belt -= fall * 0.7f;
     s.bottom -= std::fmin(fall * 0.3f, s.bottom - 0.070f);
@@ -99,8 +107,8 @@ void form(const Shape& shape) {
 }
 
 V3 pod_point(V3 p) {
-  float fade = 1.0f - smooth(-0.30f, 0.45f, p.z);
-  float rise = clampf((p.y - 0.520f - g_shape.inlet_rise) / 0.080f, -1.4f, 1.4f);
+  float fade = 1.0f - smooth(kPodFront + 0.10f, kPodFront + 0.85f, p.z);
+  float rise = clampf((p.y - 0.500f - g_shape.inlet_rise) / 0.080f, -1.5f, 1.4f);
   float out = clampf((std::fabs(p.x) - 0.480f) / 0.200f, -1.0f, 1.4f);
   return {p.x, p.y, p.z + (g_shape.lip * rise - g_shape.sweep * out) * fade};
 }
@@ -148,120 +156,131 @@ float rail_distance(const Rail& rail, V3 p, float wide, float tall) {
 }
 
 const Rail& halo_hoop() {
-  static const V3 points[] = {{0.000f, 0.880f, -0.700f}, {0.090f, 0.881f, -0.675f}, {0.185f, 0.880f, -0.575f},
-                              {0.252f, 0.874f, -0.410f}, {0.284f, 0.858f, -0.220f}, {0.292f, 0.826f, -0.040f},
-                              {0.280f, 0.766f, 0.095f},  {0.250f, 0.680f, 0.170f}};
+  static const V3 points[] = {{0.000f, 0.846f, -0.908f}, {0.090f, 0.853f, -0.882f}, {0.186f, 0.860f, -0.782f},
+                              {0.260f, 0.838f, -0.610f}, {0.298f, 0.806f, -0.410f}, {0.306f, 0.780f, -0.230f},
+                              {0.296f, 0.756f, -0.080f}, {0.260f, 0.720f, 0.060f}};
   static const Rail rail = make_rail(points, 8);
   return rail;
 }
 
 float halo_distance(V3 p) {
   V3 q{std::fabs(p.x), p.y, p.z};
-  V3 off{std::fmax(q.x - 0.325f, 0.0f), std::fmax(std::fmax(0.58f - q.y, q.y - 0.91f), 0.0f),
-         std::fmax(std::fmax(-1.03f - q.z, q.z - 0.21f), 0.0f)};
+  V3 off{std::fmax(q.x - 0.340f, 0.0f), std::fmax(std::fmax(0.58f - q.y, q.y - 0.93f), 0.0f),
+         std::fmax(std::fmax(-1.27f - q.z, q.z - 0.10f), 0.0f)};
   float away = length(off);
   if (away > 0.06f) return away;
-  float hoop = rail_distance(halo_hoop(), q, 0.0285f, 0.0215f);
+  float hoop = rail_distance(halo_hoop(), q, 0.0320f, 0.0290f);
   V3 s{q.x * 1.9f, q.y, q.z};
-  float pillar = capsule_distance(s, {0, 0.60f, -0.985f}, {0, 0.876f, -0.715f}, 0.040f, 0.034f) * 0.62f;
-  return smooth_min(hoop, pillar, 0.045f);
+  float pillar = capsule_distance(s, {0, 0.640f, -1.165f}, {0, 0.838f, -0.925f}, 0.050f, 0.040f) * 0.62f;
+  return smooth_min(hoop, pillar, 0.050f);
 }
 
+constexpr float kPitMiddle = -0.455f, kPitHalf = 0.355f, kPitWide = 0.222f;
 
 float cockpit_distance(V3 p) {
-  float a = std::fabs(p.x) / 0.212f, b = (p.z + 0.405f) / 0.455f;
+  float a = std::fabs(p.x) / kPitWide, b = (p.z - kPitMiddle) / kPitHalf;
   float ratio = std::pow(std::pow(a, 2.7f) + std::pow(std::fabs(b), 2.7f), 1.0f / 2.7f);
-  float reach = std::sqrt(p.x * p.x + (p.z + 0.405f) * (p.z + 0.405f));
+  float reach = std::sqrt(p.x * p.x + (p.z - kPitMiddle) * (p.z - kPitMiddle));
   float side = ratio < 1e-3f ? -0.2f : std::fmax(reach * (1.0f - 1.0f / ratio), -0.2f);
   return std::fmax(side, 0.225f - p.y);
 }
 
 float airbox_distance(V3 p) {
-  float z = p.z + (p.y - 0.860f) * 0.30f;
-  float shell = loft_distance(g_spine, size_of(g_spine), {p.x, p.y, std::fmax(z, 0.080f)}, 0.015f);
-  float strut = 0.005f - std::fabs(p.x);
-  return std::fmax(std::fmax(shell, z - 0.33f), strut);
+  Station s = station_at(g_spine, size_of(g_spine), std::fmax(p.z, kBoxFront));
+  float low = 0.862f - 0.020f * g_shape.airbox_height;
+  float shell = loft_distance(g_spine, size_of(g_spine), {p.x, p.y, std::fmax(p.z, kBoxFront)}, 0.013f);
+  float floor = smooth_max(low + 0.012f - p.y, p.y - s.top, 0.010f);
+  float strut = 0.004f - std::fabs(p.x);
+  return std::fmax(std::fmax(smooth_max(shell, floor, 0.016f), p.z - 0.20f), strut);
+}
+
+float hollow_distance(V3 p) {
+  float roof = 0.862f - 0.020f * g_shape.airbox_height;
+  float d = std::fmax(p.y - roof, 0.700f - p.y);
+  return smooth_max(d, p.z - 0.045f - 0.35f * std::fmax(roof - p.y, 0.0f), 0.030f);
 }
 
 float airbox_shell(V3 p) {
-  float z = p.z + (p.y - 0.860f) * 0.30f * (1.0f - smooth(0.10f, 0.50f, p.z));
-  float shell = loft_distance(g_spine, size_of(g_spine), {p.x, p.y, std::fmax(z, 0.080f)});
-  return smooth_max(shell, 0.080f - z, 0.026f);
+  float shell = loft_distance(g_spine, size_of(g_spine), {p.x, p.y, std::fmax(p.z, kBoxFront)});
+  shell = smooth_max(shell, kBoxFront - p.z, 0.014f);
+  shell = smooth_max(shell, -hollow_distance(p), 0.026f);
+  V3 q{p.x * 1.5f, p.y, p.z};
+  float blade = capsule_distance(q, {0, 0.740f, -0.052f}, {0, 0.890f, -0.052f}, 0.036f, 0.036f) * 0.7f;
+  return smooth_min(shell, blade, 0.020f);
 }
 
 float horn_shell(V3 p) {
   V3 q{std::fabs(p.x), p.y, p.z};
-  float d = capsule_distance(q, {0.158f, 0.818f, 0.150f}, {0.120f, 0.800f, 0.620f}, 0.040f, 0.030f);
-  return smooth_max(d, 0.140f - p.z, 0.014f);
+  float d = capsule_distance(q, {0.150f, 0.880f, 0.030f}, {0.120f, 0.850f, 0.480f}, 0.038f, 0.028f);
+  return smooth_max(d, 0.020f - p.z, 0.014f);
 }
 
 float horn_hole(V3 p) {
   V3 q{std::fabs(p.x), p.y, p.z};
-  return capsule_distance(q, {0.160f, 0.818f, 0.050f}, {0.146f, 0.812f, 0.300f}, 0.028f, 0.026f);
+  return capsule_distance(q, {0.152f, 0.880f, -0.070f}, {0.140f, 0.872f, 0.180f}, 0.027f, 0.025f);
 }
 
 float slide_distance(V3 p) {
   Station s = station_at(g_pod, size_of(g_pod), p.z);
-  float fade = smooth(-0.22f, 0.25f, p.z) * (1.0f - smooth(0.85f, 1.30f, p.z));
+  float fade = smooth(-0.45f, 0.05f, p.z) * (1.0f - smooth(0.75f, 1.15f, p.z));
   float dx = std::fabs(p.x) - (s.cx + s.hw * 0.16f), dy = p.y - (s.top + 0.110f - g_shape.slide * fade);
   return std::sqrt(dx * dx + dy * dy) - 0.110f;
 }
 
 float exit_distance(V3 p) {
-  float shell = loft_distance(g_spine, size_of(g_spine), {p.x, p.y, std::fmin(p.z, 1.850f)}, 0.012f);
-  return std::fmax(shell, 1.62f - p.z);
+  float shell = loft_distance(g_spine, size_of(g_spine), {p.x, p.y, std::fmin(p.z, kCoverEnd)}, 0.012f);
+  return std::fmax(shell, 1.36f - p.z);
 }
 
 float undercut_distance(V3 p) {
   float x = std::fabs(p.x);
-  float lift = mixf(0.225f, 0.10f, smooth(-0.35f, 0.75f, p.z));
-  float push = mixf(0.600f, 0.760f, smooth(-0.30f, 0.90f, p.z)) * g_shape.pod_width;
-  float a = (x - push) / (0.255f * g_shape.undercut), b = (p.y - lift) / (0.185f * mixf(1.0f, g_shape.undercut, 0.6f));
+  float lift = mixf(0.215f, 0.105f, smooth(-0.60f, 0.65f, p.z));
+  float push = mixf(0.590f, 0.700f, smooth(-0.60f, 0.70f, p.z)) * g_shape.pod_width;
+  float a = (x - push) / (0.265f * g_shape.undercut), b = (p.y - lift) / (0.165f * mixf(1.0f, g_shape.undercut, 0.6f));
   float r = std::sqrt(a * a + b * b);
-  float roof = mixf(g_pod[0].bottom + 0.006f, 0.700f, smooth(-0.34f, 0.12f, p.z));
-  return std::fmax((r - 1.0f) * 0.185f * g_shape.undercut, p.y - roof) + 0.20f * smooth(g_shape.undercut_end - 0.30f, g_shape.undercut_end + 0.30f, p.z);
+  float roof = mixf(g_pod[0].bottom + 0.006f, 0.700f, smooth(kPodFront + 0.06f, kPodFront + 0.52f, p.z));
+  return std::fmax((r - 1.0f) * 0.165f * g_shape.undercut, p.y - roof) + 0.20f * smooth(g_shape.undercut_end - 0.30f, g_shape.undercut_end + 0.30f, p.z);
 }
 
 float inlet_distance(V3 p) {
   V3 q = pod_point(p);
-  float shell = loft_distance(g_pod, size_of(g_pod), {q.x, q.y, std::fmax(q.z, -0.400f)}, 0.017f);
-  float wall = 0.020f - loft_distance(g_tub, size_of(g_tub), p);
-  if (p.z > -0.36f) wall = std::fmax(wall, 0.020f - undercut_distance(p));
+  float shell = loft_distance(g_pod, size_of(g_pod), {q.x, q.y, std::fmax(q.z, kPodFront)}, 0.015f);
+  float wall = 0.018f - loft_distance(g_tub, size_of(g_tub), p);
+  if (p.z > kPodFront + 0.04f) wall = std::fmax(wall, 0.036f - undercut_distance(p));
   if (g_shape.slide > 0.0f) wall = std::fmax(wall, 0.022f - slide_distance(p));
-  return smooth_max(std::fmax(shell, std::fmax(q.z + 0.02f, -0.60f - q.z)), wall, 0.020f);
+  return smooth_max(std::fmax(shell, std::fmax(q.z - kPodFront - 0.30f, kPodFront - 0.22f - q.z)), wall, 0.020f);
 }
 
 float bodywork(V3 p) {
-  float tub = loft_distance(g_tub, size_of(g_tub), p);
-  float d = tub;
-  if (p.z > -0.20f) {
-    float spine = p.z < 0.60f ? airbox_shell(p) : loft_distance(g_spine, size_of(g_spine), p);
-    if (g_shape.horns > 0.5f && p.z < 0.80f) spine = smooth_min(spine, horn_shell(p), 0.035f);
-    d = smooth_min(d, spine, 0.130f);
+  float d = loft_distance(g_tub, size_of(g_tub), p);
+  if (p.z > -0.35f) {
+    float spine = p.z < 0.45f ? airbox_shell(p) : smooth_max(loft_distance(g_spine, size_of(g_spine), p), p.z - kCoverEnd, 0.004f);
+    if (g_shape.horns > 0.5f && p.z < 0.70f) spine = smooth_min(spine, horn_shell(p), 0.035f);
+    d = smooth_min(d, spine, mixf(0.040f, 0.150f, smooth(-0.02f, 0.35f, p.z)));
   }
-  if (p.z > -0.95f && p.z < 1.85f) {
+  if (p.z > kPodFront - 0.50f && p.z < 1.75f) {
     V3 q = pod_point(p);
-    float pod = loft_distance(g_pod, size_of(g_pod), {q.x, q.y, std::fmax(q.z, -0.400f)});
-    pod = smooth_max(pod, -0.400f - q.z, 0.034f);
-    pod = smooth_max(pod, -undercut_distance(p), 0.060f);
-    if (g_shape.slide > 0.0f && p.z > -0.3f && p.z < 1.4f) pod = smooth_max(pod, -slide_distance(p), 0.050f);
-    d = smooth_min(d, pod, mixf(0.045f, 0.110f, smooth(-0.40f, 0.30f, p.z)));
+    float pod = loft_distance(g_pod, size_of(g_pod), {q.x, q.y, std::fmax(q.z, kPodFront)});
+    pod = smooth_max(pod, kPodFront - q.z, 0.030f);
+    pod = smooth_max(pod, -undercut_distance(p), 0.055f);
+    if (g_shape.slide > 0.0f && p.z > -0.5f && p.z < 1.3f) pod = smooth_max(pod, -slide_distance(p), 0.050f);
+    d = smooth_min(d, pod, mixf(0.040f, 0.100f, smooth(kPodFront, kPodFront + 0.70f, p.z)));
   }
-  if (p.z > 1.0f) d = smooth_min(d, loft_distance(kGearbox, size_of(kGearbox), p), 0.050f);
+  if (p.z > 1.0f) d = smooth_min(d, loft_distance(kGearbox, size_of(kGearbox), p), 0.040f);
   return d;
 }
 
-const V3 kHead{0.0f, 0.735f, -0.180f};
+const V3 kHead{0.0f, 0.748f, -0.300f};
 
 }
 
 float body_field(V3 p) {
   float d = bodywork(p);
-  if (p.z > -1.1f && p.z < 0.3f) d = smooth_max(d, -cockpit_distance(p), 0.020f);
-  if (p.y > 0.45f && p.z > -1.2f && p.z < 0.4f) d = smooth_min(d, halo_distance(p), 0.050f);
-  if (p.z < 0.3f && p.z > -0.9f) d = smooth_max(d, -inlet_distance(p), 0.020f);
-  if (p.z > -0.2f && p.z < 0.6f) d = smooth_max(d, g_shape.horns > 0.5f ? -std::fmin(airbox_distance(p), horn_hole(p)) : -airbox_distance(p), 0.016f);
-  if (p.z > 1.4f) {
+  if (p.z > -1.0f && p.z < 0.1f) d = smooth_max(d, -cockpit_distance(p), 0.018f);
+  if (p.y > 0.45f && p.z > -1.4f && p.z < 0.3f) d = smooth_min(d, halo_distance(p), mixf(0.045f, 0.110f, smooth(-0.45f, -0.15f, p.z)));
+  if (p.z < kPodFront + 0.70f && p.z > kPodFront - 0.50f) d = smooth_max(d, -inlet_distance(p), 0.018f);
+  if (p.z > -0.35f && p.z < 0.4f) d = smooth_max(d, g_shape.horns > 0.5f ? -std::fmin(airbox_distance(p), horn_hole(p)) : -airbox_distance(p), 0.012f);
+  if (p.z > 1.2f) {
     float hole = exit_distance(p);
     float keep = loft_distance(kGearbox, size_of(kGearbox), p);
     d = smooth_max(d, -std::fmax(hole, 0.012f - keep), 0.008f);
@@ -270,14 +289,14 @@ float body_field(V3 p) {
 }
 
 float body_mask(V3 p) {
-  float inside = std::fmin(std::fmax(inlet_distance(p), -0.385f - pod_point(p).z), std::fmax(airbox_distance(p), 0.095f - p.z - (p.y - 0.860f) * 0.30f));
-  if (g_shape.horns > 0.5f) inside = std::fmin(inside, std::fmax(horn_hole(p), 0.150f - p.z));
+  float inside = std::fmin(std::fmax(inlet_distance(p), kPodFront + 0.015f - pod_point(p).z), std::fmax(airbox_distance(p), kBoxFront + 0.012f - p.z));
+  if (g_shape.horns > 0.5f) inside = std::fmin(inside, std::fmax(horn_hole(p), 0.030f - p.z));
   float hidden = 0.004f - inside;
   float pit = 0.004f - std::fmax(cockpit_distance(p), p.y - 0.640f);
-  float tail = std::fmax(p.z - 1.85f + 0.02f, 0.004f - exit_distance(p));
-  float skirt = mixf(0.235f, 0.120f, smooth(-0.55f, 0.45f, p.z)) - p.y;
-  if (p.z < -0.75f) skirt = -1.0f;
-  if (p.z > 1.30f) skirt = 0.215f - p.y;
+  float tail = std::fmax(p.z - kCoverEnd + 0.008f, 0.004f - exit_distance(p));
+  float skirt = mixf(0.200f, 0.115f, smooth(-0.75f, 0.35f, p.z)) - p.y;
+  if (p.z < -1.00f) skirt = -1.0f;
+  if (p.z > 1.20f) skirt = 0.215f - p.y;
   return std::fmax(std::fmax(hidden, pit), std::fmax(tail, skirt));
 }
 
@@ -302,7 +321,7 @@ float helmet_mask(V3 p) {
 }
 
 float driver_field(V3 p) {
-  V3 q{std::fabs(p.x), p.y, p.z};
+  V3 q{std::fabs(p.x), p.y, p.z + 0.110f};
   float chest = ellipsoid_distance(q, {0, 0.440f, -0.140f}, {0.190f, 0.165f, 0.120f});
   float shoulder = ellipsoid_distance(q, {0.165f, 0.520f, -0.130f}, {0.072f, 0.070f, 0.082f});
   float upper = capsule_distance(q, {0.180f, 0.510f, -0.150f}, {0.200f, 0.440f, -0.345f}, 0.053f, 0.044f);

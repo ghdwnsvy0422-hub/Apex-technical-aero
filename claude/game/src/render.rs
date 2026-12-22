@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 use wgpu::*;
 
+const COATS: [(&str, u32, u32, u32); 2] = [("", 3392, 1008, 8), ("_ground", 848, 252, 6)];
 const HDR: TextureFormat = TextureFormat::Rgba16Float;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 const SKY_SIZE: u32 = 256;
@@ -165,6 +166,7 @@ struct Shared {
     clamped: Sampler,
     textures: Vec<TextureView>,
     paint: Buffer,
+    coats: [(Texture, TextureView); 2],
     white: TextureView,
     blank_depth: TextureView,
     blank_shadow: TextureView,
@@ -488,6 +490,8 @@ fn shared_layout(device: &Device) -> BindGroupLayout {
         sampled(TextureViewDimension::D2, TextureSampleType::Depth),
         sampled(TextureViewDimension::D2, float),
         BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+        sampled(TextureViewDimension::D2Array, float),
+        sampled(TextureViewDimension::D2Array, float),
     ];
     let entries: Vec<BindGroupLayoutEntry> = kinds
         .into_iter()
@@ -531,6 +535,8 @@ fn shared_group(device: &Device, layout: &BindGroupLayout, shared: &Shared, v: V
         view(v.depth),
         view(&shared.textures[6]),
         shared.paint.as_entire_binding(),
+        view(&shared.coats[0].1),
+        view(&shared.coats[1].1),
     ];
     let entries: Vec<BindGroupEntry> = resources
         .into_iter()
@@ -612,6 +618,36 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink) -> Result<(Vec
     ))
 }
 
+fn coat_packed(device: &Device) -> bool {
+    device.features().contains(Features::TEXTURE_COMPRESSION_BC)
+}
+
+fn coat_array(device: &Device, width: u32, height: u32, layers: u32, levels: u32) -> (Texture, TextureView) {
+    let format = if coat_packed(device) { TextureFormat::Bc1RgbaUnormSrgb } else { TextureFormat::Rgba8UnormSrgb };
+    let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    let target = texture(device, width, height, layers, levels, 1, format, usage);
+    let view = target.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
+    (target, view)
+}
+
+fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &assets::Sheet) {
+    let block = target.format().block_dimensions().0;
+    let bytes = target.format().block_copy_size(None).unwrap();
+    let mut at = 0;
+    for level in 0..sheet.levels {
+        let blocks = |size: u32| (size >> level).max(1).div_ceil(block);
+        let (columns, rows) = (blocks(sheet.width), blocks(sheet.height));
+        let size = (columns * rows * bytes) as usize;
+        queue.write_texture(
+            TexelCopyTextureInfo { texture: target, mip_level: level, origin: Origin3d { x: 0, y: 0, z: layer }, aspect: TextureAspect::All },
+            &sheet.data[at..at + size],
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(columns * bytes), rows_per_image: Some(rows) },
+            Extent3d { width: columns * block, height: rows * block, depth_or_array_layers: 1 },
+        );
+        at += size;
+    }
+}
+
 impl Renderer {
     pub fn new(device: Device, queue: Queue, output: TextureFormat, world: &World, track_length: f32, quality: Quality) -> Result<Renderer, String> {
         let season = Season::load()?;
@@ -678,6 +714,7 @@ impl Renderer {
             clamped,
             textures,
             paint,
+            coats: COATS.map(|(_, width, height, levels)| coat_array(&device, width, height, season.teams.len() as u32 * 2, levels)),
             white: white.create_view(&Default::default()),
             blank_depth: blank.create_view(&Default::default()),
             blank_shadow: blank.create_view(&array_view),
@@ -1039,6 +1076,30 @@ impl Renderer {
         (matrices, texels)
     }
 
+    fn load_coat(&self, team: usize) -> Result<(), String> {
+        let packed = coat_packed(&self.device);
+        let name = &self.season.teams[team].sheet;
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = COATS
+                .iter()
+                .enumerate()
+                .flat_map(|(kind, coat)| ["right", "left"].into_iter().enumerate().map(move |(side, hand)| (kind, coat, side, hand)))
+                .map(|(kind, &(suffix, width, height, levels), side, hand)| {
+                    let job = scope.spawn(move || assets::sheet(&format!("{name}_{hand}{suffix}"), levels, packed));
+                    (job, kind, side, (width, height))
+                })
+                .collect();
+            for (job, kind, side, size) in jobs {
+                let sheet = job.join().unwrap()?;
+                if (sheet.width, sheet.height) != size {
+                    return Err(format!("livery {name}: expected {size:?}"));
+                }
+                write_coat(&self.queue, &self.shared.coats[kind].0, (team * 2 + side) as u32, &sheet);
+            }
+            Ok(())
+        })
+    }
+
     fn load_bodies(&mut self, cars: &[CarView]) {
         let folder = assets::folder().join("cache");
         for car in cars {
@@ -1047,6 +1108,9 @@ impl Renderer {
                 let shape = self.season.teams[car.team].shape;
                 let body = Mesh::body(&folder, &shape, self.quality.body_cell, &self.wheels);
                 self.car_spans.insert(slot, mesh_span(&self.device, &body));
+                if let Err(error) = self.load_coat(car.team) {
+                    eprintln!("{error}");
+                }
             }
         }
     }

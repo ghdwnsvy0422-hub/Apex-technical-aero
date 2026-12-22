@@ -4,7 +4,7 @@ use glam::{EulerRot, Mat3, Mat4, Quat, Vec3};
 pub const TICK: f32 = 1.0 / 240.0;
 pub const WHEELBASE: f32 = 3.40;
 pub const TRACK_WIDTH: [f32; 2] = [1.62, 1.525];
-pub const WHEEL_RADIUS: f32 = 0.36;
+pub const WHEEL_RADIUS: f32 = 0.355;
 pub const FRONT_AXLE_Z: f32 = -WHEELBASE * 0.54;
 pub const REAR_AXLE_Z: f32 = WHEELBASE * 0.46;
 pub const GEARS: usize = 8;

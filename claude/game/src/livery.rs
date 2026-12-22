@@ -2,7 +2,7 @@ use crate::assets::{self, Ink};
 use crate::teams::{Layer, Season, Stamp, Team};
 use std::collections::HashMap;
 
-pub const HEADER: usize = 13;
+pub const HEADER: usize = 12;
 const SHEET: u32 = 4096;
 const ROW: u32 = 160;
 const CAPS: f32 = 96.0;
@@ -100,6 +100,7 @@ fn pack_stamp(stamp: &Stamp, number: u32, sheet: &mut Sheet) -> Result<[[f32; 4]
         "side" => 0.0,
         "top" => 1.0,
         "front" => 2.0,
+        "back" => 3.0,
         other => return Err(format!("unknown view {other}")),
     };
     let half = stamp.height * ROW as f32 / CAPS * 0.5;
@@ -114,7 +115,7 @@ fn pack_stamp(stamp: &Stamp, number: u32, sheet: &mut Sheet) -> Result<[[f32; 4]
     ])
 }
 
-fn pack_car(team: &Team, driver: usize, marks: &[String; 2], sheet: &mut Sheet, tail: &mut Vec<[f32; 4]>, base: usize) -> Result<Vec<[f32; 4]>, String> {
+fn pack_car(team: &Team, driver: usize, sheet: &mut Sheet, tail: &mut Vec<[f32; 4]>, base: usize) -> Result<Vec<[f32; 4]>, String> {
     let paint = &team.paint;
     let first_layer = base + tail.len();
     for layer in &paint.layers {
@@ -128,17 +129,18 @@ fn pack_car(team: &Team, driver: usize, marks: &[String; 2], sheet: &mut Sheet, 
         with(colour(&paint.base)?, paint.metal),
         [paint.coat, first_layer as f32, paint.layers.len() as f32, first_stamp as f32],
         [paint.decals.len() as f32, driver as f32, 0.0, 0.0],
-        with(colour(&paint.halo)?, 0.0),
+        with(colour(&paint.mirror)?, 0.0),
         with(colour(&paint.accent)?, 0.0),
-        with(colour(&paint.wheel)?, 0.0),
+        with(colour(&paint.nut)?, 0.0),
         with(colour(&paint.suit)?, 0.0),
     ];
     for hex in &team.drivers[driver].helmet {
         head.push(with(colour(hex)?, 0.0));
     }
-    for text in marks {
-        head.push(sheet.word(text, "slant", 1.0)?.map(|v| v as f32));
-    }
+    head.push(match &paint.cover {
+        Some(hex) => with(colour(hex)?, 1.0),
+        None => [0.0; 4],
+    });
     Ok(head)
 }
 
@@ -152,7 +154,7 @@ impl Paintwork {
                 return Err(format!("{} needs two drivers", team.name));
             }
             for driver in 0..2 {
-                let head = pack_car(team, driver, &season.tyre_marks, &mut sheet, &mut tail, base).map_err(|e| format!("{}: {e}", team.name))?;
+                let head = pack_car(team, driver, &mut sheet, &mut tail, base).map_err(|e| format!("{}: {e}", team.name))?;
                 assert_eq!(head.len(), HEADER);
                 data.extend(head);
             }
