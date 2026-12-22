@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod assist;
+pub mod badges;
 pub mod broadcast;
 pub mod bustle;
 pub mod canvas;

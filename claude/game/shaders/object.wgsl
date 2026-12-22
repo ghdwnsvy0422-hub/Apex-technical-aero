@@ -237,11 +237,18 @@ fn coat_layer(side: f32) -> i32 {
   return i32((object.params.w % 100.0) * 0.5 + 0.01) * 2 + select(1, 0, side > 0.0);
 }
 
-fn coat_sample(px: vec2f, side: f32, inked: f32, dx: vec2f, dy: vec2f, limit: f32) -> vec4f {
+fn coat_sample(px: vec2f, side: f32, inked: f32, lying: f32, dx: vec2f, dy: vec2f, limit: f32) -> vec4f {
   let shrink = min(1.0, limit / max(max(length(dx), length(dy)), 0.001));
   let layer = coat_layer(side);
   let full = textureSampleGrad(coats, clamped, px / COAT_SIZE, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE);
-  let plain = textureSampleGrad(grounds, clamped, px / COAT_SIZE, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE);
+  var plain = textureSampleGrad(grounds, clamped, px / COAT_SIZE, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE);
+  if (lying > 0.01) {
+    var spread = vec4f(0.0);
+    for (var k = -4; k <= 4; k++) {
+      spread += textureSampleLevel(grounds, clamped, (px + vec2f(f32(k) * 3.0 * lying, 0.0)) / COAT_SIZE, layer, 1.5 * lying);
+    }
+    plain = spread / 9.0;
+  }
   sticker = smoothstep(0.02, 0.16, distance(full.rgb, plain.rgb)) * inked;
   let finish = paint_slot(12u);
   if (finish.w <= 0.0) { return mix(plain, full, inked); }
@@ -382,7 +389,7 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
   let dy = dpdy(px);
   if (part < 0.5) {
     let side = select(sign(n.x), sign(p.x), abs(p.x) > 0.03);
-    let coat = coat_sample(px, side, smoothstep(0.10, 0.28, n.x * side), dx, dy, 64.0);
+    let coat = coat_sample(px, side, smoothstep(0.05, 0.15, n.x * side), 1.0 - smoothstep(0.12, 0.40, n.x * side), dx, dy, 64.0);
     colour = coat.rgb;
     metal *= 1.0 - smoothstep(0.02, select(0.09, 0.30, paint_slot(13u).w > 0.5), distance(colour, head.rgb));
     bare = 1.0 - smoothstep(0.35, 0.65, coat.a);
@@ -676,7 +683,7 @@ fn plate(s: ptr<function, Surface>, p: vec3f, n: vec3f, shift: vec2f) {
   let side = sign(p.x);
   let px = coat_at(p) + shift;
   let facing = n.x * side;
-  let coat = coat_sample(px, side, smoothstep(0.3, 0.6, facing), dpdx(px), dpdy(px), 10.0);
+  let coat = coat_sample(px, side, smoothstep(0.3, 0.6, facing), 0.0, dpdx(px), dpdy(px), 10.0);
   let info = paint_slot(1u);
   let bare = max(1.0 - smoothstep(0.35, 0.65, coat.a), smoothstep(-0.3, -0.6, facing));
   carbon(s, p, n, 0.7);

@@ -1,4 +1,5 @@
 use crate::assets::{self, Ink};
+use crate::badges;
 use crate::lids::{Lids, Trim, WORD};
 use crate::shop::{Dress, Goods, Kind};
 use crate::teams::{Layer, Season, Stamp, Team};
@@ -38,6 +39,11 @@ impl Sheet {
         if let Some(cell) = self.cells.get(&key) {
             return Ok(*cell);
         }
+        if let Some(badge) = text.strip_prefix('@') {
+            let badge = badges::find(badge).ok_or(format!("unknown badge {badge}"))?;
+            let (w, coverage) = badges::draw(badge, CAPS as usize);
+            return Ok(self.place(key, w as u32 + 16, &[(8.0, (ROW as f32 - CAPS) * 0.5, w, coverage)]));
+        }
         let font = self.fonts.get(name).ok_or(format!("unknown font {name}"))?;
         let size = CAPS * 100.0 / font.metrics('H', 100.0).height as f32;
         let mut pen = 8.0;
@@ -49,7 +55,10 @@ impl Sheet {
             pen += metrics.advance_width * squeeze;
         }
         let end = glyphs.iter().map(|(x, _, w, _)| x + *w as f32).fold(pen, f32::max);
-        let width = (end + 8.0).ceil() as u32;
+        Ok(self.place(key, (end + 8.0).ceil() as u32, &glyphs))
+    }
+
+    fn place(&mut self, key: (String, String), width: u32, glyphs: &[(f32, f32, usize, Vec<u8>)]) -> [u32; 4] {
         if self.pen.0 + width > SHEET {
             self.pen = (0, self.pen.1 + ROW);
             self.ink.grow(self.pen.1 + ROW);
@@ -61,7 +70,7 @@ impl Sheet {
         self.pen.0 += width;
         let cell = [x, y, width, ROW];
         self.cells.insert(key, cell);
-        Ok(cell)
+        cell
     }
 }
 
@@ -94,6 +103,11 @@ fn pack_layer(layer: &Layer) -> Result<[[f32; 4]; 5], String> {
         [x[0], x[1], y[0], y[1]],
         [z[0], z[1], centre[0], centre[1]],
     ])
+}
+
+pub fn span(stamp: &Stamp) -> Result<f32, String> {
+    let cell = Sheet::new()?.word(&stamp.text, &stamp.font, stamp.squeeze)?;
+    Ok(stamp.height * (cell[2] as f32 - 16.0) / CAPS)
 }
 
 fn pack_stamp(stamp: &Stamp, number: u32, sheet: &mut Sheet) -> Result<[[f32; 4]; 5], String> {
