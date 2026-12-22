@@ -186,8 +186,8 @@ impl Game {
                     (Some(time), Some(best)) => time - best,
                     _ => (first.distance - racer.distance).max(0.0) / racer.car.velocity.length().max(25.0),
                 };
-                let pitting = self.track.lane.is_some_and(|lane| lane.holds(racer.s, racer.d));
-                Row { code, colour, gap, compound: racer.car.tyres.compound, pitting, place: Vec2::new(racer.car.position.x, racer.car.position.z), player: Some(k) == race.player, finished: racer.finish.is_some() }
+                let pitting = self.track.lane.is_some_and(|lane| lane.encloses(racer.s, racer.d));
+                Row { code, colour, gap, compound: racer.car.tyres.compound, penalty: racer.conduct.penalty, pitting, place: Vec2::new(racer.car.position.x, racer.car.position.z), player: Some(k) == race.player, finished: racer.finish.is_some() }
             })
             .collect::<Vec<_>>();
         let mut held = 0.0f32;
@@ -200,7 +200,7 @@ impl Game {
             })
             .collect();
         let pit = race.player.map(|k| &race.racers[k]).zip(self.track.lane).map_or(PitCall::default(), |(racer, lane)| {
-            let inside = lane.holds(racer.s, racer.d);
+            let inside = lane.encloses(racer.s, racer.d);
             PitCall {
                 call: racer.call,
                 away: (racer.call.is_some() || inside).then(|| lane.stall(racer.stall).0 - lane.along(racer.s)).filter(|away| *away > -6.0 && *away < 1500.0),
@@ -210,13 +210,12 @@ impl Game {
             }
         });
         let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
-        Some(Board { rows, pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, level: self.level })
+        Some(Board { rows, verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, level: self.level })
     }
 
     pub fn reset(&mut self) {
-        let tyres = self.car.tyres.clone();
-        self.car = Car::on_grid(&self.track, self.safe, self.track.at(self.safe).line * 0.5);
-        self.car.tyres = tyres;
+        let d = self.track.at(self.safe).line * 0.5;
+        self.car = if self.race.is_some() { self.car.placed(&self.track, self.safe, d) } else { Car::on_grid(&self.track, self.safe, d) };
         if let Some(race) = &mut self.race {
             if race.phase() == Phase::Grid {
                 self.car = race.racers[race.player.unwrap_or(0)].car.clone();
@@ -271,7 +270,14 @@ impl Game {
             let located = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
             self.safe = located.s;
             if self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid) {
+                let lap = self.timer.lap;
                 self.timer.advance(located.s, self.track.length, TICK);
+                if self.race.is_none() && self.timer.lap != lap {
+                    self.car.boost = 1.0;
+                }
+                if self.track.is_outside(&located) {
+                    self.timer.valid = false;
+                }
             }
             let right = self.car.rotation * Vec3::X;
             self.skids.record(0, &self.car.wheels, right, self.car.velocity);

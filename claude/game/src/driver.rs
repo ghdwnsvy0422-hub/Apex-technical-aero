@@ -89,6 +89,7 @@ impl Smoother {
             throttle: approach(self.current.throttle, target.throttle, pedal * dt),
             brake: approach(self.current.brake, target.brake, pedal * dt),
             device: target.device,
+            boost: target.boost,
         };
         self.current
     }

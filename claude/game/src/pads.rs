@@ -298,6 +298,7 @@ impl Devices {
                     brake: binding.brake.pedal(read(&binding.brake)),
                     steer: (-QUARTER_TURN * binding.left.share(read(&binding.left))).clamp(-1.0, 1.0),
                     device: if wheel { Device::Wheel } else { Device::Stick },
+                    boost: false,
                 });
             }
         }

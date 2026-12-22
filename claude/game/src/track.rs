@@ -6,6 +6,8 @@ use crate::overpass::{self, Crossing};
 use std::sync::Arc;
 pub use crate::course::KERB_WIDTH;
 
+const OVER: f32 = 1.35;
+const BESIDE: f32 = 60.0;
 const PIT_GAP: f32 = 3.7;
 const STREET_PIT_GAP: f32 = 2.4;
 const PIT_REACH: f32 = 40.6;
@@ -436,6 +438,11 @@ impl Track {
             let barrier = &mut sample.barrier[lane.side];
             *barrier = if lane.is_walled(along) { lane.wall } else { mix(*barrier, lane.outer, open) };
         }
+    }
+
+    pub fn is_outside(&self, place: &Located) -> bool {
+        let beside = self.lane.is_some_and(|lane| (-BESIDE..lane.end + BESIDE).contains(&lane.along(place.s)) && place.d * lane.sign() > 0.0);
+        !beside && place.d.abs() > self.half_width + OVER
     }
 
     pub fn bounds(&self, s: f32, d: f32) -> (f32, f32) {

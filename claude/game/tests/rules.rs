@@ -1,0 +1,269 @@
+use apex::damage::{Damage, WORST};
+use apex::pits::{self, SERVICE};
+use apex::race::{Phase, Race};
+use apex::rival::{Ladder, Rival};
+use apex::rules::{Verdict, PENALTY, WARNINGS};
+use apex::sim::{collide, Car, Controls, Device, TICK, WHEEL_RADIUS};
+use apex::track::Track;
+use std::sync::Arc;
+
+fn rolling(track: &Track, s: f32, d: f32, speed: f32) -> Car {
+    let mut car = Car::on_grid(track, s, d);
+    car.velocity = car.forward() * speed;
+    for wheel in &mut car.wheels {
+        wheel.spin = speed / WHEEL_RADIUS;
+    }
+    car
+}
+
+fn green(track: &Track, cars: usize, player: Option<usize>, laps: u32) -> Race {
+    let mut race = Race::new(track, cars, player, 80.0, laps, 3);
+    while race.phase() == Phase::Grid {
+        race.step(track, Controls::default());
+    }
+    race
+}
+
+#[test]
+fn hard_hits_break_the_wing_or_the_suspension_and_light_ones_do_not() {
+    let track = Track::aurora();
+    let bump = |closing: f32, ahead: f32| {
+        let mut cars = [rolling(&track, 40.0, 0.0, 30.0 + closing), rolling(&track, 40.0 + ahead, 0.0, 30.0)];
+        for _ in 0..240 {
+            let [a, b] = &mut cars;
+            a.step(&track);
+            b.step(&track);
+            collide(a, b);
+        }
+        cars.map(|car| car.damage)
+    };
+    let [light, _] = bump(2.0, 5.4);
+    let [behind, hit] = bump(12.0, 5.6);
+    let [worst, _] = bump(45.0, 6.0);
+    println!("{light:?} {behind:?} {hit:?} {worst:?}");
+    assert_eq!(light, Damage::default());
+    assert!(behind.wing == 1 || behind.wing == 2);
+    assert_eq!(hit.wing, 0);
+    assert!(worst.wing == WORST && worst.suspension <= WORST);
+    let mut car = rolling(&track, 2000.0, track.at(2000.0).barrier[1] - 2.5, 30.0);
+    car.velocity += track.at(2000.0).right * 16.0;
+    for _ in 0..480 {
+        car.controls = Controls::default();
+        car.step(&track);
+    }
+    assert!(car.damage.suspension > 0, "{:?}", car.damage);
+}
+
+#[test]
+fn a_damaged_car_is_slower_but_can_still_race() {
+    let laps: Vec<(f32, f32)> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = [Damage::default(), Damage { wing: 1, ..Default::default() }, Damage { wing: 2, ..Default::default() }, Damage { wing: 2, suspension: 2, side: 1.0 }]
+            .into_iter()
+            .map(|damage| {
+                scope.spawn(move || {
+                    let track = Track::named("barcelona").unwrap();
+                    let ladder = Arc::new(Ladder::new(&track));
+                    let mut rival = Rival::new(Arc::new(ladder.pace(90.0)), 0);
+                    let mut car = Car::on_grid(&track, track.length - 12.0, 0.0);
+                    car.damage = damage;
+                    let mut timer = apex::driver::LapTimer::new(track.length - 12.0);
+                    let mut hits = 0.0f32;
+                    while timer.lap < 3 {
+                        car.controls = rival.alone(&car, &track);
+                        car.step(&track);
+                        hits = hits.max(car.impact);
+                        timer.advance(track.locate(car.position.x, car.position.z, Some(car.track_index())).s, track.length, TICK);
+                    }
+                    (timer.last.unwrap(), hits)
+                })
+            })
+            .collect();
+        jobs.into_iter().map(|job| job.join().unwrap()).collect()
+    });
+    println!("{laps:?}");
+    assert!(laps.iter().all(|(_, hits)| *hits < 0.5));
+    assert!(laps[1].0 > laps[0].0 * 1.004 && laps[2].0 > laps[1].0 * 1.004 && laps[3].0 > laps[2].0);
+    assert!(laps[3].0 < laps[0].0 * 1.09);
+}
+
+#[test]
+fn repairs_in_the_pits_take_longer_than_tyres_alone() {
+    let track = Track::named("monza").unwrap();
+    let lane = track.lane.unwrap();
+    let wait = |damage: Damage| {
+        let mut race = green(&track, 1, Some(0), 3);
+        let (along, d) = lane.stall(race.racers[0].stall);
+        race.racers[0].put(&track, lane.at(along), d);
+        race.racers[0].car.damage = damage;
+        let mut time = 0.0;
+        while race.racers[0].stops == 0 {
+            race.step(&track, Controls::default());
+            time += TICK;
+            assert!(time < 30.0);
+        }
+        assert_eq!(race.racers[0].car.damage, Damage::default());
+        time
+    };
+    let (tyres, wing, both) = (wait(Damage::default()), wait(Damage { wing: 1, ..Default::default() }), wait(Damage { wing: 2, suspension: 2, side: 1.0 }));
+    println!("{tyres} {wing} {both}");
+    assert!((tyres - SERVICE).abs() < 0.3 && wing > tyres + 2.0 && both > wing + 2.0 && both < 16.0);
+}
+
+#[test]
+fn a_badly_damaged_rival_comes_in_for_repairs() {
+    let track = Track::named("monza").unwrap();
+    let mut race = green(&track, 1, None, 3);
+    race.racers[0].plan.clear();
+    race.racers[0].car.damage = Damage { wing: 2, ..Default::default() };
+    while race.racers[0].stops == 0 && race.clock < 200.0 {
+        race.step(&track, Controls::default());
+    }
+    assert_eq!(race.racers[0].stops, 1);
+    assert!(pits::loss(&track, &Ladder::new(&track)) < 27.0);
+}
+
+#[test]
+fn leaving_the_track_warns_first_and_then_costs_time() {
+    let track = Track::named("spielberg").unwrap();
+    let mut race = green(&track, 1, Some(0), 5);
+    let mut verdicts = Vec::new();
+    for k in 0..WARNINGS + 2 {
+        let s = 900.0 + k as f32 * 40.0;
+        race.racers[0].put(&track, s, track.half_width + 3.2);
+        race.racers[0].car.velocity = race.racers[0].car.forward() * 40.0;
+        for _ in 0..120 {
+            race.step(&track, Controls::default());
+        }
+        race.racers[0].put(&track, s, 0.0);
+        race.racers[0].car.velocity = race.racers[0].car.forward() * 40.0;
+        for _ in 0..240 {
+            race.step(&track, Controls::default());
+        }
+        verdicts.push(race.racers[0].conduct.penalty);
+    }
+    println!("{verdicts:?}");
+    assert!(verdicts[..WARNINGS as usize].iter().all(|penalty| *penalty == 0.0));
+    assert_eq!(verdicts[WARNINGS as usize], PENALTY);
+    assert_eq!(verdicts[WARNINGS as usize + 1], PENALTY * 2.0);
+    assert!(matches!(race.racers[0].conduct.last, Some((Verdict::Penalised, _))));
+}
+
+#[test]
+fn a_penalty_can_change_the_result() {
+    let track = Track::aurora();
+    let mut race = green(&track, 2, None, 1);
+    for (racer, (time, penalty)) in race.racers.iter_mut().zip([(100.0, 5.0), (103.0, 0.0)]) {
+        racer.finish = Some(time);
+        racer.conduct.penalty = penalty;
+    }
+    assert_eq!(race.order(), [1, 0]);
+}
+
+#[test]
+fn driving_the_wrong_way_ends_back_on_the_road() {
+    let track = Track::named("monza").unwrap();
+    let mut race = green(&track, 1, Some(0), 5);
+    race.racers[0].put(&track, 1500.0, 0.0);
+    let car = &mut race.racers[0].car;
+    car.rotation = glam::Quat::from_rotation_y(std::f32::consts::PI) * car.rotation;
+    let mut warned = false;
+    for _ in 0..(12.0 / TICK) as usize {
+        race.step(&track, Controls { throttle: 0.6, ..Default::default() });
+        warned |= matches!(race.racers[0].conduct.last, Some((Verdict::WrongWay, _)));
+    }
+    let racer = &race.racers[0];
+    assert!(warned && racer.rescues >= 1);
+    assert!(racer.car.forward().dot(track.at(racer.s).tangent) > 0.5);
+}
+
+#[test]
+fn a_lapped_car_does_not_block_the_leader() {
+    let track = Track::aurora();
+    let mut race = green(&track, 2, None, 5);
+    race.racers[0].put(&track, 300.0, 0.0);
+    race.racers[1].put(&track, 303.0, 0.0);
+    race.racers[0].distance = track.length + 300.0;
+    race.racers[1].distance = 303.0;
+    (race.racers[0].s, race.racers[1].s) = (300.0, 303.0);
+    race.racers[0].car.velocity = race.racers[0].car.forward() * 60.0;
+    for _ in 0..120 {
+        race.step(&track, Controls::default());
+        assert!(race.bump == 0.0);
+    }
+    assert!(race.racers[0].car.velocity.length() > 45.0);
+}
+
+#[test]
+fn the_boost_is_worth_speed_on_a_straight_and_runs_out() {
+    let track = Track::named("monza").unwrap();
+    let run = |boost: bool| {
+        let mut car = rolling(&track, 60.0, 0.0, 81.0);
+        car.boost = 0.5;
+        for _ in 0..(5.0 / TICK) as usize {
+            car.controls = Controls { throttle: 1.0, boost, ..apex::driver::steer_along(&car, &track, &track.locate(car.position.x, car.position.z, Some(car.track_index())), 0.0) };
+            car.step(&track);
+        }
+        (car.speed_kph(), car.boost)
+    };
+    let (plain, boosted) = (run(false), run(true));
+    println!("{plain:?} {boosted:?}");
+    assert!(boosted.0 > plain.0 + 3.0 && boosted.0 < plain.0 + 20.0);
+    assert!(plain.1 == 0.5 && boosted.1 < 0.25);
+}
+
+#[test]
+fn the_boost_comes_back_every_lap_and_more_so_behind_another_car() {
+    let track = Track::aurora();
+    let mut race = green(&track, 3, None, 4);
+    let length = track.length;
+    for (racer, s) in race.racers.iter_mut().zip([length - 5.0, length - 30.0, length - 400.0]) {
+        racer.put(&track, s, 0.0);
+        (racer.s, racer.distance) = (s, s);
+        racer.car.velocity = racer.car.forward() * 60.0;
+        racer.car.boost = 0.0;
+    }
+    for _ in 0..(1.0 / TICK) as usize {
+        race.step(&track, Controls { device: Device::Keys, ..Default::default() });
+    }
+    let tanks: Vec<f32> = race.racers.iter().map(|racer| racer.car.boost).collect();
+    println!("{tanks:?}");
+    assert!(tanks[0] > 0.3 && tanks[1] > tanks[0] + 0.2 && tanks[2] == 0.0);
+}
+
+#[test]
+fn a_lap_with_all_wheels_off_the_track_does_not_count() {
+    let mut game = apex::game::Game::on(Track::named("spielberg").unwrap(), Some(600.0));
+    game.timer.valid = true;
+    game.advance(Controls::default(), 0.05);
+    assert!(game.timer.valid);
+    let d = game.track.half_width + 3.0;
+    game.car = Car::on_grid(&game.track, 620.0, d);
+    game.advance(Controls::default(), 0.05);
+    assert!(!game.timer.valid);
+}
+
+#[test]
+fn the_board_shows_verdicts_and_penalties() {
+    let mut game = apex::game::Game::on(Track::aurora(), None);
+    game.line_up(3, 60.0, 5, 1);
+    let race = game.race.as_mut().unwrap();
+    let player = race.player.unwrap();
+    race.racers[player].conduct.penalty = 5.0;
+    race.racers[player].conduct.last = Some((Verdict::Warned(2), 1.0));
+    let board = game.board().unwrap();
+    assert_eq!(board.verdict, Some(Verdict::Warned(2)));
+    assert_eq!(board.rows.iter().find(|row| row.player).unwrap().penalty, 5.0);
+}
+
+#[test]
+fn a_rescue_repairs_nothing() {
+    let track = Track::aurora();
+    let mut race = green(&track, 1, Some(0), 3);
+    let bent = Damage { wing: 1, suspension: 2, side: 1.0 };
+    race.racers[0].car.damage = bent;
+    race.racers[0].car.boost = 0.1;
+    race.racers[0].car.charge = 0.4;
+    race.racers[0].put(&track, 500.0, 0.0);
+    let car = &race.racers[0].car;
+    assert_eq!((car.damage, car.boost, car.charge), (bent, 0.1, 0.4));
+}

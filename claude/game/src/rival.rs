@@ -16,11 +16,13 @@ const BESIDE: f32 = 2.7;
 const APART: f32 = 2.35;
 const ROOM: f32 = 1.3;
 const DRIFT: f32 = 3.0;
+const BOOSTING: f32 = 80.0;
 const FORESIGHT: f32 = 0.45;
 const OFF_LINE: f32 = 0.05;
 const EASY_BRAKING: f32 = 9.0;
 const WASH: f32 = 0.05;
 const COMMIT: f32 = 1.2;
+pub const LAPPED: f32 = 0.6;
 const BEND_REACH: usize = 6;
 
 pub struct Pace {
@@ -92,6 +94,10 @@ impl Pace {
     }
 }
 
+fn done(near: &[Near], me: usize) -> f32 {
+    near.get(me).map_or(f32::MIN, |own| own.distance)
+}
+
 fn bends(track: &Track) -> Vec<f32> {
     let n = track.samples.len();
     let line = |i: usize| track.samples[i % n].line_pos;
@@ -151,6 +157,7 @@ pub struct Near {
     pub d: f32,
     pub speed: f32,
     pub drift: f32,
+    pub distance: f32,
 }
 
 pub struct Rival {
@@ -181,12 +188,12 @@ impl Rival {
             self.shift = located.d - track.at(located.s).line;
         }
         let speed = car.velocity.length();
-        let limit = self.look(track, near, me, &located, speed, car.tyres.overall());
+        let limit = self.look(track, near, me, &located, speed, car.pace());
         let drift = (0.4 + speed * 0.10).min(DRIFT) * TICK;
         self.shift += (self.aim - self.shift).clamp(-drift, drift);
         let care = (1.0 - OFF_LINE * (self.shift.abs() / 4.0).min(1.0)) * (1.0 - WASH * car.tow);
         let pace = &self.pace;
-        let tyres = car.tyres.overall();
+        let tyres = car.pace();
         let target = (pace.with(located.s + speed * 0.12, tyres) * self.nerve * care).min(limit);
         let soon = (pace.with(located.s + speed * 0.30, tyres) * self.nerve * care).min(limit);
         let mut controls = steer_along(car, track, &located, self.shift);
@@ -196,6 +203,7 @@ impl Rival {
         } else {
             let demand = (soon.max(target) - speed) * 0.5 + (soon - target).max(0.0) * 2.0;
             controls.throttle *= demand.clamp(0.0, (0.30 + speed / 16.0).min(1.0));
+            controls.boost = speed > BOOSTING && (car.tow > 0.15 || near.iter().any(|o| (-18.0..0.0).contains(&(o.distance - done(near, me)))));
         }
         controls
     }
@@ -218,7 +226,7 @@ impl Rival {
             .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && (other.d - located.d).abs() < 2.3)
             .map(|(gap, other)| (other.speed.powi(2) + 2.0 * EASY_BRAKING * (gap - LENGTH - 1.5).max(0.0)).sqrt())
             .fold(f32::MAX, f32::min);
-        let pace = self.pace.with(located.s + speed * 0.12, car.tyres.overall()) * 0.97;
+        let pace = self.pace.with(located.s + speed * 0.12, car.pace()) * 0.97;
         let target = lane.speed(along + speed * 0.05, stall).min(queue).min(pace);
         if speed > target + 0.1 || target < 0.4 {
             controls.brake = ((speed - target) * 0.35 + if target < 1.0 { 0.4 } else { 0.0 }).clamp(0.0, 1.0);
@@ -235,7 +243,8 @@ impl Rival {
         let line = track.at(s + speed * 0.5).line;
         let room = track.half_width - ROOM;
         let gap = |other: &Near| (other.s - s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5;
-        let others = || near.iter().enumerate().filter(move |(k, _)| *k != me).map(|(_, o)| (gap(o), o));
+        let done = done(near, me);
+        let others = || near.iter().enumerate().filter(move |(k, o)| *k != me && (o.distance - done).abs() < track.length * LAPPED).map(|(_, o)| (gap(o), o));
         let mut wanted = line + if self.wait > 0.0 { self.aim } else { 0.0 };
         let sight = 14.0 + speed * 0.9;
         let ahead = others()
