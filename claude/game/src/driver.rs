@@ -5,6 +5,7 @@ use glam::Vec3;
 const WHEELBASE: f32 = 3.4;
 const UNDERSTEER: f32 = 0.0006;
 const SLIDE_CATCH: f32 = 0.22;
+const RETREAT: f32 = 3.0;
 
 pub fn autopilot(car: &Car, track: &Track) -> Controls {
     let speed = car.velocity.length();
@@ -80,6 +81,7 @@ pub struct LapTimer {
     pub valid: bool,
     progress: f32,
     previous: f32,
+    retreat: f32,
 }
 
 impl LapTimer {
@@ -92,6 +94,7 @@ impl LapTimer {
             valid: false,
             progress: 0.0,
             previous: s,
+            retreat: 0.0,
         }
     }
 
@@ -106,7 +109,8 @@ impl LapTimer {
         self.previous = s;
         self.progress += delta;
         self.current += dt;
-        if delta < -0.02 {
+        self.retreat = (self.retreat - delta).max(0.0);
+        if self.retreat > RETREAT {
             self.valid = false;
         }
         if crossed {

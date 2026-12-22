@@ -373,11 +373,12 @@ impl Props<'_> {
 
     fn pit_building(&mut self) {
         let track = self.track;
+        let Some(pit) = &track.pit else { return };
         let teams = crate::teams::Season::load().map(|season| season.teams.len()).unwrap_or(11);
         let bay = crate::course::GARAGE;
-        let bays = track.pit.garages;
+        let bays = pit.garages;
         for i in 0..bays {
-            let s = track.pit.building_at_m + i as f32 * bay;
+            let s = pit.building_at_m + i as f32 * bay;
             let frame = self.frame(s + bay * 0.5, self.track.pit_wall + 17.0);
             let half = bay * 0.5;
             let b = Vec3::new;

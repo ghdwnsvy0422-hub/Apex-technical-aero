@@ -15,9 +15,16 @@ const STEEPEST: f32 = 0.12;
 const LOOSEST_CLOSE: f32 = 12.0;
 const LOOSEST_HEIGHT: f32 = 0.5;
 const GARAGES_NEEDED: usize = 44;
+const PATH_STEP: (f32, f32) = (0.5, 40.0);
+const PATH_POINTS: usize = 20;
+const PATH_TIGHTEST: f32 = 7.0;
+const PATH_STEEPEST: f32 = 0.20;
+const PATH_ROOM: f32 = 0.6;
+const OVERPASS: f32 = 4.0;
 
-pub const BUNDLED: [(&str, &str); 2] = [
+pub const BUNDLED: [(&str, &str); 3] = [
     ("aurora_speedway", include_str!("../data/tracks/aurora_speedway.json")),
+    ("monaco", include_str!("../data/tracks/monaco.json")),
     ("harbor_circuit", include_str!("../data/tracks/harbor_circuit.json")),
 ];
 
@@ -139,9 +146,12 @@ pub struct Course {
     pub width_m: f32,
     pub race_laps: u32,
     pub sector_count: u32,
+    #[serde(default)]
     pub segments: Vec<Segment>,
+    #[serde(default)]
+    pub path: Vec<[f32; 3]>,
     pub surroundings: Surroundings,
-    pub pit: Pit,
+    pub pit: Option<Pit>,
 }
 
 pub struct Walk {
@@ -161,6 +171,15 @@ fn right_of(heading: f32) -> Vec3 {
 fn turn_right(v: Vec3, angle: f32) -> Vec3 {
     let (s, c) = angle.sin_cos();
     Vec3::new(v.x * c - v.z * s, v.y, v.x * s + v.z * c)
+}
+
+fn curve(a: Vec3, b: Vec3, c: Vec3, d: Vec3, t: f32) -> Vec3 {
+    let (t2, t3) = (t * t, t * t * t);
+    (b * 2.0 + (c - a) * t + (a * 2.0 - b * 5.0 + c * 4.0 - d) * t2 + (b * 3.0 - a - c * 3.0 + d) * t3) * 0.5
+}
+
+fn flat(v: Vec3) -> Vec3 {
+    Vec3::new(v.x, 0.0, v.z)
 }
 
 fn within<T: PartialOrd>(value: T, (low, high): (T, T)) -> bool {
@@ -200,7 +219,49 @@ impl Course {
         self.surroundings.kind == Kind::Street
     }
 
+    pub fn is_surveyed(&self) -> bool {
+        !self.path.is_empty()
+    }
+
+    fn survey(&self) -> Vec<Vec3> {
+        self.path.iter().map(|[east, north, height]| Vec3::new(*east, *height, -*north)).collect()
+    }
+
+    fn walk_path(&self) -> Walk {
+        const FINE: usize = 12;
+        let marks = self.survey();
+        let n = marks.len();
+        let dense: Vec<Vec3> = (0..n * FINE)
+            .map(|i| {
+                let k = i / FINE;
+                let at = |o: usize| marks[(k + n + o - 1) % n];
+                curve(at(0), at(1), at(2), at(3), (i % FINE) as f32 / FINE as f32)
+            })
+            .collect();
+        let mut passed = vec![0.0];
+        for i in 0..dense.len() {
+            passed.push(passed[i] + flat(dense[(i + 1) % dense.len()] - dense[i]).length());
+        }
+        let length = passed[dense.len()];
+        let count = (length / SPACING).round().max(4.0) as usize;
+        let mut k = 0;
+        let points = (0..count)
+            .map(|i| {
+                let s = i as f32 / count as f32 * length;
+                while passed[k + 1] < s {
+                    k += 1;
+                }
+                let t = (s - passed[k]) / (passed[k + 1] - passed[k]).max(1e-6);
+                dense[k].lerp(dense[(k + 1) % dense.len()], t)
+            })
+            .collect();
+        Walk { points, banks: vec![0.0; count], end: dense[0] }
+    }
+
     pub fn walk(&self) -> Walk {
+        if self.is_surveyed() {
+            return self.walk_path();
+        }
         let mut points = Vec::new();
         let mut banks = Vec::new();
         let mut cursor = Vec3::ZERO;
@@ -246,7 +307,28 @@ impl Course {
         want(within(self.width_m, WIDTHS), format!("width_m {}가 범위를 벗어났습니다. {}~{} m로 적어야 합니다.", self.width_m, WIDTHS.0, WIDTHS.1));
         want(within(self.race_laps, (1, 99)), format!("race_laps {}가 범위를 벗어났습니다. 1~99로 적어야 합니다.", self.race_laps));
         want(self.sector_count == 3, format!("sector_count가 {}입니다. 3이어야 합니다.", self.sector_count));
-        want(self.segments.len() >= 3, "segments에 구간이 3개 이상 있어야 합니다.".into());
+        if self.is_surveyed() {
+            want(self.segments.is_empty(), "segments와 path를 함께 적을 수 없습니다. 하나만 적어야 합니다.".into());
+            want(self.path.len() >= PATH_POINTS, format!("path의 점이 {}개입니다. {PATH_POINTS}개 이상이어야 합니다.", self.path.len()));
+            let marks = self.survey();
+            for at in 0..marks.len() {
+                let next = marks[(at + 1) % marks.len()];
+                let gap = flat(next - marks[at]).length();
+                let last = at + 1 == marks.len();
+                if !within(gap, PATH_STEP) {
+                    let place = if last { "path의 끝과 첫 점".into() } else { format!("path의 {}번째 점과 앞 점", at + 2) };
+                    want(false, format!("{place} 사이가 {gap:.1} m입니다. {}~{} m여야 합니다.", PATH_STEP.0, PATH_STEP.1));
+                    break;
+                }
+                let slope = (next.y - marks[at].y).abs() / gap;
+                if slope > PATH_STEEPEST {
+                    want(false, format!("path의 {}번째 점 다음이 너무 가파릅니다. 기울기가 {:.0}%인데 {:.0}%까지만 됩니다.", at + 1, slope * 100.0, PATH_STEEPEST * 100.0));
+                    break;
+                }
+            }
+        } else {
+            want(self.segments.len() >= 3, "segments에 구간이 3개 이상 있어야 합니다.".into());
+        }
         for (at, segment) in self.segments.iter().enumerate() {
             let place = format!("{}번째 구간", at + 1);
             match segment.kind.as_str() {
@@ -271,12 +353,51 @@ impl Course {
             want(within(stand.length_m, (12.0, 600.0)), format!("{place}의 length_m {}가 범위를 벗어났습니다. 12~600 m로 적어야 합니다.", stand.length_m));
             want(within(stand.gap_m, (0.5, 60.0)), format!("{place}의 gap_m {}가 범위를 벗어났습니다. 0.5~60 m로 적어야 합니다.", stand.gap_m));
         }
-        want(self.pit.garages >= GARAGES_NEEDED, format!("pit의 garages가 {}입니다. 11개 팀이 4칸씩 쓰므로 {GARAGES_NEEDED}칸 이상이어야 합니다.", self.pit.garages));
-        want(within(self.pit.lane_speed_kph, (30.0, 120.0)), format!("pit의 lane_speed_kph {}가 범위를 벗어났습니다. 30~120으로 적어야 합니다.", self.pit.lane_speed_kph));
+        if let Some(pit) = &self.pit {
+            want(pit.garages >= GARAGES_NEEDED, format!("pit의 garages가 {}입니다. 11개 팀이 4칸씩 쓰므로 {GARAGES_NEEDED}칸 이상이어야 합니다.", pit.garages));
+            want(within(pit.lane_speed_kph, (30.0, 120.0)), format!("pit의 lane_speed_kph {}가 범위를 벗어났습니다. 30~120으로 적어야 합니다.", pit.lane_speed_kph));
+        }
         found
     }
 
+    fn path_problems(&self) -> Vec<String> {
+        let points = self.walk_path().points;
+        let n = points.len();
+        let length = n as f32 * SPACING;
+        if !within(length, LENGTHS) {
+            return vec![format!("한 바퀴가 {length:.0} m입니다. {}~{} m여야 합니다.", LENGTHS.0, LENGTHS.1)];
+        }
+        let mut found = Vec::new();
+        let turns = self.path_turns(&points);
+        let sharpest = (0..n).map(|i| (0..4).map(|k| turns[(i + k) % n]).sum::<f32>().abs()).enumerate().max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((at, turn)) = sharpest {
+            let radius = 4.0 * SPACING / turn.max(1e-6);
+            if radius < PATH_TIGHTEST {
+                found.push(format!("path가 {:.0} m 지점에서 너무 급하게 꺾입니다. 반지름이 {radius:.1} m인데 {PATH_TIGHTEST} m 이상이어야 합니다.", at as f32 * SPACING));
+            }
+        }
+        found.extend(self.crowding(&points));
+        if found.is_empty() {
+            found.extend(self.scenery_problems(length));
+        }
+        found
+    }
+
+    fn path_turns(&self, points: &[Vec3]) -> Vec<f32> {
+        let n = points.len();
+        (0..n)
+            .map(|i| {
+                let a = flat(points[i] - points[(i + n - 1) % n]);
+                let b = flat(points[(i + 1) % n] - points[i]);
+                (a.x * b.z - a.z * b.x).atan2(a.dot(b))
+            })
+            .collect()
+    }
+
     fn layout_problems(&self) -> Vec<String> {
+        if self.is_surveyed() {
+            return self.path_problems();
+        }
         let mut found = Vec::new();
         let turned: f32 = self.segments.iter().filter(|s| s.kind == "corner").map(|s| s.angle_deg).sum();
         if (turned.abs() - 360.0).abs() > 0.5 {
@@ -314,12 +435,16 @@ impl Course {
 
     fn crowding(&self, points: &[Vec3]) -> Option<String> {
         let n = points.len();
-        let room = self.width_m + 2.0 * KERB_WIDTH + 4.0;
+        let spare = if self.is_surveyed() { PATH_ROOM } else { 4.0 };
+        let room = self.width_m + 2.0 * KERB_WIDTH + spare;
         let apart = (room * std::f32::consts::PI * 0.5 / SPACING) as usize + 4;
         let mut worst = (f32::MAX, 0, 0);
         for i in 0..n {
             for k in i + apart..n.min(n + i - apart) {
-                let gap = (points[i] - points[k]) * Vec3::new(1.0, 0.0, 1.0);
+                let gap = flat(points[i] - points[k]);
+                if self.is_surveyed() && (points[i].y - points[k].y).abs() > OVERPASS {
+                    continue;
+                }
                 if gap.length_squared() < worst.0 {
                     worst = (gap.length_squared(), i, k);
                 }
@@ -327,6 +452,9 @@ impl Course {
         }
         let gap = worst.0.sqrt();
         (gap < room).then(|| {
+            if self.is_surveyed() {
+                return format!("path의 {} m 지점과 {} m 지점이 너무 가깝습니다. 중심선 사이가 {gap:.1} m인데 {room:.1} m 이상이어야 합니다.", worst.1 as f32 * SPACING, worst.2 as f32 * SPACING);
+            }
             format!("{}번째 구간과 {}번째 구간이 너무 가깝습니다. 중심선 사이가 {gap:.1} m인데 {room:.1} m 이상이어야 합니다.", self.segment_at(worst.1), self.segment_at(worst.2))
         })
     }
@@ -338,7 +466,7 @@ impl Course {
             if !on_lap(stand.at_m) || stand.length_m > length * 0.5 {
                 found.push(format!("stands의 {}번째 관중석이 트랙 밖에 있습니다. at_m {}는 한 바퀴 {length:.0} m 안이어야 합니다.", at + 1, stand.at_m));
             }
-            let inside_pit = stand.side == Side::Right && self.pit.from_m < stand.at_m + stand.length_m && stand.at_m < self.pit.to_m;
+            let inside_pit = self.pit.as_ref().is_some_and(|pit| stand.side == Side::Right && pit.from_m < stand.at_m + stand.length_m && stand.at_m < pit.to_m);
             if inside_pit {
                 found.push(format!("stands의 {}번째 관중석이 pit과 겹칩니다. side를 left로 하거나 옮겨야 합니다.", at + 1));
             }
@@ -353,21 +481,22 @@ impl Course {
                 found.push(format!("gantries_m의 {at}가 한 바퀴 {length:.0} m 밖에 있습니다."));
             }
         }
-        let pit = &self.pit;
-        if !on_lap(pit.from_m) || pit.from_m >= pit.to_m || pit.to_m - pit.from_m > length * 0.5 {
-            found.push(format!("pit의 from_m {}, to_m {}가 맞지 않습니다. from_m이 더 작고 트랙 안이어야 합니다.", pit.from_m, pit.to_m));
-        } else if self.is_street() && self.bend(length, pit.from_m, pit.to_m) > 6.0 {
-            found.push(format!("pit이 코너에 걸쳐 있습니다. {}~{} m 구간이 직선이어야 합니다.", pit.from_m, pit.to_m));
-        }
-        let building = (pit.building_at_m, pit.building_at_m + pit.garages as f32 * GARAGE);
-        if building.0 < pit.from_m || building.1 > pit.to_m {
-            found.push(format!("pit 건물이 {:.0}~{:.0} m를 차지해서 pit 구간 {}~{} m를 벗어납니다. garages나 building_at_m을 고쳐야 합니다.", building.0, building.1, pit.from_m, pit.to_m));
+        if let Some(pit) = &self.pit {
+            if !on_lap(pit.from_m) || pit.from_m >= pit.to_m || pit.to_m - pit.from_m > length * 0.5 {
+                found.push(format!("pit의 from_m {}, to_m {}가 맞지 않습니다. from_m이 더 작고 트랙 안이어야 합니다.", pit.from_m, pit.to_m));
+            } else if self.is_street() && !self.is_surveyed() && self.bend(length, pit.from_m, pit.to_m) > 6.0 {
+                found.push(format!("pit이 코너에 걸쳐 있습니다. {}~{} m 구간이 직선이어야 합니다.", pit.from_m, pit.to_m));
+            }
+            let building = (pit.building_at_m, pit.building_at_m + pit.garages as f32 * GARAGE);
+            if building.0 < pit.from_m || building.1 > pit.to_m {
+                found.push(format!("pit 건물이 {:.0}~{:.0} m를 차지해서 pit 구간 {}~{} m를 벗어납니다. garages나 building_at_m을 고쳐야 합니다.", building.0, building.1, pit.from_m, pit.to_m));
+            }
         }
         if let Some(tunnel) = self.surroundings.tunnel {
             let long = tunnel.to_m - tunnel.from_m;
             if !within(long, (30.0, 400.0)) || tunnel.from_m < 0.0 || tunnel.to_m > length {
                 found.push(format!("tunnel의 from_m {}, to_m {}가 맞지 않습니다. 길이가 30~400 m이고 트랙 안이어야 합니다.", tunnel.from_m, tunnel.to_m));
-            } else if self.bend(length, tunnel.from_m, tunnel.to_m) > 2.0 {
+            } else if !self.is_surveyed() && self.bend(length, tunnel.from_m, tunnel.to_m) > 2.0 {
                 found.push(format!("tunnel이 코너에 걸쳐 있습니다. {}~{} m 구간이 직선이어야 합니다.", tunnel.from_m, tunnel.to_m));
             }
         }

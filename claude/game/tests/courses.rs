@@ -104,3 +104,94 @@ fn harbor_is_a_seventy_second_lap_with_two_places_to_pass() {
     assert!(slowest < 75.0 && fastest > 230.0, "{slowest} {fastest}");
     assert!(track.passing_places().len() >= 2);
 }
+
+fn ring(points: usize, radius: f32) -> Value {
+    let mut data = harbor();
+    let path: Vec<[f32; 3]> = (0..points)
+        .map(|i| {
+            let (sin, cos) = (i as f32 / points as f32 * std::f32::consts::TAU).sin_cos();
+            [radius * cos, radius * sin, 4.0 * sin]
+        })
+        .collect();
+    data["segments"] = json!([]);
+    data["path"] = json!(path);
+    data["surroundings"] = json!({ "kind": "street" });
+    data["pit"] = Value::Null;
+    data
+}
+
+#[test]
+fn a_surveyed_path_becomes_a_track_of_the_same_length() {
+    let track = Track::new(Course::parse(&ring(200, 320.0).to_string()).unwrap());
+    let around = 320.0 * std::f32::consts::TAU;
+    assert!((track.length - around).abs() < 6.0, "{}", track.length);
+    let high = track.samples.iter().map(|s| s.pos.y).fold(f32::MIN, f32::max);
+    assert!((3.6..4.1).contains(&high), "{high}");
+    assert!(track.samples.iter().all(|s| s.pit == 0.0));
+}
+
+#[test]
+fn a_broken_path_is_refused_with_the_place() {
+    let mut open = ring(200, 320.0);
+    open["path"].as_array_mut().unwrap().truncate(150);
+    let reason = Course::parse(&open.to_string()).err().unwrap();
+    assert!(reason.contains("path의 끝"), "{reason}");
+    let mut jump = ring(200, 320.0);
+    jump["path"][40] = json!([900.0, 900.0, 0.0]);
+    let reason = Course::parse(&jump.to_string()).err().unwrap();
+    assert!(reason.contains("path의 41번째 점"), "{reason}");
+}
+
+#[test]
+fn monaco_follows_the_real_circuit() {
+    let track = Track::named("monaco").unwrap();
+    assert!((3270.0..3345.0).contains(&track.length), "{}", track.length);
+    let low = track.samples.iter().map(|s| s.pos.y).fold(f32::MAX, f32::min);
+    let high = track.samples.iter().map(|s| s.pos.y).fold(f32::MIN, f32::max);
+    assert!((36.0..46.0).contains(&(high - low)), "{low} {high}");
+    let turned: f32 = track.samples.iter().map(|s| s.curvature * track.step).sum();
+    assert!((turned.to_degrees() - 360.0).abs() < 8.0, "{}", turned.to_degrees());
+    let mut car = Car::on_grid(&track, track.length - 12.0, 0.0);
+    let mut timer = LapTimer::new(track.length - 12.0);
+    let (mut slowest, mut fastest, mut closest) = (f32::MAX, 0.0f32, (f32::MAX, 0.0));
+    for _ in 0..(330.0 / TICK) as usize {
+        car.controls = autopilot(&car, &track);
+        car.step(&track);
+        let found = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+        let sample = track.interpolated(found.index, found.blend);
+        let gap = sample.barrier[(found.d > 0.0) as usize] - found.d.abs();
+        if gap < closest.0 {
+            closest = (gap, found.s);
+        }
+        fastest = fastest.max(car.speed_kph());
+        if timer.lap >= 1 {
+            slowest = slowest.min(car.speed_kph());
+        }
+        timer.advance(found.s, track.length, TICK);
+        if timer.lap == 3 {
+            break;
+        }
+    }
+    println!("monaco {:.0} m lap {:?} slowest {slowest:.0} fastest {fastest:.0} closest {closest:?}", track.length, timer.best);
+    let lap = timer.best.expect("no completed lap");
+    assert!((80.0..106.0).contains(&lap), "{lap}");
+    assert!(closest.0 > 0.95, "{closest:?}");
+}
+
+#[test]
+fn a_lap_survives_a_twitch_but_not_driving_backwards() {
+    let run = |retreat: f32| {
+        let mut timer = LapTimer::new(990.0);
+        timer.advance(5.0, 1000.0, 0.1);
+        for i in 1..=99 {
+            timer.advance(5.0 + i as f32 * 10.0, 1000.0, 0.1);
+            if i == 50 {
+                timer.advance(505.0 - retreat, 1000.0, 0.1);
+            }
+        }
+        timer.advance(4.0, 1000.0, 0.1);
+        timer.best
+    };
+    assert!(run(0.4).is_some());
+    assert!(run(6.0).is_none());
+}

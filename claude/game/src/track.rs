@@ -76,7 +76,7 @@ pub struct Track {
     pub name: String,
     pub street: bool,
     pub surroundings: Surroundings,
-    pub pit: Pit,
+    pub pit: Option<Pit>,
     pub pit_wall: f32,
     pub half_width: f32,
     pub samples: Vec<Sample>,
@@ -127,7 +127,7 @@ impl Track {
         for axis in 0..3 {
             let mut column: Vec<f32> = points.iter().map(|p| p[axis]).collect();
             if axis == 1 {
-                blur(&mut column, 30, 3);
+                blur(&mut column, if course.is_surveyed() { 6 } else { 30 }, 3);
             } else {
                 blur(&mut column, if street { 2 } else { 7 }, 2);
             }
@@ -320,14 +320,45 @@ impl Track {
                 sample.kerb[side] = smoothstep(0.0, 1.0, kerb[i]);
                 sample.runoff[side] = runoff[i];
                 sample.barrier[side] = mix(near, far, runoff[i]);
-                if side == 1 {
-                    let from = (s - self.pit.from_m + 60.0).rem_euclid(self.length) - 60.0;
-                    let long = self.pit.to_m - self.pit.from_m;
+                if let (1, Some(pit)) = (side, &self.pit) {
+                    let from = (s - pit.from_m + 60.0).rem_euclid(self.length) - 60.0;
+                    let long = pit.to_m - pit.from_m;
                     let share = smoothstep(-20.0, 20.0, from) * (1.0 - smoothstep(long - 20.0, long + 20.0, from));
                     sample.barrier[side] = mix(sample.barrier[side], self.pit_wall, share);
                     sample.runoff[side] *= 1.0 - share;
                     sample.pit = smoothstep(0.1, 1.0, share);
                 }
+            }
+        }
+        if self.street {
+            self.share_room();
+        }
+    }
+
+    fn share_room(&mut self) {
+        let n = self.samples.len();
+        let apart = (45.0 / self.step) as usize;
+        let least = self.half_width + KERB_WIDTH + 0.25;
+        for side in 0..2 {
+            let sign = if side == 0 { -1.0 } else { 1.0 };
+            let mut limit = vec![f32::MAX; n];
+            for (i, room) in limit.iter_mut().enumerate() {
+                let sample = &self.samples[i];
+                for k in i + apart..n + i - apart {
+                    let other = (self.samples[k % n].pos - sample.pos) * Vec3::new(1.0, 0.0, 1.0);
+                    let away = other.length();
+                    if away < 40.0 && other.dot(sample.right) * sign > away * 0.5 {
+                        *room = room.min(away * 0.5 - 0.35);
+                    }
+                }
+            }
+            let spread = (12.0 / self.step) as usize;
+            let mut barrier: Vec<f32> = (0..n)
+                .map(|i| (0..=2 * spread).map(|k| limit[(i + n + k - spread) % n]).fold(self.samples[i].barrier[side], f32::min).max(least))
+                .collect();
+            blur(&mut barrier, spread / 2, 1);
+            for (sample, room) in self.samples.iter_mut().zip(barrier) {
+                sample.barrier[side] = room;
             }
         }
     }
