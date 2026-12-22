@@ -245,7 +245,7 @@ class Painter:
 
     def tyre(self, sheet):
         x, y, width, height = TYRE
-        pixels = self.strip(WALL, TYRE, {"own": 0, "from": "mercedes"}).min(-1)
+        pixels = self.strip(WALL, TYRE, {"own": 0, "from": self.spec["tyre"]}).min(-1)
         alpha = np.clip((pixels - 105) / 60, 0, 1)
         data = (alpha * 255).round().astype(np.uint8)
         sheet.paste(Image.merge("RGBA", [Image.fromarray(data)] * 3 + [Image.new("L", (data.shape[1], height), 255)]), (x - WRAP, y))
