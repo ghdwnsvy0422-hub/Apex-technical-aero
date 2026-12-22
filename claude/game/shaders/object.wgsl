@@ -1025,8 +1025,12 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     case 62u: {
       if (in.uv.y > 5.0) {
         let up_trunk = in.uv.y - 10.0;
-        let ring = abs(fract(up_trunk * 7.0 + noise(vec2f(in.uv.x * 9.0, up_trunk * 3.0)) * 0.6) - 0.5) * 2.0;
-        s.albedo = mix(vec3f(0.095, 0.070, 0.048), vec3f(0.21, 0.165, 0.12), ring) * mix(0.7, 1.1, noise(vec2f(in.uv.x * 20.0, up_trunk * 5.0)));
+        let turn = in.uv.x * 7.0;
+        let scar = vec2f(turn + floor(up_trunk * 9.0) * 0.5, up_trunk * 9.0);
+        let edge = abs(fract(scar) - 0.5) * 2.0;
+        let deep = smoothstep(0.55, 1.0, max(edge.x * 0.8, edge.y)) * exp(-fwidth(scar.y) * 1.5);
+        let worn = layered_noise(vec2f(in.uv.x * 6.0, up_trunk * 0.9));
+        s.albedo = mix(vec3f(0.120, 0.098, 0.074), vec3f(0.185, 0.160, 0.128), worn) * mix(1.0, 0.45, deep) * mix(0.8, 1.15, hash21(floor(scar)));
         s.roughness = 0.95;
       } else {
         let leaflet = abs(fract(in.uv.x * 21.0 - in.uv.y * 1.6) - 0.5) * 2.0;
@@ -1060,7 +1064,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo = mix(vec3f(0.30, 0.295, 0.28), vec3f(0.11, 0.105, 0.10), stains(in.world, 0.8) * 0.5) * grain;
       if (in.uv.y < 6.5) {
         let paint = band(in.uv.y, 1.1, 3.1, 0.02);
-        s.albedo = mix(s.albedo, vec3f(0.56, 0.55, 0.52) * mix(0.8, 1.05, grain - 0.4), paint * 0.8);
+        s.albedo = mix(s.albedo, vec3f(0.70, 0.695, 0.67) * mix(0.82, 1.05, grain - 0.4) * mix(0.62, 1.0, smoothstep(0.0, 0.5, in.uv.y - 1.1 + noise(in.uv * 2.0) * 0.4)), paint * 0.9);
         s.albedo = mix(s.albedo, vec3f(0.42, 0.025, 0.018), band(in.uv.y, 3.1, 3.35, 0.02) * 0.9);
       }
       let joint = abs(fract(in.uv.x / 6.0) - 0.5) * 6.0;

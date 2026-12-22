@@ -123,13 +123,66 @@ fn water_surface(world: vec3f, pool: f32) -> Surface {
 
 fn paving_surface(world: vec3f, normal: vec3f, near: f32) -> Surface {
   let slab = untiled(world.xz * 0.42, 11, 0.06);
-  var s = plain_surface(perturb(normal, vec3f(1.0, 0.0, 0.0), slab.normal, 0.8 * near));
+  var s = plain_surface(perturb(normal, vec3f(1.0, 0.0, 0.0), slab.normal, 0.9 * near));
   let grain = grey(slab.colour.rgb) / max(grey(mean_colour(11)), 1e-3);
-  let wide = layered_noise(world.xz * 0.13);
-  s.albedo = mix(vec3f(0.245, 0.225, 0.195), vec3f(0.29, 0.275, 0.25), wide) * clamp(grain, 0.45, 1.5);
-  let gum = smoothstep(0.80, 0.86, noise(world.xz * 5.3)) * 0.35 + smoothstep(0.60, 0.80, noise(world.xz * 0.6)) * 0.22;
-  s.albedo *= 1.0 - gum * near;
-  s.roughness = 0.80;
+  let quarter = floor(world.xz / 46.0 + layered_noise(world.xz * 0.02) * 0.8);
+  let tone = array<vec3f, 4>(vec3f(0.235, 0.215, 0.185), vec3f(0.215, 0.165, 0.135), vec3f(0.20, 0.195, 0.185), vec3f(0.255, 0.225, 0.175))[u32(hash21(quarter) * 3.99)];
+  let stone = hash21(floor(world.xz / 0.6));
+  s.albedo = tone * mix(0.84, 1.12, layered_noise(world.xz * 0.13)) * clamp(grain, 0.40, 1.5) * mix(1.0, mix(0.86, 1.10, stone), near);
+  let joint = min(abs(fract(world.x / 0.6) - 0.5), abs(fract(world.z / 0.6) - 0.5));
+  s.albedo *= mix(1.0, 0.62, (1.0 - smoothstep(0.004, 0.014, joint)) * near * near);
+  let gum = smoothstep(0.80, 0.86, noise(world.xz * 5.3)) * 0.35 * near;
+  let damp = smoothstep(0.52, 0.78, layered_noise(world.xz * 0.47)) * 0.38;
+  s.albedo *= (1.0 - gum) * (1.0 - damp);
+  s.roughness = mix(0.80, 0.62, damp);
+  return s;
+}
+
+fn masonry(uv: vec2f) -> Sampled {
+  return untiled(uv * 0.40, 13, 0.10);
+}
+
+fn bank_surface(world: vec3f, n: vec3f, near: f32) -> Surface {
+  let side = smoothstep(0.42, 0.58, abs(n.x) / max(abs(n.x) + abs(n.z), 1e-3));
+  let a = masonry(world.xy + vec2f(0.0, world.z * 0.02));
+  let b = masonry(world.zy + vec2f(3.7, world.x * 0.02));
+  let rock = mix(a.colour.rgb, b.colour.rgb, side);
+  let along = mix(world.x, world.z, side);
+  let level = world.y / 3.6 + layered_noise(vec2f(along * 0.012, 4.0)) * 0.8;
+  let up = fract(level) * 3.6;
+  let wall = smoothstep(0.90, 0.80, n.y);
+  var s = plain_surface(perturb(n, vec3f(0.0, 1.0, 0.0), mix(a.normal, b.normal, side), 1.3 * near));
+  let grain = clamp(grey(rock) / max(grey(mean_colour(13)), 1e-3), 0.25, 1.7);
+  let weather = layered_noise(vec2f(along * 0.35, world.y * 0.10));
+  s.albedo = mix(vec3f(0.215, 0.185, 0.145), vec3f(0.275, 0.25, 0.21), layered_noise(vec2f(along, world.y) * 0.09)) * grain;
+  s.albedo *= mix(0.55, 1.08, smoothstep(0.25, 0.60, weather));
+  s.occlusion = clamp(0.35 + grain * 0.65, 0.4, 1.0);
+  s.roughness = 0.90;
+  let pw = fwidth(world.y);
+  let coping = band(up, 0.0, 0.30, pw);
+  s.albedo = mix(s.albedo, vec3f(0.36, 0.335, 0.29) * mix(0.7, 1.05, weather), coping * wall);
+  let leafy = noise(vec2f(along, world.y) * 9.0) * 0.6 + noise(vec2f(along, world.y) * 21.0) * 0.4;
+  let hang = layered_noise(vec2f(along * 0.22, 9.0)) * 3.4 - 0.7;
+  let below = 3.6 - up;
+  let ivy = smoothstep(-0.25, 0.25, hang - below + (leafy - 0.5) * 0.9) + smoothstep(0.56, 0.66, layered_noise(vec2f(along, world.y) * 0.13) + (leafy - 0.5) * 0.16);
+  let planted = max(1.0 - wall, clamp(ivy, 0.0, 1.0));
+  if (planted > 0.0) {
+    var green = plain_surface(normalize(n + (vec3f(leafy, noise(world.xz * 13.0 + world.y), noise(world.zx * 11.0)) - 0.5) * 1.1 * near));
+    let bloom = smoothstep(0.62, 0.70, layered_noise(vec2f(along, world.y) * 0.21 + 30.0)) * smoothstep(0.45, 0.60, leafy);
+    green.albedo = mix(vec3f(0.020, 0.036, 0.012), vec3f(0.072, 0.098, 0.030), leafy) * mix(0.75, 1.2, noise(world.xz * 0.5));
+    green.albedo = mix(green.albedo, vec3f(0.30, 0.030, 0.13), bloom * 0.75);
+    green.roughness = 0.75;
+    green.translucency = 0.25;
+    green.occlusion = mix(0.45, 1.0, leafy);
+    s = lay(s, green, planted);
+  }
+  return s;
+}
+
+fn footway(world: vec3f, n: vec3f, near: f32) -> Surface {
+  var s = paving_surface(world, n, near);
+  let bank = smoothstep(0.965, 0.945, n.y + (noise(world.xz * 0.8) - 0.5) * 0.012);
+  if (bank > 0.0) { s = lay(s, bank_surface(world, n, near), bank); }
   return s;
 }
 
@@ -149,18 +202,11 @@ fn city_ground(in: GroundOut, n: vec3f, near: f32) -> Surface {
     return tarmac_surface(in.world, n, near);
   }
   var s = paving_surface(in.world, n, near);
-  let steep = 1.0 - smoothstep(0.72, 0.86, n.y);
   let green = grass_surface(in.world, n, near, 0.0, vec2f(1000.0, 0.0), 0.25);
   let wooded = smoothstep(0.35, 0.65, in.edge.x + (noise(in.world.xz * 0.5) - 0.5) * 0.3);
   s = lay(s, green, wooded);
-  if (steep > 0.0) {
-    let rock = untiled(vec2f(in.world.x + in.world.z, in.world.y * 1.6) * 0.16, 13, 0.2);
-    var cliff = plain_surface(n);
-    cliff.albedo = vec3f(0.30, 0.27, 0.22) * clamp(grey(rock.colour.rgb) / max(grey(mean_colour(13)), 1e-3), 0.4, 1.6);
-    cliff.albedo = mix(cliff.albedo, vec3f(0.045, 0.065, 0.025), smoothstep(0.45, 0.65, layered_noise(in.world.xz * 0.11 + in.world.y * 0.07)) * 0.85);
-    cliff.roughness = 0.92;
-    s = lay(s, cliff, steep);
-  }
+  let bank = smoothstep(0.965, 0.945, n.y + (noise(in.world.xz * 0.8) - 0.5) * 0.012);
+  if (bank > 0.0) { s = lay(s, bank_surface(in.world, n, near), bank); }
   let distant = smoothstep(500.0, 1400.0, length(frame.eye.xyz - in.world));
   if (distant > 0.0) {
     let trees = layered_noise(in.world.xz * 0.035);
@@ -213,7 +259,7 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   let mown = (1.0 - smoothstep(barrier - 0.5, barrier + 0.5, a)) * step(a, 100.0);
   let wild = !street && a > 60.0;
   var s = grass_surface(in.world, n, near, mown, vec2f(d, s_along), select(0.0, in.edge.x, wild));
-  if (street) { s = paving_surface(in.world, n, near); }
+  if (street) { s = footway(in.world, n, near); }
   if (wild) {
     return vec4f(haze(shade(s, in.world, in.clip.xy), in.world), 1.0);
   }

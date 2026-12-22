@@ -618,7 +618,7 @@ impl Builder<'_> {
             if i % 4 == 2 {
                 let sample = track.at(s);
                 let head = sample.pos + Vec3::Y * (TUNNEL_HEIGHT - 0.25);
-                lamps.push(Lamp::new(head, sample.pos, 24.0, Vec3::new(1.0, 0.95, 0.86), 1.5).always());
+                lamps.push(Lamp::new(head, sample.pos, 24.0, Vec3::new(1.0, 0.96, 0.90), 4.2).always());
             }
         }
         for (s, ahead) in [(tunnel.from_m, -1.0), (tunnel.to_m, 1.0)] {

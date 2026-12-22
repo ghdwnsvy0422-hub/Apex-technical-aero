@@ -53,7 +53,8 @@ fn swayed(p: vec3f, flex: f32, root: vec3f, time: f32) -> vec3f {
 
 fn season(look: vec4f) -> vec3f {
   let warm = mix(vec3f(0.62, 0.76, 0.56), vec3f(0.80, 0.80, 0.50), look.z);
-  return warm * mix(0.72, 1.08, hash21(vec2f(look.z * 91.0, 3.0)));
+  let town = select(vec3f(1.0), vec3f(0.60, 0.66, 0.62), frame.marks.w > 0.5);
+  return town * warm * mix(0.72, 1.08, hash21(vec2f(look.z * 91.0, 3.0)));
 }
 
 fn leaf_surface(colour: vec3f, normal: vec3f, open: f32) -> Surface {
