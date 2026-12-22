@@ -145,7 +145,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     let path = options.shot.as_deref().ok_or("a shot needs --shot=path")?;
     let time = Time::named(&options.time)?;
     if *renderer.time() != time {
-        renderer.set_sky(&time, Sky::load(&time)?);
+        renderer.set_sky(&time, Sky::load(&time, track.street)?);
     }
     renderer.effects = Effects::without(&options.without)?;
     let mut game = Game::on(track.clone(), options.start);

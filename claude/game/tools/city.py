@@ -183,6 +183,11 @@ def main(name):
                     "tall": round(float(tall), 1), "kind": tags["building"], "over": bool(over), "name": tags.get("name", ""),
                 })
 
+    for name, at, tall in plan["palaces"]:
+        spot = shapely.Point(at)
+        nearest = min(range(len(found)), key=lambda k: shapely.Polygon(found[k]["ring"]).distance(spot))
+        found[nearest].update(name=name, tall=tall, kind="palace")
+
     def areas(test, least=30):
         out = []
         for refs, tags in ways.values():

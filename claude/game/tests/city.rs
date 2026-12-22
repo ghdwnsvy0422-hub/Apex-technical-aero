@@ -290,3 +290,14 @@ fn every_surface_has_a_direction() {
     let bad = world.props.iter().flat_map(|c| &c.vertices).filter(|v| !v.normal.iter().all(|n| n.is_finite())).count();
     assert_eq!(bad, 0);
 }
+
+#[test]
+fn famous_houses_look_the_part() {
+    let grand: Vec<_> = city().blocks.iter().filter(|b| b.grand).collect();
+    assert!(grand.len() >= 4, "{}", grand.len());
+    assert!(grand.iter().all(|b| b.tall > 12.0 && !b.office));
+    let (_, world) = monaco();
+    let copper = world.props.iter().flat_map(|c| &c.vertices).filter(|v| v.material == material::STUCCO && v.uv[1] == 13.0);
+    let casino = copper.filter(|v| Vec2::new(v.pos[0], v.pos[2]).distance(Vec2::new(544.0, -457.0)) < 110.0).count();
+    assert!(casino > 100, "{casino}");
+}

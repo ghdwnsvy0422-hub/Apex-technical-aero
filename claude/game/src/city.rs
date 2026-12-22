@@ -91,6 +91,7 @@ pub struct Block {
     pub high: f32,
     pub tall: f32,
     pub office: bool,
+    pub grand: bool,
     pub over: bool,
     pub centre: Vec2,
     pub reach: f32,
@@ -247,8 +248,9 @@ impl City {
                 }
                 let centre = ring.iter().sum::<Vec2>() / ring.len() as f32;
                 let reach = ring.iter().map(|p| p.distance(centre)).fold(0.0, f32::max);
-                let office = matches!(b.kind.as_str(), "commercial" | "office" | "retail");
-                Some(Block { ring, low: b.low, high: b.high, tall: b.tall, office, over: b.over, centre, reach })
+                let office = matches!(b.kind.as_str(), "commercial" | "office");
+                let grand = b.kind == "palace";
+                Some(Block { ring, low: b.low, high: b.high, tall: b.tall, office, grand, over: b.over, centre, reach })
             })
             .collect();
         let quays: Vec<Vec<Vec2>> = raw.quays.into_iter().map(line).collect();

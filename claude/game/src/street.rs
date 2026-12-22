@@ -130,8 +130,8 @@ impl Builder<'_> {
         let edges: Vec<(Vec2, Vec2)> = (0..n).map(|i| (ring[i], ring[(i + 1) % n])).collect();
         let near = edges.iter().map(|(a, b)| self.away((*a + *b) * 0.5)).fold(f32::MAX, f32::min);
         let mut pick = Random::new(index as u64 * 7919 + 13);
-        let style = if block.office || (block.tall > 52.0 && pick.next() < 0.3) { 2 } else if pick.next() < if block.tall > 26.0 { 0.75 } else { 0.30 } { 1 } else { 0 };
-        let seed = (pick.next() * 60.0).floor();
+        let style = if block.grand { 0 } else if block.office || (block.tall > 52.0 && pick.next() < 0.3) { 2 } else if pick.next() < if block.tall > 26.0 { 0.75 } else { 0.30 } { 1 } else { 0 };
+        let seed = if block.grand { 9.0 } else { (pick.next() * 60.0).floor() };
         let street = if near < DETAILED && !block.over {
             let (a, b) = *edges.iter().min_by(|a, b| self.away((a.0 + a.1) * 0.5).total_cmp(&self.away((b.0 + b.1) * 0.5))).unwrap();
             let p = (a + b) * 0.5;
@@ -177,7 +177,9 @@ impl Builder<'_> {
             self.undercroft(block, tone(2.0));
         }
         let hipped = n == 4 && block.area() < 420.0 && floors <= 7.0 && style == 0 && pick.next() < 0.75;
-        let mansard = style == 0 && !hipped && floors >= 4.0 && block.area() > 150.0 && edges.iter().all(|(a, b)| a.distance(*b) > 3.4) && pick.next() < 0.7;
+        let inner = grown(ring, -1.15);
+        let sound = (0..n).all(|i| (inner[(i + 1) % n] - inner[i]).dot(ring[(i + 1) % n] - ring[i]) > 0.0);
+        let mansard = style == 0 && !hipped && sound && floors >= 4.0 && block.area() > 150.0 && (block.grand || pick.next() < 0.7);
         if hipped {
             self.hip_roof(ring, top);
         } else if mansard {
@@ -210,6 +212,9 @@ impl Builder<'_> {
                     self.mesh(centre).vertices[first..].iter_mut().for_each(|v| v.uv = tone(kind).into());
                 }
             }
+        }
+        if block.grand {
+            self.turrets(block, &edges, top, tone(2.0));
         }
         if near > DETAILED {
             return;
@@ -269,10 +274,45 @@ impl Builder<'_> {
         }
     }
 
+    fn turrets(&mut self, block: &Block, edges: &[(Vec2, Vec2)], top: f32, uv: Vec2) {
+        let longest = edges.iter().filter(|(a, b)| self.away((*a + *b) * 0.5) < 80.0).max_by(|a, b| a.0.distance(a.1).total_cmp(&b.0.distance(b.1)));
+        let Some((a, b)) = longest else { return };
+        let (e, length) = ((*b - *a).normalize(), a.distance(*b));
+        let b3 = Vec3::new;
+        for t in [3.4, length - 3.4, length * 0.5] {
+            let small = if t == length * 0.5 { 0.8 } else { 1.0 };
+            let p = *a + e * t + Vec2::new(-e.y, e.x) * 3.0;
+            if !block.holds(p) {
+                continue;
+            }
+            let frame = Frame { origin: up(p, top - 0.4), right: up(e, 0.0), back: up(e.perp(), 0.0) };
+            let mesh = self.mesh(block.centre);
+            let first = mesh.vertices.len();
+            mesh.block(frame, b3(-2.5, 0.0, -2.5) * small, b3(2.5, 6.2, 2.5) * small, m::STUCCO);
+            for y in [2.9, 5.9] {
+                mesh.block(frame, b3(-2.8, y, -2.8) * small, b3(2.8, y + 0.4, 2.8) * small, m::STUCCO);
+            }
+            mesh.vertices[first..].iter_mut().for_each(|v| v.uv = uv.into());
+            let first = mesh.vertices.len();
+            for side in 0..4 {
+                let turned = turned(frame, Vec3::ZERO, side as f32 * std::f32::consts::FRAC_PI_2);
+                for x in [-1.1, 1.1] {
+                    let c = [(0.55, 3.5), (-0.55, 3.5), (-0.55, 5.4), (0.55, 5.4)].map(|(dx, y)| turned.at(b3(x + dx, y, -2.515) * small));
+                    mesh.quad(c, [Vec2::ZERO; 4], m::STUCCO);
+                }
+            }
+            mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [uv.x, 5.0]);
+            let first = mesh.vertices.len();
+            mesh.blob(frame, b3(0.0, 6.3, 0.0) * small, b3(2.45, 3.3, 2.45) * small, 10, 16, Vec2::ZERO, m::STUCCO);
+            mesh.rod(frame.at(b3(0.0, 9.4, 0.0) * small), frame.at(b3(0.0, 12.0, 0.0) * small), 0.09, 6, m::STUCCO);
+            mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [uv.x, 13.0]);
+        }
+    }
+
     fn mansard(&mut self, block: &Block, edges: &[(Vec2, Vec2)], open: &[bool], top: f32, seed: f32) {
         let ring = &block.ring;
         let (inner, high) = (grown(ring, -1.15), 2.5);
-        let slate = [Vec2::new(seed + 0.5, 3.0); 4];
+        let slate = [Vec2::new(seed + 0.5, if block.grand { 13.0 } else { 3.0 }); 4];
         let centre = block.centre;
         for (i, ((a, b), open)) in edges.iter().zip(open).enumerate() {
             let k = (i + 1) % ring.len();
@@ -641,6 +681,7 @@ impl Builder<'_> {
         let (length, half) = (berth.length, berth.beam * 0.5);
         let tone = self.random.next();
         let cabins = self.random.next();
+        let guests: Vec<[f32; 4]> = (0..(length / 4.5) as usize).map(|_| [self.random.next(), self.random.next(), self.random.next(), self.random.next()]).collect();
         let frame = Frame { origin: up(berth.centre - berth.ahead * length * 0.5, 0.0), right: up(berth.ahead.perp(), 0.0), back: up(berth.ahead, 0.0) };
         let p = |x: f32, y: f32, z: f32| frame.at(Vec3::new(x, y, z));
         let stations = 12;
@@ -651,6 +692,16 @@ impl Builder<'_> {
             (t * length, wide, side * (0.86 + 0.42 * t * t))
         };
         let uv = |kind: f32| [Vec2::new(tone, kind); 4];
+        let mesh = self.fine(berth.centre);
+        for k in 5..stations {
+            let ((z0, w0, h0), (z1, w1, h1)) = (shape(k), shape(k + 1));
+            for s in [-0.93, 0.93] {
+                for y in [0.55, 0.95] {
+                    mesh.rod(p(s * w0, h0 + y, z0), p(s * w1, h1 + y, z1), 0.018, 5, m::STEEL);
+                }
+                mesh.rod(p(s * w0, h0, z0), p(s * w0, h0 + 0.95, z0), 0.02, 5, m::STEEL);
+            }
+        }
         let mesh = self.mesh(berth.centre);
         for k in 0..stations {
             let ((z0, w0, h0), (z1, w1, h1)) = (shape(k), shape(k + 1));
@@ -693,11 +744,31 @@ impl Builder<'_> {
             let first = mesh.vertices.len();
             mesh.block(frame, Vec3::new(-wide - 0.35, y + tall, z0 - length * 0.07), Vec3::new(wide + 0.35, y + tall + 0.16, z1 - slope * 0.75), m::HULL);
             mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [tone, 1.0]);
+            let aft = z0 - length * 0.07;
+            if tier + 1 < tiers {
+                let rail = |a: Vec3, b: Vec3, long: f32, mesh: &mut Mesh| {
+                    mesh.quad([a, b, b + Vec3::Y, a + Vec3::Y], [Vec2::new(0.0, 4.0), Vec2::new(long, 4.0), Vec2::new(long, 5.0), Vec2::new(0.0, 5.0)], m::RAIL);
+                };
+                let (x, up) = (wide + 0.28, y + tall + 0.16);
+                rail(p(x, up, aft + 0.05), p(-x, up, aft + 0.05), x * 2.0, mesh);
+                rail(p(-x, up, aft + 0.05), p(-x, up, z0 + length * 0.09), length * 0.16, mesh);
+                rail(p(x, up, z0 + length * 0.09), p(x, up, aft + 0.05), length * 0.16, mesh);
+            }
             for x in [-wide, wide] {
                 mesh.rod(p(x, y, z0 - length * 0.06), p(x, y + tall, z0 - length * 0.06), 0.05, 6, m::WHITE);
             }
             y += tall + 0.16;
         }
+        if tiers > 1 {
+            let floor = side * 0.9 + if length > 20.0 { 2.35 } else { 1.55 } + 0.16;
+            let crowd = self.fine(berth.centre);
+            for [x, z, tone, shade] in guests {
+                let at = p((x - 0.5) * half * 1.2, floor, length * (0.115 + 0.13 * z));
+                let spot = Frame { origin: at, ..frame };
+                person(crowd, turned(spot, Vec3::ZERO, tone * 6.28), Vec2::new((tone * 5.3).fract(), shade), x);
+            }
+        }
+        let mesh = self.mesh(berth.centre);
         let z = length * 0.34;
         for x in [-0.5, 0.5] {
             mesh.rod(p(x * half * 0.7, y, z), p(x * half * 0.4, y + 1.5, z - 0.5), 0.07, 6, m::WHITE);

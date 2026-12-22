@@ -23,8 +23,15 @@ CIRCUITS = {
         "clockwise": True,
         "tall": {
             "Casino de Monte-Carlo": 21.0, "Auditorium Rainier III": 15.0, "Monte Carlo Star": 24.0, "Fairmont Monte Carlo": 26.0,
-            "Hôtel de Paris": 34.0, "Hôtel Hermitage": 28.0, "Yacht Club de Monaco": 19.0,
+            "Hôtel Hermitage": 28.0, "Yacht Club de Monaco": 19.0,
         },
+        "palaces": [
+            ("Casino de Monte-Carlo", (544, 457), 22.0),
+            ("Hôtel de Paris", (499, 440), 23.0),
+            ("Café de Paris", (530, 504), 13.0),
+            ("Hôtel Métropole", (535, 653), 28.0),
+            ("Métropole Monte-Carlo", (562, 667), 19.0),
+        ],
     },
 }
 

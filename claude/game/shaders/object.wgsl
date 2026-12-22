@@ -576,6 +576,12 @@ fn hull(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   (*s).albedo = white;
   (*s).roughness = 0.22;
   (*s).coat = 0.8;
+  let across = select(in.world.x, in.world.z, abs(n.x) > abs(n.z));
+  let seam = min(abs(fract(across / 2.3) - 0.5), abs(fract(in.world.y / 1.27 + 0.3) - 0.5) * 0.6);
+  let clean = exp(-fwidth(across) * 9.0);
+  (*s).albedo *= mix(1.0, 0.72, (1.0 - smoothstep(0.004, 0.010, seam)) * clean);
+  (*s).albedo *= mix(0.86, 1.02, layered_noise(vec2f(across * 0.8, in.world.y * 0.25)));
+  if (n.y > 0.8 && kind > 0.9 && kind < 1.5) { (*s).albedo *= vec3f(0.80, 0.79, 0.76); (*s).roughness = 0.7; (*s).coat = 0.0; }
   if (kind > 2.5) {
     (*s).albedo = vec3f(0.008, 0.010, 0.012);
     (*s).roughness = 0.04;
@@ -1056,6 +1062,9 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
         s.albedo = mix(vec3f(0.028, 0.050, 0.016), petal, smoothstep(0.50, 0.62, spot)) * mix(0.6, 1.1, noise(in.world.zy * 40.0));
         s.normal = normalize(n + (vec3f(spot, noise(in.world.zy * 21.0), noise(in.world.yx * 25.0)) - 0.5) * 1.3);
         s.translucency = 0.2;
+      } else if (kind > 12.5) {
+        let rib = abs(fract((in.world.x + in.world.z) / 0.7) - 0.5) * 2.0;
+        s.albedo = mix(vec3f(0.115, 0.235, 0.195), vec3f(0.20, 0.33, 0.28), layered_noise(in.world.xz * 0.6 + in.world.y)) * mix(0.72, 1.0, smoothstep(0.0, 0.14, 1.0 - rib)) * mix(1.0, 0.7, dirt * 0.6);
       } else if (kind > 11.5) {
         s.albedo = vec3f(0.010, 0.012, 0.013);
         s.coat = 1.0;
@@ -1088,7 +1097,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = select(0.85, 0.50, kind > 2.5 && kind < 4.8);
       if (kind > 4.5 && kind < 6.0) { s.roughness = 0.05; }
       if (kind > 7.5 && kind < 8.5) { s.roughness = 0.35; }
-      if (kind > 11.5) { s.roughness = 0.05; }
+      if (kind > 11.5 && kind < 12.5) { s.roughness = 0.05; }
     }
     case 60u: {
       let tile = untiled(in.uv * 0.42, 12, 0.10);

@@ -385,9 +385,10 @@ impl App {
             Command::NextTime => {
                 let time = self.launch.time.next();
                 self.launch.time = time.clone();
+                let street = self.game.track.street;
                 let (send, receive) = channel();
                 thread::spawn(move || {
-                    let _ = send.send(Sky::load(&time).map(|sky| (time, sky)));
+                    let _ = send.send(Sky::load(&time, street).map(|sky| (time, sky)));
                 });
                 self.dawn = Some(receive);
             }

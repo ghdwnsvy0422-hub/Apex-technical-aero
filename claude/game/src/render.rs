@@ -754,7 +754,7 @@ fn draw_to(encoder: &mut CommandEncoder, target: &TextureView, pipeline: &Render
     pass.draw(0..3, 0..1);
 }
 
-fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout, time: &Time, title: &str) -> Result<(Vec<TextureView>, Sky), String> {
+fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout, time: &Time, title: &str, street: bool) -> Result<(Vec<TextureView>, Sky), String> {
     let mut surfaces = Vec::new();
     let mut trees = (Err(String::new()), Err(String::new()));
     let mut sky = Err(String::new());
@@ -768,7 +768,7 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(&work)).collect();
         let tree_job = scope.spawn(|| (assets::atlas("trees"), assets::atlas("leaves")));
-        let sky_job = scope.spawn(|| Sky::load(time));
+        let sky_job = scope.spawn(|| Sky::load(time, street));
         surfaces = jobs.into_iter().flat_map(|job| job.join().unwrap()).collect();
         trees = tree_job.join().unwrap();
         sky = sky_job.join().unwrap();
@@ -843,7 +843,7 @@ impl Renderer {
         let season = Season::load()?;
         let panel_layout = Layout::load()?;
         let paintwork = Paintwork::build(&season)?;
-        let (textures, sky) = load_textures(&device, &queue, &paintwork.ink, &panel_layout, time, &track.name)?;
+        let (textures, sky) = load_textures(&device, &queue, &paintwork.ink, &panel_layout, time, &track.name, track.street)?;
         let paint = device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("paint"),
             contents: bytemuck::cast_slice(&paintwork.data),

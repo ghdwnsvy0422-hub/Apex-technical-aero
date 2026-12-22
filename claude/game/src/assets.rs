@@ -228,7 +228,7 @@ fn luma(c: Vec3) -> f32 {
 }
 
 impl Sky {
-    pub fn load(time: &Time) -> Result<Sky, String> {
+    pub fn load(time: &Time, street: bool) -> Result<Sky, String> {
         let image = open(&time.sky)?.into_rgb32f();
         let (width, height) = image.dimensions();
         let texels: Vec<Vec3> = image.pixels().map(|p| Vec3::from(p.0) * time.scale).collect();
@@ -293,7 +293,7 @@ impl Sky {
         let warm = Vec3::from(time.tint);
         let strength = (luma(upward) * time.balance).max(measured.min(luma(upward) * time.ceiling)) / sun_direction.y / luma(warm);
         let sun_colour = warm * strength;
-        let ground = (upward + sun_colour * sun_direction.y * 0.8 + Vec3::splat(time.lamps * 0.6)) * Vec3::new(0.095, 0.105, 0.075) / std::f32::consts::PI;
+        let ground = (upward + sun_colour * sun_direction.y * 0.8 + Vec3::splat(time.lamps * 0.6)) * if street { Vec3::new(0.118, 0.108, 0.094) } else { Vec3::new(0.095, 0.105, 0.075) } / std::f32::consts::PI;
         for (d, c) in rows {
             let light = if d.y > 0.0 { c } else { ground * -c.x };
             for (k, value) in basis(d).into_iter().enumerate() {
