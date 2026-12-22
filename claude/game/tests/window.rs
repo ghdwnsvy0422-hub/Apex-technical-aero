@@ -1,6 +1,6 @@
 use apex::driver::autopilot;
-use apex::game::Game;
-use apex::input::{Command, Keyboard};
+use apex::game::{Game, View};
+use apex::input::{Action, Bound, Command, Keyboard, Keys};
 use apex::sim::{Controls, TICK};
 use glam::Vec3;
 use winit::keyboard::KeyCode;
@@ -174,4 +174,63 @@ fn a_long_stall_only_costs_a_tenth_of_a_second() {
     let mut game = Game::new(Some(200.0));
     game.advance(Controls { throttle: 1.0, ..Default::default() }, 30.0);
     assert!(game.time <= 0.1 && game.timer.current <= 0.1, "{} {}", game.time, game.timer.current);
+}
+
+#[test]
+fn a_changed_key_takes_over_and_the_arrows_always_drive() {
+    let mut keyboard = Keyboard::default();
+    assert_eq!(keyboard.keys.bind(Action::Throttle, KeyCode::KeyI), Bound::Set);
+    assert_eq!(keyboard.keys.bind(Action::Pit, KeyCode::KeyO), Bound::Set);
+    keyboard.press(KeyCode::KeyW);
+    assert_eq!(keyboard.controls().throttle, 0.0);
+    keyboard.press(KeyCode::KeyI);
+    assert_eq!(keyboard.controls().throttle, 1.0);
+    keyboard.release(KeyCode::KeyI);
+    keyboard.press(KeyCode::ArrowUp);
+    assert_eq!(keyboard.controls().throttle, 1.0);
+    assert_eq!(keyboard.press(KeyCode::KeyO), Some(Command::Pit));
+    assert_eq!(keyboard.press(KeyCode::KeyP), None);
+}
+
+#[test]
+fn a_key_in_use_changes_places_and_a_reserved_key_is_refused() {
+    let mut keys = Keys::default();
+    assert_eq!(keys.bind(Action::Boost, KeyCode::KeyW), Bound::Swapped(Action::Throttle));
+    assert_eq!((keys.name(Action::Boost), keys.name(Action::Throttle)), ("W", "SPACE"));
+    let before = keys.clone();
+    for code in [KeyCode::Escape, KeyCode::Enter, KeyCode::ArrowUp, KeyCode::F2, KeyCode::KeyN, KeyCode::Minus] {
+        assert_eq!(keys.bind(Action::Boost, code), Bound::Refused, "{code:?}");
+    }
+    assert_eq!(keys, before);
+    assert_eq!(keys.bind(Action::Boost, KeyCode::KeyW), Bound::Set);
+    assert_eq!(keys, before);
+}
+
+#[test]
+fn keys_survive_saving_and_broken_ones_return_to_the_usual() {
+    let mut keys = Keys::default();
+    keys.bind(Action::Reset, KeyCode::ShiftLeft);
+    let kept: Keys = serde_json::from_str(&serde_json::to_string(&keys).unwrap()).unwrap();
+    assert_eq!(kept, keys);
+    for broken in [r#"{"boost":"NOTHING"}"#, r#"{"boost":"W"}"#] {
+        let read: Keys = serde_json::from_str(broken).unwrap();
+        assert_eq!(read, Keys::default(), "{broken}");
+    }
+}
+
+#[test]
+fn the_camera_holds_still_when_shaking_is_off() {
+    let mut game = Game::new(None);
+    game.autopilot = true;
+    (0..1200).for_each(|_| game.advance(Controls::default(), 1.0 / 60.0));
+    for view in [View::Chase, View::Overhead, View::Cockpit] {
+        game.view = view;
+        let mut wander = |shake: bool| {
+            game.shake = shake;
+            let eyes: Vec<Vec3> = (0..8).map(|k| { game.time = 30.0 + k as f32 * 0.013; game.camera().eye }).collect();
+            eyes.iter().map(|eye| eye.distance(eyes[0])).fold(0.0, f32::max)
+        };
+        assert!(wander(true) > 1e-5, "{view:?}");
+        assert_eq!(wander(false), 0.0, "{view:?}");
+    }
 }

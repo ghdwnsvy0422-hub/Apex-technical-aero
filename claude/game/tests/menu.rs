@@ -8,16 +8,17 @@ use apex::pages::{hit, slots, stage, Standing, View};
 use apex::profile::{Line, Outcome, Profile, Summary};
 use apex::report::{Loss, Report, Tip};
 use apex::setup::Setup;
+use apex::input::{Action, Keys};
 use apex::shop::{catalogue, Kind, Wallet};
+use winit::keyboard::KeyCode;
 use apex::store::Store;
 use apex::teams::Season;
 use apex::track::Track;
 use glam::{Mat4, Vec2, Vec3};
 use serde_json::json;
-use winit::keyboard::KeyCode;
 
-const PAGES: [Page; 14] = [
-    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits,
+const PAGES: [Page; 15] = [
+    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits, Page::Keys,
 ];
 const SIZES: [(f32, f32); 7] = [(1280.0, 720.0), (1920.0, 1080.0), (3840.0, 2160.0), (3440.0, 1440.0), (5120.0, 1440.0), (1024.0, 768.0), (800.0, 1200.0)];
 
@@ -631,4 +632,30 @@ fn a_pack_of_credits_is_ordered_from_its_page() {
     assert_eq!(pack.id, catalogue().packs[1].id);
     assert_eq!(choose(&mut menu, Item::Order), Some(Act::Order(&pack.id)));
     assert_eq!(menu.page(), Some(Page::Credits));
+}
+
+#[test]
+fn a_key_is_changed_by_choosing_it_and_pressing_the_new_one() {
+    let mut menu = menu();
+    choose(&mut menu, Item::Settings);
+    choose(&mut menu, Item::Keys);
+    assert_eq!(menu.page(), Some(Page::Keys));
+    assert!(!menu.type_key(KeyCode::KeyI));
+    choose(&mut menu, Item::Key(Action::Throttle));
+    assert_eq!(menu.asking(), Some(Action::Throttle));
+    assert!(menu.type_key(KeyCode::KeyI));
+    assert_eq!((menu.asking(), menu.settings.keys.name(Action::Throttle)), (None, "I"));
+    choose(&mut menu, Item::Key(Action::Boost));
+    assert!(menu.type_key(KeyCode::Escape));
+    assert_eq!((menu.asking(), menu.settings.keys.name(Action::Boost)), (None, "SPACE"));
+    choose(&mut menu, Item::Key(Action::Boost));
+    assert!(menu.type_key(KeyCode::KeyN));
+    assert_eq!(menu.asking(), Some(Action::Boost));
+    assert!(menu.said().unwrap().contains("N"));
+    assert!(menu.type_key(KeyCode::KeyI));
+    assert!(menu.said().unwrap().contains("가속"));
+    menu.press(Press::Down);
+    assert_eq!(menu.said(), None);
+    choose(&mut menu, Item::Usual);
+    assert_eq!(menu.settings.keys, Keys::default());
 }

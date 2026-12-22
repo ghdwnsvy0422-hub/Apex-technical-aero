@@ -1,5 +1,6 @@
 use crate::course::{Course, BUNDLED, SPACING};
 use crate::assist::Aids;
+use crate::input::{key_name, Action, Bound, Keys};
 use crate::light::times;
 use crate::rival::{Course as Road, HARDEST};
 use crate::setup::{advise, Advice, Kit, Setup};
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
+use winit::keyboard::KeyCode;
 
 pub const FILE: &str = "settings.json";
 pub const QUALITIES: [&str; 4] = ["low", "medium", "high", "ultra"];
@@ -105,6 +107,8 @@ pub struct Settings {
     pub muted: bool,
     pub miles: bool,
     pub frames: bool,
+    pub shake: bool,
+    pub keys: Keys,
 }
 
 impl Default for Settings {
@@ -131,6 +135,8 @@ impl Default for Settings {
             muted: false,
             miles: false,
             frames: true,
+            shake: true,
+            keys: Keys::default(),
         }
     }
 }
@@ -251,6 +257,7 @@ pub enum Page {
     Shop,
     Confirm,
     Credits,
+    Keys,
 }
 
 impl Page {
@@ -270,7 +277,8 @@ impl Page {
             "shop" => Ok(Page::Shop),
             "confirm" => Ok(Page::Confirm),
             "credits" => Ok(Page::Credits),
-            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits")),
+            "keys" => Ok(Page::Keys),
+            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits, keys")),
         }
     }
 
@@ -288,7 +296,8 @@ impl Page {
                 Item::Garage, Item::Go, Item::Back,
             ],
             Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Garage, Item::Go, Item::Back],
-            Page::Settings => &[Item::Quality, Item::Units, Item::Frames, Item::Sound, Item::Aids, Item::Back],
+            Page::Settings => &[Item::Quality, Item::Units, Item::Frames, Item::Shake, Item::Sound, Item::Aids, Item::Keys, Item::Back],
+            Page::Keys => &KEY_ROWS,
             Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Settings, Item::Leave],
             Page::Garage => &[
                 Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Back,
@@ -361,6 +370,36 @@ pub enum Item {
     Credits,
     Pack,
     Order,
+    Shake,
+    Keys,
+    Key(Action),
+    Usual,
+}
+
+const KEY_ROWS: [Item; Action::ALL.len() + 2] = {
+    let mut rows = [Item::Usual; Action::ALL.len() + 2];
+    let mut k = 0;
+    while k < Action::ALL.len() {
+        rows[k] = Item::Key(Action::ALL[k]);
+        k += 1;
+    }
+    rows[k + 1] = Item::Back;
+    rows
+};
+
+pub fn action_name(action: Action) -> &'static str {
+    match action {
+        Action::Throttle => "가속",
+        Action::Brake => "브레이크",
+        Action::Left => "왼쪽",
+        Action::Right => "오른쪽",
+        Action::Boost => "부스트",
+        Action::GearUp => "기어 올리기",
+        Action::GearDown => "기어 내리기",
+        Action::Pit => "피트 부르기",
+        Action::View => "시점 바꾸기",
+        Action::Reset => "트랙으로 돌아오기",
+    }
 }
 
 impl Item {
@@ -368,7 +407,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake
         )
     }
 
@@ -400,6 +439,8 @@ pub struct Menu {
     kind: usize,
     shelves: [usize; Kind::ALL.len()],
     pack: usize,
+    asking: Option<Action>,
+    said: Option<String>,
 }
 
 struct Match {
@@ -429,11 +470,11 @@ fn stepped(value: usize, by: i32, (low, high): (usize, usize)) -> usize {
 
 impl Menu {
     pub fn new(settings: Settings) -> Menu {
-        Menu { settings, mode: Mode::Race, pages: vec![(Page::Main, 0)], advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0 }
+        Menu { settings, mode: Mode::Race, pages: vec![(Page::Main, 0)], advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None }
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0 }
+        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None }
     }
 
     pub fn page(&self) -> Option<Page> {
@@ -531,8 +572,36 @@ impl Menu {
         }
     }
 
+    pub fn asking(&self) -> Option<Action> {
+        self.asking
+    }
+
+    pub fn said(&self) -> Option<&str> {
+        self.said.as_deref()
+    }
+
+    pub fn type_key(&mut self, code: KeyCode) -> bool {
+        let Some(action) = self.asking else { return false };
+        if code == KeyCode::Escape {
+            self.asking = None;
+            return true;
+        }
+        let name = key_name(code).map_or_else(|| format!("{code:?}").trim_start_matches("Key").to_string(), String::from);
+        self.said = match self.settings.keys.bind(action, code) {
+            Bound::Refused => {
+                self.said = Some(format!("{name} 키는 다른 곳에 쓰여 고를 수 없습니다. 다른 키를 누르세요."));
+                return true;
+            }
+            Bound::Swapped(other) => Some(format!("{name} 키가 겹쳐서 '{}' 키와 서로 바꿨습니다.", action_name(other))),
+            Bound::Set => None,
+        };
+        self.asking = None;
+        true
+    }
+
     pub fn press(&mut self, press: Press) -> Option<Act> {
         let item = self.item()?;
+        (self.asking, self.said) = (None, None);
         match press {
             Press::Up => self.travel(-1),
             Press::Down => self.travel(1),
@@ -593,6 +662,9 @@ impl Menu {
                 }
             }
             Item::Ranked => return Some(Act::Match),
+            Item::Keys => self.open(Page::Keys),
+            Item::Key(action) => self.asking = Some(action),
+            Item::Usual => self.settings.keys = Keys::default(),
             Item::Shop => self.open(Page::Shop),
             Item::Credits => self.open(Page::Credits),
             Item::Deal => return self.goods().map(|goods| Act::Deal(&goods.id)),
@@ -682,6 +754,7 @@ impl Menu {
             Item::Gears => chosen.aids.gears = !chosen.aids.gears,
             Item::Units => chosen.miles = !chosen.miles,
             Item::Frames => chosen.frames = !chosen.frames,
+            Item::Shake => chosen.shake = !chosen.shake,
             _ => {}
         }
         if matches!(item, Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy) {

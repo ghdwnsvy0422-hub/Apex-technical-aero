@@ -6,7 +6,7 @@ use crate::game::{parade, Game, View};
 use crate::gpu::Gpu;
 use crate::hud::Status;
 use crate::assets::Sky;
-use crate::input::{choose, menu_key, Command, Keyboard};
+use crate::input::{choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
 use crate::profile::{Profile, Summary};
@@ -38,7 +38,6 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-const HELP: &str = "W S A D   SPACE  BOOST   P  PIT STOP   Q E  GEARS   C  VIEW   R  RESET   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   K  SOUND   ESC  MENU";
 const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   A  BOOST   X  PIT STOP   LB RB  GEARS   Y  VIEW   BACK  RESET   START  MENU";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
 const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
@@ -83,12 +82,21 @@ impl Launch {
         game.level = chosen.level;
         game.set_setup(*chosen.setup());
         game.set_aids(chosen.aids);
+        game.shake = chosen.shake;
+        game.pit_key = chosen.keys.name(Action::Pit);
         if mode != Mode::Free && self.start.is_none() {
             let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
             game.begin(chosen.cars, chosen.level, chosen.laps, seed, chosen.qualifying);
         }
         game
     }
+}
+
+fn help(keys: &Keys) -> String {
+    let name = |action| keys.name(action);
+    let [ahead, back, left, right] = [Action::Throttle, Action::Brake, Action::Left, Action::Right].map(name);
+    let [boost, pit, down, up, view, reset] = [Action::Boost, Action::Pit, Action::GearDown, Action::GearUp, Action::View, Action::Reset].map(name);
+    format!("{ahead} {back} {left} {right}   {boost}  BOOST   {pit}  PIT STOP   {down} {up}  GEARS   {view}  VIEW   {reset}  RESET   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   K  SOUND   ESC  MENU")
 }
 
 fn renderer_time(renderer: &Option<Renderer>) -> &str {
@@ -407,8 +415,8 @@ impl App {
             renderer.hud.miles = self.menu.settings.miles;
             if self.launch.hud && !open {
                 let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
-                let help = if self.devices.controls().is_some() { PAD_HELP } else { HELP };
-                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && !game.autopilot).then_some(help));
+                let help = if self.devices.controls().is_some() { PAD_HELP.to_string() } else { help(&self.keyboard.keys) };
+                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && !game.autopilot).then_some(help.as_str()));
                 let prompt = self.devices.prompt();
                 let board = game.board();
                 let status = Status {
@@ -475,12 +483,7 @@ impl App {
     fn press(&mut self, press: Press) {
         let before = self.menu.settings.clone();
         let act = self.menu.press(press);
-        if self.menu.settings != before {
-            self.kept = self.menu.settings.clone();
-            self.changed = Instant::now();
-            self.tune();
-            self.keep();
-        }
+        self.settle(&before);
         if act == Some(Act::Leave) && self.menu.mode() == Mode::Ranked && self.summary.is_none() {
             let lost = self.game.abandoned(RIVALS + 1);
             self.profile.forfeit(&lost);
@@ -528,6 +531,15 @@ impl App {
             self.load();
         }
         self.show_cursor();
+    }
+
+    fn settle(&mut self, before: &Settings) {
+        if self.menu.settings != *before {
+            self.kept = self.menu.settings.clone();
+            self.changed = Instant::now();
+            self.tune();
+            self.keep();
+        }
     }
 
     fn raced(&self) -> Settings {
@@ -606,6 +618,9 @@ impl App {
         let part = |value: u32| value as f32 / 100.0;
         self.sound.set_mix(Mix { master: part(chosen.volume), engine: part(chosen.engine), others: part(chosen.others), effects: part(chosen.effects), crowd: part(chosen.crowd) });
         self.game.set_aids(self.menu.settings.aids);
+        self.game.shake = self.menu.settings.shake;
+        self.game.pit_key = self.menu.settings.keys.name(Action::Pit);
+        self.keyboard.keys = self.menu.settings.keys.clone();
         if self.sound.is_muted() != self.menu.settings.muted {
             self.sound.toggle_mute();
         }
@@ -863,6 +878,14 @@ impl ApplicationHandler for App {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
                 if event.state == ElementState::Released {
                     self.keyboard.release(code);
+                    return;
+                }
+                if self.menu.asking().is_some() {
+                    if !event.repeat {
+                        let before = self.menu.settings.clone();
+                        self.menu.type_key(code);
+                        self.settle(&before);
+                    }
                     return;
                 }
                 let command = self.keyboard.press(code);

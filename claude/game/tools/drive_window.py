@@ -398,7 +398,7 @@ def menu(session, pictures):
         session.wait(lambda: session.frame["page"] == to, 120, f"the {to} page after {parts}")
 
     tap("Down", "Down", "Down", "Down", "Down", "Accept", to="Settings")
-    tap("Down", "Down", "Down", "Accept", to="Sound")
+    tap("Down", "Down", "Down", "Down", "Accept", to="Sound")
     tap("Right", "Back", to="Settings")
     tap("Back", to="Main")
     session.wait(lambda: saved(session).get("volume") == 85, 20, "the volume to be saved")
@@ -479,6 +479,30 @@ def shop(session):
     ended(session)
 
 
+def keys(session):
+    session.frames(2)
+    page(session, *["Down"] * 5, "Return", to="Settings")
+    page(session, *["Down"] * 6, "Return", to="Keys")
+    session.xdo("key", "Return", "i")
+    session.wait(lambda: saved(session).get("keys", {}).get("throttle") == "I", 20, "the new key to be saved")
+    page(session, "Escape", to="Settings")
+    page(session, "Escape", to="Main")
+    page(session, "Up", "Up", "Up", "Return", to="Free")
+    page(session, *["Down"] * 6, "Return", to="None")
+    session.hold({"w"})
+    session.frames(5)
+    if session.pair("throttle")[0] != 0:
+        raise SystemExit("the old key still drives")
+    session.hold({"i"})
+    session.wait(lambda: float(session.frame["kph"]) > 40, 60, "the new key to drive")
+    session.hold(set())
+    print("keys ok")
+    page(session, "Escape", to="Pause")
+    page(session, "Up", "Return", to="Main")
+    session.xdo("key", "Up", "Return")
+    ended(session)
+
+
 def kept(session, wanted):
     session.frames(2)
     now = saved(session)
@@ -493,14 +517,14 @@ def kept(session, wanted):
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu", "ranked", "shop"])
+    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device", "race", "menu", "ranked", "shop", "keys"])
     parser.add_argument("--pictures")
     parser.add_argument("--size", default="320x180")
     parser.add_argument("--limit", type=float, default=560)
     found = parser.parse_args()
     options = ["--quality=" + ("low" if found.check == "views" else "draft")] + (["--drop-device=1.5"] if found.check == "device" else [])
     options += ["--cars=8", "--laps=1"] if found.check == "race" else ["--cars=1"]
-    if found.check in ["menu", "ranked", "shop"]:
+    if found.check in ["menu", "ranked", "shop", "keys"]:
         options = options[:1]
     session = Session(options, found.size)
     try:
@@ -517,6 +541,9 @@ def main():
             race(session)
         elif found.check == "shop":
             shop(session)
+            return
+        elif found.check == "keys":
+            keys(session)
             return
         elif found.check == "ranked":
             ranked(session)

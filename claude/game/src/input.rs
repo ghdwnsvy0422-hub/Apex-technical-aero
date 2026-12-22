@@ -1,6 +1,7 @@
 use crate::menu::Press;
 use crate::sim::Controls;
-use std::collections::HashSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 use winit::keyboard::KeyCode;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,8 +36,136 @@ pub fn menu_key(code: KeyCode) -> Option<Press> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Throttle,
+    Brake,
+    Left,
+    Right,
+    Boost,
+    GearUp,
+    GearDown,
+    Pit,
+    View,
+    Reset,
+}
+
+impl Action {
+    pub const ALL: [Action; 10] =
+        [Action::Throttle, Action::Brake, Action::Left, Action::Right, Action::Boost, Action::GearUp, Action::GearDown, Action::Pit, Action::View, Action::Reset];
+
+    fn usual(self) -> KeyCode {
+        match self {
+            Action::Throttle => KeyCode::KeyW,
+            Action::Brake => KeyCode::KeyS,
+            Action::Left => KeyCode::KeyA,
+            Action::Right => KeyCode::KeyD,
+            Action::Boost => KeyCode::Space,
+            Action::GearUp => KeyCode::KeyE,
+            Action::GearDown => KeyCode::KeyQ,
+            Action::Pit => KeyCode::KeyP,
+            Action::View => KeyCode::KeyC,
+            Action::Reset => KeyCode::KeyR,
+        }
+    }
+
+    fn command(self) -> Option<Command> {
+        match self {
+            Action::GearUp => Some(Command::ShiftUp),
+            Action::GearDown => Some(Command::ShiftDown),
+            Action::Pit => Some(Command::Pit),
+            Action::View => Some(Command::NextView),
+            Action::Reset => Some(Command::Reset),
+            _ => None,
+        }
+    }
+}
+
+const NAMES: [(KeyCode, &str); 65] = [
+    (KeyCode::KeyA, "A"), (KeyCode::KeyB, "B"), (KeyCode::KeyC, "C"), (KeyCode::KeyD, "D"), (KeyCode::KeyE, "E"), (KeyCode::KeyF, "F"),
+    (KeyCode::KeyG, "G"), (KeyCode::KeyH, "H"), (KeyCode::KeyI, "I"), (KeyCode::KeyJ, "J"), (KeyCode::KeyL, "L"), (KeyCode::KeyO, "O"),
+    (KeyCode::KeyP, "P"), (KeyCode::KeyQ, "Q"), (KeyCode::KeyR, "R"), (KeyCode::KeyS, "S"), (KeyCode::KeyU, "U"), (KeyCode::KeyV, "V"),
+    (KeyCode::KeyW, "W"), (KeyCode::KeyX, "X"), (KeyCode::KeyY, "Y"), (KeyCode::KeyZ, "Z"),
+    (KeyCode::Digit0, "0"), (KeyCode::Digit1, "1"), (KeyCode::Digit2, "2"), (KeyCode::Digit3, "3"), (KeyCode::Digit4, "4"),
+    (KeyCode::Digit5, "5"), (KeyCode::Digit6, "6"), (KeyCode::Digit7, "7"), (KeyCode::Digit8, "8"), (KeyCode::Digit9, "9"),
+    (KeyCode::Numpad0, "NUM 0"), (KeyCode::Numpad1, "NUM 1"), (KeyCode::Numpad2, "NUM 2"), (KeyCode::Numpad3, "NUM 3"), (KeyCode::Numpad4, "NUM 4"),
+    (KeyCode::Numpad5, "NUM 5"), (KeyCode::Numpad6, "NUM 6"), (KeyCode::Numpad7, "NUM 7"), (KeyCode::Numpad8, "NUM 8"), (KeyCode::Numpad9, "NUM 9"),
+    (KeyCode::Space, "SPACE"), (KeyCode::Tab, "TAB"), (KeyCode::CapsLock, "CAPS LOCK"), (KeyCode::ShiftLeft, "LEFT SHIFT"), (KeyCode::ShiftRight, "RIGHT SHIFT"),
+    (KeyCode::ControlLeft, "LEFT CTRL"), (KeyCode::ControlRight, "RIGHT CTRL"), (KeyCode::AltLeft, "LEFT ALT"), (KeyCode::AltRight, "RIGHT ALT"),
+    (KeyCode::Comma, "COMMA"), (KeyCode::Period, "PERIOD"), (KeyCode::Slash, "SLASH"), (KeyCode::Semicolon, "SEMICOLON"), (KeyCode::Quote, "QUOTE"),
+    (KeyCode::BracketLeft, "LEFT BRACKET"), (KeyCode::BracketRight, "RIGHT BRACKET"), (KeyCode::Backslash, "BACKSLASH"), (KeyCode::Backquote, "BACKQUOTE"),
+    (KeyCode::Insert, "INSERT"), (KeyCode::Delete, "DELETE"), (KeyCode::Home, "HOME"), (KeyCode::End, "END"), (KeyCode::PageUp, "PAGE UP"),
+];
+
+pub fn key_name(code: KeyCode) -> Option<&'static str> {
+    NAMES.iter().find(|(known, _)| *known == code).map(|(_, name)| *name)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bound {
+    Set,
+    Swapped(Action),
+    Refused,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(from = "BTreeMap<Action, String>", into = "BTreeMap<Action, String>")]
+pub struct Keys([KeyCode; Action::ALL.len()]);
+
+impl Default for Keys {
+    fn default() -> Keys {
+        Keys(Action::ALL.map(Action::usual))
+    }
+}
+
+impl From<BTreeMap<Action, String>> for Keys {
+    fn from(kept: BTreeMap<Action, String>) -> Keys {
+        let mut keys = Keys::default();
+        for (action, name) in &kept {
+            let Some((code, _)) = NAMES.iter().find(|(_, known)| known == name) else { return Keys::default() };
+            keys.0[*action as usize] = *code;
+        }
+        let repeated = keys.0.iter().enumerate().any(|(k, code)| keys.0[..k].contains(code));
+        if repeated { Keys::default() } else { keys }
+    }
+}
+
+impl From<Keys> for BTreeMap<Action, String> {
+    fn from(keys: Keys) -> BTreeMap<Action, String> {
+        Action::ALL.iter().map(|action| (*action, keys.name(*action).to_string())).collect()
+    }
+}
+
+impl Keys {
+    pub fn code(&self, action: Action) -> KeyCode {
+        self.0[action as usize]
+    }
+
+    pub fn name(&self, action: Action) -> &'static str {
+        key_name(self.code(action)).unwrap_or("")
+    }
+
+    fn action(&self, code: KeyCode) -> Option<Action> {
+        Action::ALL.into_iter().find(|action| self.code(*action) == code)
+    }
+
+    pub fn bind(&mut self, action: Action, code: KeyCode) -> Bound {
+        if key_name(code).is_none() {
+            return Bound::Refused;
+        }
+        let other = self.action(code).filter(|other| *other != action);
+        if let Some(other) = other {
+            self.0[other as usize] = self.code(action);
+        }
+        self.0[action as usize] = code;
+        other.map_or(Bound::Set, Bound::Swapped)
+    }
+}
+
 #[derive(Default)]
 pub struct Keyboard {
+    pub keys: Keys,
     held: HashSet<KeyCode>,
 }
 
@@ -46,8 +175,6 @@ impl Keyboard {
             return None;
         }
         match code {
-            KeyCode::KeyC => Some(Command::NextView),
-            KeyCode::KeyR => Some(Command::Reset),
             KeyCode::Escape => Some(Command::Quit),
             KeyCode::F2 => Some(Command::Setup),
             KeyCode::KeyM => Some(Command::NextTrack),
@@ -56,11 +183,8 @@ impl Keyboard {
             KeyCode::Minus => Some(Command::Easier),
             KeyCode::Equal => Some(Command::Harder),
             KeyCode::KeyK => Some(Command::Mute),
-            KeyCode::KeyP => Some(Command::Pit),
-            KeyCode::KeyE => Some(Command::ShiftUp),
-            KeyCode::KeyQ => Some(Command::ShiftDown),
             KeyCode::Enter => Some(Command::Skip),
-            _ => None,
+            _ => self.keys.action(code).and_then(Action::command),
         }
     }
 
@@ -78,12 +202,13 @@ impl Keyboard {
     }
 
     pub fn controls(&self) -> Controls {
-        let down = |codes: [KeyCode; 2]| codes.iter().any(|code| self.held.contains(code)) as u8 as f32;
+        let held = |action: Action| self.held.contains(&self.keys.code(action));
+        let down = |action: Action, arrow: KeyCode| (held(action) || self.held.contains(&arrow)) as u8 as f32;
         Controls {
-            throttle: down([KeyCode::KeyW, KeyCode::ArrowUp]),
-            brake: down([KeyCode::KeyS, KeyCode::ArrowDown]),
-            steer: down([KeyCode::KeyD, KeyCode::ArrowRight]) - down([KeyCode::KeyA, KeyCode::ArrowLeft]),
-            boost: self.held.contains(&KeyCode::Space),
+            throttle: down(Action::Throttle, KeyCode::ArrowUp),
+            brake: down(Action::Brake, KeyCode::ArrowDown),
+            steer: down(Action::Right, KeyCode::ArrowRight) - down(Action::Left, KeyCode::ArrowLeft),
+            boost: held(Action::Boost),
             ..Default::default()
         }
     }

@@ -87,6 +87,8 @@ pub struct Game {
     spray: Spray,
     pub skids: Skids,
     pub dress: Dress,
+    pub shake: bool,
+    pub pit_key: &'static str,
 }
 
 impl Game {
@@ -130,6 +132,8 @@ impl Game {
             spray: Spray::default(),
             skids: Skids::default(),
             dress: Dress::default(),
+            shake: true,
+            pit_key: "P",
         }
     }
 
@@ -342,7 +346,7 @@ impl Game {
             }
         });
         let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
-        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, level: self.level })
+        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, level: self.level, pit_key: self.pit_key })
     }
 
     pub fn reset(&mut self) {
@@ -463,6 +467,7 @@ impl Game {
         let body = self.shown.body_transform();
         let origin = body.transform_point3(Vec3::ZERO);
         let speed = self.shown.velocity.length();
+        let harsh = if self.shake { (speed / 85.0).powi(2) } else { 0.0 };
         let attached = |eye: Vec3, look: Vec3, fov: f32| Camera {
             eye: body.transform_point3(eye),
             target: body.transform_point3(look),
@@ -472,7 +477,7 @@ impl Game {
         match self.view {
             View::Chase => {
                 let flat = Vec3::new(self.heading.x, self.heading.y * 0.6, self.heading.z).normalize();
-                let shake = Vec3::new((self.time * 71.0).sin(), (self.time * 93.0).sin(), 0.0) * (speed / 85.0).powi(2) * 0.006;
+                let shake = Vec3::new((self.time * 71.0).sin(), (self.time * 93.0).sin(), 0.0) * harsh * 0.006;
                 Camera {
                     eye: origin - flat * (5.35 + speed * 0.006) + Vec3::Y * 1.62 - self.lag + shake,
                     target: origin + flat * 4.0 + Vec3::Y * 0.62,
@@ -481,13 +486,13 @@ impl Game {
                 }
             }
             View::Overhead => {
-                let buzz = Vec3::new((self.time * 97.0).sin(), (self.time * 121.0).sin(), 0.0) * (speed / 85.0).powi(2) * 0.0022;
+                let buzz = Vec3::new((self.time * 97.0).sin(), (self.time * 121.0).sin(), 0.0) * harsh * 0.0022;
                 let mut camera = attached(Vec3::new(0.0, 1.04, -0.02), Vec3::new(0.0, 0.50, -4.0), 58.0);
                 camera.eye += buzz;
                 camera
             }
             View::Cockpit => {
-                let buzz = Vec3::new((self.time * 83.0).sin(), (self.time * 107.0).sin(), 0.0) * (speed / 85.0).powi(2) * 0.0008;
+                let buzz = Vec3::new((self.time * 83.0).sin(), (self.time * 107.0).sin(), 0.0) * harsh * 0.0008;
                 let mut camera = attached(cockpit::EYE, cockpit::LOOK, cockpit::FIELD);
                 camera.eye += buzz - (self.lag * HEAD_LEAN).clamp_length_max(LONGEST_LEAN);
                 camera

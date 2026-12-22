@@ -1,7 +1,8 @@
 use crate::canvas::{hex, Area, Canvas, Colour, Face};
 use crate::game::Game;
 use crate::hud::clock;
-use crate::menu::{circuits, Circuit, Item, Menu, Mode, Page, Press, PRESETS};
+use crate::input::Action;
+use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press, PRESETS};
 use crate::profile::{Profile, Summary};
 use crate::shop::Kind;
 use crate::rating::{artificial, PLACEMENTS};
@@ -113,6 +114,7 @@ fn heading(page: Page, mode: Mode) -> &'static str {
         Page::Shop => "상점",
         Page::Confirm => "구매 확인",
         Page::Credits => "크레딧 충전",
+        Page::Keys => "키 바꾸기",
         Page::Sound => "소리",
         Page::Aids => "운전 보조",
         Page::Records => "기록",
@@ -184,6 +186,10 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Credits => "크레딧 충전",
         Item::Pack => "묶음",
         Item::Order => "시험 결제하기",
+        Item::Shake => "화면 흔들림",
+        Item::Keys => "키 바꾸기",
+        Item::Key(action) => action_name(action),
+        Item::Usual => "처음 키로 되돌리기",
     }
 }
 
@@ -238,7 +244,12 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Steer => "주행선을 따라가도록 핸들을 도와줍니다.",
         Item::Grip => "바퀴가 헛돌거나 잠기지 않게 합니다.",
         Item::Line => "빠른 길과 멈출 곳을 도로 위에 보여 줍니다.",
-        Item::Gears => "수동이면 Q와 E, 게임패드는 LB와 RB로 바꿉니다.",
+        Item::Gears => "수동이면 직접 기어를 바꿉니다. 게임패드는 LB와 RB입니다.",
+        Item::Shake => "빠르게 달릴 때 카메라가 떨리는 효과입니다.",
+        Item::Keys => "키보드로 달릴 때 쓰는 키를 고릅니다.",
+        Item::Key(Action::Throttle | Action::Brake | Action::Left | Action::Right) => "화살표 키는 언제나 함께 쓸 수 있습니다.",
+        Item::Key(_) => "Enter를 누른 뒤 새 키를 누르면 바뀝니다.",
+        Item::Usual => "모든 키를 처음 상태로 되돌립니다.",
         Item::Records => "등급 점수와 서킷마다 가장 빠른 기록입니다.",
         Item::Ranked => "모르는 서킷에서 비슷한 상대와 점수를 겁니다.",
         Item::Ready => "바로 예선을 시작합니다.",
@@ -259,7 +270,7 @@ fn row(item: Item, page: Page) -> (f32, f32) {
         Page::Main => (74.0, 40.0),
         Page::Pause | Page::Result => (84.0, 40.0),
         Page::Race if item == Item::Go => (70.0, 32.0),
-        Page::Race => (56.0, 25.0),
+        Page::Race | Page::Keys => (56.0, 25.0),
         _ if matches!(item, Item::Go | Item::Ready) => (78.0, 34.0),
         _ => (66.0, 27.0),
     }
@@ -280,7 +291,7 @@ pub fn slots(size: Vec2, menu: &Menu) -> Vec<Slot> {
     let mut y = first_row(page);
     let mut made = Vec::new();
     for &item in menu.items() {
-        if matches!(item, Item::Go | Item::Ready) || (item == Item::Back && matches!(page, Page::Settings | Page::Sound | Page::Aids | Page::Shop | Page::Credits)) || item == Item::Deal || item == Item::Advise {
+        if matches!(item, Item::Go | Item::Ready) || (item == Item::Back && matches!(page, Page::Settings | Page::Sound | Page::Aids | Page::Shop | Page::Credits)) || matches!(item, Item::Deal | Item::Advise | Item::Usual) {
             y += 22.0;
         }
         let height = row(item, page).0;
@@ -395,11 +406,12 @@ impl View<'_> {
         for slot in slots(self.size, menu) {
             self.slot(canvas, menu, &slot, slot.item == focus, tint, page);
         }
-        let advice = advice(focus, menu.mode(), page);
+        let asked = menu.asking().map(|action| format!("'{}'에 쓸 키를 누르세요. Esc를 누르면 그만둡니다.", action_name(action)));
+        let advice = menu.said().or(asked.as_deref()).unwrap_or(advice(focus, menu.mode(), page));
         canvas.text(advice, grid.at(MARGIN, 960.0), Face::Text, 24.0 * u, 0.0, white);
         self.hints(canvas, page, grid, soft);
         match page {
-            Page::Main | Page::Settings | Page::Sound | Page::Aids => self.entry(canvas, menu, grid, tint),
+            Page::Main | Page::Settings | Page::Sound | Page::Aids | Page::Keys => self.entry(canvas, menu, grid, tint),
             Page::Garage => self.garage(canvas, menu, grid, tint),
             Page::Prepare => self.prepare(canvas, menu, grid, tint),
             Page::Records => self.records(canvas, grid, tint),
@@ -421,7 +433,7 @@ impl View<'_> {
 
     fn hints(&self, canvas: &mut Canvas, page: Page, grid: Grid, colour: Colour) {
         let keys = if self.pad { ["↑↓", "←→", "A", "B"] } else { ["↑↓", "←→", "Enter", "Esc"] };
-        let change = !matches!(page, Page::Main | Page::Pause | Page::Result | Page::Records);
+        let change = !matches!(page, Page::Main | Page::Pause | Page::Result | Page::Records | Page::Keys | Page::Confirm);
         let back = if page == Page::Pause { "계속" } else if page == Page::Result { "닫기" } else { "뒤로" };
         let u = grid.unit;
         let mut x = MARGIN * u;
@@ -459,6 +471,11 @@ impl View<'_> {
         let shown = if slot.item.is_choice() { height * 0.92 } else { height };
         let words = if slot.item == Item::Deal { self.deal(menu) } else { label(slot.item, menu.mode(), page) };
         canvas.text(words, Vec2::new(area.x + inset, baseline), face, shown * u, 0.0, colour);
+        if let Item::Key(action) = slot.item {
+            let waiting = menu.asking() == Some(action);
+            let name = if waiting { "..." } else { menu.settings.keys.name(action) };
+            canvas.text(name, Vec2::new(area.x + area.w - inset, baseline), Face::Title, height * u, 1.0, if waiting { tint } else { white });
+        }
         let Some([left, right]) = slot.arrows else { return };
         let arrow = if focused { white } else { hex(SOFT, 0.45) };
         for (at, sign) in [(left, "‹"), (right, "›")] {
@@ -483,6 +500,7 @@ impl View<'_> {
             Item::Laps => plain(&format!("{}바퀴", chosen.laps)),
             Item::Time => plain(named(&TIMES, &chosen.time)),
             Item::Quality => plain(named(&QUALITIES, &chosen.quality)),
+            Item::Shake => plain(SWITCH[chosen.shake as usize]),
             Item::Mute => plain(SWITCH[!chosen.muted as usize]),
             Item::Qualifying => plain(SWITCH[chosen.qualifying as usize]),
             Item::Brake => plain(SWITCH[chosen.aids.brake as usize]),

@@ -104,6 +104,7 @@ pub struct Board {
     pub lights: f32,
     pub over: bool,
     pub level: f32,
+    pub pit_key: &'static str,
 }
 
 const MILES: f32 = 0.621_371_2;
@@ -302,7 +303,7 @@ impl Hud {
         let (title, colour, note) = if let Some(left) = board.waiting {
             let compound = own.and_then(|k| board.rows[k].compound).unwrap_or_default();
             let name = ["SOFT", "MEDIUM", "HARD"][compound.index()];
-            (format!("GRID P{}   START ON {name}", own.unwrap_or(0) + 1), rubber(compound), format!("P  CHANGE TYRES     ENTER  START NOW     {left:.0}"))
+            (format!("GRID P{}   START ON {name}", own.unwrap_or(0) + 1), rubber(compound), format!("{}  CHANGE TYRES     ENTER  START NOW     {left:.0}", board.pit_key))
         } else if board.qualifying && board.over {
             (format!("QUALIFIED P{}", own.unwrap_or(0) + 1), GREEN, "ENTER  TO THE GRID".to_string())
         } else if let Some(sector) = board.sector {
