@@ -1,4 +1,5 @@
 use crate::input::Command;
+use crate::menu::Press;
 use crate::sim::{Controls, Device};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -15,6 +16,8 @@ const PEDAL_TRAVEL: f32 = 0.3;
 const PEDAL_TOLERANCE: f32 = 0.04;
 const HOLD_SECONDS: f32 = 0.7;
 const FEWEST_VALUES: usize = 4;
+const LEAN: f32 = 0.6;
+const UPRIGHT: f32 = 0.35;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Part {
@@ -24,6 +27,29 @@ pub enum Part {
     View,
     Reset,
     Other,
+    Across,
+    Along,
+    Up,
+    Down,
+    Left,
+    Right,
+    Accept,
+    Back,
+    Pause,
+}
+
+impl Part {
+    fn press(self) -> Option<Press> {
+        match self {
+            Part::Up => Some(Press::Up),
+            Part::Down => Some(Press::Down),
+            Part::Left => Some(Press::Left),
+            Part::Right => Some(Press::Right),
+            Part::Accept => Some(Press::Accept),
+            Part::Back => Some(Press::Back),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -70,6 +96,7 @@ struct Connected {
     standard: bool,
     values: BTreeMap<u32, f32>,
     parts: [f32; 3],
+    leaning: BTreeMap<u32, Press>,
 }
 
 struct Seen {
@@ -128,6 +155,26 @@ impl Binding {
 
     fn usable(&self) -> bool {
         self.left.usable() && self.throttle.usable() && self.brake.usable()
+    }
+}
+
+impl Connected {
+    fn lean(&mut self, code: u32, value: f32, part: Part) -> Option<Command> {
+        let (less, more) = match part {
+            Part::Steer | Part::Across if self.standard => (Press::Left, Press::Right),
+            Part::Along if self.standard => (Press::Down, Press::Up),
+            _ => return None,
+        };
+        let wanted = if value > 0.0 { more } else { less };
+        let held = self.leaning.get(&code).copied();
+        if value.abs() < UPRIGHT || held.is_some_and(|held| held != wanted) {
+            self.leaning.remove(&code);
+        }
+        if value.abs() < LEAN || held == Some(wanted) {
+            return None;
+        }
+        self.leaning.insert(code, wanted);
+        Some(Command::Press(wanted))
     }
 }
 
@@ -192,7 +239,7 @@ impl Devices {
     pub fn apply(&mut self, signal: Signal) -> Option<Command> {
         match signal {
             Signal::Connected { device, key, name, standard } => {
-                self.connected.insert(device, Connected { key, name, standard, values: BTreeMap::new(), parts: [0.0; 3] });
+                self.connected.insert(device, Connected { key, name, standard, values: BTreeMap::new(), parts: [0.0; 3], leaning: BTreeMap::new() });
             }
             Signal::Disconnected { device } => {
                 if self.connected.remove(&device).is_some() {
@@ -207,7 +254,9 @@ impl Devices {
                 }
                 if let Some(setup) = &mut self.setup {
                     setup.observe((device, code), value);
+                    return None;
                 }
+                return found.lean(code, value, part);
             }
             Signal::Button { device, code, down, part } => return self.button(device, code, down, part),
         }
@@ -215,7 +264,11 @@ impl Devices {
     }
 
     fn button(&mut self, device: usize, code: u32, down: bool, part: Part) -> Option<Command> {
-        let found = self.connected.get(&device).filter(|_| down)?;
+        let found = self.connected.get_mut(&device)?;
+        if !down {
+            found.leaning.remove(&code);
+            return None;
+        }
         let source = Source { device: found.key.clone(), code };
         if let Some(setup) = &mut self.setup {
             let taken = setup.ranges.iter().any(|range| range.source == source) || setup.buttons.contains(&Some(source.clone()));
@@ -227,15 +280,22 @@ impl Devices {
             return None;
         }
         if let Some(binding) = self.binding.as_ref().filter(|binding| binding.uses(&found.key)) {
-            return if binding.view.as_ref() == Some(&source) {
-                Some(Command::NextView)
+            if binding.view.as_ref() == Some(&source) {
+                return Some(Command::NextView);
             } else if binding.reset.as_ref() == Some(&source) {
-                Some(Command::Reset)
-            } else {
-                None
-            };
+                return Some(Command::Reset);
+            } else if matches!(part, Part::View | Part::Reset) {
+                return None;
+            }
+        }
+        if let Some(press) = part.press().filter(|_| found.standard) {
+            if !matches!(press, Press::Accept | Press::Back) {
+                found.leaning.insert(code, press);
+            }
+            return Some(Command::Press(press));
         }
         match part {
+            Part::Pause if found.standard => Some(Command::Pause),
             Part::View if found.standard => Some(Command::NextView),
             Part::Reset if found.standard => Some(Command::Reset),
             _ => None,
@@ -312,6 +372,10 @@ impl Devices {
             total.brake = total.brake.max(beyond(pad.parts[2].max(0.0), TRIGGER_DEADZONE));
         }
         result
+    }
+
+    pub fn direction(&self) -> Option<Press> {
+        self.connected.values().find_map(|c| c.leaning.values().next().copied())
     }
 
     fn bound(&self, key: &str) -> bool {

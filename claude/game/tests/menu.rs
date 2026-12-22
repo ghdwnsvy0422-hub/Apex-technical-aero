@@ -1,0 +1,415 @@
+use apex::canvas::Canvas;
+use apex::course::BUNDLED;
+use apex::game::Game;
+use apex::input::{menu_key, Command, Keyboard};
+use apex::menu::{circuits, Act, Item, Menu, Mode, Page, Press, Repeat, Settings};
+use apex::pads::{Devices, Part, Signal};
+use apex::pages::{hit, slots, stage, Standing, View};
+use apex::store::Store;
+use apex::teams::Season;
+use apex::track::Track;
+use glam::{Mat4, Vec2, Vec3};
+use serde_json::json;
+use winit::keyboard::KeyCode;
+
+const PAGES: [Page; 5] = [Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause];
+const SIZES: [(f32, f32); 7] = [(1280.0, 720.0), (1920.0, 1080.0), (3840.0, 2160.0), (3440.0, 1440.0), (5120.0, 1440.0), (1024.0, 768.0), (800.0, 1200.0)];
+
+fn menu() -> Menu {
+    Menu::new(Settings::default())
+}
+
+fn to(menu: &mut Menu, item: Item) {
+    for _ in 0..30 {
+        if menu.item() == Some(item) {
+            return;
+        }
+        assert_eq!(menu.press(Press::Down), None);
+    }
+    panic!("{item:?} is not on {:?}", menu.page());
+}
+
+fn choose(menu: &mut Menu, item: Item) -> Option<Act> {
+    to(menu, item);
+    menu.press(Press::Accept)
+}
+
+fn standing() -> Standing {
+    Standing { place: Some((22, 22)), lap: 57, laps: Some(70), current: 754.123, best: Some(83.456) }
+}
+
+#[test]
+fn a_fresh_menu_starts_a_race_or_a_free_drive() {
+    let mut menu = menu();
+    assert_eq!(menu.page(), Some(Page::Main));
+    assert_eq!(menu.items(), [Item::Race, Item::Free, Item::Settings, Item::Quit]);
+    assert_eq!(choose(&mut menu, Item::Race), None);
+    assert_eq!(menu.page(), Some(Page::Race));
+    assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(Mode::Race)));
+    assert_eq!(menu.page(), None);
+    let mut menu = Menu::new(Settings::default());
+    choose(&mut menu, Item::Free);
+    assert_eq!(menu.page(), Some(Page::Free));
+    for item in [Item::Level, Item::Cars, Item::Laps] {
+        assert!(!menu.items().contains(&item));
+    }
+    assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(Mode::Free)));
+}
+
+#[test]
+fn accept_on_a_choice_moves_to_the_start_button() {
+    let mut menu = menu();
+    choose(&mut menu, Item::Race);
+    assert_eq!(menu.item(), Some(Item::Circuit));
+    assert_eq!(menu.press(Press::Accept), None);
+    assert_eq!(menu.item(), Some(Item::Go));
+}
+
+#[test]
+fn the_focus_wraps_around_and_back_returns_to_where_it_was() {
+    let mut menu = menu();
+    menu.press(Press::Up);
+    assert_eq!(menu.item(), Some(Item::Quit));
+    assert_eq!(menu.press(Press::Accept), Some(Act::Quit));
+    menu.press(Press::Down);
+    assert_eq!(menu.item(), Some(Item::Race));
+    choose(&mut menu, Item::Settings);
+    assert_eq!(menu.page(), Some(Page::Settings));
+    assert_eq!(menu.press(Press::Back), None);
+    assert_eq!((menu.page(), menu.item()), (Some(Page::Main), Some(Item::Settings)));
+    assert_eq!(menu.press(Press::Back), None);
+    assert_eq!((menu.page(), menu.item()), (Some(Page::Main), Some(Item::Quit)));
+}
+
+#[test]
+fn escape_pauses_and_every_way_out_works() {
+    for (item, act, after) in [
+        (Item::Resume, Act::Resume, None),
+        (Item::Restart, Act::Restart, None),
+        (Item::Leave, Act::Leave, Some(Page::Main)),
+    ] {
+        let mut menu = Menu::driving(Settings::default(), Mode::Race);
+        assert_eq!(menu.page(), None);
+        assert_eq!(menu.press(Press::Accept), None);
+        menu.pause();
+        assert_eq!(menu.page(), Some(Page::Pause));
+        assert_eq!(choose(&mut menu, item), Some(act));
+        assert_eq!(menu.page(), after);
+    }
+    let mut menu = Menu::driving(Settings::default(), Mode::Race);
+    menu.pause();
+    assert_eq!(menu.press(Press::Back), Some(Act::Resume));
+}
+
+#[test]
+fn changing_the_set_up_from_a_pause_can_be_cancelled() {
+    for (mode, page) in [(Mode::Race, Page::Race), (Mode::Free, Page::Free)] {
+        let mut menu = Menu::driving(Settings::default(), mode);
+        menu.pause();
+        choose(&mut menu, Item::Change);
+        assert_eq!(menu.page(), Some(page));
+        assert!(menu.is_paused());
+        menu.press(Press::Back);
+        assert_eq!(menu.page(), Some(Page::Pause));
+        choose(&mut menu, Item::Change);
+        assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(mode)));
+        assert!(!menu.is_paused());
+    }
+}
+
+#[test]
+fn choices_step_and_stay_inside_their_limits() {
+    let mut menu = menu();
+    choose(&mut menu, Item::Race);
+    let ends = |menu: &mut Menu, item: Item, read: fn(&Settings) -> f32| {
+        to(menu, item);
+        let start = read(&menu.settings);
+        menu.press(Press::Right);
+        let step = read(&menu.settings) - start;
+        (0..120).for_each(|_| assert_eq!(menu.press(Press::Left), None));
+        let low = read(&menu.settings);
+        (0..120).for_each(|_| assert_eq!(menu.press(Press::Right), None));
+        (step, low, read(&menu.settings))
+    };
+    assert_eq!(ends(&mut menu, Item::Level, |s| s.level), (5.0, 0.0, 100.0));
+    assert_eq!(ends(&mut menu, Item::Cars, |s| s.cars as f32), (1.0, 2.0, 22.0));
+    let most = circuits().iter().find(|c| c.id == menu.settings.circuit).unwrap().laps as f32;
+    assert_eq!(ends(&mut menu, Item::Laps, |s| s.laps as f32), (1.0, 1.0, most));
+    menu.press(Press::Back);
+    choose(&mut menu, Item::Settings);
+    assert_eq!(ends(&mut menu, Item::Volume, |s| s.volume as f32), (5.0, 0.0, 100.0));
+}
+
+#[test]
+fn every_circuit_team_and_time_can_be_reached_and_wraps() {
+    let mut menu = menu();
+    choose(&mut menu, Item::Race);
+    let round = |menu: &mut Menu, item: Item, read: fn(&Settings) -> String| {
+        to(menu, item);
+        let first = read(&menu.settings);
+        let mut seen = vec![first.clone()];
+        loop {
+            menu.press(Press::Right);
+            let now = read(&menu.settings);
+            if now == first {
+                break seen;
+            }
+            assert!(!seen.contains(&now));
+            seen.push(now);
+        }
+    };
+    let seen = round(&mut menu, Item::Circuit, |s| s.circuit.clone());
+    assert_eq!(seen, BUNDLED.map(|(id, _)| id.to_string()));
+    assert_eq!(round(&mut menu, Item::Team, |s| s.team.to_string()).len(), 11);
+    assert_eq!(round(&mut menu, Item::Driver, |s| s.driver.to_string()).len(), 2);
+    assert_eq!(round(&mut menu, Item::Tyre, |s| s.tyre.to_string()).len(), 3);
+    assert_eq!(round(&mut menu, Item::Time, |s| s.time.clone()), ["day", "sunset", "night"]);
+    menu.press(Press::Back);
+    choose(&mut menu, Item::Settings);
+    assert_eq!(round(&mut menu, Item::Quality, |s| s.quality.clone()).len(), 4);
+    let muted = menu.settings.muted;
+    choose(&mut menu, Item::Mute);
+    assert_ne!(menu.settings.muted, muted);
+}
+
+#[test]
+fn laps_shrink_to_the_real_distance_of_a_shorter_race() {
+    let most = |id: &str| circuits().iter().find(|c| c.id == id).unwrap().laps;
+    let mut menu = Menu::new(Settings { circuit: "monaco".into(), laps: most("monaco"), ..Default::default() });
+    choose(&mut menu, Item::Race);
+    menu.press(Press::Right);
+    let after = menu.settings.circuit.clone();
+    assert!(most(&after) < most("monaco"));
+    assert_eq!(menu.settings.laps, most(&after));
+}
+
+#[test]
+fn the_circuit_list_shows_real_names_lengths_and_outlines() {
+    assert_eq!(circuits().len(), BUNDLED.len());
+    let suzuka = circuits().iter().find(|c| c.id == "suzuka").unwrap();
+    assert_eq!((suzuka.name.as_str(), suzuka.laps), ("Suzuka Circuit", 53));
+    assert!((suzuka.length / 5807.0 - 1.0).abs() < 0.01, "{}", suzuka.length);
+    for circuit in circuits() {
+        assert!(!circuit.place.is_empty(), "{}", circuit.id);
+        assert!(circuit.outline.len() > 60, "{}", circuit.id);
+    }
+}
+
+#[test]
+fn an_old_settings_file_with_only_a_level_is_kept() {
+    let read = Settings::read(&json!({ "level": 85.0 }));
+    assert_eq!(read, Settings { level: 85.0, ..Default::default() });
+}
+
+#[test]
+fn damaged_values_fall_back_one_by_one() {
+    let read = Settings::read(&json!({
+        "level": "fast", "circuit": "atlantis", "team": 99, "driver": -1, "tyre": 2, "cars": 500, "laps": 0,
+        "time": "noon", "quality": 7, "volume": 1e9, "muted": true, "extra": [],
+    }));
+    assert_eq!(read, Settings { tyre: 2, cars: 22, laps: 1, volume: 100, muted: true, ..Default::default() });
+    for broken in [json!(null), json!([1, 2]), json!("x"), json!({ "level": 1e300 })] {
+        let read = Settings::read(&broken);
+        assert!((0.0..=100.0).contains(&read.level));
+    }
+}
+
+#[test]
+fn choices_survive_a_restart_and_a_broken_file_does_not_stop_the_game() {
+    let folder = std::env::temp_dir().join(format!("apex_menu_{}", std::process::id()));
+    let store = Store::at(folder.clone());
+    let mut menu = menu();
+    choose(&mut menu, Item::Race);
+    for item in [Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Level, Item::Cars, Item::Laps, Item::Time] {
+        to(&mut menu, item);
+        menu.press(Press::Right);
+        menu.press(Press::Right);
+    }
+    menu.settings.save(&store).unwrap();
+    assert_ne!(menu.settings, Settings::default());
+    assert_eq!(Settings::load(&store), menu.settings);
+    std::fs::write(folder.join("settings.json"), "{ not json").unwrap();
+    assert_eq!(Settings::load(&store), Settings::default());
+    menu.settings.save(&store).unwrap();
+    assert_eq!(Settings::load(&store), menu.settings);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_held_direction_repeats_after_a_pause() {
+    let mut repeat = Repeat::default();
+    let mut fired = |held, seconds: f32| (0..(seconds * 100.0) as usize).filter(|_| repeat.advance(held, 0.01).is_some()).count();
+    assert_eq!(fired(Some(Press::Right), 0.35), 0);
+    assert!((8..=16).contains(&fired(Some(Press::Right), 1.0)));
+    assert_eq!(fired(Some(Press::Left), 0.35), 0);
+    assert_eq!(fired(None, 2.0), 0);
+    assert_eq!(fired(Some(Press::Accept), 2.0), 0);
+}
+
+#[test]
+fn keys_and_a_gamepad_can_do_everything() {
+    for (code, press) in [
+        (KeyCode::ArrowUp, Press::Up), (KeyCode::KeyS, Press::Down), (KeyCode::ArrowLeft, Press::Left), (KeyCode::KeyD, Press::Right),
+        (KeyCode::Enter, Press::Accept), (KeyCode::Escape, Press::Back),
+    ] {
+        assert_eq!(menu_key(code), Some(press));
+    }
+    let mut keyboard = Keyboard::default();
+    keyboard.press(KeyCode::ArrowRight);
+    assert_eq!(keyboard.direction(), Some(Press::Right));
+    keyboard.release(KeyCode::ArrowRight);
+    assert_eq!(keyboard.direction(), None);
+    let mut devices = Devices::new(None);
+    devices.apply(Signal::Connected { device: 0, key: "pad".into(), name: "pad".into(), standard: true });
+    let mut code = 0;
+    let mut tap = |devices: &mut Devices, part: Part| {
+        code += 1;
+        let made = devices.apply(Signal::Button { device: 0, code, down: true, part });
+        let held = devices.direction();
+        assert_eq!(devices.apply(Signal::Button { device: 0, code, down: false, part }), None);
+        assert_eq!(devices.direction(), None);
+        (made, held)
+    };
+    for (part, press) in [(Part::Up, Press::Up), (Part::Down, Press::Down), (Part::Left, Press::Left), (Part::Right, Press::Right)] {
+        assert_eq!(tap(&mut devices, part), (Some(Command::Press(press)), Some(press)));
+    }
+    assert_eq!(tap(&mut devices, Part::Accept).0, Some(Command::Press(Press::Accept)));
+    assert_eq!(tap(&mut devices, Part::Back).0, Some(Command::Press(Press::Back)));
+    assert_eq!(tap(&mut devices, Part::Pause).0, Some(Command::Pause));
+}
+
+#[test]
+fn a_stick_presses_once_until_it_returns() {
+    let mut devices = Devices::new(None);
+    devices.apply(Signal::Connected { device: 0, key: "pad".into(), name: "pad".into(), standard: true });
+    let mut lean = |code, value, part| {
+        let made = devices.apply(Signal::Axis { device: 0, code, value, part });
+        (made, devices.direction())
+    };
+    let (up, right) = (Some(Press::Up), Some(Press::Right));
+    assert_eq!(lean(1, 0.3, Part::Along), (None, None));
+    assert_eq!(lean(1, 0.8, Part::Along), (Some(Command::Press(Press::Up)), up));
+    assert_eq!(lean(1, 1.0, Part::Along), (None, up));
+    assert_eq!(lean(1, 0.5, Part::Along), (None, up));
+    assert_eq!(lean(1, 0.1, Part::Along), (None, None));
+    assert_eq!(lean(1, -1.0, Part::Along).0, Some(Command::Press(Press::Down)));
+    assert_eq!(lean(1, 0.0, Part::Along), (None, None));
+    assert_eq!(lean(0, 0.9, Part::Steer), (Some(Command::Press(Press::Right)), right));
+    assert_eq!(lean(0, 0.0, Part::Steer), (None, None));
+    assert_eq!(lean(6, -1.0, Part::Across).0, Some(Command::Press(Press::Left)));
+}
+
+#[test]
+fn the_mouse_finds_every_row_and_its_arrows() {
+    for (w, h) in SIZES {
+        let size = Vec2::new(w, h);
+        for page in PAGES {
+            let mut menu = menu();
+            menu.open(page);
+            for slot in slots(size, &menu) {
+                let middle = slot.area.middle();
+                assert_eq!(hit(size, &menu, middle).map(|(item, _)| item), Some(slot.item));
+                match slot.arrows {
+                    Some([left, right]) => {
+                        assert_eq!(hit(size, &menu, left.middle()), Some((slot.item, Some(Press::Left))));
+                        assert_eq!(hit(size, &menu, right.middle()), Some((slot.item, Some(Press::Right))));
+                    }
+                    None => assert_eq!(hit(size, &menu, middle), Some((slot.item, Some(Press::Accept)))),
+                }
+                menu.point(slot.item);
+                assert_eq!(menu.item(), Some(slot.item));
+            }
+            assert_eq!(hit(size, &menu, Vec2::new(w * 0.7, h * 0.8)), None);
+        }
+    }
+}
+
+fn inspect(canvas: &Canvas, size: Vec2, what: &str) {
+    for (k, (area, text)) in canvas.written.iter().enumerate() {
+        assert!(area.x >= 0.0 && area.y >= 0.0 && area.x + area.w <= size.x && area.y + area.h <= size.y, "{what}: {text} {area:?} {size}");
+        for (other, second) in &canvas.written[..k] {
+            assert!(!area.meets(other), "{what} {size}: {text} {area:?} over {second} {other:?}");
+        }
+    }
+    assert!(canvas.missing.is_empty(), "{what}: {:?}", canvas.missing);
+}
+
+#[test]
+fn nothing_overlaps_or_leaves_the_screen() {
+    let season = Season::load().unwrap();
+    let mut canvas = Canvas::new().unwrap();
+    for (k, circuit) in circuits().iter().enumerate() {
+        let size = Vec2::from(SIZES[k % SIZES.len()]);
+        let settings = Settings { circuit: circuit.id.clone(), team: k % 11, driver: k % 2, level: 100.0, cars: 22, laps: circuit.laps, volume: 100, ..Default::default() };
+        for page in PAGES {
+            for pad in [false, true] {
+                let mut menu = Menu::new(settings.clone());
+                menu.open(page);
+                for item in menu.items() {
+                    menu.point(*item);
+                    canvas.begin();
+                    View { size, pad, standing: Some(&standing()), season: &season }.draw(&mut canvas, &menu);
+                    assert!(canvas.written.len() > 4);
+                    inspect(&canvas, size, &format!("{page:?} {item:?} {}", circuit.id));
+                }
+            }
+        }
+        canvas.begin();
+        View { size, pad: false, standing: None, season: &season }.loading(&mut canvas, circuit, 1.5);
+        inspect(&canvas, size, "loading");
+    }
+}
+
+#[test]
+fn text_is_sharp_and_numbers_do_not_jump() {
+    let mut canvas = Canvas::new().unwrap();
+    let wide = |canvas: &mut Canvas, text: &str| canvas.width(text, apex::canvas::Face::Number, 40.0);
+    assert_eq!(wide(&mut canvas, "1:11.111"), wide(&mut canvas, "8:08.888"));
+    canvas.begin();
+    canvas.text("출발 GO", Vec2::new(10.4, 60.7), apex::canvas::Face::Title, 40.0, 0.0, [1.0; 4]);
+    for vertex in &canvas.vertices {
+        assert_eq!(vertex.pos.map(f32::fract), [0.0; 2]);
+    }
+}
+
+#[test]
+fn a_full_glyph_sheet_is_started_again() {
+    let mut canvas = Canvas::new().unwrap();
+    for size in 0..400 {
+        canvas.begin();
+        canvas.text("서킷 레이스 출발", Vec2::new(0.0, 300.0), apex::canvas::Face::Title, 20.0 + size as f32, 0.0, [1.0; 4]);
+        assert!(!canvas.vertices.is_empty());
+    }
+}
+
+#[test]
+fn team_colours_are_readable_on_the_dark_panels() {
+    for team in Season::load().unwrap().teams {
+        let [r, g, b] = team.tint();
+        let light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        assert!((light + 0.05) / 0.055 >= 3.0, "{} {light}", team.short);
+    }
+}
+
+#[test]
+fn the_swinging_camera_keeps_the_car_beside_the_menu_and_stays_on_the_track() {
+    for name in ["monaco", "suzuka", "baku", "jeddah", "aurora_speedway"] {
+        let game = Game::on(Track::named(name).unwrap(), None);
+        let body = game.car.body_transform();
+        for (w, h) in [(1280.0, 720.0), (3440.0, 1440.0)] {
+            let edge = 800.0 * h / 1080.0 / w * 2.0 - 1.0;
+            for second in 0..100 {
+                let camera = stage(&game, Vec2::new(w, h), second as f32);
+                let place = game.track.locate(camera.eye.x, camera.eye.z, Some(game.car.track_index()));
+                let wall = game.track.at(place.s).barrier[(place.d > 0.0) as usize];
+                assert!(place.d.abs() < wall, "{name} {second}: {place:?} {wall}");
+                let see = Mat4::perspective_rh(camera.fov, w / h, 0.1, 500.0) * Mat4::look_at_rh(camera.eye, camera.target, camera.up);
+                for corner in 0..8 {
+                    let side = |bit: usize| if corner >> bit & 1 == 0 { -1.0 } else { 1.0 };
+                    let seen = see.project_point3(body.transform_point3(Vec3::new(side(0) * 0.9, 0.35 + side(1) * 0.35, side(2) * 2.6)));
+                    assert!(seen.x > edge && seen.x < 1.0 && seen.y.abs() < 1.0, "{name} {w} {second}: {seen}");
+                }
+            }
+        }
+    }
+}

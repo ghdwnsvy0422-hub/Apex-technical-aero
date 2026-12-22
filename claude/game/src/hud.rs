@@ -22,6 +22,7 @@ pub const PANEL_SIZE: Vec2 = Vec2::new(832.0, 480.0);
 pub struct Hud {
     pub vertices: Vec<HudVertex>,
     pub panel: Vec<HudVertex>,
+    pub miles: bool,
     tables: Vec<Vec<Glyph>>,
     size: Vec2,
     unit: f32,
@@ -99,9 +100,16 @@ pub struct Board {
     pub level: f32,
 }
 
+const MILES: f32 = 0.621_371_2;
+
 impl Hud {
+    fn speed(&self, car: &Car) -> (String, &'static str) {
+        let (scale, unit) = if self.miles { (MILES, "MPH") } else { (1.0, "KM/H") };
+        (format!("{:.0}", car.speed_kph() * scale), unit)
+    }
+
     pub fn new(tables: Vec<Vec<Glyph>>) -> Hud {
-        Hud { vertices: Vec::new(), panel: Vec::new(), tables, size: Vec2::ONE, unit: 1.0 }
+        Hud { vertices: Vec::new(), panel: Vec::new(), miles: false, tables, size: Vec2::ONE, unit: 1.0 }
     }
 
     fn quad(&mut self, corners: [Vec2; 4], uv: [Vec2; 4], colour: [f32; 4]) {
@@ -159,7 +167,8 @@ impl Hud {
             self.text(&format!("{fps:.0} FPS"), size.x - 24.0 * u, 34.0 * u, 0, 22.0 * u, 1.0, MUTED);
         }
         if let Some(note) = status.note {
-            self.text(note, size.x * 0.5, size.y * 0.24, 1, 40.0 * u, 0.5, WHITE);
+            let height = 40.0 * u * (size.x * 0.94 / self.width(note, 1, 40.0 * u)).min(1.0);
+            self.text(note, size.x * 0.5, size.y * 0.24, 1, height, 0.5, WHITE);
         }
         if let Some(prompt) = status.prompt {
             self.setup(prompt);
@@ -180,8 +189,9 @@ impl Hud {
         self.rect(0.0, 74.0, w, 3.0, line);
         self.rect(296.0, 77.0, 240.0, 266.0, if shift { SIGNAL } else { [0.030, 0.033, 0.040, 1.0] });
         self.text(&read.gear, w * 0.5, 306.0, 2, 290.0, 0.5, WHITE);
-        self.text(&read.speed, 272.0, 184.0, 2, 118.0, 1.0, WHITE);
-        self.text("KM/H", 272.0, 228.0, 1, 34.0, 1.0, MUTED);
+        let (speed, unit) = self.speed(car);
+        self.text(&speed, 272.0, 184.0, 2, 118.0, 1.0, WHITE);
+        self.text(unit, 272.0, 228.0, 1, 34.0, 1.0, MUTED);
         self.text(&read.rpm, 560.0, 178.0, 2, 98.0, 0.0, WHITE);
         self.text("RPM", 560.0, 228.0, 1, 34.0, 0.0, MUTED);
         for (k, (value, colour)) in [(car.controls.throttle, GREEN), (car.controls.brake, SIGNAL)].into_iter().enumerate() {
@@ -372,8 +382,9 @@ impl Hud {
             self.rect(x + (14.0 + i as f32 * 27.0) * u, y + 12.0 * u, 23.0 * u, 9.0 * u, colour);
         }
         self.text(&format!("{}", car.gear + 1), x + w * 0.5, y + 108.0 * u, 2, 96.0 * u, 0.5, WHITE);
-        self.text(&format!("{:.0}", car.speed_kph()), x + 128.0 * u, y + 88.0 * u, 2, 58.0 * u, 1.0, WHITE);
-        self.text("KM/H", x + 128.0 * u, y + 112.0 * u, 0, 18.0 * u, 1.0, MUTED);
+        let (speed, unit) = self.speed(car);
+        self.text(&speed, x + 128.0 * u, y + 88.0 * u, 2, 58.0 * u, 1.0, WHITE);
+        self.text(unit, x + 128.0 * u, y + 112.0 * u, 0, 18.0 * u, 1.0, MUTED);
         let bars = [(car.controls.throttle, GREEN), (car.controls.brake, SIGNAL)];
         for (k, (value, colour)) in bars.into_iter().enumerate() {
             let by = y + (46.0 + k as f32 * 22.0) * u;
