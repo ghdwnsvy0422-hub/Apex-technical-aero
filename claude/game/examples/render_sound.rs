@@ -44,10 +44,13 @@ fn main() -> Result<(), String> {
     game.autopilot = true;
     let mut synth = Synth::new(RATE as f32);
     let mut frames = Vec::new();
+    let mut pedal = 0.0;
     for _ in 0..seconds.min(LONGEST) * FRAMES_PER_SECOND {
         game.advance(Controls::default(), 1.0 / FRAMES_PER_SECOND as f32);
         let mut block = [[0.0; 2]; BLOCK];
-        synth.fill(&State::of(&game.car), &mut block);
+        let state = State::of(&game.car);
+        pedal += (state.throttle - pedal) * 0.12;
+        synth.fill(&State { throttle: pedal, ..state }, &mut block);
         frames.extend(block);
         if game.timer.last.is_some() {
             break;

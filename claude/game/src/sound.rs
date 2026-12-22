@@ -2,6 +2,7 @@ mod contact;
 #[cfg(feature = "sound")]
 mod device;
 mod engine;
+mod recording;
 mod tone;
 
 use crate::sim::{lateral_grip, longitudinal_grip, Car};

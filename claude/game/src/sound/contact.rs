@@ -35,6 +35,9 @@ struct Rubber {
     rub: Hiss,
     ridge: Wave,
     slap: Hiss,
+    thump: Hiss,
+    chance: Noise,
+    block: (f32, f32),
     note: f32,
 }
 
@@ -54,6 +57,9 @@ impl Rubber {
             rub: Hiss::new(rate, seed + 3, 480.0, 0.8),
             ridge: Wave::new(index as f32 * 0.37),
             slap: Hiss::new(rate, seed + 4, 850.0, 0.7),
+            thump: Hiss::new(rate, seed + 5, 150.0, 0.7),
+            chance: Noise::new(seed + 6),
+            block: (0.0, 1.0),
             note,
         }
     }
@@ -79,10 +85,14 @@ impl Rubber {
         let voice = sine + 0.42 * 2.0 * sine * cosine + 0.20 * sine * (3.0 - 4.0 * sine * sine);
         let chatter = (1.0 + 0.45 * self.chatter.next()).clamp(0.0, 2.2);
         let ridge = self.ridge.turn(speed / KERB_PITCH / rate);
-        let beat = pulse(ridge, 0.22);
-        let cry = howl * HOWL * chatter * (0.75 * voice + 0.75 * self.rasp.next());
+        if ridge < self.block.0 {
+            self.block.1 = 1.0 + 0.55 * self.chance.next();
+        }
+        self.block.0 = ridge;
+        let beat = pulse(ridge, 0.22) * self.block.1;
+        let cry = howl * HOWL * chatter * (0.45 * voice + 0.95 * self.rasp.next());
         let rest = scrub * SCRUB * self.rub.next()
-            + kerb * KERB * ((beat - 0.33) * 0.8 + beat * beat * self.slap.next() * 0.30);
+            + kerb * KERB * ((beat - 0.33) * 0.42 + beat * (0.55 * self.thump.next() + 0.34 * self.slap.next()));
         (cry, rest)
     }
 }

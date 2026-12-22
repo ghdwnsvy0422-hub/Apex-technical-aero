@@ -1,4 +1,6 @@
+use crate::track::mix;
 use super::tone::{pulse, smooth, Decay, Ease, Filter, Glide, Hiss, Noise, Wander, Wave};
+use super::recording::Recording;
 use super::State;
 
 const FIRINGS_PER_TURN: f32 = 3.0;
@@ -10,6 +12,9 @@ const CUT_SECONDS: f32 = 0.045;
 const BLIP_SECONDS: f32 = 0.070;
 const CRACK: f32 = 0.04;
 const LEVEL: f32 = 0.30;
+const RECORDED: f32 = 1.15;
+const BODY: f32 = 0.9;
+const AIR: f32 = 1.6;
 const FORMANTS: [(f32, f32, f32); 3] = [(420.0, 0.5, 0.9), (1700.0, 1.1, 0.35), (3500.0, 1.0, 1.9)];
 const MOTOR_ORDER: f32 = 11.4;
 const FINAL_TEETH: f32 = 28.0;
@@ -52,6 +57,10 @@ pub struct Engine {
     motor: [Wave; 2],
     mesh: [Wave; 2],
     flutter: Wander,
+    recording: Recording,
+    body: Filter,
+    air: Filter,
+    choke: Filter,
     echo: Vec<f32>,
     head: usize,
 }
@@ -86,6 +95,10 @@ impl Engine {
             motor: [Wave::new(0.1), Wave::new(0.6)],
             mesh: [Wave::new(0.2), Wave::new(0.8)],
             flutter: Wander::new(rate, 15, 7.0),
+            recording: Recording::new(rate),
+            body: Filter::new(rate, 170.0, 0.8),
+            air: Filter::new(rate, 3000.0, 0.6),
+            choke: Filter::new(rate, 1500.0, 0.7),
             echo: vec![0.0; ECHO],
             head: 0,
         }
@@ -113,6 +126,7 @@ impl Engine {
     pub fn tune(&mut self) {
         let (load, revs) = (self.load.value(), self.revs.value() / LIMIT);
         self.muffler.tune(1100.0 + 900.0 * revs + load * (3200.0 + 4200.0 * revs), 0.75);
+        self.choke.tune(1300.0 + 1200.0 * revs + load * 12_000.0, 0.7);
         self.breath.tune(1500.0 + 2200.0 * revs, 0.6);
     }
 
@@ -163,6 +177,12 @@ impl Engine {
         let driven = (voiced * drive).tanh() / drive.sqrt();
         let exhaust = self.rumble[1].run(self.muffler.run(driven).low).high * alive * (0.55 + 0.45 * revs) * (0.40 + 0.60 * load);
 
+        let taped = self.recording.next(rpm / 60.0 * FIRINGS_PER_TURN);
+        let taped = taped + BODY * self.body.run(taped).band + AIR * self.air.run(taped).high;
+        let taped = self.choke.run(taped).low * alive * (0.55 + 0.45 * revs) * (0.30 + 0.70 * load);
+        let share = mix(0.75, 0.30 * (0.5 + 0.5 * load), smooth(4500.0, 8500.0, rpm));
+        let exhaust = exhaust * LEVEL * share + taped * RECORDED * (1.0 - share);
+
         let boost = self.boost.to(load * revs);
         let breath = self.breath.next() * alive * (0.004 + 0.050 * load * revs) * (0.5 + gas * 0.5);
         let vent = self.valve.next() * (boost - load * revs - 0.12).max(0.0) * 0.075;
@@ -170,16 +190,16 @@ impl Engine {
         let whistle = self.whistle.sine((2600.0 + 6200.0 * boost) * waver / self.rate) * boost * boost * 0.012;
         let harvest = smooth(20.0, 50.0, speed) * (1.0 - load);
         let turn = rpm / 60.0 * MOTOR_ORDER / self.rate;
-        let motor = (self.motor[0].sine(turn) + 0.4 * self.motor[1].sine(turn * 2.0)) * alive * revs * (0.010 * load + 0.022 * harvest);
+        let motor = (self.motor[0].sine(turn) + 0.4 * self.motor[1].sine(turn * 2.0)) * alive * revs * (0.005 * load + 0.012 * harvest);
         let tooth = speed * 0.45 * FINAL_TEETH / self.rate;
-        let mesh = (self.mesh[0].sine(tooth) + 0.5 * self.mesh[1].sine(tooth * 2.0)) * (speed / 60.0).min(1.0) * (0.006 + 0.010 * load);
+        let mesh = (self.mesh[0].sine(tooth) + 0.5 * self.mesh[1].sine(tooth * 2.0)) * (speed / 60.0).min(1.0) * (0.004 + 0.005 * load);
 
         let knock = self.knock.next();
         let clack = self.clack.next();
         let thud = self.thud.sine(82.0 / self.rate) * knock * 0.17 + self.dogs.next() * (clack * 0.10 + knock * 0.012);
-        let sound = exhaust * LEVEL + breath + vent + whistle + motor + mesh + thud;
+        let sound = exhaust + breath + vent + whistle + motor + mesh + thud;
 
-        self.echo[self.head] = exhaust * LEVEL * ECHO_LEVEL;
+        self.echo[self.head] = exhaust * ECHO_LEVEL;
         let sides = ECHOES.map(|delay| sound + self.echo[(self.head + ECHO - delay) % ECHO]);
         self.head = (self.head + 1) % ECHO;
         sides
