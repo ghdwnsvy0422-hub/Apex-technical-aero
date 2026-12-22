@@ -1,5 +1,6 @@
 use crate::course::{Gate, House, Roof, Trim};
 use crate::light::Lamp;
+use crate::people::{distant, fan, figure, Pose, Who};
 use crate::mesh::{material as m, Bounds, Frame, Mesh};
 use crate::track::{mix, value_noise, Sample, Track};
 use crate::world::{Chunk, Random};
@@ -7,7 +8,7 @@ use glam::{Vec2, Vec3};
 
 const GROUND_FLOOR: f32 = 4.6;
 const STOREY: f32 = 3.7;
-pub const CROWD_PLAIN: f32 = 80.0;
+pub const CROWD_PLAIN: f32 = 50.0;
 pub const CROWD_REACH: f32 = 1100.0;
 const DROPPED: f32 = 1.2;
 const PARKED: f32 = 39.0;
@@ -586,7 +587,8 @@ impl Props<'_> {
         }
         for (k, tone) in tones.into_iter().enumerate() {
             let seat = Frame { origin: stand.at(b(0.52, 1.08, -1.95 + k as f32 * 0.96)), ..stand };
-            spectator(mesh, seat, if team.is_some() { 6.0 + tone * 0.9 } else { tone }, if team.is_some() { row } else { tone }, 0.0);
+            let who = if team.is_some() { Who::crew(tone * 0.69, row) } else { Who::public(tone, tone) };
+            figure(mesh, seat, &who, &Pose::driving_desk());
         }
         mesh.block(stand, b(-0.8, 2.75, -2.7), b(1.4, 2.95, 2.7), m::WHITE);
         mesh.quad(
@@ -1036,20 +1038,12 @@ pub(crate) fn turned(frame: Frame, at: Vec3, angle: f32) -> Frame {
     Frame { origin: frame.at(at), right: frame.right * cos + frame.back * sin, back: frame.back * cos - frame.right * sin }
 }
 
-pub(crate) fn spectator(mesh: &mut Mesh, frame: Frame, colour: f32, tone: f32, pose: f32) {
-    let b = Vec3::new;
-    let uv = Vec2::new(colour, tone);
-    let lean = (pose - 0.5) * 0.12;
-    mesh.blob(frame, b(lean, 0.30, 0.0), b(0.13, 0.33, 0.20), 3, 6, uv, m::PERSON);
-    mesh.blob(frame, b(lean - 0.02, 0.74, 0.0), b(0.10, 0.125, 0.09), 3, 6, uv + Vec2::X * 2.0, m::PERSON);
-    mesh.blob(frame, b(-0.24, 0.06, 0.0), b(0.24, 0.08, 0.15), 2, 6, uv + Vec2::X * 4.0, m::PERSON);
-    mesh.blob(frame, b(lean, 0.30, 0.0), b(0.16, 0.36, 0.25), 2, 3, uv, m::FAR_PERSON);
-    mesh.blob(frame, b(lean - 0.02, 0.74, 0.0), b(0.11, 0.14, 0.10), 2, 3, uv + Vec2::X * 2.0, m::FAR_PERSON);
-    if pose > 0.84 && colour < 6.0 {
-        for z in [-0.2, 0.2] {
-            mesh.rod(frame.at(b(lean, 0.52, z)), frame.at(b(lean - 0.18, 1.02, z * 1.5)), 0.045, 5, m::SKIN);
-        }
-    }
+fn spectator(mesh: &mut Mesh, frame: Frame, tone: f32, shade: f32, pose: f32) {
+    let who = Who::public(tone, shade);
+    fan(mesh, frame, &who, pose);
+    let first = mesh.vertices.len();
+    distant(mesh, frame, &who, true);
+    mesh.vertices[first..].iter_mut().for_each(|v| v.material = m::FAR_PERSON);
 }
 
 pub(crate) fn toned(mesh: &mut Mesh, first: usize, uv: [f32; 2]) {
@@ -1057,23 +1051,11 @@ pub(crate) fn toned(mesh: &mut Mesh, first: usize, uv: [f32; 2]) {
 }
 
 fn bystander(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
-    let b = Vec3::new;
-    person(mesh, frame, uv, pose);
-    mesh.blob(frame, b(0.0, 0.42, 0.0), b(0.10, 0.48, 0.18), 2, 4, uv + Vec2::X * 4.0, m::FAR_PERSON);
-    mesh.blob(frame, b(0.0, 1.17, 0.0), b(0.13, 0.37, 0.26), 2, 4, uv, m::FAR_PERSON);
-    mesh.blob(frame, b(-0.01, 1.63, 0.0), b(0.11, 0.14, 0.10), 2, 3, uv + Vec2::X * 2.0, m::FAR_PERSON);
-}
-
-pub(crate) fn person(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
-    let b = Vec3::new;
-    let swing = pose * 0.16;
-    for (z, side) in [(-0.10, 1.0), (0.10, -1.0)] {
-        mesh.blob(frame, b(swing * side * 0.6, 0.44, z), b(0.085, 0.46, 0.085), 4, 6, uv + Vec2::X * 4.0, m::PERSON);
-        mesh.blob(frame, b(-0.04 + swing * side, 0.04, z), b(0.14, 0.05, 0.05), 3, 6, uv + Vec2::X * 4.0, m::PERSON);
-        mesh.blob(frame, b(-0.06 * pose, 1.14, z * 2.3), b(0.055, 0.30, 0.055), 3, 6, uv, m::PERSON);
-    }
-    mesh.blob(frame, b(0.0, 1.17, 0.0), b(0.12, 0.34, 0.20), 5, 8, uv, m::PERSON);
-    mesh.blob(frame, b(-0.01, 1.63, 0.0), b(0.10, 0.13, 0.085), 5, 8, uv + Vec2::X * 2.0, m::PERSON);
+    let who = Who::dressed(uv);
+    figure(mesh, frame, &who, &Pose::standing((pose * 1.37 + uv.x * 3.1).fract()));
+    let first = mesh.vertices.len();
+    distant(mesh, frame, &who, false);
+    mesh.vertices[first..].iter_mut().for_each(|v| v.material = m::FAR_PERSON);
 }
 
 pub(crate) fn tyre_stack(mesh: &mut Mesh, frame: Frame, at: Vec3, count: usize, compound: f32) {

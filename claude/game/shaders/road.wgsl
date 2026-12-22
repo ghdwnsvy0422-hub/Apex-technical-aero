@@ -104,13 +104,16 @@ fn painted_lines(uv: vec2f, is_road: f32, pit: f32, pw: vec2f) -> f32 {
   var paint = band(a, half_width - 0.20, half_width - 0.05, pw.x) * is_road;
   let start = uv.y - 4.0;
   paint = max(paint, band(start, -0.25, 0.25, pw.y) * is_road * step(a, half_width - 0.2));
-  let grid_from_line = fract(start / 8.0) * 8.0;
-  let grid_row = floor((frame.blob.w - start) / 8.0);
-  let on_grid = step(frame.blob.w - 88.0, uv.y) * is_road;
-  let slot = select(-3.2, 3.2, fract(grid_row * 0.5) > 0.25);
-  let slot_x = abs(d - slot);
-  paint = max(paint, on_grid * band(grid_from_line, 6.6, 6.78, pw.y) * step(slot_x, 1.45));
-  paint = max(paint, on_grid * band(slot_x, 1.33, 1.45, pw.x) * band(grid_from_line, 5.7, 6.78, pw.y));
+  let behind = frame.blob.w - uv.y - frame.grid.x;
+  let row = floor((behind + 1.2) / frame.grid.y);
+  let from_line = behind - row * frame.grid.y;
+  let on_grid = step(0.0, row) * step(row, 21.5) * is_road;
+  let from_middle = d - select(-frame.grid.z, frame.grid.z, fract(row * 0.5) > 0.25);
+  let aside = abs(from_middle);
+  let box_width = frame.grid.w;
+  paint = max(paint, on_grid * band(from_line, 0.0, 0.15, pw.y) * (1.0 - smoothstep(box_width - pw.x, box_width + pw.x, aside)));
+  paint = max(paint, on_grid * band(aside, box_width - 0.12, box_width, pw.x) * band(from_line, 0.0, 1.3, pw.y));
+  paint = max(paint, on_grid * band(aside, -0.04, 0.04, pw.x) * band(from_line, -1.1, 0.0, pw.y));
   if (pit > 1.5) {
     let wall = pit_wall();
     paint = max(paint, band(a, wall + 4.60, wall + 4.75, pw.x));

@@ -1,9 +1,10 @@
 use crate::city::{area, segment_distance, triangulate, Avenue, Block, City, Flag, Look};
 use crate::light::Lamp;
 use crate::mesh::{material as m, Bounds, Frame, Mesh, Vertex};
-use crate::props::{person, turned};
+use crate::props::turned;
 use crate::shore::{landward, pieces, quay_height};
 use crate::track::{mix, Track};
+use crate::people::{distant, fan, figure, Pose, Who};
 use crate::yacht::Yacht;
 use crate::world::{patches, planted, Chunk, PlantPatch, Random};
 use glam::{Vec2, Vec3};
@@ -12,6 +13,10 @@ use std::collections::BTreeMap;
 const CELL: f32 = 160.0;
 const FINE_CELL: f32 = 60.0;
 const FINE_REACH: f32 = 170.0;
+const PLAIN_FROM: f32 = 150.0;
+const CROWD_FROM: f32 = 45.0;
+const CROWD_REACH: f32 = 500.0;
+const CROWD_CELL: f32 = 25.0;
 const STOREY: f32 = 3.1;
 const BAY: f32 = 3.3;
 const AVENUE_GAP: f32 = 24.0;
@@ -52,10 +57,20 @@ pub struct Street {
     pub berths: Vec<Berth>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Grain {
+    Whole,
+    Fine,
+    Close,
+    Plain,
+    People,
+    Crowd,
+}
+
 pub(crate) struct Builder<'a> {
     pub(crate) track: &'a Track,
     pub(crate) city: &'a City,
-    cells: BTreeMap<(i32, i32, bool), Mesh>,
+    cells: BTreeMap<(i32, i32, Grain), Mesh>,
     pub(crate) random: Random,
     pub(crate) taken: Vec<(Vec2, f32)>,
     pub(crate) fronts: Vec<(Vec2, Vec2, Vec2, f32)>,
@@ -82,6 +97,10 @@ fn grown(ring: &[Vec2], out: f32) -> Vec<Vec2> {
             ring[i] + middle * out / middle.dot(after).max(0.5)
         })
         .collect()
+}
+
+fn closed(line: &[Vec2]) -> bool {
+    line.len() > 3 && line[0].distance(line[line.len() - 1]) < 0.1
 }
 
 pub fn build(track: &Track, city: &City) -> Street {
@@ -113,21 +132,54 @@ impl Builder<'_> {
     }
 
     fn chunks(self) -> Vec<Chunk<Vertex>> {
+        let around = |mesh: &Mesh| Bounds::around(mesh.vertices.iter().map(|v| &v.pos));
+        let mut pairs: BTreeMap<(i32, i32, bool), Bounds> = BTreeMap::new();
+        for ((x, z, grain), mesh) in &self.cells {
+            let own = around(mesh);
+            pairs.entry((*x, *z, matches!(grain, Grain::People | Grain::Crowd))).and_modify(|all| *all = Bounds { low: all.low.min(own.low), high: all.high.max(own.high) }).or_insert(own);
+        }
         self.cells
             .into_iter()
             .filter(|(_, mesh)| !mesh.indices.is_empty())
-            .map(|((_, _, fine), mesh)| Chunk { from: 0.0, reach: if fine { FINE_REACH } else { f32::MAX }, bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)), vertices: mesh.vertices, indices: mesh.indices })
+            .map(|((x, z, grain), mesh)| {
+                let paired = matches!(grain, Grain::Close | Grain::Plain | Grain::People | Grain::Crowd);
+                let (from, reach) = match grain {
+                    Grain::Whole => (0.0, f32::MAX),
+                    Grain::Fine => (0.0, FINE_REACH),
+                    Grain::Close => (0.0, PLAIN_FROM),
+                    Grain::Plain => (PLAIN_FROM, f32::MAX),
+                    Grain::People => (0.0, CROWD_FROM),
+                    Grain::Crowd => (CROWD_FROM, CROWD_REACH),
+                };
+                let bounds = if paired { pairs[&(x, z, matches!(grain, Grain::People | Grain::Crowd))] } else { around(&mesh) };
+                Chunk { from, reach, bounds, vertices: mesh.vertices, indices: mesh.indices }
+            })
             .collect()
     }
 
+    fn cell(&mut self, p: Vec2, size: f32, grain: Grain) -> &mut Mesh {
+        let key = (p / size).floor();
+        self.cells.entry((key.x as i32, key.y as i32, grain)).or_default()
+    }
+
+    pub(crate) fn someone(&mut self, frame: Frame, who: Who, pose: Pose) {
+        let p = flat(frame.origin);
+        figure(self.cell(p, CROWD_CELL, Grain::People), frame, &who, &pose);
+        distant(self.cell(p, CROWD_CELL, Grain::Crowd), frame, &who, pose.hips.y < 0.3);
+    }
+
+    pub(crate) fn fan(&mut self, frame: Frame, who: Who, pose: f32) {
+        let p = flat(frame.origin);
+        fan(self.cell(p, CROWD_CELL, Grain::People), frame, &who, pose);
+        distant(self.cell(p, CROWD_CELL, Grain::Crowd), frame, &who, true);
+    }
+
     pub(crate) fn mesh(&mut self, p: Vec2) -> &mut Mesh {
-        let key = (p / CELL).floor();
-        self.cells.entry((key.x as i32, key.y as i32, false)).or_default()
+        self.cell(p, CELL, Grain::Whole)
     }
 
     pub(crate) fn fine(&mut self, p: Vec2) -> &mut Mesh {
-        let key = (p / FINE_CELL).floor();
-        self.cells.entry((key.x as i32, key.y as i32, true)).or_default()
+        self.cell(p, FINE_CELL, Grain::Fine)
     }
 
     pub(crate) fn away(&self, p: Vec2) -> f32 {
@@ -449,6 +501,7 @@ impl Builder<'_> {
         let frame = Frame { origin: up(a, street), right: up(e, 0.0), back: up(out, 0.0) };
         let mut pick = Random::new((seed as u64 + 5) * 313 + (length * 100.0) as u64);
         let b = Vec3::new;
+        let mut guests = Vec::new();
         let mesh = self.fine(a);
         for floor in 1..floors {
             let y = floor as f32 * STOREY + 0.02;
@@ -483,7 +536,7 @@ impl Builder<'_> {
                         let at = b(x(0.28 + 0.24 * i as f32), y, 0.92 - 0.1 * i as f32);
                         let looking = Frame { origin: frame.origin, right: -frame.back, back: frame.right };
                         let spot = Frame { origin: frame.at(at), ..looking };
-                        person(mesh, turned(spot, Vec3::ZERO, (turn - 0.5) * 1.4), Vec2::new((tone + i as f32 * 0.37).fract(), shade), turn);
+                        guests.push((turned(spot, Vec3::ZERO, (turn - 0.5) * 1.4), Who::public((tone + i as f32 * 0.37).fract(), shade), Pose::standing(turn)));
                     }
                 }
                 if shade > 0.78 {
@@ -494,6 +547,9 @@ impl Builder<'_> {
                     mesh.quad([c(0.98, y + 2.80 - drop, 1.30), c(0.02, y + 2.80 - drop, 1.30), c(0.02, y + 2.82, 0.06), c(0.98, y + 2.82, 0.06)], uv, m::AWNING);
                 }
             }
+        }
+        for (spot, who, pose) in guests {
+            self.someone(spot, who, pose);
         }
     }
 
@@ -633,8 +689,7 @@ impl Builder<'_> {
     fn piers(&mut self) {
         let city = self.city;
         for pier in &city.piers {
-            let closed = pier.len() > 3 && pier[0].distance(pier[pier.len() - 1]) < 0.1;
-            if closed {
+            if closed(pier) {
                 let ring = &pier[..pier.len() - 1];
                 for t in triangulate(ring) {
                     let t = if area(ring) > 0.0 { [t[0], t[2], t[1]] } else { t };
@@ -702,7 +757,8 @@ impl Builder<'_> {
                         let hull: Vec<Vec2> = (0..=8).flat_map(|k| [-0.5, 0.0, 0.5].map(|x| (k, x))).map(|(k, x)| berth.centre + ahead * length * (k as f32 / 8.0 - 0.5) + ahead.perp() * beam * x).collect();
                         let afloat = hull.iter().all(|p| city.sea(p.x, p.y) > 0.7);
                         let free = berths.iter().all(|other| other.centre.distance(berth.centre) > (other.length + length) * 0.6 || !other.touches(&Berth { beam: beam + 0.8, ..berth }));
-                        let open = city.piers.iter().all(|p| p.windows(2).all(|s| hull.iter().all(|h| segment_distance(s[0], s[1], *h) > PIER_HALF + 0.3)));
+                        let docked = city.piers.iter().any(|p| closed(p) && crate::city::inside(p, berth.centre));
+                        let open = !docked && city.piers.iter().all(|p| p.windows(2).all(|s| hull.iter().all(|h| segment_distance(s[0], s[1], *h) > PIER_HALF + 0.3)));
                         (afloat && free && open).then_some(berth)
                     });
                     if let Some(berth) = found {
@@ -722,14 +778,15 @@ impl Builder<'_> {
         let yacht = Yacht::new(berth.length, berth.beam, self.random.next());
         let guests: Vec<[f32; 4]> = (0..(berth.length / 4.5) as usize).map(|_| [self.random.next(), self.random.next(), self.random.next(), self.random.next()]).collect();
         let frame = Frame { origin: up(berth.centre - berth.ahead * berth.length * 0.5, 0.0), right: up(berth.ahead.perp(), 0.0), back: up(berth.ahead, 0.0) };
-        yacht.build(frame, self.mesh(berth.centre));
+        yacht.build(frame, self.cell(berth.centre, FINE_CELL, Grain::Close));
+        yacht.plain().build(frame, self.cell(berth.centre, FINE_CELL, Grain::Plain));
         let mesh = self.fine(berth.centre);
         yacht.trim(frame, mesh);
         if berth.length > 13.0 {
             let (floor, aft, fore, half) = yacht.lounge();
             for [x, z, tone, shade] in guests {
                 let spot = Frame { origin: frame.at(Vec3::new((x * 2.0 - 1.0) * half, floor, aft + (fore - aft).max(0.0) * z)), ..frame };
-                person(mesh, turned(spot, Vec3::ZERO, tone * 6.28), Vec2::new((tone * 5.3).fract(), shade), x);
+                self.someone(turned(spot, Vec3::ZERO, tone * 6.28), Who::public((tone * 5.3).fract(), shade), Pose::standing(x));
             }
         }
     }

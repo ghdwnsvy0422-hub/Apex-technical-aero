@@ -1,5 +1,6 @@
 use crate::mesh::{material as m, Frame, Mesh};
-use crate::props::{person, toned, turned};
+use crate::people::{Pose, Who};
+use crate::props::{ toned, turned};
 use crate::street::{flat, up, Builder};
 use crate::track::{value_noise, Sample};
 use crate::world::Random;
@@ -11,16 +12,6 @@ const LOWEST: f32 = 1.15;
 const CROWDED: f32 = 3400.0;
 const FIRST_FLAG: f32 = 16.0;
 const SEAT_GAP: f32 = 0.52;
-
-fn fan(mesh: &mut Mesh, frame: Frame, tone: f32, shade: f32) {
-    let uv = Vec2::new(tone, shade);
-    mesh.blob(frame, Vec3::new(0.0, 0.32, 0.0), Vec3::new(0.14, 0.36, 0.22), 3, 5, uv, m::PERSON);
-    mesh.blob(frame, Vec3::new(-0.02, 0.76, 0.0), Vec3::new(0.10, 0.13, 0.09), 3, 6, uv + Vec2::X * 2.0, m::PERSON);
-    let knee = |x: f32, y: f32, z: f32| frame.at(Vec3::new(x, y, z));
-    let lap = [knee(-0.44, 0.12, 0.16), knee(0.0, 0.14, 0.16), knee(0.0, 0.14, -0.16), knee(-0.44, 0.12, -0.16)];
-    mesh.quad(lap, [uv + Vec2::X * 4.0; 4], m::PERSON);
-    mesh.quad([knee(-0.44, -0.34, 0.16), knee(-0.44, 0.12, 0.16), knee(-0.44, 0.12, -0.16), knee(-0.44, -0.34, -0.16)], [uv + Vec2::X * 4.0; 4], m::PERSON);
-}
 
 impl Builder<'_> {
     pub(crate) fn bustle(&mut self) {
@@ -122,14 +113,13 @@ impl Builder<'_> {
                 for y in [0.35, 0.75, 1.15] {
                     mesh.rod(place(s, back, top + y), place(e, back, top + y), 0.022, 5, m::STEEL);
                 }
-                let fine = self.fine(here);
                 for (k, [there, tone, shade]) in spots.into_iter().enumerate() {
                     let (row, seat) = (k / 11, k % 11);
                     if there > 0.90 || seat == 5 {
                         continue;
                     }
                     let at = place(s + 0.35 + seat as f32 * SEAT_GAP, row as f32 * TREAD + 0.55, LOWEST + row as f32 * RISE + 0.42);
-                    fan(fine, Frame { origin: at, right: sample.right * sign, back: -sample.tangent }, tone, shade);
+                    self.fan(Frame { origin: at, right: sample.right * sign, back: -sample.tangent }, Who::public(tone, shade), (tone * 5.7 + shade).fract());
                 }
             }
         }
@@ -166,13 +156,17 @@ impl Builder<'_> {
                     mesh.quad([rim(i + 1, 2.25), rim(i, 2.25), peak, peak], uv, m::AWNING);
                     mesh.quad([rim(i + 1, 2.08), rim(i, 2.08), rim(i, 2.25), rim(i + 1, 2.25)], uv, m::AWNING);
                 }
+                let mut seated = Vec::new();
                 for (i, [there, tone, shade]) in guests.into_iter().enumerate() {
                     let seat = turned(frame, Vec3::ZERO, i as f32 * std::f32::consts::FRAC_PI_2 + 0.4);
                     mesh.block(seat, b(0.62, 0.40, -0.21), b(1.02, 0.45, 0.21), m::DARK);
                     mesh.block(seat, b(1.00, 0.0, -0.21), b(1.04, 0.90, 0.21), m::DARK);
                     if there < 0.6 {
-                        fan(mesh, Frame { origin: seat.at(b(0.86, 0.45, 0.0)), ..seat }, tone, shade);
+                        seated.push((Frame { origin: seat.at(b(0.86, 0.45, 0.0)), ..seat }, Who::public(tone, shade)));
                     }
+                }
+                for (seat, who) in seated {
+                    self.someone(seat, who, Pose::seated());
                 }
             }
         }
@@ -312,7 +306,7 @@ impl Builder<'_> {
                     }
                     self.taken.push((p, 0.28));
                     let frame = turned(self.standing(p, out), Vec3::ZERO, (turn - 0.5) * 1.8);
-                    person(self.fine(p), frame, Vec2::new(tone, shade), (turn - 0.5).abs());
+                    self.someone(frame, Who::public(tone, shade), Pose::standing((turn * 7.3 + tone).fract()));
                 }
             }
         }

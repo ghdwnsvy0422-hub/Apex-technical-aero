@@ -4,13 +4,16 @@ use crate::report::{corners, Corner, Trace};
 use crate::rival::{Course, Ladder, Near, Pace, Rival, LAPPED};
 use crate::rules::Conduct;
 use crate::setup::{best, Setup, Tune};
-use crate::sim::{collide, overlap, Car, Controls, TICK};
+use crate::sim::{collide, overlap, Car, Controls, FRONT_AXLE_Z, TICK};
 use crate::track::{smoothstep, Track};
 use crate::tyres::{Compound, Law, Tyres};
 use std::sync::Arc;
 
 pub const SLOT: f32 = 8.0;
 pub const FRONT_ROW: f32 = 12.0;
+const LINE_AHEAD: f32 = 0.55;
+const BOX_HALF_WIDTH: f32 = 1.40;
+const BOXES: usize = 22;
 const LIGHTS: f32 = 5.0;
 const LAST_CALL: f32 = 60.0;
 const SPREAD: f32 = 0.8;
@@ -151,6 +154,19 @@ pub struct Race {
 pub fn slot(track: &Track, place: usize) -> (f32, f32) {
     let side = if place % 2 == 0 { -1.0 } else { 1.0 };
     (track.length - FRONT_ROW - place as f32 * SLOT, side * track.grid_offset())
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct GridPaint {
+    pub first: f32,
+    pub gap: f32,
+    pub offset: f32,
+    pub half_width: f32,
+    pub boxes: usize,
+}
+
+pub fn grid_paint(track: &Track) -> GridPaint {
+    GridPaint { first: FRONT_ROW + FRONT_AXLE_Z - LINE_AHEAD, gap: SLOT, offset: track.grid_offset(), half_width: BOX_HALF_WIDTH, boxes: BOXES }
 }
 
 fn tow(track: &Track, near: &[Near], me: usize) -> f32 {

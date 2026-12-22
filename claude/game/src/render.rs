@@ -9,6 +9,7 @@ use crate::hall;
 use crate::hud::{Hud, HudVertex, PANEL_SIZE};
 use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
+use crate::race::grid_paint;
 use crate::sim::wheel_centre;
 use crate::assist::GUIDES;
 use crate::soil::Soil;
@@ -100,6 +101,7 @@ struct FrameData {
     cover: [Vec4; COVER],
     hall: Vec4,
     runoff: Vec4,
+    grid: Vec4,
 }
 
 #[repr(C)]
@@ -305,6 +307,7 @@ pub struct Renderer {
     guide_count: u32,
     paintwork: Paintwork,
     dressed: Option<(usize, Dress)>,
+    grid_paint: Vec4,
     runoff: Vec4,
     hall: Vec4,
     pub share: f32,
@@ -1273,6 +1276,10 @@ impl Renderer {
             guide_count: 0,
             paintwork,
             dressed: None,
+            grid_paint: {
+                let paint = grid_paint(track);
+                Vec4::new(paint.first, paint.gap, paint.offset, paint.half_width)
+            },
             runoff: Vec4::new(track.surroundings.runoff.paved as u32 as f32, track.surroundings.runoff.coat as u32 as f32, track.surroundings.runoff.kerb as u32 as f32, 0.0),
             hall: hall::frame(track).origin.extend(track.surroundings.dry + if track.surroundings.watered { 4.0 } else { 0.0 }),
             share: 1.0,
@@ -1735,6 +1742,7 @@ impl Renderer {
             cover: self.cover,
             hall: self.hall,
             runoff: self.runoff,
+            grid: self.grid_paint,
         };
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&data));
         for (buffer, matrix) in self.cascade_buffers.iter().zip(cascades) {

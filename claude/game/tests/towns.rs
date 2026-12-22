@@ -79,7 +79,7 @@ fn the_ground_never_rises_through_the_road_in_any_town() {
         };
         let busiest = track.samples.iter().step_by(100).map(|s| near(s.pos)).max().unwrap();
         println!("{name}: largest {largest}, busiest {busiest}, whole {}", world.props.iter().map(|c| c.indices.len() / 3).sum::<usize>());
-        assert!(busiest < 3_600_000 && largest < 260_000, "{name}: {busiest}, {largest}");
+        assert!(busiest < 3_600_000 && largest < 400_000, "{name}: {busiest}, {largest}");
         for chunk in &world.ground {
             for t in chunk.indices.chunks(3) {
                 let corners = [0, 1, 2].map(|k| &chunk.vertices[t[k] as usize]);

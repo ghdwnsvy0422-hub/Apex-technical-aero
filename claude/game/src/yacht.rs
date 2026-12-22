@@ -8,6 +8,7 @@ const CLOTH: f32 = 8.0;
 const POOL: f32 = 9.0;
 const TEAK: f32 = 100.0;
 
+#[derive(Clone, Copy)]
 pub struct Yacht {
     length: f32,
     half: f32,
@@ -18,6 +19,7 @@ pub struct Yacht {
     decks: usize,
     storey: f32,
     stern: f32,
+    detailed: bool,
 }
 
 struct Deck {
@@ -106,7 +108,12 @@ impl Yacht {
             decks: ((length - 5.0) / 11.0).round().clamp(1.0, 4.0) as usize,
             storey: if length > 20.0 { 2.3 } else { mix(1.25, 1.9, ((length - 7.0) / 13.0).clamp(0.0, 1.0)) },
             stern,
+            detailed: true,
         }
+    }
+
+    pub fn plain(self) -> Yacht {
+        Yacht { detailed: false, ..self }
     }
 
     fn sheer(&self, t: f32) -> f32 {
@@ -129,8 +136,9 @@ impl Yacht {
 
     fn outline(&self, wide: f32, aft: f32, fore: f32, nose: f32, y: f32) -> Vec<Vec3> {
         let straight = |x: f32| [0.0, 0.5, 1.0].map(|k| Vec3::new(x, y, mix(aft, fore - nose, k)));
-        let bend = (1..14).map(|k| {
-            let (s, c) = (PI * (1.0 - k as f32 / 14.0)).sin_cos();
+        let turns = if self.detailed { 14 } else { 6 };
+        let bend = (1..turns).map(|k| {
+            let (s, c) = (PI * (1.0 - k as f32 / turns as f32)).sin_cos();
             Vec3::new(wide * c.signum() * c.abs().powf(self.square), y, fore - nose + nose * s.powf(self.square))
         });
         straight(-wide).into_iter().chain(bend).chain(straight(wide).into_iter().rev()).collect()
@@ -169,13 +177,16 @@ impl Yacht {
     }
 
     fn hull(&self, frame: Frame, mesh: &mut Mesh) {
-        let stations = 22;
+        let (stations, levels) = if self.detailed { (22, 6) } else { (8, 2) };
         let at = |k: usize| 1.0 - (1.0 - k as f32 / stations as f32).powf(1.35);
         for sign in [-1.0, 1.0] {
             let mirror = Vec3::new(sign, 1.0, 1.0);
             let outward = |p: Vec3| Vec3::new(sign, 0.0, ease(0.7, 1.0, p.z / self.length));
-            let rows: Vec<Vec<Vec3>> = (0..=6).map(|j| (0..=stations).map(|k| self.side(at(k), j as f32 / 6.0) * mirror).collect()).collect();
-            sheet(mesh, frame, &rows, |j, _| Vec2::new(self.tone, j as f32 / 12.0), outward);
+            let rows: Vec<Vec<Vec3>> = (0..=levels).map(|j| (0..=stations).map(|k| self.side(at(k), j as f32 / levels as f32) * mirror).collect()).collect();
+            sheet(mesh, frame, &rows, |j, _| Vec2::new(self.tone, j as f32 / levels as f32 * 0.5), outward);
+            if !self.detailed {
+                continue;
+            }
             let inside = |v: f32, inset: f32| (0..=stations).map(|k| (self.side(at(k), v) - Vec3::X * inset).max(Vec3::new(0.0, -9.0, 0.0)) * mirror).collect::<Vec<_>>();
             let drop = 1.0 - (self.sheer(0.4) - self.deck(0.4)) / (self.sheer(0.4) + 0.5);
             sheet(mesh, frame, &[inside(1.0, 0.0), inside(1.0, 0.12)], |_, _| Vec2::new(self.tone, WHITE), |_| Vec3::Y);
@@ -207,7 +218,7 @@ impl Yacht {
         let shape = |y: f32| -> Vec<Vec3> { self.outline(w * 0.94, z, 0.0, -z.min(0.7), y) };
         walls(mesh, frame, &shape(low - 0.26).iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect::<Vec<_>>(), &shape(low), |_, _| Vec2::new(self.tone, WHITE));
         lid(mesh, frame, &shape(low), 1.0, teak);
-        if self.length > 12.0 {
+        if self.length > 12.0 && self.detailed {
             let steps = 5;
             for sign in [-1.0, 1.0] {
                 for k in 0..steps {
@@ -229,7 +240,9 @@ impl Yacht {
         let white = |_: f32, _: f32| Vec2::new(self.tone, WHITE);
         let (sill, head) = (0.30, 0.86);
         walls(mesh, frame, &ring(-0.12, 0.0), &ring(sill, 0.0), white);
-        walls(mesh, frame, &ring(sill, 0.0), &ring(sill, -0.05), white);
+        if self.detailed {
+            walls(mesh, frame, &ring(sill, 0.0), &ring(sill, -0.05), white);
+        }
         walls(mesh, frame, &ring(sill, -0.05), &ring(head, -0.05), |along, v| Vec2::new(along, PANES + v));
         walls(mesh, frame, &ring(head, 0.0), &ring(1.0, 0.0), white);
         let (low, high) = (ring(-0.05, 0.0), ring(1.0, 0.0));
@@ -240,13 +253,16 @@ impl Yacht {
         let brow = 0.45 + self.length * 0.008;
         let slab = |y: f32, out: f32| self.outline(deck.wide * 0.95 + 0.32 + out, deck.aft - porch - out, deck.nose - self.lean() + brow + out, bow, y);
         let roof = deck.floor + tall;
-        lid(mesh, frame, &slab(roof, -0.10), -1.0, |_| Vec2::new(self.tone, WHITE));
-        let edges = [slab(roof, -0.10), slab(roof + 0.07, 0.0), slab(roof + 0.15, 0.0), slab(roof + 0.2, -0.05)];
-        for pair in edges.windows(2) {
-            walls(mesh, frame, &pair[0], &pair[1], white);
+        if self.detailed {
+            lid(mesh, frame, &slab(roof, -0.10), -1.0, |_| Vec2::new(self.tone, WHITE));
         }
-        for ring in [&edges[1], &edges[2]] {
-            debug_assert!(ring.len() == edges[0].len());
+        let edges = [slab(roof, -0.10), slab(roof + 0.07, 0.0), slab(roof + 0.15, 0.0), slab(roof + 0.2, -0.05)];
+        if self.detailed {
+            for pair in edges.windows(2) {
+                walls(mesh, frame, &pair[0], &pair[1], white);
+            }
+        } else {
+            walls(mesh, frame, &edges[0], &edges[3], white);
         }
         let back = |k: usize| vec![edges[k][0], edges[k][edges[k].len() - 1]];
         sheet(mesh, frame, &[back(0), back(1), back(2), back(3)], |_, _| Vec2::new(self.tone, WHITE), |_| -Vec3::Z);
@@ -303,7 +319,7 @@ impl Yacht {
             c(-0.16, top, z - deep), c(0.16, top, z - deep), c(0.09, top + tall, z - deep * 2.0), c(-0.09, top + tall, z - deep * 2.0),
         ], m::HULL);
         mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [self.tone, WHITE]);
-        if self.length > 18.0 {
+        if self.length > 18.0 && self.detailed {
             let r = 0.20 + self.length * 0.0065;
             for x in [-1.0, 1.0] {
                 mesh.blob(frame, Vec3::new(x * wide * 0.5, top + r * 0.9, z + 0.2), Vec3::splat(r), 6, 12, Vec2::new(self.tone, WHITE), m::HULL);
@@ -335,9 +351,7 @@ impl Yacht {
                 }
                 let at = self.side(t, 0.62);
                 let r = 0.13 + self.length * 0.0022;
-                let first = mesh.vertices.len();
                 mesh.blob(frame, Vec3::new(sign * (at.x + r * 0.9), 0.75, at.z), Vec3::new(r, r * 2.2, r), 6, 8, Vec2::new(0.9, CLOTH), m::HULL);
-                debug_assert!(mesh.vertices.len() > first);
                 let top = self.side(t, 1.0);
                 mesh.rod(p(sign * (at.x + r * 0.9), 0.75 + r * 2.1, at.z), p(sign * top.x, top.y, top.z), 0.012, 4, m::DARK);
             }

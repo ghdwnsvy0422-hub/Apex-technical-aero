@@ -61,3 +61,14 @@ fn a_hull_is_round_and_carries_long_windows_and_teak() {
     let count = |mesh: &Mesh| mesh.indices.len() / 3;
     assert!((1500..7000).contains(&count(&whole)) && (1000..9000).contains(&count(&fine)), "{} {}", count(&whole), count(&fine));
 }
+
+#[test]
+fn a_distant_yacht_keeps_its_outline_with_a_third_of_the_faces() {
+    let yacht = Yacht::new(45.0, 9.0, 0.35);
+    let (mut near, mut far) = (Mesh::default(), Mesh::default());
+    yacht.build(FRAME, &mut near);
+    yacht.plain().build(FRAME, &mut far);
+    let top = |mesh: &Mesh| points(mesh).fold(Vec3::MIN, Vec3::max);
+    assert!(far.indices.len() * 3 < near.indices.len(), "{} {}", far.indices.len() / 3, near.indices.len() / 3);
+    assert!((top(&near) - top(&far)).abs().max_element() < 0.3, "{} {}", top(&near), top(&far));
+}

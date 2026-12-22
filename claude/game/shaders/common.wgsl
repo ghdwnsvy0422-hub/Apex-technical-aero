@@ -19,6 +19,7 @@ struct Frame {
   cover: array<vec4f, 12>,
   hall: vec4f,
   runoff: vec4f,
+  grid: vec4f,
 }
 
 struct Lamp {

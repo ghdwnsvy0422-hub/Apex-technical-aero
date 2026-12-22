@@ -1108,6 +1108,48 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   (*s).occlusion = min((*s).occlusion, mix(1.0, shade_top, opening));
 }
 
+fn person(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
+  let crew = in.uv.x > 59.0;
+  let code = in.uv.x - select(20.0, 60.0, crew);
+  let part = i32(floor(code * 0.5));
+  let tone = clamp(code - f32(part) * 2.0, 0.0, 1.0);
+  let depth = select(in.uv.y, fract(tone * 23.7), crew);
+  let side = select(floor(max(in.uv.y, 0.0) + 0.5), frame.viewport.w, in.uv.y > 89.5);
+  var dress = team_tones(u32(side));
+  let outfit = paint[OWN * HEADER + 16u];
+  if (abs(outfit.w - 1.0 - side) < 0.5) { dress.back = outfit.rgb; }
+  let skin = mix(vec3f(0.40, 0.235, 0.165), vec3f(0.095, 0.050, 0.032), depth * depth);
+  let hair = mix(vec3f(0.012, 0.009, 0.007), mix(vec3f(0.11, 0.065, 0.032), vec3f(0.22, 0.21, 0.20), step(0.93, depth)), step(0.72, depth));
+  let above = in.world.y;
+  let weave = noise(vec2f(in.world.x + in.world.z, above) * 260.0) * exp(-fwidth(above) * 180.0);
+  let fold = layered_noise(vec2f((in.world.x - in.world.z) * 5.0, above * 11.0));
+  var colour = vec3f(0.05);
+  (*s).roughness = 0.88;
+  switch (part) {
+    case 0: {
+      colour = select(shirt_colour(fract(tone * 7.31 + depth * 3.17), depth), dress.back, crew);
+      if (!crew && fract(tone * 31.0) > 0.80) { colour = mix(colour, vec3f(0.55), step(0.5, fract(above * 9.0)) * 0.8); }
+    }
+    case 1: { colour = skin; (*s).roughness = 0.52; (*s).translucency = 0.05; }
+    case 2: {
+      colour = select(mix(vec3f(0.020, 0.030, 0.055), select(vec3f(0.18, 0.155, 0.115), vec3f(0.028), fract(tone * 9.0) > 0.5), step(0.55, fract(tone * 5.7))), mix(dress.back * 0.16, vec3f(0.018), 0.6), crew);
+    }
+    case 3: { colour = hair * mix(0.7, 1.3, noise(in.world.xz * 300.0)); (*s).roughness = 0.6; }
+    case 4: { colour = mix(vec3f(0.020), vec3f(0.55), step(0.55, fract(tone * 11.0 + select(0.0, 0.5, crew)))); (*s).roughness = 0.6; }
+    case 5: { colour = vec3f(0.014, 0.015, 0.017); (*s).roughness = 0.28; }
+    case 6: { colour = mix(vec3f(0.018), dress.ink * 0.5, step(0.6, tone)); }
+    case 7: { colour = select(shirt_colour(tone, 1.0 - depth), dress.back * 0.8, crew); }
+    case 8: { colour = mix(dress.back, dress.ink, smoothstep(0.55, 0.60, abs(n.y))); (*s).roughness = 0.2; (*s).coat = 0.9; }
+    default: { colour = vec3f(0.010, 0.012, 0.015); (*s).roughness = 0.05; (*s).coat = 1.0; }
+  }
+  if (part == 0 || part == 2) {
+    colour *= mix(0.72, 1.12, fold) * mix(0.86, 1.08, weave);
+    (*s).normal = normalize(n + (vec3f(noise(vec2f(above * 17.0, in.world.x * 9.0)), noise(vec2f(above * 13.0 + 7.0, in.world.z * 9.0)), noise(vec2f(in.world.x * 11.0, in.world.z * 11.0 + above * 6.0))) - 0.5) * 0.55);
+  }
+  (*s).albedo = colour;
+  (*s).occlusion = 0.85;
+}
+
 fn hull(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   let tone = in.uv.x;
   let kind = in.uv.y;
@@ -1526,6 +1568,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = 0.45;
     }
     case 40u: {
+      if (in.uv.x > 19.0) { person(&s, in, n); break; }
       let crew = in.uv.x >= 6.0;
       let kind = floor(in.uv.x * 0.5) - select(0.0, 3.0, crew);
       let tone = fract(in.uv.x);

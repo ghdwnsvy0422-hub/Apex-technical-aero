@@ -77,3 +77,32 @@ fn home_pages_are_in_the_garage_and_race_choices_on_the_circuit() {
         assert!(!page.is_indoors(), "{page:?}");
     }
 }
+
+#[test]
+fn the_crew_works_around_the_car_without_hiding_it() {
+    use apex::mesh::material as m;
+    let track = Track::aurora();
+    let (chunk, _) = hall::build(&track);
+    let frame = hall::frame(&track);
+    let place = |p: [f32; 3]| {
+        let away = Vec3::from(p) - frame.origin;
+        Vec3::new(away.dot(frame.right), away.y, away.dot(frame.back))
+    };
+    let people: Vec<Vec3> = chunk.vertices.iter().filter(|v| v.material == m::PERSON).map(|v| place(v.pos)).collect();
+    assert!(people.len() > 6 * 500, "{}", people.len());
+    assert!(people.iter().all(|p| p.x.abs() < hall::HALF.x && p.z.abs() < hall::HALF.z && p.y > -0.02 && p.y < 2.2));
+    assert!(people.iter().all(|p| !(p.x.abs() < 0.55 && (-2.6..2.2).contains(&p.z) && p.y < 0.8)), "someone stands in the car");
+    assert!(people.iter().any(|p| p.x.abs() < 2.4 && p.z.abs() < 3.0), "nobody works on the car");
+    let near: Vec<Vec3> = chunk.vertices.iter().filter(|v| !matches!(v.material, m::FLOOR | m::TUBE)).map(|v| place(v.pos)).filter(|p| p.y > 0.1).collect();
+    for k in 0..20 {
+        let eye = place(hall::camera(&track, Vec2::new(1920.0, 1080.0), k as f32 * 4.0).eye.into());
+        for goal in [Vec3::new(0.9, 0.4, -1.8), Vec3::new(0.9, 0.4, 1.6), Vec3::new(0.0, 0.8, 0.0), Vec3::new(0.0, 0.3, -2.9), Vec3::new(0.0, 0.8, 2.3)] {
+            let way = goal - eye;
+            let hidden = near.iter().any(|p| {
+                let t = (*p - eye).dot(way) / way.length_squared();
+                (0.05..0.94).contains(&t) && (eye + way * t).distance(*p) < 0.15
+            });
+            assert!(!hidden, "{k} {goal}");
+        }
+    }
+}
