@@ -806,7 +806,9 @@ impl Props<'_> {
                 for _ in 0..crowd {
                     let (back, along) = (7.0 + self.random.next().powi(2) * 9.0, s + self.random.next() * 9.0);
                     let (p, sample) = self.wall_point(along, side, back);
-                    if !track.off_road(p.x, p.z, 1.0) {
+                    let spot = Vec2::new(p.x, p.z);
+                    let dry = track.city.as_ref().is_none_or(|city| city.sea(p.x, p.z) < -0.7 && city.clear(spot, 0.4));
+                    if !track.off_road(p.x, p.z, 1.0) || !dry || track.scene.as_ref().is_some_and(|scene| !scene.free(spot, 0.4)) {
                         continue;
                     }
                     let sign = if side == 0 { -1.0 } else { 1.0 };

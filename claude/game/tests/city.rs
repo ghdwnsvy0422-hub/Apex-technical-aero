@@ -349,3 +349,23 @@ fn posts_over_the_harbour_stand_on_a_footing() {
     }
     assert!(wet > 0 && bare.is_empty(), "{wet} over water, bare: {bare:?}");
 }
+
+#[test]
+fn nobody_stands_on_the_water() {
+    let (_, world) = monaco();
+    let aboard = |p: Vec2| {
+        world.berths.iter().any(|b| {
+            let away = p - b.centre;
+            away.dot(b.ahead).abs() < b.length * 0.5 + 1.0 && away.dot(b.ahead.perp()).abs() < b.beam * 0.5 + 1.0
+        })
+    };
+    let footings: Vec<Vec2> = world.props.iter().flat_map(|c| &c.vertices).filter(|v| v.material == material::CONCRETE && v.pos[1] < -2.0).map(|v| Vec2::new(v.pos[0], v.pos[2])).collect();
+    let mut adrift = std::collections::BTreeSet::new();
+    for vertex in world.props.iter().flat_map(|c| &c.vertices).filter(|v| matches!(v.material, material::PERSON | material::SKIN) && v.pos[1] < 5.0) {
+        let p = Vec2::new(vertex.pos[0], vertex.pos[2]);
+        if city().sea(p.x, p.y) > 0.5 && !aboard(p) && footings.iter().all(|q| q.distance(p) > 4.0) {
+            adrift.insert((p.x as i32, p.y as i32));
+        }
+    }
+    assert!(adrift.is_empty(), "{adrift:?}");
+}
