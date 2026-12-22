@@ -20,10 +20,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 fontdue = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-gltf = { version = "1.4", default-features = false, features = ["utils", "KHR_texture_transform", "import"], optional = true }
-
-[target.'cfg(windows)'.dependencies]
 gilrs = "0.11"
+gltf = { version = "1.4", default-features = false, features = ["utils", "KHR_texture_transform", "import"], optional = true }
 
 [build-dependencies]
 cc = "1"

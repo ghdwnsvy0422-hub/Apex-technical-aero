@@ -24,6 +24,7 @@ struct Options {
     driver: usize,
     trace: bool,
     drop_device: Option<f32>,
+    pads: Option<String>,
 }
 
 fn options() -> Options {
@@ -42,6 +43,7 @@ fn options() -> Options {
         driver: 0,
         trace: false,
         drop_device: None,
+        pads: None,
     };
     for argument in std::env::args().skip(1) {
         let (key, value) = argument.split_once('=').unwrap_or((&argument, ""));
@@ -63,6 +65,7 @@ fn options() -> Options {
             "--driver" => options.driver = value.parse().unwrap_or(0),
             "--trace" => options.trace = true,
             "--drop-device" => options.drop_device = value.parse().ok(),
+            "--pads" => options.pads = Some(value.into()),
             "--autopilot" => options.autopilot = true,
             _ => eprintln!("unknown option {key}"),
         }
@@ -119,7 +122,7 @@ fn shot(options: &Options, path: &str) -> Result<(), String> {
             };
             let cars = parade(&game, options.grid);
             if options.hud {
-                let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None };
+                let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, note: None, prompt: None };
                 renderer.hud.build(Vec2::new(width as f32, height as f32), &status);
             }
             renderer.render(&view, options.size, &Scene {
@@ -180,6 +183,7 @@ fn main() {
             driver: options.driver.min(1),
             trace: options.trace,
             drop_device: options.drop_device,
+            pads: options.pads,
         }),
     };
     if let Err(error) = result {

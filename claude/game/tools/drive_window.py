@@ -1,9 +1,11 @@
 import argparse
+import json
 import os
 import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -23,7 +25,10 @@ class Session:
         os.close(write)
         display = os.read(read, 16).decode().strip()
         os.close(read)
-        self.env = {**os.environ, "DISPLAY": f":{display}"}
+        self.home = tempfile.TemporaryDirectory()
+        self.env = {**os.environ, "DISPLAY": f":{display}", "APEX_HOME": self.home.name}
+        self.script = Path(self.home.name) / "pads"
+        os.mkfifo(self.script)
         self.manager = subprocess.Popen(["openbox"], env=self.env, stderr=subprocess.DEVNULL)
         time.sleep(0.5)
         self.output = []
@@ -31,11 +36,12 @@ class Session:
         self.count = 0
         binary = os.environ.get("APEX_BINARY", GAME / "target/debug/apex")
         self.game = subprocess.Popen(
-            [binary, "--trace", f"--size={size}", *options], cwd=GAME, env=self.env,
+            [binary, "--trace", f"--size={size}", f"--pads={self.script}", *options], cwd=GAME, env=self.env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         threading.Thread(target=self.listen, daemon=True).start()
         self.held = set()
         self.window = ""
+        self.feed = open(self.script, "w", buffering=1)
 
     def open(self):
         def found():
@@ -70,6 +76,12 @@ class Session:
     def frames(self, number, seconds=60):
         goal = self.count + number
         self.wait(lambda: self.count >= goal, seconds, f"{number} frames")
+
+    def send(self, kind, **fields):
+        self.feed.write(json.dumps({kind: fields}) + "\n")
+
+    def axis(self, device, code, value, part="Other"):
+        self.send("Axis", device=device, code=code, value=round(value, 4), part=part)
 
     def hold(self, wanted):
         changes = []
@@ -176,6 +188,66 @@ def sizes(session):
     print("sizes and minimise ok")
 
 
+def sweep(session, code, start, end, step):
+    for k in range(13):
+        session.axis(1, code, start + (end - start) * k / 12)
+        time.sleep(0.02)
+    session.wait(lambda: int(session.frame["setup"]) != step, 30, f"setup step {step} to finish")
+
+
+def pads(session, pictures):
+    def picture(name):
+        if pictures:
+            session.frames(3)
+            session.picture(Path(pictures) / f"pads_{name}.png")
+
+    session.send("Connected", device=1, key="wheel", name="Some Wheel", standard=False)
+    picture("unknown")
+    session.xdo("key", "F2")
+    session.wait(lambda: session.frame["setup"] == "1", 20, "the setup")
+    clock = session.frame["time"]
+    picture("setup")
+    for step, (code, start, end) in enumerate([(0, 0.01, -0.2), (0, -0.2, 0), (5, 1, -1), (5, -1, 1), (6, 1, -1), (6, -1, 1)], 1):
+        sweep(session, code, start, end, step)
+    session.send("Button", device=1, code=40, down=True, part="Other")
+    session.wait(lambda: session.frame["setup"] == "8", 20, "the view button")
+    session.xdo("key", "Return")
+    session.wait(lambda: session.frame["setup"] == "0", 20, "the end of the setup")
+    if float(session.frame["time"]) - float(clock) > 1:
+        raise SystemExit("the car kept moving during the setup")
+    if not (Path(session.home.name) / "controller.json").exists():
+        raise SystemExit("the binding was not saved")
+    print("wheel setup ok")
+    session.axis(1, 5, -1)
+    session.wait(lambda: session.frame["device"] == "Wheel" and float(session.frame["kph"]) > 40, 30, "the wheel to drive")
+    session.send("Disconnected", device=1)
+    session.wait(lambda: session.pair("throttle")[0] == 0, 20, "the unplugged pedal to let go")
+    picture("unplugged")
+    session.hold({"w"})
+    session.wait(lambda: session.frame["device"] == "Keys" and session.pair("throttle")[0] == 1, 20, "the keyboard to take over")
+    session.hold(set())
+    print("unplug ok")
+    session.xdo("key", "r")
+    session.send("Connected", device=2, key="", name="Some Pad", standard=True)
+    view = session.frame["view"]
+    session.send("Button", device=2, code=9, down=True, part="View")
+    session.wait(lambda: session.frame["view"] != view, 20, "the pad to change the view")
+    furthest = seen = 0
+    until = time.time() + 40
+    while not 800 < float(session.frame["s"]) < 1500:
+        if time.time() > until:
+            raise SystemExit(f"the pad did not get far: {session.frame}")
+        session.wait(lambda: session.count > seen, 20, "a frame")
+        seen = session.count
+        furthest = max(furthest, abs(float(session.frame["d"])))
+        steer = session.pair("steer")[1]
+        shaped = (0.15 + 0.85 * abs(steer) ** (1 / 1.7)) * (1 if steer > 0 else -1)
+        session.axis(2, 0, shaped, "Steer")
+        session.axis(2, 1, session.pair("throttle")[1], "Throttle")
+        session.axis(2, 2, session.pair("brake")[1], "Brake")
+    print(f"pad ok at {session.frame['kph']} km/h, widest {furthest:.1f} m")
+
+
 def quit_key(session):
     session.xdo("key", "Escape")
     if session.game.wait(20) != 0:
@@ -186,7 +258,7 @@ def quit_key(session):
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "device"])
+    parser.add_argument("check", choices=["controls", "views", "sizes", "lap", "pads", "device"])
     parser.add_argument("--pictures")
     parser.add_argument("--size", default="320x180")
     parser.add_argument("--limit", type=float, default=560)
@@ -199,6 +271,8 @@ def main():
             controls(session)
         elif found.check == "views":
             views(session, found.pictures)
+        elif found.check == "pads":
+            pads(session, found.pictures)
         elif found.check == "sizes":
             sizes(session)
         elif found.check == "lap":

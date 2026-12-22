@@ -48,11 +48,20 @@ const STEER_REFERENCE: f32 = 75.0;
 const LOW_SPEED: f32 = 2.0;
 const HULL: [(f32, f32); 4] = [(-0.95, -2.75), (0.95, -2.75), (-0.95, 2.35), (0.95, 2.35)];
 
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Device {
+    #[default]
+    Keys,
+    Stick,
+    Wheel,
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Controls {
     pub throttle: f32,
     pub brake: f32,
     pub steer: f32,
+    pub device: Device,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -216,7 +225,10 @@ impl Car {
         let mut torque = Vec3::ZERO;
 
         let speed = self.velocity.length();
-        let authority = 1.0 + (HIGH_SPEED_STEER - 1.0) * (speed / STEER_REFERENCE).min(1.0);
+        let authority = match self.controls.device {
+            Device::Wheel => 1.0,
+            _ => 1.0 + (HIGH_SPEED_STEER - 1.0) * (speed / STEER_REFERENCE).min(1.0),
+        };
         let angle = self.controls.steer.clamp(-1.0, 1.0) * MAX_STEER * authority;
         self.wheels[0].steer = angle;
         self.wheels[1].steer = angle;

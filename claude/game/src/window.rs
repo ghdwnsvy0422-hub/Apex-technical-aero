@@ -2,8 +2,11 @@ use crate::driver::autopilot;
 use crate::game::{parade, Game, View};
 use crate::gpu::Gpu;
 use crate::hud::Status;
-use crate::input::{Command, Keyboard};
+use crate::input::{choose, Command, Keyboard};
+use crate::pads::Devices;
+use crate::plugs::Plugs;
 use crate::render::{Quality, Renderer, Scene};
+use crate::store::Store;
 use crate::world::World;
 use glam::Vec2;
 use std::io::Write;
@@ -21,6 +24,13 @@ use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
 const HELP: &str = "W S A D   C  VIEW   R  RESET   ESC  QUIT";
+const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   Y  VIEW   BACK  RESET";
+const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
+const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
+const NOTHING: &str = "NO CONTROLLER FOUND";
+const READY: &str = "CONTROLLER READY";
+const BINDING: &str = "controller.json";
+const NOTICE_SECONDS: f32 = 6.0;
 const HELP_SECONDS: f32 = 6.0;
 const STEADY_FRAMES: u32 = 60;
 const MOST_FAILURES: u32 = 3;
@@ -37,6 +47,7 @@ pub struct Launch {
     pub driver: usize,
     pub trace: bool,
     pub drop_device: Option<f32>,
+    pub pads: Option<String>,
 }
 
 struct Screen {
@@ -58,6 +69,11 @@ struct App {
     launch: Launch,
     game: Game,
     keyboard: Keyboard,
+    focused: bool,
+    plugs: Plugs,
+    devices: Devices,
+    store: Store,
+    notice: Option<(&'static str, Instant)>,
     window: Option<Arc<Window>>,
     screen: Option<Screen>,
     loading: Option<Receiver<Result<Renderer, String>>>,
@@ -77,7 +93,17 @@ pub fn run(launch: Launch) -> Result<(), String> {
     game.autopilot = launch.autopilot;
     game.team = launch.team;
     game.driver = launch.driver;
+    let store = Store::open();
+    let binding = store.load(BINDING).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        None
+    });
     let mut app = App {
+        plugs: Plugs::open(launch.pads.as_deref()),
+        devices: Devices::new(binding),
+        store,
+        focused: true,
+        notice: None,
         launch,
         game,
         keyboard: Keyboard::default(),
@@ -233,15 +259,29 @@ impl App {
         }
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
-        self.game.advance(self.keyboard.controls(), dt);
+        self.poll(dt);
+        if self.devices.prompt().is_none() {
+            let controller = self.devices.controls().filter(|_| self.focused);
+            self.game.advance(choose(self.keyboard.controls(), controller), dt);
+        }
         self.rate.count();
         let (Some(screen), Some(renderer)) = (&mut self.screen, &mut self.renderer) else { return Ok(()) };
         let Some(frame) = screen.frame()? else { return Ok(()) };
         let size = (screen.config.width, screen.config.height);
         let game = &self.game;
         if self.launch.hud {
-            let note = (game.time < HELP_SECONDS && !game.autopilot).then_some(HELP);
-            let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: self.rate.shown, note };
+            let notice = self.notice.filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
+            let help = if self.devices.controls().is_some() { PAD_HELP } else { HELP };
+            let note = notice.map(|(text, _)| text).or((game.time < HELP_SECONDS && !game.autopilot).then_some(help));
+            let prompt = self.devices.prompt();
+            let status = Status {
+                car: &game.car,
+                track: &game.track,
+                timer: &game.timer,
+                fps: self.rate.shown,
+                note: note.filter(|_| prompt.is_none()),
+                prompt: prompt.as_ref(),
+            };
             renderer.hud.build(Vec2::new(size.0 as f32, size.1 as f32), &status);
         }
         let cars = parade(game, self.launch.grid);
@@ -270,6 +310,54 @@ impl App {
         Ok(())
     }
 
+    fn poll(&mut self, dt: f32) {
+        for signal in self.plugs.poll() {
+            let (before, unknown) = (self.devices.controls().is_some(), self.devices.unknown().is_some());
+            let command = self.devices.apply(signal);
+            if self.devices.unknown().is_some() && !unknown {
+                self.say(UNKNOWN);
+            } else if before && self.devices.controls().is_none() && self.devices.prompt().is_none() {
+                self.say(UNPLUGGED);
+            }
+            if let Some(command) = command.filter(|_| self.focused) {
+                self.obey(command);
+            }
+            self.keep_binding();
+        }
+        self.devices.advance(dt);
+    }
+
+    fn say(&mut self, text: &'static str) {
+        self.notice = Some((text, Instant::now()));
+    }
+
+    fn keep_binding(&mut self) {
+        if let Some(binding) = self.devices.finished() {
+            if let Err(error) = self.store.save(BINDING, &binding) {
+                eprintln!("{error}");
+            }
+            self.say(READY);
+        }
+    }
+
+    fn obey(&mut self, command: Command) {
+        match command {
+            Command::NextView => self.game.view = self.game.view.next(),
+            Command::Reset => self.game.reset(),
+            Command::Setup => {
+                self.devices.begin_setup();
+                if self.devices.is_empty() {
+                    self.say(NOTHING);
+                }
+            }
+            Command::Skip => {
+                self.devices.skip();
+                self.keep_binding();
+            }
+            Command::Quit => self.devices.cancel_setup(),
+        }
+    }
+
     fn report(&self) {
         let (game, car) = (&self.game, &self.game.car);
         let found = game.track.locate(car.position.x, car.position.z, Some(car.track_index()));
@@ -280,8 +368,9 @@ impl App {
             .map(|ahead| (game.track.at(found.s + ahead).speed.powi(2) + 24.0 * ahead).sqrt())
             .fold(f32::MAX, f32::min);
         println!(
-            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} size={}x{} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2}",
+            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} device={:?} setup={} size={}x{} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2}",
             game.time, found.s, found.d, car.speed_kph(), pace * 3.6, game.timer.lap, game.timer.last.unwrap_or(0.0), game.view,
+            held.device, self.devices.prompt().map_or(0, |prompt| prompt.step),
             self.screen.as_ref().map_or(0, |s| s.config.width), self.screen.as_ref().map_or(0, |s| s.config.height),
             held.throttle, wanted.throttle, held.brake, wanted.brake, held.steer, wanted.steer,
         );
@@ -315,7 +404,10 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Focused(false) => self.keyboard.release_all(),
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                self.keyboard.release_all();
+            }
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 if let Some(screen) = &mut self.screen {
                     screen.resize(size);
@@ -331,9 +423,8 @@ impl ApplicationHandler for App {
                     return;
                 }
                 match self.keyboard.press(code) {
-                    Some(Command::NextView) => self.game.view = self.game.view.next(),
-                    Some(Command::Reset) => self.game.reset(),
-                    Some(Command::Quit) => events.exit(),
+                    Some(Command::Quit) if self.devices.prompt().is_none() => events.exit(),
+                    Some(command) => self.obey(command),
                     None => {}
                 }
             }

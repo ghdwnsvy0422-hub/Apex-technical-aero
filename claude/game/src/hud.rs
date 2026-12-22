@@ -1,5 +1,6 @@
 use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
+use crate::pads::Prompt;
 use crate::sim::{Car, MAX_RPM};
 use crate::track::Track;
 use bytemuck::{Pod, Zeroable};
@@ -39,6 +40,7 @@ pub struct Status<'a> {
     pub timer: &'a LapTimer,
     pub fps: Option<f32>,
     pub note: Option<&'a str>,
+    pub prompt: Option<&'a Prompt>,
 }
 
 impl Hud {
@@ -95,6 +97,26 @@ impl Hud {
         if let Some(note) = status.note {
             self.text(note, size.x * 0.5, size.y * 0.24, 1, 40.0 * u, 0.5, WHITE);
         }
+        if let Some(prompt) = status.prompt {
+            self.setup(prompt);
+        }
+    }
+
+    fn setup(&mut self, prompt: &Prompt) {
+        let u = self.unit;
+        let (w, h) = ((1060.0 * u).min(self.size.x * 0.96), 230.0 * u);
+        let (x, y) = ((self.size.x - w) * 0.5, self.size.y * 0.34);
+        let middle = self.size.x * 0.5;
+        let fit = |text: f32, height: f32| height * (w * 0.92 / text).min(1.0);
+        self.rect(0.0, 0.0, self.size.x, self.size.y, [0.0, 0.0, 0.0, 0.45]);
+        self.rect(x, y, w, h, [0.004, 0.006, 0.010, 0.94]);
+        self.rect(x, y, w, 4.0 * u, SIGNAL);
+        self.text(&format!("CONTROLLER SETUP   {} / {}", prompt.step, prompt.steps), middle, y + 48.0 * u, 0, 26.0 * u, 0.5, MUTED);
+        let height = fit(self.width(prompt.text, 1, 42.0 * u), 42.0 * u);
+        self.text(prompt.text, middle, y + 116.0 * u, 1, height, 0.5, WHITE);
+        self.rect(x + 40.0 * u, y + 146.0 * u, w - 80.0 * u, 12.0 * u, [0.05, 0.055, 0.065, 1.0]);
+        self.rect(x + 40.0 * u, y + 146.0 * u, (w - 80.0 * u) * prompt.held, 12.0 * u, GREEN);
+        self.text("ESC  CANCEL     F2  START AGAIN     ENTER  SKIP A BUTTON", middle, y + 204.0 * u, 0, 22.0 * u, 0.5, MUTED);
     }
 
     fn timing(&mut self, status: &Status) {

@@ -7,6 +7,8 @@ pub enum Command {
     NextView,
     Reset,
     Quit,
+    Setup,
+    Skip,
 }
 
 #[derive(Default)]
@@ -23,6 +25,8 @@ impl Keyboard {
             KeyCode::KeyC => Some(Command::NextView),
             KeyCode::KeyR => Some(Command::Reset),
             KeyCode::Escape => Some(Command::Quit),
+            KeyCode::F2 => Some(Command::Setup),
+            KeyCode::Enter => Some(Command::Skip),
             _ => None,
         }
     }
@@ -41,6 +45,12 @@ impl Keyboard {
             throttle: down([KeyCode::KeyW, KeyCode::ArrowUp]),
             brake: down([KeyCode::KeyS, KeyCode::ArrowDown]),
             steer: down([KeyCode::KeyD, KeyCode::ArrowRight]) - down([KeyCode::KeyA, KeyCode::ArrowLeft]),
+            ..Default::default()
         }
     }
+}
+
+pub fn choose(keys: Controls, controller: Option<Controls>) -> Controls {
+    let pressed = keys.throttle != 0.0 || keys.brake != 0.0 || keys.steer != 0.0;
+    controller.filter(|_| !pressed).unwrap_or(keys)
 }

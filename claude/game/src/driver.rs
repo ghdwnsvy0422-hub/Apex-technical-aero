@@ -1,4 +1,4 @@
-use crate::sim::{Car, Controls};
+use crate::sim::{Car, Controls, Device};
 use crate::track::{smoothstep, Track};
 use glam::Vec3;
 
@@ -30,7 +30,7 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
         let drift = car.velocity.normalize().dot(right).asin().abs();
         throttle *= 1.0 - smoothstep(0.052, 0.079, drift);
     }
-    Controls { throttle, brake, steer }
+    Controls { throttle, brake, steer, ..Default::default() }
 }
 
 #[derive(Default)]
@@ -45,10 +45,17 @@ fn approach(value: f32, target: f32, step: f32) -> f32 {
 impl Smoother {
     pub fn advance(&mut self, target: Controls, dt: f32) -> Controls {
         let returning = target.steer.abs() < 0.01 || target.steer * self.current.steer < 0.0;
-        let rate = if returning { 7.0 } else { 4.0 };
-        self.current.steer = approach(self.current.steer, target.steer, rate * dt);
-        self.current.throttle = approach(self.current.throttle, target.throttle, 8.0 * dt);
-        self.current.brake = approach(self.current.brake, target.brake, 8.0 * dt);
+        let (steer, pedal) = match target.device {
+            Device::Keys => (if returning { 7.0 } else { 4.0 }, 8.0),
+            Device::Stick => (12.0, 25.0),
+            Device::Wheel => (f32::INFINITY, f32::INFINITY),
+        };
+        self.current = Controls {
+            steer: approach(self.current.steer, target.steer, steer * dt),
+            throttle: approach(self.current.throttle, target.throttle, pedal * dt),
+            brake: approach(self.current.brake, target.brake, pedal * dt),
+            device: target.device,
+        };
         self.current
     }
 }

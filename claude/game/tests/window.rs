@@ -108,7 +108,7 @@ fn frame_rate_does_not_change_where_the_car_goes() {
     let drive = |rate: usize| {
         let mut game = Game::new(None);
         for _ in 0..rate * 6 {
-            game.advance(Controls { throttle: 0.7, brake: 0.0, steer: 0.02 }, 1.0 / rate as f32);
+            game.advance(Controls { throttle: 0.7, brake: 0.0, steer: 0.02, ..Default::default() }, 1.0 / rate as f32);
         }
         game.car.position
     };
