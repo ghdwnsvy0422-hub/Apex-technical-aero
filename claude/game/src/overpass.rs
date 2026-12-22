@@ -153,6 +153,10 @@ impl Track {
         self.shaped_ground(p.x, p.z, height)
     }
 
+    pub fn crossing_distance(&self, x: f32, z: f32) -> Option<f32> {
+        self.crossings.iter().map(|crossing| crossing.middle.distance(Vec2::new(x, z))).min_by(f32::total_cmp)
+    }
+
     pub fn near_crossing(&self, x: f32, z: f32, reach: f32) -> bool {
         self.crossings.iter().any(|crossing| crossing.middle.distance(Vec2::new(x, z)) < reach)
     }

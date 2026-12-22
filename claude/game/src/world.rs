@@ -5,6 +5,7 @@ use crate::track::{mix, smoothstep, value_noise, Track, KERB_WIDTH, STRIP};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
+const COVERED: f32 = 36.0;
 const CHUNK_ROWS: usize = 50;
 
 pub struct Chunk<V> {
@@ -193,7 +194,7 @@ fn road_strip(track: &Track) -> Vec<Chunk<GroundVertex>> {
                         sample.kerb[side],
                         if banked { 0.0 } else { sample.runoff[side] },
                         sample.barrier[side],
-                        track.pit_share(sample, side),
+                        if track.street || d.abs() < sample.rim[side] + 1.0 { track.pit_share(sample, side) } else { 0.0 },
                     ],
                 });
             }
@@ -225,7 +226,7 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
     };
     let side = cells + 1;
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let mut grid = vec![(Vec3::ZERO, 0.0f32); side * side];
+    let mut grid = vec![(Vec3::ZERO, 0.0f32, false); side * side];
     std::thread::scope(|scope| {
         for (band, slice) in grid.chunks_mut(side * side.div_ceil(threads)).enumerate() {
             scope.spawn(move || {
@@ -240,13 +241,26 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
                             height = height.min(track.terrain_height(x + east, z + south).0);
                         }
                     }
-                    let sink = if distance < 36.0 { 0.6 } else { 0.0 };
                     let shaded = smoothstep(0.44, 0.60, woodland(track, x, z)) * smoothstep(26.0, 60.0, distance);
-                    *cell = (Vec3::new(x, height - sink, z), shaded);
+                    *cell = (Vec3::new(x, height, z), shaded, distance < COVERED || distance < STRIP - 1.0 && track.under_strip(x, z, 1.5));
                 }
             });
         }
     });
+    let lowest = |x: usize, z: usize| {
+        let around = (z.saturating_sub(1)..=(z + 1).min(cells)).flat_map(|z| (x.saturating_sub(1)..=(x + 1).min(cells)).map(move |x| (x, z)));
+        around.map(|(x, z)| grid[z * side + x].0.y).fold(f32::MAX, f32::min)
+    };
+    let sunk: Vec<f32> = (0..side * side)
+        .map(|k| match grid[k] {
+            (p, _, false) => p.y,
+            (p, _, true) if track.street => p.y - 0.6,
+            _ => lowest(k % side, k / side) - 0.6,
+        })
+        .collect();
+    for (cell, height) in grid.iter_mut().zip(sunk) {
+        cell.0.y = height;
+    }
     let vertex = |x: usize, z: usize| {
         let at = |x: usize, z: usize| grid[z.min(cells) * side + x.min(cells)].0;
         let across = at(x + 1, z) - at(x.saturating_sub(1), z);

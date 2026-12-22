@@ -8,6 +8,8 @@ use glam::{Vec2, Vec3};
 const GROUND_FLOOR: f32 = 4.6;
 const STOREY: f32 = 3.7;
 pub const CROWD_REACH: f32 = 320.0;
+const DROPPED: f32 = 1.2;
+const PARKED: f32 = 39.0;
 const OASIS: f32 = 140.0;
 const PALMS: usize = 240;
 const BOARD_COUNT: u32 = 16;
@@ -476,6 +478,7 @@ impl Props<'_> {
         let bays = pit.garages;
         let house = pit.house;
         let top = GROUND_FLOOR + house.floors as f32 * STOREY;
+        let yards: Vec<f32> = (0..bays).map(|i| self.yard(pit.building_at_m + if track.pit_side == 1 { i } else { bays - 1 - i } as f32 * bay)).collect();
         for i in 0..bays {
             let s = pit.building_at_m + if track.pit_side == 1 { i } else { bays - 1 - i } as f32 * bay;
             let frame = self.pit_frame(s + bay * 0.5, self.track.pit_wall + 17.0);
@@ -537,19 +540,31 @@ impl Props<'_> {
                 mesh.block(frame, b(0.0, -0.5, z0), b(14.0, top, z1), m::CLADDING);
             }
             let deck = |x: f32, z: f32| frame.at(b(x, 0.06, z));
-            let yard = if track.street { 14.6 } else { 62.0 };
+            let yard = if track.street { 14.6 } else { yards[i] };
             mesh.panel([deck(14.0, half), deck(yard, half), deck(yard, -half), deck(14.0, -half)], m::PAVING);
             if i % 4 == 1 && track.lane.is_some_and(|lane| (lane.walled.0 + 4.0..lane.walled.1 - 4.0).contains(&lane.along(s + bay * 0.5))) {
                 let stand = self.pit_frame(s + bay * 0.5, self.track.pit_wall + 1.6);
                 self.pit_wall_desk(stand, s, team);
             }
-            if i % 2 == 0 && !track.street {
+            if i % 2 == 0 && !track.street && yards[i] >= PARKED && yards[(i + 1).min(bays - 1)] >= PARKED {
                 if let Some(team) = team {
                     let lorry = Frame { origin: frame.at(b(24.0, 0.06, (i % 4) as f32 * 0.4)), ..frame };
                     self.lorry(lorry, s, team);
                 }
             }
         }
+    }
+
+    fn yard(&self, s: f32) -> f32 {
+        let bay = crate::course::GARAGE;
+        let frame = self.pit_frame(s + bay * 0.5, self.track.pit_wall + 17.0);
+        let clear = |back: f32| {
+            [-0.5, 0.5].iter().all(|z| {
+                let p = frame.at(Vec3::new(back, 0.0, z * bay));
+                self.track.off_road(p.x, p.z, 1.5) && (self.track.terrain_height(p.x, p.z).0 - p.y).abs() < DROPPED
+            })
+        };
+        (15..=62).map(|k| k as f32).take_while(|back| clear(*back)).last().unwrap_or(14.6)
     }
 
     fn pit_wall_desk(&mut self, stand: Frame, s: f32, team: Option<usize>) {
@@ -729,6 +744,9 @@ impl Props<'_> {
                 for _ in 0..crowd {
                     let (back, along) = (7.0 + self.random.next().powi(2) * 9.0, s + self.random.next() * 9.0);
                     let (p, sample) = self.wall_point(along, side, back);
+                    if !track.off_road(p.x, p.z, 1.0) {
+                        continue;
+                    }
                     let sign = if side == 0 { -1.0 } else { 1.0 };
                     let frame = Frame { origin: p, right: sample.right * sign, back: -sample.tangent };
                     let (turn, tone, shade) = (self.random.range(-0.7, 0.7), self.random.next(), self.random.next());
@@ -881,6 +899,11 @@ impl Props<'_> {
                 let (p, sample) = self.wall_point(s, side, 1.6);
                 let sign = if side == 0 { -1.0 } else { 1.0 };
                 let frame = Frame { origin: p, right: sample.right * sign, back: -sample.tangent };
+                let far = frame.at(Vec3::new(4.2, 0.0, 0.0));
+                if !self.track.off_road(far.x, far.z, 0.3) {
+                    s += 160.0;
+                    continue;
+                }
                 let mesh = self.bucket(s);
                 let b = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
                 mesh.block(frame, b(0.8, -0.3, -1.1), b(2.8, 0.9, 1.1), m::DARK);

@@ -80,3 +80,49 @@ fn every_gate_leaves_room_above_the_cars() {
         assert!(span > 20, "{gate:?}");
     }
 }
+
+#[test]
+fn nothing_is_built_on_the_road() {
+    let mut wrong = Vec::new();
+    for (id, _) in BUNDLED {
+        let track = Track::named(id).unwrap();
+        let (chunks, _) = apex::props::build(&track);
+        let mut seen: std::collections::BTreeMap<(u32, i32), usize> = Default::default();
+        let cell = |x: f32, z: f32| ((x / 8.0).floor() as i32, (z / 8.0).floor() as i32);
+        let paved: std::collections::HashSet<(i32, i32)> = track
+            .samples
+            .iter()
+            .flat_map(|sample| (-1..=1).flat_map(move |a| (-1..=1).map(move |b| cell(sample.pos.x + a as f32 * 7.0, sample.pos.z + b as f32 * 7.0))))
+            .collect();
+        for chunk in &chunks {
+            for corners in chunk.indices.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| chunk.vertices[corners[k] as usize]);
+                let [p, q, r] = [a, b, c].map(|v| glam::Vec3::from(v.pos));
+                if (q - p).cross(r - p).length() < 0.02 {
+                    continue;
+                }
+                let longest = p.distance(q).max(q.distance(r)).max(r.distance(p));
+                let parts = (longest / 2.5).ceil().clamp(1.0, 24.0) as usize;
+                let inner = (0..=parts).flat_map(|i| (0..=parts - i).map(move |j| (i as f32 / parts as f32, j as f32 / parts as f32)));
+                for spot in inner.map(|(u, v)| p + (q - p) * u + (r - p) * v) {
+                    if !paved.contains(&cell(spot.x, spot.z)) {
+                        continue;
+                    }
+                    let found = track.locate(spot.x, spot.z, None);
+                    if found.d.abs() > track.half_width {
+                        continue;
+                    }
+                    let above = spot.y - track.ground(spot.x, spot.z, Some(found.index)).0;
+                    if (0.03..4.4).contains(&above) {
+                        *seen.entry((a.material, (found.s / 50.0) as i32 * 50)).or_default() += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if !seen.is_empty() {
+            wrong.push(format!("{id}: {seen:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

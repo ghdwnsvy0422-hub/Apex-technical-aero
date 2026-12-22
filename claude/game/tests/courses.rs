@@ -255,3 +255,44 @@ fn no_grandstand_cuts_into_another_or_into_the_road() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[test]
+fn no_barrier_is_buried_by_the_road_next_to_it() {
+    let mut wrong = Vec::new();
+    for (id, _) in BUNDLED {
+        let track = Track::named(id).unwrap();
+        let n = track.samples.len();
+        let (mut buried, mut deepest, mut place) = (0, 0.0f32, 0.0);
+        for i in (0..n).step_by(3) {
+            let sample = &track.samples[i];
+            for side in 0..2 {
+                let sign = if side == 0 { -1.0 } else { 1.0 };
+                let d = sign * (sample.barrier[side] + 0.2);
+                let foot = track.verge(sample, d);
+                let p = sample.pos + sample.right * d;
+                for (k, other) in track.samples.iter().enumerate() {
+                    let along = (k + n - i) % n;
+                    if along.min(n - along) as f32 * track.step < 45.0 || track.near_crossing(p.x, p.z, 120.0) {
+                        continue;
+                    }
+                    let away = p - other.pos;
+                    let across = away.dot(other.right);
+                    if away.dot(other.tangent).abs() > track.step * 0.6 || across.abs() > other.reach[(across > 0.0) as usize] {
+                        continue;
+                    }
+                    let over = track.verge(other, across) - foot;
+                    if over > 0.35 {
+                        buried += 1;
+                        if over > deepest {
+                            (deepest, place) = (over, i as f32 * track.step);
+                        }
+                    }
+                }
+            }
+        }
+        if buried > 0 {
+            wrong.push(format!("{id}: {buried} places, {deepest:.1} m deep at {place:.0}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

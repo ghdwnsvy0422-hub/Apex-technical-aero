@@ -11,6 +11,8 @@ const OVER: f32 = 1.35;
 const BESIDE: f32 = 60.0;
 const PIT_GAP: f32 = 3.7;
 const STREET_PIT_GAP: f32 = 2.4;
+const BANK_SLOPE: f32 = 1.5;
+const HOUSE_BACK: f32 = 40.0;
 const PIT_REACH: f32 = 40.6;
 const OPEN_REACH: f32 = 9.0;
 pub const STRIP: f32 = 42.0;
@@ -45,6 +47,8 @@ pub struct Sample {
     pub barrier: [f32; 2],
     pub pit: f32,
     pub reach: [f32; 2],
+    pub lift: [f32; 2],
+    pub rim: [f32; 2],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -386,6 +390,8 @@ impl Track {
         } else {
             self.open_pits();
             self.samples.iter_mut().for_each(|sample| sample.reach = [STRIP; 2]);
+            self.set_rims((45.0 / self.step) as usize);
+            self.join_banks();
         }
     }
 
@@ -399,7 +405,14 @@ impl Track {
             let neighbours: Vec<Option<(f32, usize, usize)>> = (0..n).map(|i| self.neighbour(i, sign, apart)).collect();
             let limit: Vec<f32> = (0..n)
                 .map(|i| {
-                    let mut room = neighbours[i].map_or(f32::MAX, |(away, _, _)| if away < 2.0 * STRIP { away * 0.5 - 0.35 } else { f32::MAX });
+                    let mut room = neighbours[i].map_or(f32::MAX, |(away, other, facing)| {
+                        let drop = (self.samples[i].pos.y - self.samples[other].pos.y).abs();
+                        let bank = if self.street { 0.0 } else { (drop - 1.0).max(0.0) * BANK_SLOPE };
+                        if let (false, Some(lane)) = (self.street, self.lane.filter(|lane| lane.side == facing && self.lane_open(lane, other) > 0.0)) {
+                            return away - lane.outer - 1.0 - bank.min(8.0);
+                        }
+                        if away < 2.0 * STRIP { (away - bank.min(away * 0.4)) * 0.5 - 0.35 } else { f32::MAX }
+                    });
                     room = room.min(self.bend_room(i, sign) * 0.85);
                     room = room.min(self.bridge_room(i as f32 * self.step));
                     room.min(self.dry_room(i, sign) - 0.6).min(self.built_room(i, sign) - 0.9)
@@ -414,6 +427,8 @@ impl Track {
             }
         }
         self.open_pits();
+        self.close_pits(apart, least);
+        self.set_rims(apart);
         for side in 0..2 {
             let sign = if side == 0 { -1.0 } else { 1.0 };
             let mut reach: Vec<f32> = (0..n)
@@ -438,13 +453,104 @@ impl Track {
                 sample.reach[side] = reach;
             }
         }
+        if !self.street {
+            self.join_banks();
+        }
+    }
+
+    fn set_rims(&mut self, apart: usize) {
+        for sample in &mut self.samples {
+            sample.rim = sample.barrier;
+        }
+        let Some(lane) = self.lane.filter(|_| !self.street) else { return };
+        let n = self.samples.len();
+        let mut rim: Vec<f32> = (0..n)
+            .map(|i| {
+                let along = lane.along(i as f32 * self.step);
+                let barrier = self.samples[i].barrier[lane.side];
+                if !(0.0..lane.end).contains(&along) {
+                    return barrier;
+                }
+                let built = (lane.building.0 - 12.0..lane.building.1 + 12.0).contains(&along);
+                let wanted = if built { HOUSE_BACK } else { lane.outer };
+                let room = self.neighbour(i, lane.sign(), apart).map_or(f32::MAX, |(away, other, facing)| away - self.samples[other].barrier[facing] - 2.0);
+                wanted.min(room).max(lane.outer)
+            })
+            .collect();
+        let before = rim.clone();
+        blur(&mut rim, 3, 1);
+        for (i, sample) in self.samples.iter_mut().enumerate() {
+            sample.rim[lane.side] = if before[i] <= lane.outer { before[i] } else { rim[i] };
+        }
+    }
+
+    fn join_banks(&mut self) {
+        let lifts: Vec<[f32; 2]> = (0..self.samples.len())
+            .map(|i| {
+                let sample = &self.samples[i];
+                [0, 1].map(|side| {
+                    let d = if side == 0 { -sample.reach[0] } else { sample.reach[1] };
+                    let edge = sample.pos + sample.right * d;
+                    self.between(edge.x, edge.z, sample, d) - self.profile(sample, d).0
+                })
+            })
+            .collect();
+        for (sample, lift) in self.samples.iter_mut().zip(lifts) {
+            sample.lift = lift;
+        }
+    }
+
+    fn between(&self, x: f32, z: f32, sample: &Sample, d: f32) -> f32 {
+        let bare = |sample: &Sample, d: f32| self.profile(&Sample { lift: [0.0; 2], ..*sample }, d).0;
+        let own = bare(sample, d);
+        let here = d.abs() - sample.rim[(d > 0.0) as usize] - 0.4;
+        let share = self.crossing_distance(x, z).map_or(1.0, |away| smoothstep(170.0, 240.0, away)) * smoothstep(0.0, 2.0, here);
+        if share <= 0.0 {
+            return own;
+        }
+        let far = (d.abs() + here * 4.0 + 20.0).powi(2);
+        let (mut sum, mut total) = (0.0, 0.0);
+        for other in self.samples.iter().step_by(2) {
+            let toward = Vec2::new(x - other.pos.x, z - other.pos.z);
+            let square = toward.length_squared();
+            if square > far {
+                continue;
+            }
+            let side = toward.dot(Vec2::new(other.right.x, other.right.z)) > 0.0;
+            let away = square.sqrt();
+            let past = (away - other.rim[side as usize] - 0.4).max(0.0);
+            let weight = (past + 0.5).powi(-3);
+            sum += weight * bare(other, if side { away } else { -away });
+            total += weight;
+        }
+        if total > 0.0 { mix(own, sum / total, share) } else { own }
+    }
+
+    fn close_pits(&mut self, apart: usize, least: f32) {
+        let Some(lane) = self.lane.filter(|_| !self.street) else { return };
+        for i in 0..self.samples.len() {
+            let past = lane.along(i as f32 * self.step) - lane.end;
+            if !(0.0..30.0).contains(&past) {
+                continue;
+            }
+            if let Some((away, other, facing)) = self.neighbour(i, lane.sign(), apart) {
+                let barrier = &self.samples[i].barrier[lane.side];
+                self.samples[i].barrier[lane.side] = barrier.min(away - self.samples[other].barrier[facing] - 1.0).max(least);
+            }
+        }
+    }
+
+    fn lane_open(&self, lane: &Lane, i: usize) -> f32 {
+        let along = lane.along(i as f32 * self.step);
+        smoothstep(-30.0, 0.0, along) * (1.0 - smoothstep(lane.end, lane.end + 30.0, along))
     }
 
     fn open_pits(&mut self) {
         let Some(lane) = self.lane else { return };
-        for (i, sample) in self.samples.iter_mut().enumerate() {
+        for i in 0..self.samples.len() {
             let along = lane.along(i as f32 * self.step);
-            let open = smoothstep(-30.0, 0.0, along) * (1.0 - smoothstep(lane.end, lane.end + 30.0, along));
+            let open = self.lane_open(&lane, i);
+            let sample = &mut self.samples[i];
             let barrier = &mut sample.barrier[lane.side];
             *barrier = if lane.is_walled(along) { lane.wall } else { mix(*barrier, lane.outer, open) };
         }
@@ -611,6 +717,8 @@ impl Track {
             barrier: pair(a.barrier, b.barrier),
             pit: mix(a.pit, b.pit, t),
             reach: pair(a.reach, b.reach),
+            lift: pair(a.lift, b.lift),
+            rim: pair(a.rim, b.rim),
         }
     }
 
@@ -634,6 +742,18 @@ impl Track {
     fn apart(&self, i: usize, x: f32, z: f32) -> f32 {
         let p = self.samples[i].pos;
         (p.x - x).powi(2) + (p.z - z).powi(2)
+    }
+
+    pub fn off_road(&self, x: f32, z: f32, room: f32) -> bool {
+        let found = self.locate(x, z, None);
+        let sample = self.interpolated(found.index, found.blend);
+        let away = Vec2::new(x - sample.pos.x, z - sample.pos.z).length();
+        away > sample.barrier[(found.d > 0.0) as usize].max(if self.street { 0.0 } else { sample.rim[(found.d > 0.0) as usize].min(self.pit_wall + 16.2) }) + room
+    }
+
+    pub fn under_strip(&self, x: f32, z: f32, margin: f32) -> bool {
+        let found = self.locate(x, z, None);
+        !self.street && found.d.abs() < self.interpolated(found.index, found.blend).reach[(found.d > 0.0) as usize] - margin
     }
 
     pub fn seek(&self, x: f32, z: f32, middle: usize, reach: usize) -> Located {
@@ -699,6 +819,7 @@ impl Track {
         height -= 0.015 * past.min(12.0);
         let barrier = sample.barrier[side];
         height += 1.6 * smoothstep(barrier + 1.5, barrier + 14.0, a) * (1.0 - self.pit_share(sample, side));
+        height += sample.lift[side] * smoothstep(sample.rim[side] + 0.4, sample.reach[side].max(sample.rim[side] + 0.5), a);
         (height, self.outer_surface(sample, side, a))
     }
 
@@ -712,7 +833,8 @@ impl Track {
 
     fn outer_surface(&self, sample: &Sample, side: usize, a: f32) -> Surface {
         if self.pit_share(sample, side) > 0.5 {
-            return if a < 46.0 { Surface::Asphalt } else { Surface::Grass };
+            let paved = if self.street { 46.0 } else { sample.rim[side] + 0.5 };
+            return if a < paved { Surface::Asphalt } else { Surface::Grass };
         }
         if sample.runoff[side] < 0.35 || a > sample.barrier[side] {
             return Surface::Grass;
@@ -757,7 +879,7 @@ impl Track {
         if let Some(city) = &self.city {
             return (self.city_height(city, &sample, located.s, signed, x, z), nearest);
         }
-        let (base, _) = self.profile(&sample, signed);
+        let base = self.between(x, z, &sample, signed);
         if let Some(scene) = &self.scene {
             let p = Vec2::new(x, z);
             let uneven = (value_noise(x * 0.021, z * 0.021) - 0.5) * 1.6 * smoothstep(60.0, 160.0, nearest);
