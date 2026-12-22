@@ -219,3 +219,77 @@ fn a_rival_put_back_on_the_road_forgets_the_pits() {
     assert!(racer.car.velocity.length() > 30.0, "{}", racer.car.velocity.length());
     assert_eq!(racer.rescues, 0);
 }
+
+#[test]
+fn no_ground_rises_through_a_garage_floor() {
+    use apex::course::GARAGE;
+    use apex::mesh::material as m;
+    use glam::{Vec2, Vec3};
+    use std::collections::HashMap;
+    let height = |[a, b, c]: [Vec3; 3], p: Vec2| -> Option<f32> {
+        let flat = |v: Vec3| Vec2::new(v.x, v.z);
+        let area = (flat(b) - flat(a)).perp_dot(flat(c) - flat(a));
+        let (v, w) = ((p - flat(a)).perp_dot(flat(c) - flat(a)) / area, (flat(b) - flat(a)).perp_dot(p - flat(a)) / area);
+        (area.abs() > 1e-4 && v >= 0.0 && w >= 0.0 && v + w <= 1.0).then(|| a.y * (1.0 - v - w) + b.y * v + c.y * w)
+    };
+    let mut faults = Vec::new();
+    for (id, _) in apex::course::BUNDLED {
+        let track = Track::named(id).unwrap();
+        let Some(pit) = &track.pit else { continue };
+        let world = apex::world::World::build(&track);
+        let mut cells: HashMap<(i32, i32), Vec<([Vec3; 3], bool)>> = HashMap::new();
+        let start = track.at(pit.building_at_m).pos;
+        let mut keep = |corners: [Vec3; 3], floor: bool| {
+            if corners[0].distance(start) > pit.garages as f32 * GARAGE + 200.0 {
+                return;
+            }
+            let low = corners[0].min(corners[1]).min(corners[2]) / 8.0;
+            let high = corners[0].max(corners[1]).max(corners[2]) / 8.0;
+            for x in low.x.floor() as i32..=high.x.floor() as i32 {
+                for z in low.z.floor() as i32..=high.z.floor() as i32 {
+                    cells.entry((x, z)).or_default().push((corners, floor));
+                }
+            }
+        };
+        for chunk in &world.ground {
+            for t in chunk.indices.chunks(3) {
+                keep([0, 1, 2].map(|k| chunk.vertices[t[k] as usize].pos.into()), false);
+            }
+        }
+        for chunk in &world.props {
+            for t in chunk.indices.chunks(3) {
+                if chunk.vertices[t[0] as usize].material == m::FLOOR {
+                    keep([0, 1, 2].map(|k| chunk.vertices[t[k] as usize].pos.into()), true);
+                }
+            }
+        }
+        let sign = if track.pit_side == 1 { 1.0 } else { -1.0 };
+        let (mut seen, mut worst, mut count) = (0, (0.0, String::new()), 0);
+        for bay in 0..pit.garages {
+            let sample = track.at(pit.building_at_m + (bay as f32 + 0.5) * GARAGE);
+            for depth in [0.6, 2.0, 4.0, 6.0, 8.0] {
+                for across in [-2.6, 0.0, 2.6] {
+                    let p = sample.pos + sample.right * sign * (track.pit_wall + 17.0 + depth) + sample.tangent * across;
+                    let p = Vec2::new(p.x, p.z);
+                    let near = cells.get(&((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32)).into_iter().flatten();
+                    let (floors, grounds): (Vec<_>, Vec<_>) = near.partition(|(_, floor)| *floor);
+                    let Some(floor) = floors.iter().filter_map(|(t, _)| height(*t, p)).reduce(f32::min) else { continue };
+                    seen += 1;
+                    for ground in grounds.iter().filter_map(|(t, _)| height(*t, p)) {
+                        if ground > floor && ground < floor + 3.2 {
+                            count += 1;
+                            if ground - floor > worst.0 {
+                                worst = (ground - floor, format!("bay {bay} depth {depth} across {across}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > pit.garages * 8, "{id} {seen}");
+        if count > 0 {
+            faults.push(format!("{id}: {count} of {seen}, worst {:.2} m at {}", worst.0, worst.1));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}

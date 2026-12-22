@@ -242,6 +242,10 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
                             height = height.min(track.terrain_height(x + east, z + south).0);
                         }
                     }
+                    let room = 1.5 * (warp(k % side + 1) - warp(k % side)).max(warp(first + k / side + 1) - warp(first + k / side));
+                    if let Some(floor) = track.garage_floor(x, z, room) {
+                        height = height.min(floor - 0.04);
+                    }
                     let shaded = smoothstep(0.44, 0.60, woodland(track, x, z)) * smoothstep(26.0, 60.0, distance);
                     *cell = (Vec3::new(x, height, z), shaded, distance < COVERED || distance < STRIP - 1.0 && track.under_strip(x, z, 1.5));
                 }

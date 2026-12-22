@@ -3,6 +3,7 @@ use crate::light::Lamp;
 use crate::gear::Kit;
 use crate::people::{distant, fan, figure, Pose, Who};
 use crate::mesh::{material as m, Bounds, Frame, Mesh};
+use crate::track::GARAGE_DOOR;
 use crate::track::{mix, value_noise, Sample, Track};
 use crate::world::{Chunk, Random};
 use glam::{Vec2, Vec3};
@@ -455,6 +456,7 @@ impl Props<'_> {
         );
         mesh.panel([b(near, 3.46, half), b(far, 3.46, half), b(far, 3.46, 0.45 - half), b(near, 3.46, 0.45 - half)].map(|c| frame.at(c)), m::LAMP);
         mesh.panel([b(near, 0.03, half), b(far, 0.03, half), b(far, 0.03, 0.45 - half), b(near, 0.03, 0.45 - half)].map(|c| frame.at(c)), m::FLOOR);
+        mesh.block(frame, b(near - 0.02, -0.5, 0.45 - half), b(near, 0.03, half), m::CONCRETE);
         if slot % 2 == 0 {
             for k in 0..6 {
                 let (x, z) = (2.0 + (k % 3) as f32 * 0.82, half - 0.55 - (k / 3) as f32 * 0.82);
@@ -504,8 +506,9 @@ impl Props<'_> {
         let yards: Vec<f32> = (0..bays).map(|i| self.yard(pit.building_at_m + if track.pit_side == 1 { i } else { bays - 1 - i } as f32 * bay)).collect();
         for i in 0..bays {
             let s = pit.building_at_m + if track.pit_side == 1 { i } else { bays - 1 - i } as f32 * bay;
-            let frame = self.pit_frame(s + bay * 0.5, self.track.pit_wall + 17.0);
             let half = bay * 0.5;
+            let mut frame = self.pit_frame(s + half, self.track.pit_wall + GARAGE_DOOR);
+            frame.origin.y += self.sunk(frame, s, half);
             let b = Vec3::new;
             let spare = bays - teams * 4;
             let team = (i >= spare).then(|| teams - 1 - (i - spare) / 4);
@@ -578,9 +581,25 @@ impl Props<'_> {
         }
     }
 
+    fn sunk(&self, frame: Frame, s: f32, half: f32) -> f32 {
+        let track = self.track;
+        let sign = if track.pit_side == 1 { 1.0 } else { -1.0 };
+        let mut deepest = 0.0f32;
+        for k in 0..=4 {
+            let z = (k as f32 / 2.0 - 1.0) * half;
+            for depth in 0..=9 {
+                let p = frame.at(Vec3::new(depth as f32, 0.0, z));
+                let along = s + half - z * sign;
+                let ground = track.verge(&track.at(along), sign * (track.pit_wall + GARAGE_DOOR + depth as f32));
+                deepest = deepest.max(ground - p.y);
+            }
+        }
+        deepest
+    }
+
     fn yard(&self, s: f32) -> f32 {
         let bay = crate::course::GARAGE;
-        let frame = self.pit_frame(s + bay * 0.5, self.track.pit_wall + 17.0);
+        let frame = self.pit_frame(s + bay * 0.5, self.track.pit_wall + GARAGE_DOOR);
         let clear = |back: f32| {
             [-0.5, 0.5].iter().all(|z| {
                 let p = frame.at(Vec3::new(back, 0.0, z * bay));

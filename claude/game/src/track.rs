@@ -16,6 +16,8 @@ const HOUSE_BACK: f32 = 40.0;
 const PIT_REACH: f32 = 40.6;
 const OPEN_REACH: f32 = 9.0;
 pub const STRIP: f32 = 42.0;
+pub const GARAGE_DOOR: f32 = 17.0;
+const HOUSE_DEPTH: f32 = 14.0;
 const STREET_ROOM: f32 = 2.4;
 const STREET_ESCAPE: f32 = 3.0;
 const GRAVITY: f32 = 9.81;
@@ -742,6 +744,23 @@ impl Track {
     fn apart(&self, i: usize, x: f32, z: f32) -> f32 {
         let p = self.samples[i].pos;
         (p.x - x).powi(2) + (p.z - z).powi(2)
+    }
+
+    pub fn garage_floor(&self, x: f32, z: f32, room: f32) -> Option<f32> {
+        let pit = self.pit.as_ref()?;
+        let sign = if self.pit_side == 1 { 1.0 } else { -1.0 };
+        let half = crate::course::GARAGE * 0.5;
+        let front = self.pit_wall + GARAGE_DOOR;
+        (0..pit.garages)
+            .filter_map(|bay| {
+                let sample = self.at(pit.building_at_m + (bay as f32 * 2.0 + 1.0) * half);
+                let away = Vec3::new(x - sample.pos.x, 0.0, z - sample.pos.z);
+                let (along, depth) = (away.dot(sample.tangent), away.dot(sample.right) * sign - front);
+                let near = along.abs() < half + room && depth > -room && depth < HOUSE_DEPTH + room;
+                near.then(|| (along.abs(), self.profile(&sample, sign * front).0 + sample.tangent.y * along))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, height)| height)
     }
 
     pub fn off_road(&self, x: f32, z: f32, room: f32) -> bool {

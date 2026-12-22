@@ -125,6 +125,11 @@ fn land(track: &Track, city: &City) -> Vec<Chunk<GroundVertex>> {
 }
 
 fn sunk(track: &Track, p: Vec2) -> f32 {
+    let open = open_land(track, p);
+    track.garage_floor(p.x, p.y, NODE * 1.5).map_or(open, |floor| open.min(floor - 0.04))
+}
+
+fn open_land(track: &Track, p: Vec2) -> f32 {
     let (height, nearest) = track.terrain_height(p.x, p.y);
     if nearest > FAR_FROM_ROAD {
         return height;
