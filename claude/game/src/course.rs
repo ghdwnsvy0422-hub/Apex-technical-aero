@@ -144,6 +144,8 @@ pub struct Shore {
 pub struct Surroundings {
     pub kind: Kind,
     #[serde(default)]
+    pub runoff: Runoff,
+    #[serde(default)]
     pub dry: f32,
     #[serde(default)]
     pub watered: bool,
@@ -155,6 +157,36 @@ pub struct Surroundings {
     pub gantries_m: Vec<f32>,
     pub tunnel: Option<Tunnel>,
     pub shore: Option<Shore>,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Default, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Runoff {
+    pub paved: bool,
+    pub coat: Coat,
+    pub kerb: Kerb,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Default, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Coat {
+    #[default]
+    Bare,
+    Blue,
+    Stripes,
+    Aqua,
+    Green,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Default, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Kerb {
+    #[default]
+    RedWhite,
+    RedYellow,
+    BlueWhite,
+    RedWhiteBlue,
+    RedWhiteGreen,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]

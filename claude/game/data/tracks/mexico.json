@@ -154,6 +154,7 @@
   ],
   "surroundings": {
     "kind": "countryside",
+    "runoff": {"paved": true, "coat": "green", "kerb": "red_white_green"},
     "dry": 0.1,
     "stands": [
       {"at_m": 89, "length_m": 90, "gap_m": 6.0, "rows": 21, "side": "left"},

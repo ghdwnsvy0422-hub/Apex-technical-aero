@@ -18,6 +18,7 @@ struct Frame {
   shades: array<mat4x4f, 4>,
   cover: array<vec4f, 12>,
   hall: vec4f,
+  runoff: vec4f,
 }
 
 struct Lamp {

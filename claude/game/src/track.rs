@@ -839,7 +839,7 @@ impl Track {
         if sample.runoff[side] < 0.35 || a > sample.barrier[side] {
             return Surface::Grass;
         }
-        if a < self.half_width + 6.5 {
+        if self.surroundings.runoff.paved || a < self.half_width + 6.5 {
             Surface::Asphalt
         } else {
             Surface::Gravel

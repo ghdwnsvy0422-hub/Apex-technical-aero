@@ -186,6 +186,7 @@
   ],
   "surroundings": {
     "kind": "countryside",
+    "runoff": {"paved": true, "coat": "blue", "kerb": "blue_white"},
     "dry": 0.85,
     "watered": true,
     "stands": [

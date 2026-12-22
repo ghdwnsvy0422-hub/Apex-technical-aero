@@ -289,6 +289,55 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   return band(p, 0.0, duty * period, width) + band(p, period, period + duty * period, width);
 }
 
+struct Palette {
+  first: vec3f,
+  behind: vec3f,
+  striped: bool,
+}
+
+fn kerb_palette() -> Palette {
+  let red = vec3f(0.43, 0.030, 0.020);
+  switch i32(frame.runoff.z + 0.5) {
+    case 1: { return Palette(red, vec3f(0.022, 0.088, 0.036), false); }
+    case 2: { return Palette(vec3f(0.030, 0.105, 0.36), vec3f(0.030, 0.105, 0.36), true); }
+    case 3: { return Palette(red, vec3f(0.030, 0.062, 0.24), true); }
+    default: { return Palette(red, vec3f(0.022, 0.088, 0.036), false); }
+  }
+}
+
+fn second_tint(s_along: f32) -> vec3f {
+  let white = vec3f(0.62, 0.60, 0.56);
+  let turn = fract(floor(s_along / 2.4) * 0.5) > 0.25;
+  switch i32(frame.runoff.z + 0.5) {
+    case 1: { return vec3f(0.66, 0.43, 0.035); }
+    case 3: { return select(white, vec3f(0.040, 0.080, 0.30), turn); }
+    case 4: { return select(white, vec3f(0.030, 0.20, 0.065), turn); }
+    default: { return white; }
+  }
+}
+
+fn coated(a: f32, s_along: f32, kerb_edge: f32, barrier: f32, street: bool, pw: f32) -> f32 {
+  let first = select(kerb_edge + 2.6, kerb_edge - 0.9, street);
+  return band(a, first, barrier - select(2.2, 0.5, street), pw + 0.02);
+}
+
+fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
+  switch i32(frame.runoff.y + 0.5) {
+    case 2: {
+      let place = fract((a - s_along * 0.16) / 9.0) * 3.0;
+      let soft = clamp(width * 0.33, 0.004, 0.5);
+      let red = vec3f(0.29, 0.026, 0.024);
+      let white = vec3f(0.50, 0.50, 0.48);
+      let blue = vec3f(0.024, 0.045, 0.145);
+      let near = mix(mix(blue, white, smoothstep(1.4 - soft, 1.4 + soft, place)), red, smoothstep(1.7 - soft, 1.7 + soft, place));
+      return mix(near, blue, smoothstep(3.0 - soft, 3.0, place));
+    }
+    case 3: { return vec3f(0.045, 0.245, 0.260); }
+    case 4: { return vec3f(0.026, 0.098, 0.046); }
+    default: { return vec3f(0.024, 0.070, 0.205); }
+  }
+}
+
 @fragment fn ground_fragment(in: GroundOut) -> @location(0) vec4f {
   let n = normalize(in.normal);
   let d = in.path.x;
@@ -331,11 +380,12 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   let frayed = (noise(in.world.xz * 2.3) - 0.5) * 0.22 + (noise(in.world.xz * 9.0) - 0.5) * 0.10;
   let is_road = 1.0 - smoothstep(half_width - pw, half_width + pw, a);
   let paved_runoff = smoothstep(0.30, 0.40, runoff + (noise(in.world.xz * 0.8) - 0.5) * 0.06);
-  let runoff_limit = 14.0 + (noise(vec2f(s_along * 0.05, 2.0)) - 0.5) * 0.4;
+  let all_paved = frame.runoff.x > 0.5;
+  let runoff_limit = select(14.0 + (noise(vec2f(s_along * 0.05, 2.0)) - 0.5) * 0.4, max(barrier - 1.1, 14.0), all_paved);
   let street_side = select(0.0, 1.0 - smoothstep(barrier + 0.3 - pw, barrier + 0.3 + pw, a), street);
   let in_asphalt = max(max(paved_runoff * (1.0 - smoothstep(runoff_limit - pw, runoff_limit + pw, a)), step(0.5, pit)), street_side);
   let ragged = (layered_noise(in.world.xz * 1.6) - 0.5) * 1.1;
-  let in_gravel = select(1.0, 0.0, street) * paved_runoff * smoothstep(runoff_limit - pw, runoff_limit + pw, a) * (1.0 - smoothstep(barrier - 1.4, barrier - 1.1, a + ragged));
+  let in_gravel = select(1.0, 0.0, street || all_paved) * paved_runoff * smoothstep(runoff_limit - pw, runoff_limit + pw, a) * (1.0 - smoothstep(barrier - 1.4, barrier - 1.1, a + ragged));
   let in_kerb = smoothstep(half_width - pw, half_width + pw, a) * (1.0 - smoothstep(kerb_edge - pw, kerb_edge + pw, a)) * smoothstep(0.02, 0.06, kerb);
 
   let beyond = a - barrier;
@@ -374,11 +424,20 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
     let painted = band(a, kerb_edge + 0.35, kerb_edge + 1.75, pw) * in_asphalt * step(0.05, kerb) * (1.0 - step(0.5, pit)) * select(1.0, 0.0, street);
     let chipped = smoothstep(0.28, 0.60, layered_noise(uv * vec2f(3.1, 1.3)) + 0.12 - worn.x * 0.6);
     let slant = segment_mask(s_along + a * 1.0, 3.2, 0.5, max(length_width + pw, 0.004));
-    let tint = mix(vec3f(0.035, 0.085, 0.27), vec3f(0.52, 0.52, 0.50), slant);
+    let palette = kerb_palette();
+    let tint = mix(palette.behind, select(palette.behind * 0.9, vec3f(0.52, 0.52, 0.50), palette.striped), slant);
     r.albedo = mix(r.albedo, tint * mix(0.75, 1.05, layered_noise(uv * 1.7)), painted * chipped * 0.92);
     r.roughness = mix(r.roughness, 0.55, painted * chipped);
+    let coat = select(1.0, 0.0, frame.runoff.y < 0.5) * in_asphalt * (1.0 - step(0.5, pit)) * coated(a, s_along, kerb_edge, barrier, street, pw);
+    if (coat > 0.0) {
+      let shine = grey(r.albedo) / 0.10;
+      let bare = smoothstep(0.30, 0.52, layered_noise(uv * vec2f(1.9, 0.8)) + 0.10 - worn.x * 0.5);
+      let fresh = coat_colour(a, s_along, pw + 0.16 * length_width) * clamp(shine, 0.6, 1.5) * mix(0.78, 1.06, layered_noise(uv * 0.13));
+      r.albedo = mix(r.albedo, fresh, coat * mix(0.45, 0.94, bare));
+      r.roughness = mix(r.roughness, 0.62, coat * bare);
+    }
     s = lay(s, r, paved);
-    let grit = select(1.0, 0.0, street) * (1.0 - is_road) * smoothstep(runoff_limit - 1.6, runoff_limit, a) * step(pit, 0.5);
+    let grit = select(1.0, 0.0, street || all_paved) * (1.0 - is_road) * smoothstep(runoff_limit - 1.6, runoff_limit, a) * step(pit, 0.5);
     let scatter = smoothstep(0.62, 0.70, noise(in.world.xz * 21.0)) * grit * near;
     s.albedo = mix(s.albedo, vec3f(0.27, 0.225, 0.165), scatter);
   }
@@ -412,7 +471,7 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
     let ridge_near = exp(-length_width * 14.0);
     let ramp = smoothstep(0.0, 0.72, period) * (1.0 - smoothstep(0.80, 1.0, period));
     let crest = smoothstep(0.55, 0.78, period) * (1.0 - smoothstep(0.80, 0.92, period));
-    let faded = mix(vec3f(0.62, 0.60, 0.56), vec3f(0.43, 0.030, 0.020), filtered);
+    let faded = mix(second_tint(s_along), kerb_palette().first, filtered);
     var colour = mix(faded, faded * 0.72 + vec3f(0.05, 0.045, 0.04), layered_noise(uv * vec2f(0.8, 0.3)));
     colour = mix(colour, vec3f(0.235, 0.222, 0.200) * clamp(grain, 0.5, 1.5), chips * 0.85);
     let used = smoothstep(0.30, 0.68, scuffed * 0.8 + (1.0 - across) * 0.24 + worn.x * 0.4);

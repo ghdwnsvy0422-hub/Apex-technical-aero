@@ -190,6 +190,7 @@
   ],
   "surroundings": {
     "kind": "countryside",
+    "runoff": {"paved": true},
     "dry": 1,
     "stands": [
       {"at_m": 287, "length_m": 186, "gap_m": 6.0, "rows": 22, "side": "left"},

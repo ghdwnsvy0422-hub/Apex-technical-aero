@@ -99,6 +99,7 @@ struct FrameData {
     shades: [Mat4; SHADED_CARS],
     cover: [Vec4; COVER],
     hall: Vec4,
+    runoff: Vec4,
 }
 
 #[repr(C)]
@@ -303,6 +304,7 @@ pub struct Renderer {
     guide_count: u32,
     paintwork: Paintwork,
     dressed: Option<(usize, Dress)>,
+    runoff: Vec4,
     hall: Vec4,
     pub share: f32,
     pub probing: bool,
@@ -1269,6 +1271,7 @@ impl Renderer {
             guide_count: 0,
             paintwork,
             dressed: None,
+            runoff: Vec4::new(track.surroundings.runoff.paved as u32 as f32, track.surroundings.runoff.coat as u32 as f32, track.surroundings.runoff.kerb as u32 as f32, 0.0),
             hall: hall::frame(track).origin.extend(track.surroundings.dry + if track.surroundings.watered { 4.0 } else { 0.0 }),
             share: 1.0,
             probing: false,
@@ -1729,6 +1732,7 @@ impl Renderer {
             shades,
             cover: self.cover,
             hall: self.hall,
+            runoff: self.runoff,
         };
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&data));
         for (buffer, matrix) in self.cascade_buffers.iter().zip(cascades) {

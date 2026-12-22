@@ -452,7 +452,7 @@ def main(name):
         "schema_version": 1, "id": name, "name": plan["title"], "type": "street" if plan["kind"] == "street" else "permanent",
         "width_m": plan["width"], "race_laps": plan["laps"], "sector_count": 3, "path": "PATH",
         **({"banks": plan["banks"]} if "banks" in plan else {}),
-        "surroundings": {"kind": plan["kind"], **{key: kept["surroundings"][key] for key in ("dry", "watered") if key in kept.get("surroundings", {})}, "stands": "STANDS", "screens": kept.get("surroundings", {}).get("screens", []), "gantries_m": kept.get("surroundings", {}).get("gantries_m", [])},
+        "surroundings": {"kind": plan["kind"], **{key: kept["surroundings"][key] for key in ("runoff", "dry", "watered") if key in kept.get("surroundings", {})}, "stands": "STANDS", "screens": kept.get("surroundings", {}).get("screens", []), "gantries_m": kept.get("surroundings", {}).get("gantries_m", [])},
         "pit": {**pit, **({"house": kept["pit"]["house"]} if "house" in (kept.get("pit") or {}) else {})} if pit else pit,
     }
     path = [[round(float(v), 2) for v in mark] for mark in marks]

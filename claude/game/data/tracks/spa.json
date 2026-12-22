@@ -243,6 +243,7 @@
   ],
   "surroundings": {
     "kind": "countryside",
+    "runoff": {"kerb": "red_yellow"},
     "dry": -0.25,
     "stands": [
       {"at_m": 475, "length_m": 102, "gap_m": 6.0, "rows": 18, "side": "left"},
