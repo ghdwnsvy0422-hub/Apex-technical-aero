@@ -103,7 +103,7 @@ fn closed(line: &[Vec2]) -> bool {
     line.len() > 3 && line[0].distance(line[line.len() - 1]) < 0.1
 }
 
-pub fn build(track: &Track, city: &City) -> Street {
+pub fn build(track: &Track, city: &City, footings: &[Berth]) -> Street {
     let mut builder = Builder::new(track, city);
     for (i, block) in city.blocks.iter().enumerate() {
         builder.building(i, block);
@@ -111,7 +111,7 @@ pub fn build(track: &Track, city: &City) -> Street {
     builder.walls();
     builder.terraces();
     builder.piers();
-    let berths = builder.harbour();
+    let berths = builder.harbour(footings);
     builder.palms();
     builder.bustle();
     let lamps = builder.tunnel();
@@ -732,7 +732,7 @@ impl Builder<'_> {
         }
     }
 
-    fn harbour(&mut self) -> Vec<Berth> {
+    fn harbour(&mut self, footings: &[Berth]) -> Vec<Berth> {
         let city = self.city;
         let mut berths: Vec<Berth> = Vec::new();
         let mut lines: Vec<(&Vec<Vec2>, bool)> = city.piers.iter().filter(|p| p.len() < 4 || p[0].distance(p[p.len() - 1]) > 0.1).map(|p| (p, true)).collect();
@@ -757,9 +757,10 @@ impl Builder<'_> {
                         let hull: Vec<Vec2> = (0..=8).flat_map(|k| [-0.5, 0.0, 0.5].map(|x| (k, x))).map(|(k, x)| berth.centre + ahead * length * (k as f32 / 8.0 - 0.5) + ahead.perp() * beam * x).collect();
                         let afloat = hull.iter().all(|p| city.sea(p.x, p.y) > 0.7);
                         let free = berths.iter().all(|other| other.centre.distance(berth.centre) > (other.length + length) * 0.6 || !other.touches(&Berth { beam: beam + 0.8, ..berth }));
+                        let clear = !footings.iter().any(|footing| footing.touches(&Berth { length: length + 1.0, beam: beam + 1.6, ..berth }));
                         let docked = city.piers.iter().any(|p| closed(p) && crate::city::inside(p, berth.centre));
                         let open = !docked && city.piers.iter().all(|p| p.windows(2).all(|s| hull.iter().all(|h| segment_distance(s[0], s[1], *h) > PIER_HALF + 0.3)));
-                        (afloat && free && open).then_some(berth)
+                        (afloat && free && clear && open).then_some(berth)
                     });
                     if let Some(berth) = found {
                         skip = berth.beam + self.random.range(0.9, 2.4) + if self.random.next() < 0.14 { 9.0 } else { 0.0 };

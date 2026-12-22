@@ -301,3 +301,51 @@ fn famous_houses_look_the_part() {
     let casino = copper.filter(|v| Vec2::new(v.pos[0], v.pos[2]).distance(Vec2::new(544.0, -457.0)) < 110.0).count();
     assert!(casino > 100, "{casino}");
 }
+
+#[test]
+fn posts_over_the_harbour_stand_on_a_footing() {
+    use material as m;
+    let (track, world) = monaco();
+    let city = city();
+    let near = |x: f32, z: f32, wide: f32, wanted: u32, low: f32, high: f32| {
+        world.props.iter().flat_map(|c| &c.vertices).any(|v| v.material == wanted && (v.pos[0] - x).hypot(v.pos[2] - z) < wide && v.pos[1] > low && v.pos[1] < high)
+    };
+    let mut wet = 0;
+    let mut bare = Vec::new();
+    let mut check = |x: f32, z: f32, what: String| {
+        if city.sea(x, z) > 0.2 {
+            wet += 1;
+            let corners = |b: &apex::street::Berth| b.outline();
+            let hit = world.berths.iter().any(|b| {
+                let ring = corners(b);
+                let centre = ring.iter().sum::<Vec2>() / 4.0;
+                let p = Vec2::new(x, z);
+                (0..4).all(|k| {
+                    let (a, c) = (ring[k], ring[(k + 1) % 4]);
+                    let normal = (c - a).perp().normalize();
+                    let out = if normal.dot(centre - a) > 0.0 { -normal } else { normal };
+                    out.dot(p - a) < 0.8
+                })
+            });
+            if hit || !near(x, z, 2.2, m::CONCRETE, -9.0, 0.1) {
+                bare.push(format!("{what} hit {hit}"));
+            }
+        }
+    };
+    for lamp in &world.lamps {
+        let at = |rise: f32| near(lamp.pos[0], lamp.pos[2], 0.2, m::STEEL, lamp.pos[1] - rise - 1.0, lamp.pos[1] - rise + 1.0);
+        if at(17.0) {
+            check(lamp.pos[0], lamp.pos[2], format!("mast {:.0} {:.0}", lamp.pos[0], lamp.pos[2]));
+        }
+    }
+    for k in 0..track.length as usize / 160 {
+        let s = 120.0 + k as f32 * 160.0;
+        let side = ((s / 160.0) as usize) % 2;
+        let sample = track.at(s);
+        let p = sample.pos + sample.right * if side == 0 { -1.0 } else { 1.0 } * (sample.barrier[side] + 5.8);
+        if near(p.x, p.z, 0.3, m::STEEL, p.y + 11.0, p.y + 15.0) {
+            check(p.x, p.z, format!("camera post {s}"));
+        }
+    }
+    assert!(wet > 0 && bare.is_empty(), "{wet} over water, bare: {bare:?}");
+}

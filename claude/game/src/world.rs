@@ -67,10 +67,10 @@ impl World {
     pub fn build(track: &Track) -> World {
         let mut ground = road_strip(track);
         ground.extend(if track.city.is_some() { crate::shore::ground(track) } else { terrain(track) });
-        let (mut props, mut lamps) = crate::props::build(track);
+        let (mut props, mut lamps, footings) = crate::props::build(track);
         let mut berths = Vec::new();
         if let Some(city) = &track.city {
-            let street = crate::street::build(track, city);
+            let street = crate::street::build(track, city, &footings);
             props.extend(street.props);
             props.extend(crate::landmarks::build(track, city));
             lamps.extend(street.lamps);

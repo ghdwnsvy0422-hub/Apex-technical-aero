@@ -13,7 +13,7 @@ fn dressed(floors: u32, roof: Roof, gate: Gate) -> Track {
 fn beside(track: &Track, keep: impl Fn(u32) -> bool) -> Vec<(f32, f32, f32)> {
     let pit = track.pit.as_ref().unwrap();
     let (from, long) = (pit.building_at_m, pit.garages as f32 * apex::course::GARAGE);
-    let (chunks, _) = apex::props::build(track);
+    let (chunks, ..) = apex::props::build(track);
     let mut seen = Vec::new();
     for vertex in chunks.iter().flat_map(|c| &c.vertices).filter(|v| keep(v.material)) {
         let found = track.locate(vertex.pos[0], vertex.pos[2], None);
@@ -67,7 +67,7 @@ fn every_roof_has_its_own_height_and_stays_off_the_lane() {
 fn every_gate_leaves_room_above_the_cars() {
     for gate in [Gate::Truss, Gate::Beam, Gate::Arch] {
         let track = dressed(2, Roof::Flat, gate);
-        let (chunks, _) = apex::props::build(&track);
+        let (chunks, ..) = apex::props::build(&track);
         let mut span = 0;
         for vertex in chunks.iter().flat_map(|c| &c.vertices) {
             let found = track.locate(vertex.pos[0], vertex.pos[2], None);
@@ -86,7 +86,7 @@ fn nothing_is_built_on_the_road() {
     let mut wrong = Vec::new();
     for (id, _) in BUNDLED {
         let track = Track::named(id).unwrap();
-        let (chunks, _) = apex::props::build(&track);
+        let (chunks, ..) = apex::props::build(&track);
         let mut seen: std::collections::BTreeMap<(u32, i32), usize> = Default::default();
         let cell = |x: f32, z: f32| ((x / 8.0).floor() as i32, (z / 8.0).floor() as i32);
         let paved: std::collections::HashSet<(i32, i32)> = track

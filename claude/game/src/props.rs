@@ -3,6 +3,7 @@ use crate::light::Lamp;
 use crate::gear::Kit;
 use crate::people::{distant, fan, figure, Pose, Who};
 use crate::mesh::{material as m, Bounds, Frame, Mesh};
+use crate::street::Berth;
 use crate::track::GARAGE_DOOR;
 use crate::track::{mix, value_noise, Sample, Track};
 use crate::world::{Chunk, Random};
@@ -25,6 +26,7 @@ struct Props<'a> {
     meshes: Vec<Mesh>,
     random: Random,
     edge: Option<f32>,
+    footings: Vec<Berth>,
 }
 
 impl Props<'_> {
@@ -719,6 +721,22 @@ impl Props<'_> {
         (0..60u32).map(|k| wanted + k.div_ceil(2) as f32 * if k % 2 == 0 { 1.0 } else { -1.0 }).find(free).unwrap_or(wanted)
     }
 
+    fn footing(&mut self, s: f32, frame: Frame, x: [f32; 2], half: f32) {
+        let Some(city) = &self.track.city else { return };
+        let wet = [-half, half].iter().any(|z| {
+            let p = frame.at(Vec3::new(x[1], 0.0, *z));
+            city.sea(p.x, p.z) > 0.0
+        });
+        if wet {
+            let bed = -frame.origin.y - 3.0;
+            let centre = frame.at(Vec3::X * (x[0] + x[1]) * 0.5);
+            self.footings.push(Berth { centre: Vec2::new(centre.x, centre.z), ahead: Vec2::new(frame.right.x, frame.right.z).normalize(), length: x[1] - x[0], beam: half * 2.0 });
+            let mesh = self.bucket(s);
+            mesh.block(frame, Vec3::new(x[0], bed, -half), Vec3::new(x[1], -0.02, half), m::CONCRETE);
+            mesh.block(frame, Vec3::new(x[0], -0.02, -half - 0.12), Vec3::new(x[1] + 0.12, 0.14, half + 0.12), m::CONCRETE);
+        }
+    }
+
     fn floodlights(&mut self) -> Vec<Lamp> {
         let track = self.track;
         let count = (track.length / POST_GAP).round() as usize;
@@ -742,8 +760,9 @@ impl Props<'_> {
                     (sample.pos + sample.right * sign * (reach - 1.7)).with_y(height + stand_roof(stand.rows) + 1.5)
                 }
                 None => {
-                    let (foot, _) = self.wall_point(s, side, 2.1);
+                    let (foot, sample) = self.wall_point(s, side, 2.1);
                     let top = foot + Vec3::Y * MAST;
+                    self.footing(s, Frame { origin: foot, right: sample.right * sign, back: -sample.tangent }, [-1.5, 0.7], 0.7);
                     let mesh = self.bucket(s);
                     mesh.rod(foot - Vec3::Y * 0.6, foot + Vec3::Y * 0.5, 0.30, 10, m::CONCRETE);
                     mesh.rod(foot, top, 0.14, 10, m::STEEL);
@@ -947,6 +966,7 @@ impl Props<'_> {
                     s += 160.0;
                     continue;
                 }
+                self.footing(s, frame, [-1.0, 4.7], 1.4);
                 let mesh = self.bucket(s);
                 let b = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
                 mesh.block(frame, b(0.8, -0.3, -1.1), b(2.8, 0.9, 1.1), m::DARK);
@@ -1122,12 +1142,13 @@ pub(crate) fn part(mesh: &Mesh, reach: f32, wanted: impl Fn(u32) -> bool) -> Chu
     Chunk { bounds: Bounds::around(vertices.iter().map(|v| &v.pos)), vertices, indices, from: 0.0, reach }
 }
 
-pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
+pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<Berth>) {
     let mut props = Props {
         track,
         meshes: vec![Mesh::default(); (track.length / 60.0) as usize],
         random: Random::new(11),
         edge: None,
+        footings: Vec::new(),
     };
     props.barriers();
     props.pit_lane();
@@ -1161,6 +1182,6 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
         })
         .filter(|chunk| !chunk.indices.is_empty())
         .collect();
-    (chunks, lamps)
+    (chunks, lamps, props.footings)
 }
 
