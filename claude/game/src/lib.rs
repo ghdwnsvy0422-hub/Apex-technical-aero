@@ -12,6 +12,7 @@ pub mod light;
 pub mod livery;
 pub mod marks;
 pub mod mesh;
+pub mod overpass;
 pub mod pads;
 pub mod plugs;
 pub mod props;

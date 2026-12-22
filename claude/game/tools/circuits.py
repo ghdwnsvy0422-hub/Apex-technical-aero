@@ -17,10 +17,13 @@ STOP = 9.0
 STAND_REACH = 75.0
 GARAGE = 7.0
 GARAGES = 44
+LEVEL_DECK = 24.0
+DIP = 140.0
+RISE = 300.0
 CIRCUITS = {
     "melbourne": {"title": "Albert Park Circuit", "length": 5278, "laps": 58, "width": 13, "relation": 280443, "clockwise": True, "kind": "countryside", "calm": 90, "floor": 2.2, "sea": 0, "least": 30},
     "shanghai": {"title": "Shanghai International Circuit", "length": 5451, "laps": 56, "width": 14, "relation": 2094941, "clockwise": True, "kind": "countryside", "calm": 120, "floor": 2.2, "sea": 0},
-    "suzuka": {"title": "Suzuka Circuit", "length": 5807, "laps": 53, "width": 12, "without": [183309794, 183391637], "start": (34.8431, 136.5407), "clockwise": True, "kind": "countryside"},
+    "suzuka": {"title": "Suzuka Circuit", "length": 5807, "laps": 53, "width": 12, "without": [183309794, 183391637], "start": (34.8431, 136.5407), "clockwise": True, "kind": "countryside", "overpass": 6.5},
     "bahrain": {"title": "Bahrain International Circuit", "length": 5412, "laps": 57, "width": 14, "relation": 284538, "start": (26.0325, 50.5106), "clockwise": True, "kind": "countryside", "calm": 50},
     "jeddah": {"title": "Jeddah Corniche Circuit", "length": 6174, "laps": 50, "width": 12, "without": [1121870473, 1257884704, 1257884703, 1359884764, 1359884765], "start": "pits", "pit": [1121870473], "clockwise": False, "kind": "street", "calm": 150, "floor": 2.2, "sea": 0},
     "miami": {"title": "Miami International Autodrome", "length": 5412, "laps": 57, "width": 13, "start": "pits", "clockwise": False, "kind": "street", "calm": 150, "floor": 2.2, "sea": 0},
@@ -385,6 +388,47 @@ def grandstands(data, spot, line, pit, width):
     return sorted(kept, key=lambda s: s["at_m"])
 
 
+def crossing(data, spot, line):
+    size = len(line)
+    best = (math.inf, 0, 0)
+    for i in range(size - 60):
+        gap = np.linalg.norm(line[i + 60:min(size, i + size - 60)] - line[i], axis=1)
+        k = int(np.argmin(gap))
+        best = min(best, (float(gap[k]), i, i + 60 + k))
+    gap, first, second = best
+    if gap > 1.5:
+        raise SystemExit("the road never crosses itself")
+    heading = lambda at: (line[(at + 2) % size] - line[at - 2]) / np.linalg.norm(line[(at + 2) % size] - line[at - 2])
+    found = []
+    for refs, tags in data.ways.values():
+        if tags.get("highway") != "raceway" or tags.get("bridge", "no") == "no" or int(tags.get("layer", 1)) < 1:
+            continue
+        a, b = (np.array(spot(ref)) for ref in (refs[0], refs[-1]))
+        away = np.linalg.norm((a + b) / 2 - line[first])
+        if away < 40:
+            along = (b - a) / np.linalg.norm(b - a)
+            found.append((float(away), [abs(float(np.dot(along, heading(at)))) for at in (first, second)]))
+    if not found:
+        raise SystemExit("the map has no bridge at the crossing")
+    likeness = min(found)[1]
+    if abs(likeness[0] - likeness[1]) < 0.2:
+        raise SystemExit("the map does not say which road is on the bridge")
+    return (second, first) if likeness[0] > likeness[1] else (first, second)
+
+
+def separate(height, lower, upper, gap):
+    size = len(height)
+    middle = (height[lower] + height[upper]) / 2
+    out = height.copy()
+    for at, level, reach, trend in ((lower, middle - gap / 2, DIP, 100), (upper, middle + gap / 2, RISE, 150)):
+        away = (np.arange(size) - at + size / 2) % size - size / 2
+        slope = (height[(at + trend) % size] - height[at - trend]) / (2 * trend)
+        share = 1 - np.clip((np.abs(away) - LEVEL_DECK) / (reach - LEVEL_DECK), 0, 1)
+        share = share ** 3 * (share * (share * 6 - 15) + 10)
+        out += share * (level + slope * away - height)
+    return out
+
+
 def datum(plan, height):
     return plan["sea"] if "sea" in plan else round(float(np.min(height))) - 12
 
@@ -394,6 +438,10 @@ def main(name):
     height = relief(name, plane.back(line))
     height = survey.soften(height, plan.get("calm", 32.0))
     height = np.maximum(height - datum(plan, height), plan.get("floor", -1e9))
+    if "overpass" in plan:
+        lower, upper = crossing(data, spot, line)
+        height = separate(height, lower, upper, plan["overpass"])
+        print("  road at", upper, "m crosses over the road at", lower, "m")
     marks = survey.resample(np.c_[line, height], survey.MARK_GAP)
     target = survey.ROOT / "data" / "tracks" / f"{name}.json"
     kept = json.loads(target.read_text()) if target.exists() else {}

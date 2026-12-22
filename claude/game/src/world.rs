@@ -112,13 +112,25 @@ fn lateral_stations(half: f32) -> Vec<f32> {
 }
 
 fn squeezed(track: &Track, i: usize, common: &[f32]) -> Vec<f32> {
+    let kept = common.iter().filter(|d| **d > track.half_width + KERB_WIDTH + 0.25).count();
     let reach = track.samples[i % track.samples.len()].reach;
     let first = track.half_width + KERB_WIDTH + 0.2;
     let place = |d: &f32| {
         let past = (d.abs() - first).max(0.0) / (STRIP - first);
         d.signum() * (d.abs().min(first) + past * (reach[(*d > 0.0) as usize] - first))
     };
-    common.iter().map(place).collect()
+    let mut stations: Vec<f32> = common.iter().map(place).collect();
+    let last = stations.len() - 1;
+    for side in 0..2 {
+        for (k, d) in track.wall_stations(i % track.samples.len(), side, first, kept).into_iter().flatten().enumerate() {
+            if side == 0 {
+                stations[kept - 1 - k] = -d;
+            } else {
+                stations[last + 1 - kept + k] = d;
+            }
+        }
+    }
+    stations
 }
 
 fn road_strip(track: &Track) -> Vec<Chunk<GroundVertex>> {
@@ -139,7 +151,7 @@ fn road_strip(track: &Track) -> Vec<Chunk<GroundVertex>> {
                     let height = if beyond { track.beside(i % rows, d) } else { track.profile(sample, d).0 };
                     return Vec3::new(p.x, height + if skirt { -6.0 } else { 0.02 }, p.z);
                 }
-                let (height, _) = track.profile(sample, d);
+                let height = track.verge(sample, d);
                 let sink = if d.abs() > 41.0 { 1.0 } else { -0.02 };
                 Vec3::new(p.x, height - sink, p.z)
             })
@@ -158,19 +170,20 @@ fn road_strip(track: &Track) -> Vec<Chunk<GroundVertex>> {
             let here = &positions[i % rows];
             for (c, &d) in stations(i).iter().enumerate() {
                 let side = (d > 0.0) as usize;
+                let banked = track.near_crossing(here[c].x, here[c].z, 110.0) && d.abs() > sample.barrier[side] + 0.3;
                 let along = ahead[c] - behind[c];
                 let outermost = if track.street { 1 } else { 0 };
                 let inner = c.clamp(outermost, columns - 1 - outermost);
                 let along = if inner == c { along } else { ahead[inner] - behind[inner] };
                 let across = here[(inner + 1).min(columns - 1 - outermost)] - here[inner.saturating_sub(1).max(outermost)];
-                let normal = across.cross(along).normalize();
+                let normal = if banked { track.bank_normal(sample, d) } else { across.cross(along).normalize() };
                 vertices.push(GroundVertex {
                     pos: here[c].into(),
                     normal: normal.into(),
                     path: [d, i as f32 * track.step, sample.line, sample.braking],
                     edge: [
                         sample.kerb[side],
-                        sample.runoff[side],
+                        if banked { 0.0 } else { sample.runoff[side] },
                         sample.barrier[side],
                         track.pit_share(sample, side),
                     ],
@@ -212,7 +225,13 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
                 for (k, cell) in slice.iter_mut().enumerate() {
                     let x = centre.x + warp(k % side);
                     let z = centre.z + warp(first + k / side);
-                    let (height, distance) = track.terrain_height(x, z);
+                    let (mut height, distance) = track.terrain_height(x, z);
+                    if distance < 36.0 && track.near_crossing(x, z, 75.0) {
+                        let gap = warp(first + k / side + 1) - warp(first + k / side);
+                        for (east, south) in [(-gap, 0.0), (gap, 0.0), (0.0, -gap), (0.0, gap), (-gap, -gap), (gap, gap), (-gap, gap), (gap, -gap)] {
+                            height = height.min(track.terrain_height(x + east, z + south).0);
+                        }
+                    }
                     let sink = if distance < 36.0 { 0.6 } else { 0.0 };
                     let shaded = smoothstep(0.44, 0.60, woodland(x, z)) * smoothstep(26.0, 60.0, distance);
                     *cell = (Vec3::new(x, height - sink, z), shaded);
@@ -284,7 +303,7 @@ fn open_ground(track: &Track, x: f32, z: f32, room: f32) -> Option<(f32, f32)> {
     if crate::props::in_front_of_stand(track, located.s, side) {
         clear += 26.0;
     }
-    (distance >= clear).then_some((height, distance - clear))
+    (distance >= clear && !track.roads_block(x, z, room)).then_some((height, distance - clear))
 }
 
 fn woodland(x: f32, z: f32) -> f32 {
@@ -365,11 +384,15 @@ fn grass(track: &Track) -> Vec<PlantPatch> {
         let bare = sample.kerb[side] > 0.05;
         let start = if bare { kerb + 1.45 } else { track.half_width + 0.25 };
         let a = start + random.next().powf(1.5) * 13.0;
-        let (height, surface) = track.profile(&sample, sign * a);
+        let (_, surface) = track.profile(&sample, sign * a);
         if surface != crate::track::Surface::Grass || (a - sample.barrier[side]).abs() < 0.12 {
             continue;
         }
         let p = sample.pos + sample.right * sign * a;
+        let height = track.verge(&sample, sign * a);
+        if track.near_crossing(p.x, p.z, 110.0) && (sample.runoff[side] > 0.3 && a < sample.barrier[side] || (0.0..1.3).contains(&(a - sample.barrier[side])) || a > sample.reach[side]) {
+            continue;
+        }
         let trimmed = if a < sample.barrier[side] - 0.35 { 1.0 } else { 2.4 };
         plants.push(Plant {
             pos: [p.x, height + 0.015, p.z],

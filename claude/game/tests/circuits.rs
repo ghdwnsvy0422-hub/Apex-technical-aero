@@ -75,9 +75,10 @@ fn a_banked_corner_leans_into_the_turn() {
     assert!(track.at(400.0).bank.abs() < 0.01);
 }
 
-const REAL: [(&str, f32, f32); 22] = [
+const REAL: [(&str, f32, f32); 23] = [
     ("melbourne", 5278.0, 1.0),
     ("shanghai", 5451.0, 1.0),
+    ("suzuka", 5807.0, 0.0),
     ("bahrain", 5412.0, 1.0),
     ("jeddah", 6174.0, -1.0),
     ("miami", 5412.0, -1.0),
