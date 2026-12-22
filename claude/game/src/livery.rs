@@ -1,0 +1,163 @@
+use crate::assets::{self, Ink};
+use crate::teams::{Layer, Season, Stamp, Team};
+use std::collections::HashMap;
+
+pub const HEADER: usize = 13;
+const SHEET: u32 = 4096;
+const ROW: u32 = 160;
+const CAPS: f32 = 96.0;
+const FONTS: [&str; 5] = ["bold", "wide", "slant", "narrow", "round"];
+const OPEN: [f32; 2] = [-9.0, 9.0];
+
+pub struct Paintwork {
+    pub ink: Ink,
+    pub data: Vec<[f32; 4]>,
+}
+
+struct Sheet {
+    ink: Ink,
+    fonts: HashMap<String, fontdue::Font>,
+    cells: HashMap<(String, String), [u32; 4]>,
+    pen: (u32, u32),
+}
+
+impl Sheet {
+    fn new() -> Result<Sheet, String> {
+        let fonts = FONTS
+            .iter()
+            .map(|name| Ok((name.to_string(), assets::font(&format!("font_{name}.ttf"))?)))
+            .collect::<Result<_, String>>()?;
+        Ok(Sheet { ink: Ink::new(SHEET, ROW), fonts, cells: HashMap::new(), pen: (0, 0) })
+    }
+
+    fn word(&mut self, text: &str, name: &str, squeeze: f32) -> Result<[u32; 4], String> {
+        let key = (text.to_string(), name.to_string());
+        if let Some(cell) = self.cells.get(&key) {
+            return Ok(*cell);
+        }
+        let font = self.fonts.get(name).ok_or(format!("unknown font {name}"))?;
+        let size = CAPS * 100.0 / font.metrics('H', 100.0).height as f32;
+        let mut pen = 8.0;
+        let mut glyphs = Vec::new();
+        for c in text.chars() {
+            let (metrics, coverage) = font.rasterize(c, size);
+            let top = ROW as f32 * 0.5 + CAPS * 0.5 - metrics.ymin as f32 - metrics.height as f32;
+            glyphs.push((pen + metrics.xmin as f32, top, metrics.width, coverage));
+            pen += metrics.advance_width * squeeze;
+        }
+        let end = glyphs.iter().map(|(x, _, w, _)| x + *w as f32).fold(pen, f32::max);
+        let width = (end + 8.0).ceil() as u32;
+        if self.pen.0 + width > SHEET {
+            self.pen = (0, self.pen.1 + ROW);
+            self.ink.grow(self.pen.1 + ROW);
+        }
+        let (x, y) = self.pen;
+        for (left, top, w, coverage) in glyphs.iter().filter(|g| g.2 > 0) {
+            self.ink.stamp(x as i32 + *left as i32, y as i32 + *top as i32, *w, coverage);
+        }
+        self.pen.0 += width;
+        let cell = [x, y, width, ROW];
+        self.cells.insert(key, cell);
+        Ok(cell)
+    }
+}
+
+pub fn colour(hex: &str) -> Result<[f32; 3], String> {
+    let value = u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| format!("bad colour {hex}"))?;
+    Ok([16, 8, 0].map(|shift| {
+        let c = (value >> shift & 255) as f32 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    }))
+}
+
+fn with(rgb: [f32; 3], w: f32) -> [f32; 4] {
+    [rgb[0], rgb[1], rgb[2], w]
+}
+
+fn pack_layer(layer: &Layer) -> Result<[[f32; 4]; 5], String> {
+    let part = match layer.part.as_deref() {
+        None | Some("body") => 0.0,
+        Some("front_wing") => 1.0,
+        Some("rear_wing") => 2.0,
+        Some("all") => 3.0,
+        Some(other) => return Err(format!("unknown part {other}")),
+    };
+    let [x, y, z] = [layer.x, layer.y, layer.z].map(|range| range.unwrap_or(OPEN));
+    let centre = layer.centre.unwrap_or_default();
+    Ok([
+        with(colour(&layer.colour)?, layer.metal),
+        with(layer.plane, layer.disc),
+        [layer.lo, layer.hi, part, if layer.sided { 1.0 } else { 0.0 }],
+        [x[0], x[1], y[0], y[1]],
+        [z[0], z[1], centre[0], centre[1]],
+    ])
+}
+
+fn pack_stamp(stamp: &Stamp, number: u32, sheet: &mut Sheet) -> Result<[[f32; 4]; 5], String> {
+    let text = if stamp.text == "#" { number.to_string() } else { stamp.text.clone() };
+    let cell = sheet.word(&text, &stamp.font, stamp.squeeze)?;
+    let view = match stamp.view.as_str() {
+        "side" => 0.0,
+        "top" => 1.0,
+        "front" => 2.0,
+        other => return Err(format!("unknown view {other}")),
+    };
+    let half = stamp.height * ROW as f32 / CAPS * 0.5;
+    let (sin, cos) = stamp.tilt.to_radians().sin_cos();
+    let [x, z] = [stamp.x, stamp.z].map(|range| range.unwrap_or(OPEN));
+    Ok([
+        with(colour(&stamp.colour)?, view),
+        [stamp.at[0], stamp.at[1], half * cell[2] as f32 / ROW as f32, half],
+        [cos, sin, x[0], x[1]],
+        [z[0], z[1], 0.0, 0.0],
+        cell.map(|v| v as f32),
+    ])
+}
+
+fn pack_car(team: &Team, driver: usize, marks: &[String; 2], sheet: &mut Sheet, tail: &mut Vec<[f32; 4]>, base: usize) -> Result<Vec<[f32; 4]>, String> {
+    let paint = &team.paint;
+    let first_layer = base + tail.len();
+    for layer in &paint.layers {
+        tail.extend(pack_layer(layer)?);
+    }
+    let first_stamp = base + tail.len();
+    for stamp in &paint.decals {
+        tail.extend(pack_stamp(stamp, team.drivers[driver].number, sheet)?);
+    }
+    let mut head = vec![
+        with(colour(&paint.base)?, paint.metal),
+        [paint.coat, first_layer as f32, paint.layers.len() as f32, first_stamp as f32],
+        [paint.decals.len() as f32, driver as f32, 0.0, 0.0],
+        with(colour(&paint.halo)?, 0.0),
+        with(colour(&paint.accent)?, 0.0),
+        with(colour(&paint.wheel)?, 0.0),
+        with(colour(&paint.suit)?, 0.0),
+    ];
+    for hex in &team.drivers[driver].helmet {
+        head.push(with(colour(hex)?, 0.0));
+    }
+    for text in marks {
+        head.push(sheet.word(text, "slant", 1.0)?.map(|v| v as f32));
+    }
+    Ok(head)
+}
+
+impl Paintwork {
+    pub fn build(season: &Season) -> Result<Paintwork, String> {
+        let mut sheet = Sheet::new()?;
+        let base = season.teams.len() * 2 * HEADER;
+        let (mut data, mut tail) = (Vec::new(), Vec::new());
+        for team in &season.teams {
+            if team.drivers.len() != 2 {
+                return Err(format!("{} needs two drivers", team.name));
+            }
+            for driver in 0..2 {
+                let head = pack_car(team, driver, &season.tyre_marks, &mut sheet, &mut tail, base).map_err(|e| format!("{}: {e}", team.name))?;
+                assert_eq!(head.len(), HEADER);
+                data.extend(head);
+            }
+        }
+        data.extend(tail);
+        Ok(Paintwork { ink: sheet.ink, data })
+    }
+}

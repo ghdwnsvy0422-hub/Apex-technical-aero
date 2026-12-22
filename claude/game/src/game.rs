@@ -174,6 +174,7 @@ impl Game {
             braking: if self.car.controls.brake > 0.05 { 1.0 } else { 0.0 },
             team: self.team,
             driver: self.driver,
+            compound: 0.0,
         }
     }
 
@@ -246,6 +247,7 @@ pub fn parade(game: &Game, count: usize) -> Vec<CarView> {
             braking: 0.0,
             team: (game.team + k / 2 + k % 2) % 11,
             driver: k % 2,
+            compound: (k % 5 % 3) as f32,
         });
     }
     cars

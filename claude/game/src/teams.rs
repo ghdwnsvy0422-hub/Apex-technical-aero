@@ -70,6 +70,61 @@ impl Default for Shape {
     }
 }
 
+fn one() -> f32 {
+    1.0
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layer {
+    pub colour: String,
+    #[serde(default)]
+    pub metal: f32,
+    pub plane: [f32; 3],
+    pub lo: f32,
+    pub hi: f32,
+    pub x: Option<[f32; 2]>,
+    pub y: Option<[f32; 2]>,
+    pub z: Option<[f32; 2]>,
+    pub part: Option<String>,
+    #[serde(default)]
+    pub sided: bool,
+    pub centre: Option<[f32; 2]>,
+    #[serde(default)]
+    pub disc: f32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stamp {
+    pub text: String,
+    pub font: String,
+    pub view: String,
+    pub at: [f32; 2],
+    pub height: f32,
+    pub colour: String,
+    #[serde(default)]
+    pub tilt: f32,
+    #[serde(default = "one")]
+    pub squeeze: f32,
+    pub x: Option<[f32; 2]>,
+    pub z: Option<[f32; 2]>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Paint {
+    pub base: String,
+    #[serde(default)]
+    pub metal: f32,
+    pub coat: f32,
+    pub halo: String,
+    pub accent: String,
+    pub wheel: String,
+    pub suit: String,
+    pub layers: Vec<Layer>,
+    pub decals: Vec<Stamp>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Driver {
     pub name: String,
@@ -86,12 +141,15 @@ pub struct Team {
     pub power_unit: String,
     #[serde(default)]
     pub shape: Shape,
+    #[serde(flatten)]
+    pub paint: Paint,
     pub drivers: Vec<Driver>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Season {
     pub season: u32,
+    pub tyre_marks: [String; 2],
     pub teams: Vec<Team>,
 }
 

@@ -619,6 +619,12 @@ void build_details(Mesh& mesh) {
       float z = 0.280f + 0.068f * float(i);
       float centre = pod_middle(z, 0.02f);
       float reach = (pod_middle(z, 0.36f) - centre) * 2.0f;
+      bool steep = false;
+      for (float u : {-0.5f, 0.0f, 0.5f}) {
+        V3 hit = drop_onto(body_field, {side * (centre + u * reach), 0.90f, z}, {0, -1, 0}, 0.7f);
+        steep = steep || normalize(field_normal(body_field, hit, 0.004f)).y < 0.74f;
+      }
+      if (steep) continue;
       auto strip = [&](float lift_front, float lift_back, float shift, uint32_t material) {
         panel(mesh, 3, 14, 0.0022f, material, [&](float u, float v) {
           float x = centre + (u - 0.5f) * reach;

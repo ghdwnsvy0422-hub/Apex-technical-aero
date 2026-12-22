@@ -30,6 +30,8 @@ struct Frame {
 @group(0) @binding(12) var tree_normal: texture_2d<f32>;
 
 @group(0) @binding(13) var sky_map: texture_2d<f32>;
+@group(0) @binding(15) var words: texture_2d<f32>;
+@group(0) @binding(16) var<storage, read> paint: array<vec4f>;
 
 const PI: f32 = 3.14159265;
 

@@ -1,4 +1,5 @@
 use crate::assets::{self, Ink, Pixels, Sky};
+use crate::livery::Paintwork;
 use crate::hud::{Hud, HudVertex};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
 use crate::sim::wheel_centre;
@@ -98,6 +99,7 @@ pub struct CarView {
     pub braking: f32,
     pub team: usize,
     pub driver: usize,
+    pub compound: f32,
 }
 
 pub struct Scene<'a> {
@@ -162,6 +164,7 @@ struct Shared {
     tiled: Sampler,
     clamped: Sampler,
     textures: Vec<TextureView>,
+    paint: Buffer,
     white: TextureView,
     blank_depth: TextureView,
     blank_shadow: TextureView,
@@ -483,6 +486,8 @@ fn shared_layout(device: &Device) -> BindGroupLayout {
         sampled(TextureViewDimension::D2, float),
         sampled(TextureViewDimension::D2, float),
         sampled(TextureViewDimension::D2, TextureSampleType::Depth),
+        sampled(TextureViewDimension::D2, float),
+        BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
     ];
     let entries: Vec<BindGroupLayoutEntry> = kinds
         .into_iter()
@@ -524,6 +529,8 @@ fn shared_group(device: &Device, layout: &BindGroupLayout, shared: &Shared, v: V
         view(&shared.textures[4]),
         view(&shared.textures[5]),
         view(v.depth),
+        view(&shared.textures[6]),
+        shared.paint.as_entire_binding(),
     ];
     let entries: Vec<BindGroupEntry> = resources
         .into_iter()
@@ -571,7 +578,7 @@ fn draw_to(encoder: &mut CommandEncoder, target: &TextureView, pipeline: &Render
     pass.draw(0..3, 0..1);
 }
 
-fn load_textures(device: &Device, queue: &Queue) -> Result<(Vec<TextureView>, Sky), String> {
+fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink) -> Result<(Vec<TextureView>, Sky), String> {
     let mut surfaces = Vec::new();
     let mut trees = Err(String::new());
     let mut sky = Err(String::new());
@@ -599,6 +606,7 @@ fn load_textures(device: &Device, queue: &Queue) -> Result<(Vec<TextureView>, Sk
             upload(device, queue, &[&tree_colour], TextureFormat::Rgba8UnormSrgb, false),
             upload(device, queue, &[&tree_normal], TextureFormat::Rgba8Unorm, false),
             sky_map.create_view(&Default::default()),
+            upload_ink(device, queue, paint_ink),
         ],
         sky,
     ))
@@ -606,7 +614,14 @@ fn load_textures(device: &Device, queue: &Queue) -> Result<(Vec<TextureView>, Sk
 
 impl Renderer {
     pub fn new(device: Device, queue: Queue, output: TextureFormat, world: &World, track_length: f32, quality: Quality) -> Result<Renderer, String> {
-        let (textures, sky) = load_textures(&device, &queue)?;
+        let season = Season::load()?;
+        let paintwork = Paintwork::build(&season)?;
+        let (textures, sky) = load_textures(&device, &queue, &paintwork.ink)?;
+        let paint = device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("paint"),
+            contents: bytemuck::cast_slice(&paintwork.data),
+            usage: BufferUsages::STORAGE,
+        });
         let sampler = |address, filter, anisotropy| {
             device.create_sampler(&SamplerDescriptor {
                 address_mode_u: address,
@@ -662,6 +677,7 @@ impl Renderer {
             tiled,
             clamped,
             textures,
+            paint,
             white: white.create_view(&Default::default()),
             blank_depth: blank.create_view(&Default::default()),
             blank_shadow: blank.create_view(&array_view),
@@ -826,7 +842,6 @@ impl Renderer {
             (1, BindingResource::TextureView(&glyph_view)),
             (2, BindingResource::Sampler(&shared.clamped)),
         ]);
-        let season = Season::load()?;
         let wheels = Mesh::wheels(&assets::folder().join("cache"));
         let car_spans = wheels.iter().enumerate().map(|(k, wheel)| (k, mesh_span(&device, wheel))).collect();
         let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
@@ -1058,7 +1073,7 @@ impl Renderer {
                 let slot = matrices.len();
                 let previous = old_body * car.body.inverse() * *wheel;
                 let spin = if car.spin > 45.0 { 1.0 } else { 0.0 };
-                write(slot, *wheel, previous, Vec4::new(spin, car.heat, 0.0, (car.team * 2 + car.driver) as f32));
+                write(slot, *wheel, previous, Vec4::new(spin, car.heat, car.compound, (car.team * 2 + car.driver) as f32));
                 matrices.push(*wheel);
                 draws.push((k, (slot as u64 * OBJECT_STRIDE) as u32, bounds));
             }

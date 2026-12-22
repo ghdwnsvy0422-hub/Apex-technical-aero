@@ -241,11 +241,16 @@ pub struct Ink {
 }
 
 impl Ink {
-    fn new(width: u32, height: u32) -> Ink {
+    pub fn new(width: u32, height: u32) -> Ink {
         Ink { width, height, data: vec![0; (width * height) as usize] }
     }
 
-    fn stamp(&mut self, x: i32, y: i32, w: usize, coverage: &[u8]) {
+    pub fn grow(&mut self, height: u32) {
+        self.height = height;
+        self.data.resize((self.width * height) as usize, 0);
+    }
+
+    pub fn stamp(&mut self, x: i32, y: i32, w: usize, coverage: &[u8]) {
         for (k, &value) in coverage.iter().enumerate() {
             let (px, py) = (x + (k % w) as i32, y + (k / w) as i32);
             if px >= 0 && py >= 0 && px < self.width as i32 && py < self.height as i32 {

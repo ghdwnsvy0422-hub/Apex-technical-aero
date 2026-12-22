@@ -480,7 +480,7 @@ impl Props<'_> {
                 ],
                 {
                     let v = (i / 4 % BOARD_COUNT) as f32;
-                    let (u1, u0) = ((i % 4) as f32 * 0.25, (i % 4) as f32 * 0.25 + 0.25);
+                    let (u1, u0) = (1.0 - (i % 4) as f32 * 0.25, 0.75 - (i % 4) as f32 * 0.25);
                     [Vec2::new(u1, v), Vec2::new(u0, v), Vec2::new(u0, v + 0.999), Vec2::new(u1, v + 0.999)]
                 },
                 m::BOARD,
