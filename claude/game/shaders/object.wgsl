@@ -250,7 +250,7 @@ fn coat_sample(px: vec2f, side: f32, inked: f32, lying: f32, dx: vec2f, dy: vec2
   if (lying > 0.01) {
     var spread = vec4f(0.0);
     for (var k = -4; k <= 4; k++) {
-      spread += textureSampleLevel(grounds, clamped, (px + vec2f(f32(k) * 3.0 * lying, 0.0)) / COAT_SIZE, layer, 1.5 * lying);
+      spread += textureSampleLevel(grounds, clamped, (px + vec2f(f32(k) * 2.0 * lying, 0.0)) / COAT_SIZE, layer, 1.0 * lying);
     }
     plain = spread / 9.0;
   }
