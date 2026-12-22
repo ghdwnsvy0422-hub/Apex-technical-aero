@@ -1,5 +1,7 @@
 use crate::track::{mix, smoothstep, Surface, Track};
+use crate::tyres::Tyres;
 use glam::{EulerRot, Mat3, Mat4, Quat, Vec3};
+use std::sync::LazyLock;
 
 pub const TICK: f32 = 1.0 / 240.0;
 pub const WHEELBASE: f32 = 3.40;
@@ -122,6 +124,10 @@ impl Wheel {
     pub fn brake_heat(&self) -> f32 {
         self.heat
     }
+
+    pub fn strain(&self) -> f32 {
+        (self.slip_ratio / *PEAK_RATIO).hypot(self.slip_angle / *PEAK_ANGLE)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +145,7 @@ pub struct Car {
     pub wing: f32,
     pub charge: f32,
     pub tow: f32,
+    pub tyres: Tyres,
     shift_timer: f32,
     cooldown: f32,
     hint: usize,
@@ -155,6 +162,13 @@ pub fn longitudinal_grip(slip: f32) -> f32 {
 
 pub fn lateral_grip(slip: f32) -> f32 {
     magic(slip, 23.0, 1.40, 0.60)
+}
+
+static PEAK_RATIO: LazyLock<f32> = LazyLock::new(|| peak(longitudinal_grip));
+static PEAK_ANGLE: LazyLock<f32> = LazyLock::new(|| peak(lateral_grip));
+
+fn peak(grip: fn(f32) -> f32) -> f32 {
+    (1..1000).map(|k| k as f32 * 0.001).max_by(|a, b| grip(*a).total_cmp(&grip(*b))).unwrap()
 }
 
 fn engine_torque(rpm: f32) -> f32 {
@@ -235,6 +249,7 @@ impl Car {
             wing: 0.0,
             charge: 1.0,
             tow: 0.0,
+            tyres: Tyres::default(),
             shift_timer: 0.0,
             cooldown: 0.0,
             hint: index,
@@ -456,7 +471,7 @@ impl Car {
         if demand.length() > 1.0 {
             demand = demand.normalize();
         }
-        let friction = TYRE_FRICTION * surface.grip();
+        let friction = TYRE_FRICTION * surface.grip() * self.tyres.grip(index);
         let limit = friction * REFERENCE_LOAD * (load / REFERENCE_LOAD).powf(LOAD_SENSITIVITY);
         let arrest = MASS * 0.25 * 0.5 * side_speed.abs() / TICK;
         let lateral = (demand.y * limit).clamp(-arrest, arrest);
@@ -472,6 +487,9 @@ impl Car {
             (stale * settled / slip_speed).clamp(-available, available)
         };
         wheel.sliding = (settled * settled + side_speed * side_speed).sqrt() * (load / REFERENCE_LOAD).min(2.0);
+        let rubbed = longitudinal.abs() * settled.abs() + lateral.abs() * side_speed.abs();
+        let strain = wheel.strain();
+        self.tyres.work(index, load, forward_speed.abs(), rubbed, strain);
         let plough = -along * surface.drag() * load * (forward_speed / 5.0).clamp(-1.0, 1.0);
         let total = up * load + along * longitudinal + across * lateral + plough;
         *force += total;

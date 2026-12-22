@@ -29,5 +29,6 @@ pub mod store;
 pub mod street;
 pub mod teams;
 pub mod track;
+pub mod tyres;
 pub mod window;
 pub mod world;

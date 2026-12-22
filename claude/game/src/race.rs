@@ -1,4 +1,4 @@
-use crate::rival::{Near, Pace, Rival};
+use crate::rival::{Ladder, Near, Pace, Rival};
 use crate::sim::{collide, Car, Controls, TICK};
 use crate::track::{smoothstep, Track};
 use std::sync::Arc;
@@ -61,9 +61,8 @@ fn tow(track: &Track, near: &[Near], me: usize) -> f32 {
 }
 
 fn paces(track: &Track, difficulty: f32, count: usize) -> Vec<Arc<Pace>> {
-    (0..count)
-        .map(|k| Arc::new(Pace::new(track, difficulty - k as f32 * SPREAD)))
-        .collect()
+    let ladder = Arc::new(Ladder::new(track));
+    (0..count).map(|k| Arc::new(ladder.pace(difficulty - k as f32 * SPREAD))).collect()
 }
 
 impl Race {
@@ -100,9 +99,10 @@ impl Race {
     }
 
     pub fn set_difficulty(&mut self, track: &Track, difficulty: f32) {
+        let paces = paces(track, difficulty, self.racers.len());
         let rivals = self.racers.iter_mut().filter_map(|r| r.rival.as_mut());
-        for (k, rival) in rivals.enumerate() {
-            rival.pace = Arc::new(Pace::new(track, difficulty - k as f32 * SPREAD));
+        for (rival, pace) in rivals.zip(paces) {
+            rival.pace = pace;
         }
     }
 
