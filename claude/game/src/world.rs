@@ -1,6 +1,6 @@
 use crate::marks::Marks;
 use crate::mesh::{Bounds, GroundVertex};
-use crate::track::{mix, smoothstep, value_noise, Track, KERB_WIDTH};
+use crate::track::{mix, smoothstep, value_noise, Track, KERB_WIDTH, STRIP};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
@@ -111,9 +111,19 @@ fn lateral_stations(half: f32) -> Vec<f32> {
     stations
 }
 
+fn squeezed(track: &Track, i: usize, common: &[f32]) -> Vec<f32> {
+    let reach = track.samples[i % track.samples.len()].reach;
+    let first = track.half_width + KERB_WIDTH + 0.2;
+    let place = |d: &f32| {
+        let past = (d.abs() - first).max(0.0) / (STRIP - first);
+        d.signum() * (d.abs().min(first) + past * (reach[(*d > 0.0) as usize] - first))
+    };
+    common.iter().map(place).collect()
+}
+
 fn road_strip(track: &Track) -> Vec<Chunk<GroundVertex>> {
     let common = lateral_stations(track.half_width);
-    let stations = |i: usize| if track.street { street_stations(track, i) } else { common.clone() };
+    let stations = |i: usize| if track.street { street_stations(track, i) } else { squeezed(track, i, &common) };
     let columns = stations(0).len();
     let rows = track.samples.len();
     let row = |i: usize| -> Vec<Vec3> {

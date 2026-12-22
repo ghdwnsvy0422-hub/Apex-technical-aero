@@ -273,7 +273,7 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   let paved_runoff = smoothstep(0.30, 0.40, runoff + (noise(in.world.xz * 0.8) - 0.5) * 0.06);
   let runoff_limit = 14.0 + (noise(vec2f(s_along * 0.05, 2.0)) - 0.5) * 0.4;
   let street_side = select(0.0, 1.0 - smoothstep(barrier + 0.3 - pw, barrier + 0.3 + pw, a), street);
-  let in_asphalt = max(max(paved_runoff * (1.0 - smoothstep(runoff_limit - pw, runoff_limit + pw, a)), step(0.5, pit) * step(0.0, d)), street_side);
+  let in_asphalt = max(max(paved_runoff * (1.0 - smoothstep(runoff_limit - pw, runoff_limit + pw, a)), step(0.5, pit)), street_side);
   let ragged = (layered_noise(in.world.xz * 1.6) - 0.5) * 1.1;
   let in_gravel = select(1.0, 0.0, street) * paved_runoff * smoothstep(runoff_limit - pw, runoff_limit + pw, a) * (1.0 - smoothstep(barrier - 1.4, barrier - 1.1, a + ragged));
   let in_kerb = smoothstep(half_width - pw, half_width + pw, a) * (1.0 - smoothstep(kerb_edge - pw, kerb_edge + pw, a)) * smoothstep(0.02, 0.06, kerb);

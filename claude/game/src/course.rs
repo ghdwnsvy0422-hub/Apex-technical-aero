@@ -22,9 +22,31 @@ const PATH_STEEPEST: f32 = 0.20;
 const PATH_ROOM: f32 = 0.6;
 const OVERPASS: f32 = 4.0;
 
-pub const BUNDLED: [(&str, &str); 2] = [
+pub const BUNDLED: [(&str, &str); 24] = [
     ("aurora_speedway", include_str!("../data/tracks/aurora_speedway.json")),
+    ("melbourne", include_str!("../data/tracks/melbourne.json")),
+    ("shanghai", include_str!("../data/tracks/shanghai.json")),
+    ("bahrain", include_str!("../data/tracks/bahrain.json")),
+    ("jeddah", include_str!("../data/tracks/jeddah.json")),
+    ("miami", include_str!("../data/tracks/miami.json")),
+    ("montreal", include_str!("../data/tracks/montreal.json")),
     ("monaco", include_str!("../data/tracks/monaco.json")),
+    ("barcelona", include_str!("../data/tracks/barcelona.json")),
+    ("spielberg", include_str!("../data/tracks/spielberg.json")),
+    ("silverstone", include_str!("../data/tracks/silverstone.json")),
+    ("spa", include_str!("../data/tracks/spa.json")),
+    ("budapest", include_str!("../data/tracks/budapest.json")),
+    ("zandvoort", include_str!("../data/tracks/zandvoort.json")),
+    ("monza", include_str!("../data/tracks/monza.json")),
+    ("madrid", include_str!("../data/tracks/madrid.json")),
+    ("baku", include_str!("../data/tracks/baku.json")),
+    ("singapore", include_str!("../data/tracks/singapore.json")),
+    ("austin", include_str!("../data/tracks/austin.json")),
+    ("mexico", include_str!("../data/tracks/mexico.json")),
+    ("interlagos", include_str!("../data/tracks/interlagos.json")),
+    ("las_vegas", include_str!("../data/tracks/las_vegas.json")),
+    ("lusail", include_str!("../data/tracks/lusail.json")),
+    ("yas_marina", include_str!("../data/tracks/yas_marina.json")),
 ];
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,6 +64,10 @@ pub enum Side {
 }
 
 impl Side {
+    fn right() -> Side {
+        Side::Right
+    }
+
     pub fn index(self) -> usize {
         (self == Side::Right) as usize
     }
@@ -129,11 +155,21 @@ pub struct Surroundings {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Pit {
+    #[serde(default = "Side::right")]
+    pub side: Side,
     pub from_m: f32,
     pub to_m: f32,
     pub building_at_m: f32,
     pub garages: usize,
     pub lane_speed_kph: f32,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Bank {
+    pub from_m: f32,
+    pub to_m: f32,
+    pub angle_deg: f32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -151,6 +187,8 @@ pub struct Course {
     pub segments: Vec<Segment>,
     #[serde(default)]
     pub path: Vec<[f32; 3]>,
+    #[serde(default)]
+    pub banks: Vec<Bank>,
     pub surroundings: Surroundings,
     pub pit: Option<Pit>,
 }
@@ -256,7 +294,13 @@ impl Course {
                 dense[k].lerp(dense[(k + 1) % dense.len()], t)
             })
             .collect();
-        Walk { points, banks: vec![0.0; count], end: dense[0] }
+        let banks = (0..count)
+            .map(|i| {
+                let s = i as f32 * length / count as f32;
+                self.banks.iter().filter(|b| s >= b.from_m && s <= b.to_m).map(|b| b.angle_deg.to_radians()).sum()
+            })
+            .collect();
+        Walk { points, banks, end: dense[0] }
     }
 
     pub fn walk(&self) -> Walk {
@@ -467,9 +511,9 @@ impl Course {
             if !on_lap(stand.at_m) || stand.length_m > length * 0.5 {
                 found.push(format!("stands의 {}번째 관중석이 트랙 밖에 있습니다. at_m {}는 한 바퀴 {length:.0} m 안이어야 합니다.", at + 1, stand.at_m));
             }
-            let inside_pit = self.pit.as_ref().is_some_and(|pit| stand.side == Side::Right && pit.from_m < stand.at_m + stand.length_m && stand.at_m < pit.to_m);
+            let inside_pit = self.pit.as_ref().is_some_and(|pit| stand.side == pit.side && pit.from_m < stand.at_m + stand.length_m && stand.at_m < pit.to_m);
             if inside_pit {
-                found.push(format!("stands의 {}번째 관중석이 pit과 겹칩니다. side를 left로 하거나 옮겨야 합니다.", at + 1));
+                found.push(format!("stands의 {}번째 관중석이 pit과 겹칩니다. side를 반대로 하거나 옮겨야 합니다.", at + 1));
             }
         }
         for (at, screen) in self.surroundings.screens.iter().enumerate() {
@@ -491,6 +535,11 @@ impl Course {
             let building = (pit.building_at_m, pit.building_at_m + pit.garages as f32 * GARAGE);
             if building.0 < pit.from_m || building.1 > pit.to_m {
                 found.push(format!("pit 건물이 {:.0}~{:.0} m를 차지해서 pit 구간 {}~{} m를 벗어납니다. garages나 building_at_m을 고쳐야 합니다.", building.0, building.1, pit.from_m, pit.to_m));
+            }
+        }
+        for (at, bank) in self.banks.iter().enumerate() {
+            if bank.from_m < 0.0 || bank.from_m >= bank.to_m || bank.to_m > length || !within(bank.angle_deg.abs(), (0.0, 20.0)) {
+                found.push(format!("banks의 {}번째 구간이 맞지 않습니다. 트랙 안이어야 하고 angle_deg는 20도까지만 됩니다.", at + 1));
             }
         }
         if let Some(tunnel) = self.surroundings.tunnel {

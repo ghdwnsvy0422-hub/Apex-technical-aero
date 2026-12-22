@@ -31,6 +31,14 @@ impl Props<'_> {
         Frame { origin, right: sample.right, back: -sample.tangent }
     }
 
+    fn pit_frame(&self, s: f32, d: f32) -> Frame {
+        if self.track.pit_side == 1 {
+            return self.frame(s, d);
+        }
+        let frame = self.frame(s, -d);
+        Frame { right: -frame.right, back: -frame.back, ..frame }
+    }
+
     fn wall_point(&self, s: f32, side: usize, extra: f32) -> (Vec3, Sample) {
         let sample = self.track.at(s);
         let sign = if side == 0 { -1.0 } else { 1.0 };
@@ -385,8 +393,8 @@ impl Props<'_> {
         let bay = crate::course::GARAGE;
         let bays = pit.garages;
         for i in 0..bays {
-            let s = pit.building_at_m + i as f32 * bay;
-            let frame = self.frame(s + bay * 0.5, self.track.pit_wall + 17.0);
+            let s = pit.building_at_m + if track.pit_side == 1 { i } else { bays - 1 - i } as f32 * bay;
+            let frame = self.pit_frame(s + bay * 0.5, self.track.pit_wall + 17.0);
             let half = bay * 0.5;
             let b = Vec3::new;
             let spare = bays - teams * 4;
@@ -449,7 +457,7 @@ impl Props<'_> {
             let yard = if track.street { 14.6 } else { 62.0 };
             mesh.panel([deck(14.0, half), deck(yard, half), deck(yard, -half), deck(14.0, -half)], m::PAVING);
             if i % 4 == 1 {
-                let stand = self.frame(s + bay * 0.5, self.track.pit_wall + 1.6);
+                let stand = self.pit_frame(s + bay * 0.5, self.track.pit_wall + 1.6);
                 self.pit_wall_desk(stand, s, team);
             }
             if i % 2 == 0 && !track.street {
@@ -634,10 +642,12 @@ impl Props<'_> {
     fn gantry(&mut self, s: f32, start: bool) {
         let half = self.track.half_width;
         let frame = self.frame(s, 0.0);
+        let pit_side = self.track.pit_side;
         let mesh = self.bucket(s);
         let b = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
-        let left = -half - 6.8;
-        let right = half + if start { 4.4 } else { 6.8 };
+        let close = |side: usize| if start && pit_side == side { 4.4 } else { 6.8 };
+        let left = -half - close(0);
+        let right = half + close(1);
         for x in [left, right] {
             for z in [-0.45, 0.45] {
                 mesh.rod(frame.at(b(x, -0.5, z)), frame.at(b(x, 7.6, z)), 0.11, 10, m::WHITE);

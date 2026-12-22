@@ -784,7 +784,7 @@ impl Builder<'_> {
         self.track.samples.iter().filter(|s| s.pit > 0.02).any(|s| {
             let away = p - flat(s.pos);
             let d = away.dot(flat(s.right));
-            d > 0.0 && d < self.track.pit_wall + 33.0 && away.dot(flat(s.tangent)).abs() < self.track.step * 2.0
+            (d > 0.0) as usize == self.track.pit_side && d.abs() < self.track.pit_wall + 33.0 && away.dot(flat(s.tangent)).abs() < self.track.step * 2.0
         })
     }
 
@@ -793,7 +793,7 @@ impl Builder<'_> {
         let sample = self.track.interpolated(located.index, located.blend);
         let side = (located.d > 0.0) as usize;
         let away = flat(sample.pos).distance(p);
-        let pit = side == 1 && sample.pit > 0.02 && away < 46.0;
+        let pit = self.track.pit_share(&sample, side) > 0.02 && away < 46.0;
         !pit && !self.in_pits(p) && !self.track.in_tunnel(located.s, 8.0) && away > sample.barrier[side] + room && !crate::props::in_front_of_stand(self.track, located.s, side) && self.city.sea(p.x, p.y) < -room - 0.4 && self.city.clear(p, room)
     }
 

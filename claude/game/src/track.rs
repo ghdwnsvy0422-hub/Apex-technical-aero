@@ -8,6 +8,7 @@ const PIT_GAP: f32 = 3.7;
 const STREET_PIT_GAP: f32 = 2.4;
 const PIT_REACH: f32 = 40.6;
 const OPEN_REACH: f32 = 9.0;
+pub const STRIP: f32 = 42.0;
 const STREET_ROOM: f32 = 2.4;
 const STREET_ESCAPE: f32 = 3.0;
 const GRAVITY: f32 = 9.81;
@@ -85,6 +86,8 @@ pub struct Track {
     pub city: Option<Arc<City>>,
     pub pit: Option<Pit>,
     pub pit_wall: f32,
+    pub pit_side: usize,
+    pub surveyed: bool,
     pub seaward: usize,
     pub half_width: f32,
     pub samples: Vec<Sample>,
@@ -127,6 +130,8 @@ impl Track {
         let walk = course.walk();
         let (mut points, mut banks, end) = (walk.points, walk.banks, walk.end);
         let street = course.is_street();
+        let surveyed = course.is_surveyed();
+        let fine = street || surveyed;
         let count = points.len();
         let gap = points[0] - end;
         for (i, point) in points.iter_mut().enumerate() {
@@ -137,7 +142,7 @@ impl Track {
             if axis == 1 {
                 blur(&mut column, if course.is_surveyed() { 6 } else { 30 }, 3);
             } else {
-                blur(&mut column, if street { 2 } else { 7 }, 2);
+                blur(&mut column, if fine { 2 } else { 7 }, 2);
             }
             for (point, value) in points.iter_mut().zip(column) {
                 point[axis] = value;
@@ -167,7 +172,7 @@ impl Track {
                 (a.x * b.z - a.z * b.x).clamp(-1.0, 1.0).asin() / (2.0 * step)
             })
             .collect();
-        blur(&mut curvature, if street { 2 } else { 4 }, 2);
+        blur(&mut curvature, if fine { 2 } else { 4 }, 2);
         for (sample, k) in samples.iter_mut().zip(curvature) {
             sample.curvature = k;
         }
@@ -177,6 +182,8 @@ impl Track {
             name: course.name,
             street,
             surroundings: course.surroundings,
+            pit_side: course.pit.as_ref().map_or(1, |pit| pit.side.index()),
+            surveyed,
             pit: course.pit,
             pit_wall: course.width_m * 0.5 + if street { STREET_PIT_GAP } else { PIT_GAP },
             seaward: 0,
@@ -192,8 +199,12 @@ impl Track {
         track
     }
 
+    fn fine(&self) -> bool {
+        self.street || self.surveyed
+    }
+
     fn plan_line(&mut self) {
-        let stride = if self.street { 2 } else { 4 };
+        let stride = if self.fine() { 2 } else { 4 };
         let coarse: Vec<usize> = (0..self.samples.len()).step_by(stride).collect();
         let n = coarse.len();
         let limit = self.half_width - LINE_MARGIN;
@@ -211,7 +222,7 @@ impl Track {
             }
         }
         let count = self.samples.len();
-        if self.street {
+        if self.fine() {
             self.straighten(&coarse, &mut offsets, limit);
         }
         let mut fine: Vec<f32> = (0..count)
@@ -259,7 +270,7 @@ impl Track {
                 2.0 * cross.abs() / (u.length() * v.length() * (c - a).length()).max(1e-3)
             })
             .collect();
-        let street = self.street;
+        let street = self.fine();
         let limit = |v: f32| if street { (STREET_GRIP + STREET_DOWNFORCE * v * v).min(2.6 * GRAVITY) } else { LATERAL_G * GRAVITY };
         let fastest = |k: f32| {
             let steady = if street { STREET_GRIP / (k - STREET_DOWNFORCE).max(1e-5) } else { f32::MAX };
@@ -331,7 +342,7 @@ impl Track {
                 sample.kerb[side] = smoothstep(0.0, 1.0, kerb[i]);
                 sample.runoff[side] = runoff[i];
                 sample.barrier[side] = mix(near, far, runoff[i]);
-                if let (1, Some(pit)) = (side, &self.pit) {
+                if let (true, Some(pit)) = (side == self.pit_side, &self.pit) {
                     let from = (s - pit.from_m + 60.0).rem_euclid(self.length) - 60.0;
                     let long = pit.to_m - pit.from_m;
                     let share = smoothstep(-20.0, 20.0, from) * (1.0 - smoothstep(long - 20.0, long + 20.0, from));
@@ -341,8 +352,10 @@ impl Track {
                 }
             }
         }
-        if self.street {
+        if self.street || self.surveyed {
             self.share_room();
+        } else {
+            self.samples.iter_mut().for_each(|sample| sample.reach = [STRIP; 2]);
         }
     }
 
@@ -356,7 +369,7 @@ impl Track {
             let neighbours: Vec<Option<(f32, usize, usize)>> = (0..n).map(|i| self.neighbour(i, sign, apart)).collect();
             let limit: Vec<f32> = (0..n)
                 .map(|i| {
-                    let mut room = neighbours[i].map_or(f32::MAX, |(away, _, _)| if away < 40.0 { away * 0.5 - 0.35 } else { f32::MAX });
+                    let mut room = neighbours[i].map_or(f32::MAX, |(away, _, _)| if away < 2.0 * STRIP { away * 0.5 - 0.35 } else { f32::MAX });
                     room = room.min(self.bend_room(i, sign) * 0.85);
                     room.min(self.dry_room(i, sign) - 0.6).min(self.built_room(i, sign) - 0.9)
                 })
@@ -374,13 +387,14 @@ impl Track {
             let reach: Vec<f32> = (0..n)
                 .map(|i| {
                     let sample = &self.samples[i];
-                    let pit = if side == 1 { sample.pit } else { 0.0 };
+                    let pit = self.pit_share(sample, side);
                     let own = sample.barrier[side] + 0.4;
-                    let wanted = mix(sample.barrier[side] + OPEN_REACH, PIT_REACH, pit);
+                    let open = if self.street { sample.barrier[side] + OPEN_REACH } else { STRIP };
+                    let wanted = mix(open, if self.street { PIT_REACH } else { STRIP }, pit);
                     let mut reach = wanted.min(self.bend_room(i, sign) * 0.92).min(self.dry_room(i, sign) - 0.1);
                     if let Some((away, other, facing)) = self.neighbour(i, sign, apart) {
                         let theirs = &self.samples[other];
-                        let their_pit = if facing == 1 { theirs.pit } else { 0.0 };
+                        let their_pit = self.pit_share(theirs, facing);
                         let share = if pit > 0.0 || their_pit > 0.0 { away - mix(theirs.barrier[facing] + 0.4, PIT_REACH, their_pit) } else { away * 0.5 };
                         reach = reach.min(share);
                     }
@@ -467,8 +481,8 @@ impl Track {
         if side == self.seaward && self.in_tunnel(s, 20.0) && signed.abs() < 90.0 {
             raw = raw.min(base - 1.0).max(0.9);
         }
-        if side == 1 && sample.pit > 0.5 {
-            return mix(base, raw, smoothstep(PIT_REACH, PIT_REACH + 6.0, signed));
+        if self.pit_share(sample, side) > 0.5 {
+            return mix(base, raw, smoothstep(PIT_REACH, PIT_REACH + 6.0, signed.abs()));
         }
         mix(base, raw, smoothstep(edge + 1.0, edge + OPEN_REACH, signed.abs()))
     }
@@ -617,7 +631,7 @@ impl Track {
     }
 
     pub fn pit_share(&self, sample: &Sample, side: usize) -> f32 {
-        if side == 1 {
+        if side == self.pit_side {
             sample.pit
         } else {
             0.0

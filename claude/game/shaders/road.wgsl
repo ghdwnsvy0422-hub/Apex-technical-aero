@@ -107,7 +107,7 @@ fn painted_lines(uv: vec2f, is_road: f32, pit: f32, pw: vec2f) -> f32 {
   let slot_x = abs(d - slot);
   paint = max(paint, on_grid * band(grid_from_line, 6.6, 6.78, pw.y) * step(slot_x, 1.45));
   paint = max(paint, on_grid * band(slot_x, 1.33, 1.45, pw.x) * band(grid_from_line, 5.7, 6.78, pw.y));
-  if (pit > 0.5 && d > 0.0) {
+  if (pit > 0.5) {
     paint = max(paint, band(a, 15.8, 15.95, pw.x));
     paint = max(paint, band(a, 23.6, 23.75, pw.x));
     let box_line = abs(fract(uv.y / 7.0) * 7.0 - 3.5);
