@@ -1,4 +1,5 @@
 use crate::probe::STAGES;
+use crate::radio::Message;
 use crate::cockpit::{lights, Readout};
 use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
@@ -64,6 +65,7 @@ pub struct Status<'a> {
     pub fps: Option<f32>,
     pub costs: Option<&'a [f32; STAGES.len()]>,
     pub note: Option<&'a str>,
+    pub radio: Option<&'a Message>,
     pub prompt: Option<&'a Prompt>,
     pub inside: bool,
     pub board: Option<&'a Board>,
@@ -178,6 +180,9 @@ impl Hud {
         if let Some(costs) = status.costs {
             self.stages(costs);
         }
+        if let Some(message) = status.radio {
+            self.radio(message, status.costs.is_some());
+        }
         if let Some(note) = status.note {
             let height = 40.0 * u * (size.x * 0.94 / self.width(note, 1, 40.0 * u)).min(1.0);
             self.text(note, size.x * 0.5, size.y * 0.24, 1, height, 0.5, WHITE);
@@ -254,6 +259,18 @@ impl Hud {
             let shown = value.map_or("-:--.---".to_string(), clock);
             self.text(&shown, x + 248.0 * u, row, 0, 26.0 * u, 1.0, WHITE);
         }
+    }
+
+    fn radio(&mut self, message: &Message, lower: bool) {
+        let u = self.unit;
+        let height = 27.0 * u;
+        let w = self.width(&message.text, 1, height) + 48.0 * u;
+        let slide = (1.0 - message.age * 6.0).max(0.0) * w;
+        let (x, y) = (self.size.x - 24.0 * u - w + slide, if lower { 300.0 } else { 56.0 } * u);
+        self.rect(x, y, w, 84.0 * u, PANEL);
+        self.rect(x, y, 4.0 * u, 84.0 * u, AMBER);
+        self.text("ENGINEER", x + 24.0 * u, y + 28.0 * u, 0, 18.0 * u, 0.0, AMBER);
+        self.text(&message.text, x + 24.0 * u, y + 64.0 * u, 1, height, 0.0, WHITE);
     }
 
     fn stages(&mut self, costs: &[f32; STAGES.len()]) {

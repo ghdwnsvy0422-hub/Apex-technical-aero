@@ -1,3 +1,4 @@
+mod chime;
 mod contact;
 #[cfg(feature = "sound")]
 mod device;
@@ -10,12 +11,14 @@ mod synth;
 mod tone;
 mod voice;
 
+pub use chime::Chime;
 pub use scene::{Crowd, Cues, Ear, Mix, Scene, Seat, Source, State, Tyre, Walls, MOST_OTHERS, OWN};
 pub use stage::Stage;
 pub use synth::Synth;
 
 use crate::game::Game;
 use crate::sim::Car;
+use chime::Bell;
 use scene::FIELDS;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::{AcqRel, Relaxed}};
 use std::sync::mpsc::{channel, Sender};
@@ -67,6 +70,7 @@ pub struct Shared {
     mix: [AtomicU32; 5],
     muted: AtomicBool,
     away: AtomicBool,
+    rung: AtomicUsize,
 }
 
 impl Default for Shared {
@@ -76,6 +80,7 @@ impl Default for Shared {
             mix: Mix::default().parts().map(|part| AtomicU32::new(part.to_bits())),
             muted: AtomicBool::new(false),
             away: AtomicBool::new(false),
+            rung: AtomicUsize::new(0),
         }
     }
 }
@@ -87,6 +92,11 @@ impl Shared {
 
     pub fn show(&self, scene: &Scene) {
         self.post.send(scene);
+    }
+
+    pub fn ring(&self, chime: Chime) {
+        let count = self.rung.load(Relaxed) / Chime::ALL.len() + 1;
+        self.rung.store(count * Chime::ALL.len() + chime as usize, Relaxed);
     }
 
     pub fn mix(&self) -> Mix {
@@ -126,15 +136,35 @@ pub struct Player {
     gain: Ease,
     left: usize,
     fresh: usize,
+    bell: Bell,
+    rung: usize,
 }
 
 impl Player {
     pub fn new(rate: f32, shared: Arc<Shared>) -> Player {
         shared.post.take();
-        Player { synth: Synth::new(rate), shared, gain: Ease::new(rate, 0.030), left: 0, fresh: (rate * STALE_SECONDS) as usize }
+        let rung = shared.rung.load(Relaxed);
+        Player { bell: Bell::new(rate), rung, synth: Synth::new(rate), shared, gain: Ease::new(rate, 0.030), left: 0, fresh: (rate * STALE_SECONDS) as usize }
     }
 
     pub fn fill(&mut self, frames: &mut [[f32; 2]]) {
+        self.world(frames);
+        let rung = self.shared.rung.load(Relaxed);
+        let mix = self.shared.mix();
+        let loud = if self.shared.is_muted() || self.shared.away.load(Relaxed) { 0.0 } else { mix.master * mix.effects };
+        if std::mem::replace(&mut self.rung, rung) != rung {
+            self.bell.ring(Chime::ALL[rung % Chime::ALL.len()]);
+        }
+        for frame in frames {
+            if self.bell.is_quiet() {
+                break;
+            }
+            let sound = self.bell.next() * loud;
+            *frame = frame.map(|sample| (sample + sound).clamp(-1.0, 1.0));
+        }
+    }
+
+    fn world(&mut self, frames: &mut [[f32; 2]]) {
         let scene = self.shared.post.take();
         if scene.is_some() {
             self.left = self.fresh;
@@ -179,6 +209,10 @@ impl Sound {
 
     pub fn hear(&mut self, game: &Game) {
         self.shared.show(&self.stage.watch(game));
+    }
+
+    pub fn ring(&self, chime: Chime) {
+        self.shared.ring(chime);
     }
 
     pub fn mix(&self) -> Mix {

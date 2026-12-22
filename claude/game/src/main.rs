@@ -12,6 +12,7 @@ use apex::overlay::Overlay;
 use apex::profile::{Profile, Summary};
 use apex::assist::Aids;
 use apex::probe::STAGES;
+use apex::radio::Radio;
 use apex::shop::catalogue;
 use apex::pages::{stage, Standing, View as Pages};
 use apex::render::{Glass, Quality, Renderer, Scene};
@@ -247,10 +248,12 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         game.dress = shown.menu.trying(&game.dress);
     }
     let staged = shown.as_ref().is_some_and(|shown| !shown.menu.is_paused());
+    let mut radio = Radio::default();
     let frame = 1.0 / 60.0;
     let steps = if staged { 0 } else { (options.run / frame) as usize };
     for _ in 0..steps {
         game.advance(Controls::default(), frame);
+        radio.listen(&game, frame);
     }
     let mut held = Controls::default();
     for (controls, seconds) in &options.inputs {
@@ -258,6 +261,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         held = controls.unwrap_or_default();
         for _ in 0..(seconds / frame) as usize {
             game.advance(held, frame);
+            radio.listen(&game, frame);
         }
     }
     let moving = steps > 0 || !options.inputs.is_empty();
@@ -297,7 +301,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             renderer.hud.vertices.clear();
             if options.hud && shown.is_none() {
                 let board = game.board();
-                let status = Status { board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit };
+                let status = Status { board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit };
                 renderer.hud.build(room, &status);
             }
             renderer.render(&view, options.size, &Scene {

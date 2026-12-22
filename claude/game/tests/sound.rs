@@ -1,7 +1,7 @@
 use apex::game::Game;
 use apex::input::{Command, Keyboard};
 use apex::sim::{Car, Controls};
-use apex::sound::{Player, Shared, Sound, State, Synth, Tyre};
+use apex::sound::{Chime, Player, Shared, Sound, State, Synth, Tyre};
 use apex::track::{Surface, Track};
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -439,4 +439,21 @@ fn the_game_runs_with_or_without_a_sound_device() {
 #[test]
 fn k_turns_the_sound_off_and_on() {
     assert_eq!(Keyboard::default().press(KeyCode::KeyK), Some(Command::Mute));
+}
+
+#[test]
+fn menu_chimes_are_heard_without_a_race_and_end_quickly() {
+    for chime in Chime::ALL {
+        let shared = Arc::new(Shared::default());
+        let mut player = Player::new(RATE as f32, shared.clone());
+        assert_eq!(level(&listen(&mut player, &shared, 0.2, None)), 0.0);
+        shared.ring(chime);
+        let heard = listen(&mut player, &shared, 1.0, None);
+        assert!(level(&heard[..RATE / 20]) > 1e-3, "{chime:?}");
+        assert_eq!(level(&heard[RATE * 6 / 10..]), 0.0, "{chime:?}");
+        assert!(heard.iter().flatten().all(|sample| sample.abs() < 0.2), "{chime:?}");
+        shared.set_muted(true);
+        shared.ring(chime);
+        assert_eq!(level(&listen(&mut player, &shared, 0.5, None)), 0.0, "{chime:?}");
+    }
 }

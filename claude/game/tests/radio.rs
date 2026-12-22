@@ -1,0 +1,78 @@
+use apex::game::Game;
+use apex::radio::Radio;
+use apex::track::Track;
+
+const FRAME: f32 = 1.0 / 60.0;
+
+fn racing() -> (Game, usize) {
+    let mut game = Game::on(Track::aurora(), None);
+    game.autopilot = true;
+    game.begin(6, 40.0, 5, 3, false);
+    game.proceed();
+    (0..900).for_each(|_| game.advance(Default::default(), FRAME));
+    let player = game.race.as_ref().unwrap().player.unwrap();
+    (game, player)
+}
+
+fn heard(radio: &mut Radio, game: &Game, seconds: f32) -> Vec<String> {
+    (0..(seconds / FRAME) as usize).filter_map(|_| radio.listen(game, FRAME).then(|| radio.message().unwrap().text.clone())).collect()
+}
+
+fn spread(game: &mut Game) {
+    let length = game.track.length;
+    let race = game.race.as_mut().unwrap();
+    race.racers.iter_mut().enumerate().for_each(|(k, racer)| racer.distance = length * 1.5 + k as f32 * 500.0);
+}
+
+#[test]
+fn the_engineer_speaks_once_about_each_problem() {
+    let (mut game, player) = racing();
+    spread(&mut game);
+    let mut radio = Radio::default();
+    assert_eq!(heard(&mut radio, &game, 20.0), Vec::<String>::new());
+    game.race.as_mut().unwrap().racers[player].car.charge = 0.05;
+    let words = heard(&mut radio, &game, 30.0);
+    assert_eq!(words.len(), 1, "{words:?}");
+    assert!(words[0].contains("BATTERY"));
+    game.race.as_mut().unwrap().racers[player].car.charge = 0.8;
+    assert!(heard(&mut radio, &game, 5.0).is_empty());
+    game.race.as_mut().unwrap().racers[player].car.charge = 0.05;
+    assert_eq!(heard(&mut radio, &game, 30.0).len(), 1);
+}
+
+#[test]
+fn damage_comes_before_everything_else_and_messages_do_not_overlap() {
+    let (mut game, player) = racing();
+    spread(&mut game);
+    let mut radio = Radio::default();
+    heard(&mut radio, &game, 1.0);
+    let racer = &mut game.race.as_mut().unwrap().racers[player];
+    racer.car.charge = 0.05;
+    racer.car.damage.wing = 2;
+    assert!(radio.listen(&game, FRAME));
+    assert!(radio.message().unwrap().text.contains("DAMAGED"));
+    assert!(heard(&mut radio, &game, 5.0).is_empty());
+    let next = heard(&mut radio, &game, 10.0);
+    assert!(next.len() == 1 && next[0].contains("BATTERY"), "{next:?}");
+}
+
+#[test]
+fn a_close_car_is_named_and_places_are_reported() {
+    let (mut game, player) = racing();
+    spread(&mut game);
+    let mut radio = Radio::default();
+    heard(&mut radio, &game, 1.0);
+    let length = game.track.length;
+    let race = game.race.as_mut().unwrap();
+    race.racers[player].distance = length * 1.5 + 990.0;
+    let words = heard(&mut radio, &game, 40.0);
+    assert!(words.iter().any(|text| text.contains("AHEAD")), "{words:?}");
+    assert!(words.iter().any(|text| text.contains("WE ARE P")), "{words:?}");
+}
+
+#[test]
+fn nobody_speaks_without_a_race() {
+    let game = Game::new(None);
+    let mut radio = Radio::default();
+    assert!(heard(&mut radio, &game, 10.0).is_empty());
+}

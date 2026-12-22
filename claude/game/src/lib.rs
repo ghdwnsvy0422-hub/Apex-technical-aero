@@ -29,6 +29,7 @@ pub mod probe;
 pub mod profile;
 pub mod props;
 pub mod race;
+pub mod radio;
 pub mod rating;
 pub mod render;
 pub mod report;

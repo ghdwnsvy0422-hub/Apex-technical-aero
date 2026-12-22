@@ -7,6 +7,7 @@ use crate::gpu::Gpu;
 use crate::hud::Status;
 use crate::assets::Sky;
 use crate::lesson::Lesson;
+use crate::radio::Radio;
 use crate::scale::Governor;
 use crate::input::{choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
@@ -19,7 +20,7 @@ use crate::plugs::Plugs;
 use crate::render::{Glass, Quality, Renderer, Scene};
 use crate::rival::HARDEST;
 use crate::race::{Kind, Phase};
-use crate::sound::{Mix, Sound};
+use crate::sound::{Chime, Mix, Sound};
 use crate::shop::{catalogue, TestTill, Till};
 use crate::store::Store;
 use crate::teams::Season;
@@ -151,6 +152,7 @@ struct App {
     summary: Option<Summary>,
     lesson: Option<Lesson>,
     governor: Governor,
+    radio: Radio,
     ended: Option<f32>,
     record: bool,
     notice: Option<(String, Instant)>,
@@ -199,6 +201,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         summary: None,
         lesson: None,
         governor: Governor::default(),
+        radio: Radio::default(),
         ended: None,
         record: false,
         store,
@@ -399,6 +402,9 @@ impl App {
             let controller = self.devices.controls().filter(|_| self.focused);
             self.game.advance(choose(self.keyboard.controls(), controller), dt);
             self.sound.hear(&self.game);
+            if self.radio.listen(&self.game, dt) {
+                self.sound.ring(Chime::Radio);
+            }
             self.count(dt);
         }
         self.game.dress = self.menu.trying(&self.profile.wallet.dress());
@@ -448,6 +454,7 @@ impl App {
                     fps: self.rate.shown.filter(|_| self.menu.settings.frames),
                     costs: costs.as_ref().filter(|_| self.menu.settings.detail),
                     note: note.filter(|_| prompt.is_none()),
+                    radio: self.radio.message(),
                     prompt: prompt.as_ref(),
                     inside: game.view == View::Cockpit,
                     board: board.as_ref(),
@@ -508,8 +515,14 @@ impl App {
     }
 
     fn press(&mut self, press: Press) {
-        let before = self.menu.settings.clone();
+        let (before, stood) = (self.menu.settings.clone(), (self.menu.page(), self.menu.item()));
         let act = self.menu.press(press);
+        match press {
+            Press::Accept => self.sound.ring(Chime::Accept),
+            Press::Back => self.sound.ring(Chime::Back),
+            _ if (self.menu.page(), self.menu.item()) != stood => self.sound.ring(Chime::Move),
+            _ => self.sound.ring(Chime::Change),
+        }
         self.settle(&before);
         if act == Some(Act::Leave) && self.menu.mode() == Mode::Ranked && self.summary.is_none() {
             let lost = self.game.abandoned(RIVALS + 1);

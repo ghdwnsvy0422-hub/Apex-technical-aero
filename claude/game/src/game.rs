@@ -308,6 +308,11 @@ impl Game {
         (seat / 2, seat % 2)
     }
 
+    pub fn code(&self, racer: usize) -> String {
+        let (team, driver) = self.seat(racer);
+        self.names.get(team).map_or(String::new(), |seats| seats[driver].0.clone())
+    }
+
     pub fn board(&self) -> Option<Board> {
         let race = self.race.as_ref()?;
         let order = race.order();
