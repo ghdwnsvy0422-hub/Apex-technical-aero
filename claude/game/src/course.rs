@@ -22,10 +22,11 @@ const PATH_STEEPEST: f32 = 0.20;
 const PATH_ROOM: f32 = 0.6;
 const OVERPASS: f32 = 4.0;
 
-pub const BUNDLED: [(&str, &str); 24] = [
+pub const BUNDLED: [(&str, &str); 25] = [
     ("aurora_speedway", include_str!("../data/tracks/aurora_speedway.json")),
     ("melbourne", include_str!("../data/tracks/melbourne.json")),
     ("shanghai", include_str!("../data/tracks/shanghai.json")),
+    ("suzuka", include_str!("../data/tracks/suzuka.json")),
     ("bahrain", include_str!("../data/tracks/bahrain.json")),
     ("jeddah", include_str!("../data/tracks/jeddah.json")),
     ("miami", include_str!("../data/tracks/miami.json")),

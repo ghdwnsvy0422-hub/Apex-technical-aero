@@ -1,6 +1,7 @@
 use glam::{Vec2, Vec3};
 use crate::city::City;
 use crate::course::{Course, Pit, Surroundings};
+use crate::overpass::{self, Crossing};
 use std::sync::Arc;
 pub use crate::course::KERB_WIDTH;
 
@@ -91,6 +92,7 @@ pub struct Track {
     pub seaward: usize,
     pub half_width: f32,
     pub samples: Vec<Sample>,
+    pub crossings: Vec<Crossing>,
     pub length: f32,
     pub step: f32,
 }
@@ -176,6 +178,7 @@ impl Track {
         for (sample, k) in samples.iter_mut().zip(curvature) {
             sample.curvature = k;
         }
+        let crossings = if surveyed && !street { overpass::find(&samples, step) } else { Vec::new() };
         let mut track = Track {
             city: City::named(&course.id).map(Arc::new),
             id: course.id,
@@ -189,6 +192,7 @@ impl Track {
             seaward: 0,
             half_width: course.width_m * 0.5,
             samples,
+            crossings,
             length,
             step,
         };
@@ -317,6 +321,7 @@ impl Track {
         let reach = (if self.street { 24.0 } else { 90.0 } / self.step) as usize;
         let (near, far) = if self.street { (self.half_width + STREET_ROOM, self.half_width + STREET_ROOM + STREET_ESCAPE) } else { (13.5, 34.0) };
         let sharp = if self.street { 0.012 } else { 0.0026 };
+        let bridge: Vec<f32> = (0..n).map(|i| self.bridge_share(i as f32 * self.step)).collect();
         for side in 0..2 {
             let sign = if side == 0 { -1.0 } else { 1.0 };
             let mut kerb: Vec<f32> = (0..n)
@@ -342,6 +347,7 @@ impl Track {
                 sample.kerb[side] = smoothstep(0.0, 1.0, kerb[i]);
                 sample.runoff[side] = runoff[i];
                 sample.barrier[side] = mix(near, far, runoff[i]);
+                sample.runoff[side] = mix(runoff[i], 0.5, bridge[i]);
                 if let (true, Some(pit)) = (side == self.pit_side, &self.pit) {
                     let from = (s - pit.from_m + 60.0).rem_euclid(self.length) - 60.0;
                     let long = pit.to_m - pit.from_m;
@@ -371,6 +377,7 @@ impl Track {
                 .map(|i| {
                     let mut room = neighbours[i].map_or(f32::MAX, |(away, _, _)| if away < 2.0 * STRIP { away * 0.5 - 0.35 } else { f32::MAX });
                     room = room.min(self.bend_room(i, sign) * 0.85);
+                    room = room.min(self.bridge_room(i as f32 * self.step));
                     room.min(self.dry_room(i, sign) - 0.6).min(self.built_room(i, sign) - 0.9)
                 })
                 .collect();
@@ -384,14 +391,14 @@ impl Track {
         }
         for side in 0..2 {
             let sign = if side == 0 { -1.0 } else { 1.0 };
-            let reach: Vec<f32> = (0..n)
+            let mut reach: Vec<f32> = (0..n)
                 .map(|i| {
                     let sample = &self.samples[i];
                     let pit = self.pit_share(sample, side);
                     let own = sample.barrier[side] + 0.4;
                     let open = if self.street { sample.barrier[side] + OPEN_REACH } else { STRIP };
                     let wanted = mix(open, if self.street { PIT_REACH } else { STRIP }, pit);
-                    let mut reach = wanted.min(self.bend_room(i, sign) * 0.92).min(self.dry_room(i, sign) - 0.1);
+                    let mut reach = wanted.min(self.bend_room(i, sign) * 0.92).min(self.dry_room(i, sign) - 0.1).min(self.divide(i, sign));
                     if let Some((away, other, facing)) = self.neighbour(i, sign, apart) {
                         let theirs = &self.samples[other];
                         let their_pit = self.pit_share(theirs, facing);
@@ -401,6 +408,7 @@ impl Track {
                     reach.max(own)
                 })
                 .collect();
+            self.trim_flaps(side, &mut reach);
             for (sample, reach) in self.samples.iter_mut().zip(reach) {
                 sample.reach[side] = reach;
             }
@@ -411,6 +419,7 @@ impl Track {
         let n = self.samples.len();
         let sample = &self.samples[i];
         (i + apart..n + i - apart)
+            .filter(|k| !self.cross_over(i, k % n))
             .filter_map(|k| {
                 let other = &self.samples[k % n];
                 let toward = (other.pos - sample.pos) * Vec3::new(1.0, 0.0, 1.0);
@@ -454,7 +463,7 @@ impl Track {
 
     pub fn beside(&self, index: usize, d: f32) -> f32 {
         let sample = &self.samples[index];
-        let Some(city) = &self.city else { return self.profile(sample, d).0 };
+        let Some(city) = &self.city else { return self.verge(sample, d) };
         let p = sample.pos + sample.right * d;
         self.city_height(city, sample, index as f32 * self.step, d, p.x, p.z)
     }
@@ -550,26 +559,27 @@ impl Track {
 
     pub fn locate(&self, x: f32, z: f32, hint: Option<usize>) -> Located {
         let n = self.samples.len();
-        let distance = |i: usize| {
-            let p = self.samples[i].pos;
-            (p.x - x).powi(2) + (p.z - z).powi(2)
+        let Some(hint) = hint else {
+            let rough = (0..n)
+                .step_by(6)
+                .min_by(|a, b| self.apart(*a, x, z).total_cmp(&self.apart(*b, x, z)))
+                .unwrap();
+            return self.seek(x, z, rough, 6);
         };
-        let nearest = match hint {
-            Some(hint) => (0..61)
-                .map(|k| (hint + n + k - 30) % n)
-                .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
-                .unwrap(),
-            None => {
-                let rough = (0..n)
-                    .step_by(6)
-                    .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
-                    .unwrap();
-                (0..13)
-                    .map(|k| (rough + n + k - 6) % n)
-                    .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
-                    .unwrap()
-            }
-        };
+        self.seek(x, z, hint, 30)
+    }
+
+    fn apart(&self, i: usize, x: f32, z: f32) -> f32 {
+        let p = self.samples[i].pos;
+        (p.x - x).powi(2) + (p.z - z).powi(2)
+    }
+
+    pub fn seek(&self, x: f32, z: f32, middle: usize, reach: usize) -> Located {
+        let n = self.samples.len();
+        let nearest = (0..=2 * reach)
+            .map(|k| (middle + n + k - reach) % n)
+            .min_by(|a, b| self.apart(*a, x, z).total_cmp(&self.apart(*b, x, z)))
+            .unwrap();
         let offset = Vec3::new(x, 0.0, z) - self.samples[nearest].pos * Vec3::new(1.0, 0.0, 1.0);
         let along = offset.dot(self.samples[nearest].tangent) / self.step;
         let (index, blend) = if along < 0.0 {
@@ -680,7 +690,7 @@ impl Track {
         let rolling = value_noise(x * 0.0042, z * 0.0042) * 9.0 + value_noise(x * 0.013, z * 0.013) * 2.2;
         let hills = value_noise(x * 0.0011 + 7.3, z * 0.0011 + 2.1) * 120.0
             + value_noise(x * 0.0035, z * 0.0035) * 28.0;
-        (base + rolling * rise + hills.max(0.0) * far, nearest)
+        (self.shaped_ground(x, z, base + rolling * rise + hills.max(0.0) * far), nearest)
     }
 }
 

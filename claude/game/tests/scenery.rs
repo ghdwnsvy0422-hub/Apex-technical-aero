@@ -125,10 +125,22 @@ fn no_two_surfaces_flicker_in_the_city() {
     steady(city(), 0.11, 4);
 }
 
+#[test]
+fn no_two_surfaces_flicker_around_the_bridge() {
+    let track = Track::named("suzuka").unwrap();
+    let mut world = World::build(&track);
+    let bridge = track.samples[track.crossings[0].upper].pos;
+    for chunk in &mut world.props {
+        let near = |t: &&[u32]| glam::Vec3::from(chunk.vertices[t[0] as usize].pos).distance(bridge) < 75.0;
+        chunk.indices = chunk.indices.chunks(3).filter(near).flatten().copied().collect();
+    }
+    steady(&world, 0.0, 0);
+}
+
 fn steady(world: &World, thinnest: f32, spared: usize) {
     use std::collections::HashMap;
     let faces = faces(world, 0.04, thinnest);
-    assert!(faces.len() > 10_000);
+    assert!(faces.len() > 5_000);
     let cell = |p: glam::Vec3| (p / 3.0).floor().as_ivec3().to_array();
     let mut grid: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
     for (i, face) in faces.iter().enumerate() {

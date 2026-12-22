@@ -43,7 +43,7 @@ impl Props<'_> {
         let sample = self.track.at(s);
         let sign = if side == 0 { -1.0 } else { 1.0 };
         let d = sign * (sample.barrier[side] + extra);
-        let (height, _) = self.track.profile(&sample, d);
+        let height = self.track.verge(&sample, d);
         let mut p = sample.pos + sample.right * d;
         p.y = height;
         (p, sample)
@@ -98,17 +98,18 @@ impl Props<'_> {
                 let sample = self.track.at(s);
                 let pit = self.track.pit_share(&sample, side) > 0.5;
                 let straight = !(900.0..=self.track.length - 260.0).contains(&s);
+                let bridge = self.track.bridge_share(s) > 0.0;
                 let u = s;
                 if sample.runoff[side] > 0.55 {
                     let belt = [(0.0, 0.0), (-0.02, 0.5), (0.0, 1.0), (0.10, 1.06), (0.9, 1.06), (0.98, 0.0)];
                     self.ribbon(s, s + step, side, &belt, m::BELT, u);
                     self.fence_section(s, step, side, 1.6, u);
-                } else if straight || pit {
+                } else if straight || pit || bridge {
                     let wall = [(0.0, 0.0), (0.02, 0.30), (0.10, 0.42), (0.14, 1.05), (0.36, 1.05), (0.40, 0.0)];
                     self.ribbon(s, s + step, side, &wall, m::CONCRETE, u);
                     if pit {
                         self.pit_rail(s, step, u);
-                    } else {
+                    } else if !bridge || self.track.on_bridge(s) {
                         self.fence_section(s, step, side, 0.25, u);
                     }
                 } else {
@@ -562,20 +563,36 @@ impl Props<'_> {
         mesh.block(frame, b(-0.4, -0.6, -4.4), b(2.8, 0.5, 4.4), m::CONCRETE);
     }
 
+    fn lamp_side(&self, s: f32) -> usize {
+        let sample = self.track.at(s);
+        (sample.barrier[1] < sample.barrier[0]) as usize
+    }
+
+    fn lamp_place(&self, wanted: f32) -> f32 {
+        if !self.track.quiet_at(wanted) {
+            return wanted;
+        }
+        let free = |s: &f32| {
+            let (foot, _) = self.wall_point(*s, self.lamp_side(*s), 2.1);
+            !self.track.roads_block(foot.x, foot.z, 1.9)
+        };
+        (0..60u32).map(|k| wanted + k.div_ceil(2) as f32 * if k % 2 == 0 { 1.0 } else { -1.0 }).find(free).unwrap_or(wanted)
+    }
+
     fn floodlights(&mut self) -> Vec<Lamp> {
         let track = self.track;
         let count = (track.length / POST_GAP).round() as usize;
         let gap = track.length / count as f32;
         let mut lamps = Vec::new();
         for i in 0..count {
-            let s = (i as f32 + 0.5) * gap;
+            let s = self.lamp_place((i as f32 + 0.5) * gap);
             let sample = track.at(s);
             let stand = track.surroundings.stands.iter().filter(|stand| !stand.open).find(|stand| (s - stand.at_m).rem_euclid(track.length) < stand.length_m);
             let side = match stand {
                 Some(stand) => stand.side.index(),
                 None if track.pit_share(&sample, 1) > 0.0 => 0,
                 None if track.pit_share(&sample, 0) > 0.0 => 1,
-                None => (sample.barrier[1] < sample.barrier[0]) as usize,
+                None => self.lamp_side(s),
             };
             let sign = if side == 0 { -1.0 } else { 1.0 };
             let head = match stand {
@@ -623,7 +640,7 @@ impl Props<'_> {
             let s = i as f32 * 9.0;
             for side in 0..2 {
                 let sample = track.at(s);
-                if sample.runoff[side] < 0.8 || track.pit_share(&sample, side) > 0.0 || in_front_of_stand(track, s, side) {
+                if sample.runoff[side] < 0.8 || track.pit_share(&sample, side) > 0.0 || in_front_of_stand(track, s, side) || track.quiet_at(s) {
                     continue;
                 }
                 let crowd = (value_noise(s * 0.021, side as f32 * 9.0) * 14.0) as usize;
@@ -701,6 +718,9 @@ impl Props<'_> {
                 let sign = if side == 0 { -1.0 } else { 1.0 };
                 for (k, distance) in [50.0f32, 100.0, 150.0].into_iter().enumerate() {
                     let at = s - distance;
+                    if self.track.quiet_at(at) && self.track.at(at).barrier[side] < self.track.half_width + 5.4 {
+                        continue;
+                    }
                     let frame = self.frame(at, sign * (self.track.half_width + 4.6));
                     let mesh = self.bucket(at);
                     let b = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
@@ -720,7 +740,7 @@ impl Props<'_> {
         while s < self.track.length {
             let side = ((s / 160.0) as usize) % 2;
             let sample = self.track.at(s);
-            if self.track.pit_share(&sample, side) < 0.2 {
+            if self.track.pit_share(&sample, side) < 0.2 && !self.track.quiet_at(s) {
                 let (p, sample) = self.wall_point(s, side, 1.6);
                 let sign = if side == 0 { -1.0 } else { 1.0 };
                 let frame = Frame { origin: p, right: sample.right * sign, back: -sample.tangent };
@@ -835,6 +855,7 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
     }
     props.onlookers();
     let lamps = props.floodlights();
+    props.meshes.extend(crate::overpass::build(track));
     let chunks = props
         .meshes
         .into_iter()
