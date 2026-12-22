@@ -1,5 +1,6 @@
 use apex::canvas::Canvas;
 use apex::course::BUNDLED;
+use apex::flow::Flow;
 use apex::game::Game;
 use apex::input::{menu_key, Command, Keyboard};
 use apex::lesson::{CIRCUIT, LESSONS};
@@ -389,14 +390,14 @@ fn nothing_overlaps_or_leaves_the_screen() {
                 for item in menu.items() {
                     menu.point(*item);
                     canvas.begin();
-                    View { size, pad, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary) }.draw(&mut canvas, &menu);
+                    View { size, pad, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
                     assert!(canvas.written.len() > 4);
                     inspect(&canvas, size, &format!("{page:?} {item:?} {}", circuit.id));
                 }
             }
         }
         canvas.begin();
-        View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None }.loading(&mut canvas, circuit, 1.5);
+        View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.loading(&mut canvas, &Menu::new(settings.clone()), 1.5);
         inspect(&canvas, size, "loading");
     }
 }
@@ -710,4 +711,18 @@ fn a_ranked_match_runs_at_the_hour_of_its_circuit() {
     let mut menu = matched();
     assert_eq!(menu.hour(), "day");
     choose(&mut menu, Item::Ready);
+}
+
+#[test]
+fn team_colours_stay_readable_on_their_own_wall() {
+    let light = |[r, g, b, _]: [f32; 4]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let ratio = |a: f32, b: f32| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    for team in Season::load().unwrap().teams {
+        let [r, g, b] = team.tint();
+        let tint = [r, g, b, 1.0];
+        let wall = light(apex::pages::deep(tint, 0.030, 1.0));
+        assert!(ratio(light(apex::pages::clear(tint)), wall) >= 4.5, "{}", team.short);
+        assert!(ratio(light(apex::pages::ink(tint)), light(tint)) >= 3.0, "{}", team.short);
+        assert!(ratio(0.44, wall) >= 4.5, "{}", team.short);
+    }
 }

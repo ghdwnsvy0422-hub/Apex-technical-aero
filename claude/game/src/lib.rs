@@ -12,6 +12,7 @@ pub mod desktop;
 pub mod detail;
 pub mod driver;
 pub mod feel;
+pub mod flow;
 pub mod force;
 pub mod game;
 pub mod gpu;

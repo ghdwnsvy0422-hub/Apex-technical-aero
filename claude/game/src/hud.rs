@@ -1,6 +1,8 @@
 use crate::probe::STAGES;
 use crate::radio::Message;
+use crate::canvas::Area;
 use crate::cockpit::{lights, Readout};
+use crate::flow::ease;
 use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
 use crate::pads::Prompt;
@@ -11,6 +13,8 @@ use crate::track::Track;
 use crate::tyres::Compound;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
+use std::collections::HashMap;
+use std::f32::consts::TAU;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -26,14 +30,52 @@ pub struct Hud {
     pub vertices: Vec<HudVertex>,
     pub panel: Vec<HudVertex>,
     pub miles: bool,
+    pub tint: [f32; 3],
+    pub written: Vec<(Area, String)>,
     tables: Vec<Vec<Glyph>>,
     size: Vec2,
     unit: f32,
+    seen: f32,
+    lean: f32,
+    time: Option<f32>,
+    step: f32,
+    rows: HashMap<String, Runner>,
+    notes: HashMap<&'static str, (f32, bool)>,
+}
+
+#[derive(Clone, Copy)]
+struct Runner {
+    y: f32,
+    place: usize,
+    gained: f32,
+    since: f32,
+}
+
+const LEAN: f32 = 0.21;
+const FEATHER: f32 = 1.0;
+const ROW_RATE: f32 = 9.0;
+const NOTE_SECONDS: f32 = 0.28;
+const GAIN_SECONDS: f32 = 2.2;
+const DARK: [f32; 4] = [0.003, 0.004, 0.006, 1.0];
+const TRACK: [f32; 4] = [0.05, 0.055, 0.065, 1.0];
+
+fn light([r, g, b]: [f32; 3]) -> f32 {
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+fn fade([r, g, b, a]: [f32; 4], share: f32) -> [f32; 4] {
+    [r, g, b, a * share]
+}
+
+fn lifted(colour: [f32; 3]) -> [f32; 4] {
+    let short = (0.12 - light(colour)).max(0.0) / 0.7;
+    let [r, g, b] = colour.map(|c| c + (1.0 - c) * short);
+    [r, g, b, 1.0]
 }
 
 const WHITE: [f32; 4] = [0.92, 0.93, 0.95, 1.0];
-const MUTED: [f32; 4] = [0.45, 0.48, 0.52, 1.0];
-const PANEL: [f32; 4] = [0.004, 0.006, 0.010, 0.72];
+const MUTED: [f32; 4] = [0.50, 0.53, 0.57, 1.0];
+const PANEL: [f32; 4] = [0.004, 0.006, 0.010, 0.90];
 const SIGNAL: [f32; 4] = [0.85, 0.07, 0.02, 1.0];
 const GREEN: [f32; 4] = [0.05, 0.62, 0.20, 1.0];
 const AMBER: [f32; 4] = [0.85, 0.42, 0.02, 1.0];
@@ -69,6 +111,7 @@ pub struct Status<'a> {
     pub prompt: Option<&'a Prompt>,
     pub inside: bool,
     pub board: Option<&'a Board>,
+    pub seconds: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -120,13 +163,95 @@ impl Hud {
     }
 
     pub fn new(tables: Vec<Vec<Glyph>>) -> Hud {
-        Hud { vertices: Vec::new(), panel: Vec::new(), miles: false, tables, size: Vec2::ONE, unit: 1.0 }
+        Hud {
+            vertices: Vec::new(),
+            panel: Vec::new(),
+            miles: false,
+            tint: [0.85, 0.07, 0.02],
+            written: Vec::new(),
+            tables,
+            size: Vec2::ONE,
+            unit: 1.0,
+            seen: 1.0,
+            lean: 0.0,
+            time: None,
+            step: 0.0,
+            rows: HashMap::new(),
+            notes: HashMap::new(),
+        }
     }
 
     fn quad(&mut self, corners: [Vec2; 4], uv: [Vec2; 4], colour: [f32; 4]) {
         for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex { pos: corners[i].into(), uv: uv[i].into(), colour });
+            self.vertices.push(HudVertex { pos: corners[i].into(), uv: uv[i].into(), colour: fade(colour, self.seen) });
         }
+    }
+
+    fn blend(&mut self, corners: [Vec2; 4], colours: [[f32; 4]; 4]) {
+        for i in [0, 1, 2, 0, 2, 3] {
+            self.vertices.push(HudVertex { pos: corners[i].into(), uv: [-1.0; 2], colour: fade(colours[i], self.seen) });
+        }
+    }
+
+    fn poly(&mut self, points: &[Vec2], colour: [f32; 4]) {
+        let n = points.len();
+        let turn: f32 = (0..n).map(|k| points[k].perp_dot(points[(k + 1) % n])).sum();
+        let out = |k: usize| {
+            let edge = |k: usize| (points[(k + 1) % n] - points[k % n]).normalize_or_zero().perp() * -turn.signum();
+            let (before, after) = (edge(k + n - 1), edge(k));
+            let middle = (before + after).normalize_or(after);
+            points[k] + middle * FEATHER / middle.dot(after).max(0.5)
+        };
+        let clear = fade(colour, 0.0);
+        for k in 1..n - 1 {
+            for p in [points[0], points[k], points[k + 1]] {
+                self.vertices.push(HudVertex { pos: p.into(), uv: [-1.0; 2], colour: fade(colour, self.seen) });
+            }
+        }
+        for k in 0..n {
+            let next = (k + 1) % n;
+            self.blend([points[k], points[next], out(next), out(k)], [colour, colour, clear, clear]);
+        }
+    }
+
+    fn slant(&mut self, x: f32, y: f32, w: f32, h: f32, colour: [f32; 4]) {
+        let over = h * LEAN;
+        self.poly(&[Vec2::new(x + over, y), Vec2::new(x + w + over, y), Vec2::new(x + w, y + h), Vec2::new(x, y + h)], colour);
+    }
+
+    fn disc(&mut self, middle: Vec2, radius: f32, colour: [f32; 4]) {
+        let points: Vec<Vec2> = (0..24).map(|k| middle + Vec2::from_angle(k as f32 / 24.0 * TAU) * radius).collect();
+        self.poly(&points, colour);
+    }
+
+    fn arc(&mut self, middle: Vec2, radius: f32, width: f32, from: f32, to: f32, colour: [f32; 4]) {
+        let steps = ((to - from).abs() * radius.sqrt() * 1.6).ceil().max(1.0) as usize;
+        let clear = fade(colour, 0.0);
+        let half = width * 0.5;
+        for k in 0..steps {
+            let [a, b] = [k, k + 1].map(|k| Vec2::from_angle(from + (to - from) * k as f32 / steps as f32));
+            for (low, high, tones) in [(-half, half, [colour, colour]), (half, half + FEATHER, [colour, clear]), (-half - FEATHER, -half, [clear, colour])] {
+                let at = |way: Vec2, out: f32| middle + way * (radius + out);
+                self.blend([at(a, low), at(b, low), at(b, high), at(a, high)], [tones[0], tones[0], tones[1], tones[1]]);
+            }
+        }
+    }
+
+    fn arrive(&mut self, key: &'static str) -> f32 {
+        let fresh = self.time.is_none();
+        let step = self.step;
+        let (age, kept) = self.notes.entry(key).or_insert((if fresh { NOTE_SECONDS } else { 0.0 }, true));
+        *kept = true;
+        *age += step;
+        ease(*age / NOTE_SECONDS)
+    }
+
+    fn own(&self) -> [f32; 4] {
+        lifted(self.tint)
+    }
+
+    fn ink(&self) -> [f32; 4] {
+        if light(self.tint) > 0.20 { DARK } else { WHITE }
     }
 
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, colour: [f32; 4]) {
@@ -146,12 +271,16 @@ impl Hud {
 
     fn text(&mut self, text: &str, x: f32, baseline: f32, face: usize, height: f32, align: f32, colour: [f32; 4]) {
         let scale = height / GLYPH_SIZES[face];
-        let mut pen = Vec2::new(x - self.width(text, face, height) * align, baseline);
+        let wide = self.width(text, face, height);
+        let mut pen = Vec2::new(x - wide * align, baseline);
+        let tall = height * 0.72;
+        self.written.push((Area::new(pen.x, baseline - tall, wide, tall), text.into()));
         for c in text.bytes() {
             let glyph = self.tables[face][(c.clamp(32, 126) - 32) as usize];
             let low = pen + glyph.offset * scale;
             let high = low + glyph.size * scale;
-            let corners = [low, Vec2::new(high.x, low.y), high, Vec2::new(low.x, high.y)];
+            let (above, below) = ((baseline - low.y) * self.lean, (baseline - high.y) * self.lean);
+            let corners = [Vec2::new(low.x + above, low.y), Vec2::new(high.x + above, low.y), Vec2::new(high.x + below, high.y), Vec2::new(low.x + below, high.y)];
             let uv = [glyph.low, Vec2::new(glyph.high.x, glyph.low.y), glyph.high, Vec2::new(glyph.low.x, glyph.high.y)];
             self.quad(corners, uv, colour);
             pen.x += glyph.advance * scale;
@@ -160,8 +289,16 @@ impl Hud {
 
     pub fn build(&mut self, size: Vec2, status: &Status) {
         self.vertices.clear();
+        self.written.clear();
         self.size = size;
-        self.unit = size.y / 1080.0;
+        self.unit = (size / Vec2::new(1500.0, 1080.0)).min_element();
+        let gone = self.time.map_or(0.0, |time| status.seconds - time);
+        if !(0.0..1.0).contains(&gone) {
+            self.time = None;
+            self.rows.clear();
+            self.notes.clear();
+        }
+        self.step = gone.clamp(0.0, 0.1);
         self.timing(status);
         if !status.inside {
             self.dash(status.car);
@@ -169,13 +306,15 @@ impl Hud {
         self.map(status);
         if let Some(board) = status.board {
             self.standings(board);
-            self.pit_call(&board.pit);
-            self.verdict(board);
+            self.start(board);
+            let below = self.session(board);
+            let below = self.pit_call(&board.pit, below);
+            self.verdict(board, below);
             self.tyres(status.car);
         }
         let u = self.unit;
         if let Some(fps) = status.fps {
-            self.text(&format!("{fps:.0} FPS"), size.x - 24.0 * u, 34.0 * u, 0, 22.0 * u, 1.0, MUTED);
+            self.text(&format!("{fps:.0} FPS"), size.x - 24.0 * u, 34.0 * u, 0, 20.0 * u, 1.0, MUTED);
         }
         if let Some(costs) = status.costs {
             self.stages(costs);
@@ -184,12 +323,17 @@ impl Hud {
             self.radio(message, status.costs.is_some());
         }
         if let Some(note) = status.note {
-            let height = 40.0 * u * (size.x * 0.94 / self.width(note, 1, 40.0 * u)).min(1.0);
-            self.text(note, size.x * 0.5, size.y * 0.24, 1, height, 0.5, WHITE);
+            let height = 34.0 * u * (size.x * 0.90 / self.width(note, 1, 34.0 * u)).min(1.0);
+            let wide = self.width(note, 1, height) + 48.0 * u;
+            let y = size.y * 0.30;
+            self.slant(size.x * 0.5 - wide * 0.5, y - height * 1.2, wide, height * 1.8, PANEL);
+            self.text(note, size.x * 0.5, y, 1, height, 0.5, WHITE);
         }
         if let Some(prompt) = status.prompt {
             self.setup(prompt);
         }
+        self.time = Some(status.seconds);
+        self.notes.retain(|_, (_, kept)| std::mem::take(kept));
     }
 
     pub fn display(&mut self, car: &Car, timer: &LapTimer) {
@@ -247,30 +391,52 @@ impl Hud {
 
     fn timing(&mut self, status: &Status) {
         let u = self.unit;
-        let (x, y) = (36.0 * u, 36.0 * u);
-        self.rect(x, y, 268.0 * u, 118.0 * u, PANEL);
-        self.rect(x, y, 4.0 * u, 118.0 * u, SIGNAL);
-        self.text(&format!("LAP {}", status.timer.lap.max(1)), x + 20.0 * u, y + 32.0 * u, 0, 24.0 * u, 0.0, MUTED);
+        let (x, y, w) = (36.0 * u, 34.0 * u, 300.0 * u);
+        let (own, ink) = (self.own(), self.ink());
+        let head = 46.0 * u;
+        let over = head * LEAN;
+        let title = match status.board {
+            Some(board) if board.qualifying => "QUALIFYING".to_string(),
+            Some(board) => format!("LAP {}/{}", board.lap.max(1), board.laps),
+            None => format!("LAP {}", status.timer.lap.max(1)),
+        };
+        self.lean = LEAN;
+        let wide = self.width(&title, 1, 30.0 * u) + 30.0 * u;
+        self.lean = 0.0;
+        self.poly(&[Vec2::new(x, y), Vec2::new(x + w, y), Vec2::new(x + w, y + 104.0 * u), Vec2::new(x, y + 104.0 * u)], PANEL);
+        self.poly(&[Vec2::new(x, y), Vec2::new(x + wide + over, y), Vec2::new(x + wide, y + head), Vec2::new(x, y + head)], own);
+        self.lean = LEAN;
+        self.text(&title, x + 14.0 * u, y + 34.0 * u, 1, 30.0 * u, 0.0, ink);
+        self.lean = 0.0;
         let colour = if status.timer.valid || status.timer.lap == 0 { WHITE } else { AMBER };
-        self.text(&clock(status.timer.current), x + 248.0 * u, y + 34.0 * u, 1, 34.0 * u, 1.0, colour);
-        for (k, (label, value)) in [("LAST", status.timer.last), ("BEST", status.timer.best)].into_iter().enumerate() {
-            let row = y + (70.0 + k as f32 * 30.0) * u;
-            self.text(label, x + 20.0 * u, row, 0, 22.0 * u, 0.0, MUTED);
+        let room = w - wide - over - 26.0 * u;
+        let shown = clock(status.timer.current);
+        let height = (31.0 * u).min(31.0 * u * room / self.width(&shown, 1, 31.0 * u));
+        self.text(&shown, x + w - 14.0 * u, y + 34.0 * u, 1, height, 1.0, colour);
+        for (k, (label, value, colour)) in [("LAST", status.timer.last, WHITE), ("BEST", status.timer.best, PURPLE)].into_iter().enumerate() {
+            let left = x + (14.0 + k as f32 * 146.0) * u;
+            self.text(label, left, y + 66.0 * u, 0, 16.0 * u, 0.0, MUTED);
             let shown = value.map_or("-:--.---".to_string(), clock);
-            self.text(&shown, x + 248.0 * u, row, 0, 26.0 * u, 1.0, WHITE);
+            self.text(&shown, left, y + 92.0 * u, 1, 25.0 * u, 0.0, if value.is_some() { colour } else { MUTED });
         }
     }
 
     fn radio(&mut self, message: &Message, lower: bool) {
         let u = self.unit;
         let height = 27.0 * u;
-        let w = self.width(&message.text, 1, height) + 48.0 * u;
-        let slide = (1.0 - message.age * 6.0).max(0.0) * w;
-        let (x, y) = (self.size.x - 24.0 * u - w + slide, if lower { 300.0 } else { 56.0 } * u);
-        self.rect(x, y, w, 84.0 * u, PANEL);
-        self.rect(x, y, 4.0 * u, 84.0 * u, AMBER);
-        self.text("ENGINEER", x + 24.0 * u, y + 28.0 * u, 0, 18.0 * u, 0.0, AMBER);
-        self.text(&message.text, x + 24.0 * u, y + 64.0 * u, 1, height, 0.0, WHITE);
+        let w = self.width(&message.text, 1, height) + 100.0 * u;
+        let (own, ink) = (self.own(), self.ink());
+        let share = ease(message.age * 3.5);
+        let slide = (1.0 - share) * w;
+        let (x, y) = (self.size.x - 30.0 * u - w + slide, if lower { 300.0 } else { 56.0 } * u);
+        self.slant(x, y, w, 76.0 * u, PANEL);
+        self.slant(x - 8.0 * u, y, 56.0 * u, 76.0 * u, own);
+        for k in 0..5 {
+            let tall = (10.0 + 26.0 * (message.age * (7.0 + k as f32 * 1.7) + k as f32 * 1.9).sin().abs() * (1.0 - message.age * 0.22).max(0.12)) * u;
+            self.slant(x + (13.0 + k as f32 * 7.0) * u, y + 38.0 * u - tall * 0.5, 4.0 * u, tall, ink);
+        }
+        self.text("ENGINEER", x + 72.0 * u, y + 27.0 * u, 0, 17.0 * u, 0.0, MUTED);
+        self.text(&message.text, x + 68.0 * u, y + 59.0 * u, 1, height, 0.0, WHITE);
     }
 
     fn stages(&mut self, costs: &[f32; STAGES.len()]) {
@@ -288,52 +454,115 @@ impl Hud {
 
     fn standings(&mut self, board: &Board) {
         let u = self.unit;
-        let (x, y, w, row) = (36.0 * u, 170.0 * u, 268.0 * u, 34.0 * u);
-        self.rect(x, y, w, row * (board.rows.len() as f32 + 1.2), PANEL);
-        let title = if board.qualifying { "QUALIFYING".to_string() } else { format!("RACE  {} / {}", board.lap, board.laps) };
-        self.text(&title, x + 20.0 * u, y + 28.0 * u, 0, 24.0 * u, 0.0, WHITE);
-        self.text(&format!("AI {:.0}", board.level), x + 248.0 * u, y + 28.0 * u, 0, 22.0 * u, 1.0, MUTED);
-        for (k, entry) in board.rows.iter().enumerate() {
-            let top = y + row * (k as f32 + 1.1);
-            let base = top + 25.0 * u;
+        let (x, y, w, row) = (36.0 * u, 146.0 * u, 300.0 * u, 30.0 * u);
+        self.rect(x, y, w, row * board.rows.len() as f32, PANEL);
+        let step = self.step;
+        let mut order: Vec<usize> = (0..board.rows.len()).collect();
+        order.sort_by_key(|k| board.rows[*k].player);
+        for k in order {
+            let entry = &board.rows[k];
+            let goal = k as f32 * 30.0;
+            let runner = self.rows.entry(entry.code.clone()).or_insert(Runner { y: goal, place: k, gained: 0.0, since: GAIN_SECONDS });
+            if runner.place != k {
+                (runner.gained, runner.since) = (runner.place as f32 - k as f32, 0.0);
+                runner.place = k;
+            }
+            runner.since += step;
+            runner.y += (goal - runner.y) * (1.0 - (-step * ROW_RATE).exp());
+            let Runner { y: at, gained, since, .. } = *runner;
+            let top = y + at * u;
+            let base = top + 22.0 * u;
+            let news = if board.qualifying { 0.0 } else { (1.0 - since / GAIN_SECONDS).max(0.0) };
+            let change = if gained > 0.0 { GREEN } else { SIGNAL };
+            let (mut main, mut soft) = (WHITE, MUTED);
             if entry.player {
-                self.rect(x, top, w, row, [0.16, 0.17, 0.20, 0.85]);
+                let own = self.own();
+                self.poly(&[Vec2::new(x, top), Vec2::new(x + w + 14.0 * u, top), Vec2::new(x + w + (14.0 - 30.0 * LEAN) * u, top + row), Vec2::new(x, top + row)], own);
+                (main, soft) = (self.ink(), self.ink());
+            } else if news > 0.0 {
+                self.rect(x, top, w, row, fade(change, news * 0.42));
             }
+            if news > 0.0 {
+                let (middle, way) = (Vec2::new(x + w + 30.0 * u, top + row * 0.5), if gained > 0.0 { -1.0 } else { 1.0 });
+                self.poly(&[middle + Vec2::new(-8.0, -way * 6.0) * u, middle + Vec2::new(8.0, -way * 6.0) * u, middle + Vec2::new(0.0, way * 7.0) * u], fade(change, (news * 3.0).min(1.0)));
+            }
+            self.text(&format!("{}", k + 1), x + 38.0 * u, base, 1, 21.0 * u, 1.0, main);
+            self.slant(x + 47.0 * u, top + 6.0 * u, 5.0 * u, row - 12.0 * u, if entry.player { main } else { lifted(entry.colour) });
+            self.text(&entry.code, x + 64.0 * u, base, 1, 21.0 * u, 0.0, main);
             if entry.nemesis {
-                self.rect(x, top + 2.0 * u, 4.0 * u, row - 4.0 * u, AMBER);
+                self.poly(&[Vec2::new(x - 9.0 * u, top + 8.0 * u), Vec2::new(x, top + row * 0.5), Vec2::new(x - 9.0 * u, top + row - 8.0 * u)], AMBER);
             }
-            let [r, g, b] = entry.colour;
-            self.text(&format!("{}", k + 1), x + 42.0 * u, base, 0, 24.0 * u, 1.0, WHITE);
-            self.rect(x + 54.0 * u, top + 6.0 * u, 5.0 * u, row - 12.0 * u, [r, g, b, 1.0]);
-            self.text(&entry.code, x + 70.0 * u, base, 0, 24.0 * u, 0.0, WHITE);
             if let Some(compound) = entry.compound.filter(|_| !board.qualifying) {
-                self.text(compound.letter(), x + 138.0 * u, base, 0, 22.0 * u, 0.0, rubber(compound));
+                let middle = Vec2::new(x + 132.0 * u, top + row * 0.5);
+                self.disc(middle, 11.0 * u, DARK);
+                self.arc(middle, 9.0 * u, 2.6 * u, 0.0, TAU, rubber(compound));
+                self.text(compound.letter(), middle.x, middle.y + 5.0 * u, 1, 14.0 * u, 0.5, WHITE);
             }
             if entry.penalty > 0.0 {
-                self.text(&format!("+{:.0}S", entry.penalty), x + 188.0 * u, base, 0, 18.0 * u, 1.0, AMBER);
+                self.text(&format!("+{:.0}S", entry.penalty), x + 194.0 * u, base, 0, 17.0 * u, 1.0, if entry.player { soft } else { AMBER });
             }
             let gap = if board.qualifying { entry.time.map_or("-".to_string(), |time| if k == 0 { clock(time) } else { format!("+{:.3}", entry.gap) }) } else if entry.pitting { "PIT".to_string() } else if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else { format!("+{:.1}", entry.gap) };
-            self.text(&gap, x + 248.0 * u, base, 0, 22.0 * u, 1.0, if entry.finished { GREEN } else { MUTED });
+            self.text(&gap, x + 286.0 * u, base, 0, 20.0 * u, 1.0, if entry.player { main } else if entry.finished { GREEN } else { soft });
         }
+    }
+
+    fn start(&mut self, board: &Board) {
+        let u = self.unit;
+        let middle = self.size.x * 0.5;
         if board.lights > 0.0 {
-            let (size, step) = (54.0 * u, 74.0 * u);
-            let left = self.size.x * 0.5 - step * 2.5;
-            self.rect(left - 12.0 * u, 60.0 * u, step * 5.0 + 24.0 * u, size + 24.0 * u, [0.004, 0.005, 0.008, 0.9]);
+            let share = self.arrive("lights");
+            let (step, tall) = (78.0 * u, 92.0 * u);
+            let top = 44.0 * u - (1.0 - share) * 150.0 * u;
+            self.slant(middle - step * 2.7, top, step * 5.4, tall, [0.004, 0.005, 0.008, 0.95]);
             for k in 0..5 {
-                let colour = if board.lights > k as f32 { [1.0, 0.03, 0.01, 1.0] } else { [0.03, 0.03, 0.035, 1.0] };
-                self.rect(left + k as f32 * step + (step - size) * 0.5, 72.0 * u, size, size, colour);
+                let at = Vec2::new(middle + (k as f32 - 2.0) * step + 8.0 * u, top + tall * 0.5);
+                if board.lights > k as f32 {
+                    self.arc(at, 36.0 * u, 12.0 * u, 0.0, TAU, [1.0, 0.03, 0.01, 0.16]);
+                    self.disc(at, 28.0 * u, [1.0, 0.03, 0.01, 1.0]);
+                    self.disc(at - Vec2::new(7.0, 8.0) * u, 9.0 * u, [1.0, 0.30, 0.22, 0.75]);
+                } else {
+                    self.disc(at, 28.0 * u, [0.022, 0.022, 0.026, 1.0]);
+                }
             }
         }
         if board.over && !board.qualifying {
             let place = board.rows.iter().position(|r| r.player).map_or(0, |k| k + 1);
-            self.text(&format!("FINISHED  P{place}"), self.size.x * 0.5, self.size.y * 0.34, 1, 72.0 * u, 0.5, WHITE);
-            self.text("ENTER  RESULTS     N  NEW RACE", self.size.x * 0.5, self.size.y * 0.34 + 50.0 * u, 0, 30.0 * u, 0.5, MUTED);
+            let share = self.arrive("over");
+            let (own, ink) = (self.own(), self.ink());
+            let (w, y) = (760.0 * u, self.size.y * 0.30);
+            let x = middle - w * 0.5 - (1.0 - share) * self.size.x * 0.4;
+            self.seen = share;
+            self.slant(x, y, w, 128.0 * u, PANEL);
+            self.slant(x, y, 236.0 * u, 128.0 * u, own);
+            self.lean = LEAN;
+            self.text(&format!("P{place}"), x + 122.0 * u, y + 101.0 * u, 2, 104.0 * u, 0.5, ink);
+            self.text("FINISHED", x + 280.0 * u, y + 72.0 * u, 1, 60.0 * u, 0.0, WHITE);
+            self.lean = 0.0;
+            self.text("ENTER  RESULTS     N  NEW RACE", x + 272.0 * u, y + 108.0 * u, 0, 24.0 * u, 0.0, MUTED);
+            self.seen = 1.0;
         }
-        self.session(board);
     }
 
-    fn session(&mut self, board: &Board) {
+    fn banner(&mut self, key: &'static str, top: f32, colour: [f32; 4], title: &str, note: Option<&str>) -> f32 {
         let u = self.unit;
+        let share = self.arrive(key);
+        let tall = if note.is_some() { 92.0 } else { 58.0 } * u;
+        let w = self.width(title, 1, 38.0 * u).max(note.map_or(0.0, |note| self.width(note, 0, 23.0 * u))) + 84.0 * u;
+        let (middle, y) = (self.size.x * 0.5, top - (1.0 - share) * 46.0 * u);
+        self.seen = share;
+        self.slant(middle - w * 0.5, y, w, tall, PANEL);
+        self.slant(middle - w * 0.5 - 10.0 * u, y, 14.0 * u, tall, colour);
+        self.slant(middle + w * 0.5 - 4.0 * u, y, 14.0 * u, tall, colour);
+        self.text(title, middle, y + 43.0 * u, 1, 38.0 * u, 0.5, WHITE);
+        if let Some(note) = note {
+            self.text(note, middle, y + 77.0 * u, 0, 23.0 * u, 0.5, MUTED);
+        }
+        self.seen = 1.0;
+        top + tall + 10.0 * u
+    }
+
+    fn session(&mut self, board: &Board) -> f32 {
+        let top = 156.0 * self.unit;
         let own = board.rows.iter().position(|row| row.player);
         let (title, colour, note) = if let Some(left) = board.waiting {
             let compound = own.and_then(|k| board.rows[k].compound).unwrap_or_default();
@@ -345,18 +574,12 @@ impl Hud {
             let gap = if sector.place == 1 { "FASTEST".to_string() } else { format!("+{:.3}", sector.gap) };
             (format!("SECTOR {}   P{}", sector.number, sector.place), if sector.place == 1 { PURPLE } else { AMBER }, gap)
         } else {
-            return;
+            return top;
         };
-        let w = self.width(&title, 1, 40.0 * u).max(self.width(&note, 0, 24.0 * u)) + 56.0 * u;
-        let (x, y) = (self.size.x * 0.5 - w * 0.5, 150.0 * u);
-        self.rect(x, y, w, 96.0 * u, PANEL);
-        self.rect(x, y, w, 5.0 * u, colour);
-        self.text(&title, self.size.x * 0.5, y + 50.0 * u, 1, 40.0 * u, 0.5, WHITE);
-        self.text(&note, self.size.x * 0.5, y + 82.0 * u, 0, 24.0 * u, 0.5, MUTED);
+        self.banner("session", top, colour, &title, Some(&note))
     }
 
-    fn verdict(&mut self, board: &Board) {
-        let u = self.unit;
+    fn verdict(&mut self, board: &Board, top: f32) {
         let text = match board.verdict {
             Some(Verdict::Warned(count)) => format!("TRACK LIMITS  {count} / {WARNINGS}"),
             Some(Verdict::Penalised(seconds)) => format!("TRACK LIMITS  +{seconds} SECONDS"),
@@ -365,113 +588,152 @@ impl Hud {
             None => return,
         };
         let colour = if matches!(board.verdict, Some(Verdict::Warned(_))) { AMBER } else { SIGNAL };
-        let w = self.width(&text, 1, 34.0 * u) + 48.0 * u;
-        let (x, y) = (self.size.x * 0.5 - w * 0.5, 262.0 * u);
-        self.rect(x, y, w, 58.0 * u, PANEL);
-        self.rect(x, y, w, 4.0 * u, colour);
-        self.text(&text, self.size.x * 0.5, y + 42.0 * u, 1, 34.0 * u, 0.5, WHITE);
+        self.banner("verdict", top, colour, &text, None);
     }
 
-    fn pit_call(&mut self, pit: &PitCall) {
+    fn pit_call(&mut self, pit: &PitCall, top: f32) -> f32 {
         if pit.call.is_none() && !pit.inside {
-            return;
+            return top;
         }
         let u = self.unit;
-        let (w, h) = (330.0 * u, 84.0 * u);
-        let (x, y) = (self.size.x * 0.5 - w * 0.5, 160.0 * u);
-        self.rect(x, y, w, h, PANEL);
-        self.rect(x, y, 4.0 * u, h, if pit.limited { BLUE } else { AMBER });
+        let share = self.arrive("pit");
+        let (w, h) = (350.0 * u, 88.0 * u);
+        let (x, y) = (self.size.x * 0.5 - w * 0.5, top - (1.0 - share) * 46.0 * u);
+        self.seen = share;
+        self.slant(x, y, w, h, PANEL);
+        self.slant(x - 10.0 * u, y, 14.0 * u, h, if pit.limited { BLUE } else { AMBER });
         let title = match (pit.service, pit.limited) {
             (Some(_), _) => "STOPPED",
             (None, true) => "PIT LIMITER",
             _ if pit.call.is_none() => "PIT LANE",
             _ => "BOX THIS LAP",
         };
-        self.text(title, x + 20.0 * u, y + 34.0 * u, 1, 30.0 * u, 0.0, WHITE);
+        self.text(title, x + 30.0 * u, y + 37.0 * u, 1, 31.0 * u, 0.0, WHITE);
         if let Some(compound) = pit.call {
-            self.text(compound.letter(), x + w - 22.0 * u, y + 36.0 * u, 1, 36.0 * u, 1.0, rubber(compound));
+            let middle = Vec2::new(x + w - 28.0 * u, y + 27.0 * u);
+            self.disc(middle, 19.0 * u, DARK);
+            self.arc(middle, 16.0 * u, 4.5 * u, 0.0, TAU, rubber(compound));
+            self.text(compound.letter(), middle.x, middle.y + 8.0 * u, 1, 23.0 * u, 0.5, WHITE);
         }
         match (pit.service, pit.away) {
-            (Some(left), _) => self.text(&format!("{:.1}", left.max(0.0)), x + 20.0 * u, y + 70.0 * u, 0, 30.0 * u, 0.0, GREEN),
+            (Some(left), _) => self.text(&format!("{:.1}", left.max(0.0)), x + 24.0 * u, y + 73.0 * u, 1, 32.0 * u, 0.0, GREEN),
             (None, Some(away)) => {
-                self.text(&format!("BOX {away:.0} M"), x + 20.0 * u, y + 70.0 * u, 0, 28.0 * u, 0.0, if away < 40.0 { GREEN } else { MUTED });
-                self.rect(x + 150.0 * u, y + 56.0 * u, 158.0 * u, 10.0 * u, [0.05, 0.055, 0.065, 1.0]);
-                self.rect(x + 150.0 * u, y + 56.0 * u, 158.0 * u * (1.0 - away / 150.0).clamp(0.0, 1.0), 10.0 * u, GREEN);
+                self.text(&format!("BOX {away:.0} M"), x + 24.0 * u, y + 71.0 * u, 0, 26.0 * u, 0.0, if away < 40.0 { GREEN } else { MUTED });
+                self.slant(x + 158.0 * u, y + 58.0 * u, 160.0 * u, 12.0 * u, TRACK);
+                self.slant(x + 158.0 * u, y + 58.0 * u, 160.0 * u * (1.0 - away / 150.0).clamp(0.0, 1.0), 12.0 * u, GREEN);
             }
             _ => {}
         }
+        self.seen = 1.0;
+        top + h + 10.0 * u
     }
 
     fn tyres(&mut self, car: &Car) {
         let u = self.unit;
-        let (w, h) = (196.0 * u, 172.0 * u);
+        let (w, h) = (212.0 * u, 172.0 * u);
         let (x, y) = (self.size.x - w - 36.0 * u, self.size.y - h - 30.0 * u);
-        self.rect(x, y, w, h, PANEL);
+        let cut = 20.0 * u;
+        self.poly(&[Vec2::new(x + cut * LEAN * 4.0, y), Vec2::new(x + w, y), Vec2::new(x + w, y + h), Vec2::new(x, y + h), Vec2::new(x, y + cut)], PANEL);
         let tyres = &car.tyres;
         for k in 0..4 {
-            let (tx, ty) = (x + if k % 2 == 0 { 16.0 } else { 152.0 } * u, y + if k < 2 { 14.0 } else { 94.0 } * u);
-            let (tw, th) = (28.0 * u, 64.0 * u);
-            self.rect(tx, ty, tw, th, warmth(tyres.heat[k]));
-            self.rect(tx, ty, tw, th * tyres.wear(), [0.0, 0.0, 0.0, 0.55]);
+            let (tx, ty) = (x + if k % 2 == 0 { 18.0 } else { 162.0 } * u, y + if k < 2 { 16.0 } else { 92.0 } * u);
+            let (tw, th, r) = (32.0 * u, 64.0 * u, 7.0 * u);
+            let shape = |low: f32, high: f32| {
+                let ease = |y: f32| r - y.min(th - y).min(r);
+                let (a, b) = (ease(low), ease(high));
+                [Vec2::new(tx + a, ty + low), Vec2::new(tx + tw - a, ty + low), Vec2::new(tx + tw - b, ty + high), Vec2::new(tx + b, ty + high)]
+            };
+            self.poly(&[shape(0.0, r)[0], shape(0.0, r)[1], shape(r, th - r)[1], shape(r, th - r)[2], shape(th - r, th)[2], shape(th - r, th)[3], shape(r, th - r)[3], shape(r, th - r)[0]], warmth(tyres.heat[k]));
+            let used = (th * tyres.wear()).clamp(0.0, th);
+            for (low, high) in [(0.0, r), (r, th - r), (th - r, th)] {
+                if used > low {
+                    let corners = shape(low, high.min(used));
+                    self.quad(corners, [Vec2::splat(-1.0); 4], [0.0, 0.0, 0.0, 0.62]);
+                }
+            }
         }
-        self.text(tyres.compound.letter(), x + w * 0.5, y + 62.0 * u, 2, 56.0 * u, 0.5, rubber(tyres.compound));
+        let middle = Vec2::new(x + w * 0.5, y + 50.0 * u);
+        self.arc(middle, 26.0 * u, 7.0 * u, 0.0, TAU, fade(rubber(tyres.compound), 0.25));
+        self.arc(middle, 26.0 * u, 7.0 * u, -TAU * 0.25, TAU * (tyres.life().clamp(0.02, 1.0) - 0.25), rubber(tyres.compound));
+        self.text(tyres.compound.letter(), middle.x, middle.y + 11.0 * u, 1, 32.0 * u, 0.5, WHITE);
         let life = tyres.life();
         let colour = if life > 0.5 { WHITE } else if life > 0.2 { AMBER } else { SIGNAL };
-        self.text(&format!("{:.0}%", life * 100.0), x + w * 0.5, y + 108.0 * u, 1, 34.0 * u, 0.5, colour);
+        self.text(&format!("{:.0}%", life * 100.0), middle.x, y + 118.0 * u, 1, 34.0 * u, 0.5, colour);
+        let heat = tyres.heat.iter().sum::<f32>() / 4.0;
+        self.text(&format!("{heat:.0} C"), middle.x, y + 148.0 * u, 0, 22.0 * u, 0.5, MUTED);
         let broken = [("WING", car.damage.wing), ("SUSP", car.damage.suspension)];
         for (k, (part, level)) in broken.into_iter().filter(|(_, level)| *level > 0).enumerate() {
-            let top = y - (44.0 + k as f32 * 42.0) * u;
-            self.rect(x, top, w, 36.0 * u, PANEL);
-            self.rect(x, top, 4.0 * u, 36.0 * u, if level > 1 { SIGNAL } else { AMBER });
-            self.text(part, x + 18.0 * u, top + 26.0 * u, 0, 24.0 * u, 0.0, WHITE);
-            self.text(if level > 1 { "BROKEN" } else { "BENT" }, x + w - 14.0 * u, top + 26.0 * u, 0, 24.0 * u, 1.0, if level > 1 { SIGNAL } else { AMBER });
+            let top = y - (46.0 + k as f32 * 42.0) * u;
+            let colour = if level > 1 { SIGNAL } else { AMBER };
+            self.slant(x, top, w - 8.0 * u, 36.0 * u, PANEL);
+            self.slant(x - 6.0 * u, top, 9.0 * u, 36.0 * u, colour);
+            self.text(part, x + 20.0 * u, top + 26.0 * u, 0, 24.0 * u, 0.0, WHITE);
+            self.text(if level > 1 { "BROKEN" } else { "BENT" }, x + w - 14.0 * u, top + 26.0 * u, 0, 24.0 * u, 1.0, colour);
         }
-        let heat = tyres.heat.iter().sum::<f32>() / 4.0;
-        self.text(&format!("{heat:.0} C"), x + w * 0.5, y + 142.0 * u, 0, 24.0 * u, 0.5, MUTED);
     }
 
     fn dash(&mut self, car: &Car) {
         let u = self.unit;
-        let (w, h) = (430.0 * u, 128.0 * u);
-        let (x, y) = (self.size.x * 0.5 - w * 0.5, self.size.y - h - 30.0 * u);
-        self.rect(x, y, w, h, PANEL);
-        for (k, (label, share, colour)) in [("BATTERY", car.charge, BLUE), ("BOOST", car.boost, PURPLE)].into_iter().enumerate() {
-            let left = x + k as f32 * w * 0.5;
-            self.rect(left, y - 26.0 * u, w * 0.5 - 3.0 * u, 22.0 * u, PANEL);
-            self.text(label, left + 8.0 * u, y - 9.0 * u, 0, 15.0 * u, 0.0, MUTED);
-            self.rect(left + 76.0 * u, y - 19.0 * u, 126.0 * u, 8.0 * u, [0.05, 0.055, 0.065, 1.0]);
-            self.rect(left + 76.0 * u, y - 19.0 * u, 126.0 * u * share.clamp(0.0, 1.0), 8.0 * u, if k == 1 && car.controls.boost { WHITE } else { colour });
-        }
-        let share = ((car.rpm - 6000.0) / (MAX_RPM - 6000.0)).clamp(0.0, 1.0);
-        for i in 0..15 {
-            let lit = share * 15.0 > i as f32 + 0.2;
-            let colour = match (lit, i) {
-                (false, _) => [0.05, 0.055, 0.065, 1.0],
-                (true, 0..=4) => GREEN,
-                (true, 5..=9) => SIGNAL,
+        let middle = Vec2::new(self.size.x * 0.5, self.size.y - 124.0 * u);
+        let radius = 100.0 * u;
+        let (wing, tall) = (236.0 * u, 92.0 * u);
+        let top = middle.y - 34.0 * u;
+        let over = tall * LEAN;
+        self.poly(&[Vec2::new(middle.x - radius * 0.7 - wing + over, top), Vec2::new(middle.x, top), Vec2::new(middle.x, top + tall), Vec2::new(middle.x - radius * 0.7 - wing, top + tall)], PANEL);
+        self.poly(&[Vec2::new(middle.x, top), Vec2::new(middle.x + radius * 0.7 + wing, top), Vec2::new(middle.x + radius * 0.7 + wing - over, top + tall), Vec2::new(middle.x, top + tall)], PANEL);
+        self.disc(middle, radius + 12.0 * u, [0.004, 0.006, 0.010, 0.94]);
+        let (from, sweep, count) = (TAU * 0.375, TAU * 0.75, 27);
+        let share = ((car.rpm - 4000.0) / (MAX_RPM - 4000.0)).clamp(0.0, 1.0);
+        let flash = lights(car.rpm) >= 1.0;
+        for k in 0..count {
+            let at = |k: f32| from + sweep * k / count as f32;
+            let lit = share * count as f32 > k as f32 + 0.3;
+            let colour = match k {
+                _ if !lit => TRACK,
+                _ if flash => WHITE,
+                0..=12 => GREEN,
+                13..=20 => SIGNAL,
                 _ => BLUE,
             };
-            self.rect(x + (14.0 + i as f32 * 27.0) * u, y + 12.0 * u, 23.0 * u, 9.0 * u, colour);
+            self.arc(middle, radius, 11.0 * u, at(k as f32 + 0.10), at(k as f32 + 0.90), colour);
         }
-        self.text(&format!("{}", car.gear + 1), x + w * 0.5, y + 108.0 * u, 2, 96.0 * u, 0.5, WHITE);
+        self.text(&format!("{}", car.gear + 1), middle.x, middle.y + 10.0 * u, 2, 92.0 * u, 0.5, if flash { BLUE } else { WHITE });
         let (speed, unit) = self.speed(car);
-        self.text(&speed, x + 128.0 * u, y + 88.0 * u, 2, 58.0 * u, 1.0, WHITE);
-        self.text(unit, x + 128.0 * u, y + 112.0 * u, 0, 18.0 * u, 1.0, MUTED);
-        let bars = [(car.controls.throttle, GREEN), (car.controls.brake, SIGNAL)];
-        for (k, (value, colour)) in bars.into_iter().enumerate() {
-            let by = y + (46.0 + k as f32 * 22.0) * u;
-            self.rect(x + 290.0 * u, by, 122.0 * u, 12.0 * u, [0.05, 0.055, 0.065, 1.0]);
-            self.rect(x + 290.0 * u, by, 122.0 * u * value.clamp(0.0, 1.0), 12.0 * u, colour);
+        self.text(&speed, middle.x, middle.y + 58.0 * u, 1, 44.0 * u, 0.5, WHITE);
+        self.text(unit, middle.x, middle.y + 82.0 * u, 0, 16.0 * u, 0.5, MUTED);
+        let bar = 146.0 * u;
+        let left = middle.x - radius - 24.0 * u;
+        for (k, (label, value, colour)) in [("THR", car.controls.throttle, GREEN), ("BRK", car.controls.brake, SIGNAL)].into_iter().enumerate() {
+            let y = top + (17.0 + k as f32 * 25.0) * u;
+            let lean = (tall - (y - top)) * LEAN - over;
+            let start = left - bar + 40.0 * u + lean;
+            self.slant(start, y, bar - 40.0 * u, 13.0 * u, TRACK);
+            let filled = (bar - 40.0 * u) * value.clamp(0.0, 1.0);
+            self.slant(start + bar - 40.0 * u - filled, y, filled, 13.0 * u, colour);
+            self.text(label, start - 6.0 * u, y + 12.5 * u, 0, 16.0 * u, 1.0, MUTED);
         }
-        let by = y + 94.0 * u;
-        self.rect(x + 290.0 * u, by, 122.0 * u, 12.0 * u, [0.05, 0.055, 0.065, 1.0]);
         let steer = car.controls.steer.clamp(-1.0, 1.0);
-        self.rect(x + (349.0 + steer * 57.0) * u, by, 5.0 * u, 12.0 * u, WHITE);
+        let (y, half) = (top + 70.0 * u, (bar - 40.0 * u) * 0.5);
+        let centre = left - half - 14.0 * u;
+        self.slant(centre - half, y, half * 2.0, 6.0 * u, TRACK);
+        self.slant(centre + steer * (half - 5.0 * u) - 4.0 * u, y - 4.0 * u, 8.0 * u, 14.0 * u, WHITE);
+        let right = middle.x + radius + 24.0 * u;
+        for (k, (label, share, colour)) in [("BATTERY", car.charge, BLUE), ("BOOST", car.boost, PURPLE)].into_iter().enumerate() {
+            let y = top + (26.0 + k as f32 * 38.0) * u;
+            let hot = k == 1 && car.controls.boost && car.boost > 0.0;
+            self.text(label, right, y - 4.0 * u, 0, 16.0 * u, 0.0, if hot { WHITE } else { MUTED });
+            self.text(&format!("{:.0}%", share.clamp(0.0, 1.0) * 100.0), right + bar - 4.0 * u, y - 4.0 * u, 0, 16.0 * u, 1.0, WHITE);
+            for cell in 0..10 {
+                let lit = share * 10.0 > cell as f32 + 0.05;
+                let colour = if !lit { TRACK } else if hot { WHITE } else { colour };
+                self.slant(right + cell as f32 * bar * 0.0975, y, bar * 0.080, 13.0 * u, colour);
+            }
+        }
     }
 
     fn map(&mut self, status: &Status) {
         let u = self.unit;
-        let extent = 210.0 * u;
+        let extent = 196.0 * u;
         let samples = &status.track.samples;
         let (mut low, mut high) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
         for sample in samples {
@@ -480,21 +742,38 @@ impl Hud {
             high = high.max(p);
         }
         let scale = extent / (high - low).max_element();
-        let corner = Vec2::new(36.0 * u, self.size.y - 30.0 * u - (high.y - low.y) * scale);
+        let corner = Vec2::new(44.0 * u, self.size.y - 34.0 * u - (high.y - low.y) * scale);
         let at = |x: f32, z: f32| corner + (Vec2::new(x, z) - low) * scale;
-        for (width, colour) in [(8.0, [0.0, 0.0, 0.0, 0.55]), (3.5, WHITE)] {
-            for i in (0..samples.len()).step_by(8) {
-                let (a, b) = (samples[i].pos, samples[(i + 8) % samples.len()].pos);
-                self.line(at(a.x, a.z), at(b.x, b.z), width * u, colour);
+        let points: Vec<Vec2> = samples.iter().step_by(8).map(|sample| at(sample.pos.x, sample.pos.z)).collect();
+        let n = points.len();
+        let sides: Vec<Vec2> = (0..n)
+            .map(|k| {
+                let before = (points[k] - points[(k + n - 1) % n]).normalize_or_zero();
+                let after = (points[(k + 1) % n] - points[k]).normalize_or_zero();
+                let side = (before + after).normalize_or(after).perp();
+                side / side.dot(after.perp()).max(0.5)
+            })
+            .collect();
+        for (width, colour) in [(9.0, [0.0, 0.0, 0.0, 0.6]), (4.0, WHITE)] {
+            let (half, clear) = (width * 0.5 * u, fade(colour, 0.0));
+            for k in 0..n {
+                let next = (k + 1) % n;
+                let place = |k: usize, out: f32| points[k] + sides[k] * out;
+                for (low, high, a, b) in [(-half, half, colour, colour), (half, half + FEATHER, colour, clear), (-half - FEATHER, -half, clear, colour)] {
+                    self.blend([place(k, low), place(next, low), place(next, high), place(k, high)], [a, a, b, b]);
+                }
             }
         }
+        let across = sides[0].normalize_or(Vec2::X) * 9.0 * u;
+        self.line(points[0] - across, points[0] + across, 4.0 * u, SIGNAL);
         for row in status.board.iter().flat_map(|board| &board.rows).filter(|row| !row.player) {
-            let (p, [r, g, b]) = (at(row.place.x, row.place.y), row.colour);
-            self.rect(p.x - 5.5 * u, p.y - 5.5 * u, 11.0 * u, 11.0 * u, [0.0, 0.0, 0.0, 0.8]);
-            self.rect(p.x - 4.0 * u, p.y - 4.0 * u, 8.0 * u, 8.0 * u, [r, g, b, 1.0]);
+            let p = at(row.place.x, row.place.y);
+            self.disc(p, 6.5 * u, DARK);
+            self.disc(p, 4.8 * u, lifted(row.colour));
         }
         let p = at(status.car.position.x, status.car.position.z);
-        self.rect(p.x - 7.0 * u, p.y - 7.0 * u, 14.0 * u, 14.0 * u, [0.0, 0.0, 0.0, 0.8]);
-        self.rect(p.x - 5.0 * u, p.y - 5.0 * u, 10.0 * u, 10.0 * u, SIGNAL);
+        let own = self.own();
+        self.disc(p, 10.5 * u, WHITE);
+        self.disc(p, 7.5 * u, own);
     }
 }

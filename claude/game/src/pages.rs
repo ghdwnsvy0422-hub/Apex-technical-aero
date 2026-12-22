@@ -1,4 +1,5 @@
 use crate::canvas::{hex, Area, Canvas, Colour, Face};
+use crate::flow::{ease, Flow};
 use crate::game::{parade, Game};
 use crate::hall;
 use crate::hud::clock;
@@ -26,6 +27,7 @@ const PARTS: [[&str; 3]; 4] = [
     ["출력", "균형", "회수"],
 ];
 const STATS: [&str; 5] = ["최고 속도", "가속", "코너", "안정감", "타이어 절약"];
+const BARS: [Item; 5] = [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Line];
 const RANKS: [&str; 7] = ["브론즈", "실버", "골드", "플래티넘", "다이아몬드", "마스터", "그랜드 챔피언"];
 const KINDS: [&str; 7] = ["차체 도색", "헬멧", "레이싱 슈트", "휠", "불꽃", "타이어 연기", "피트 크루"];
 const SWITCH: [&str; 2] = ["끔", "켬"];
@@ -33,9 +35,15 @@ const GOOD: u32 = 0x4fd08a;
 const BAD: u32 = 0xff7a70;
 
 const FRAME: Vec2 = Vec2::new(1920.0, 1080.0);
-const COVER: f32 = 0.97;
-const PANEL: f32 = 0.965;
-const COLUMN: f32 = 800.0;
+const COVER: f32 = 0.985;
+const PANEL: f32 = 0.96;
+const WALL: f32 = 0.030;
+const READABLE: f32 = 4.6;
+const CLEAR: f32 = 800.0;
+const FOOT: f32 = 772.0;
+const LEAN: f32 = 0.21;
+const BEVEL: f32 = 26.0;
+const NUDGE: f32 = 14.0;
 const MARGIN: f32 = 72.0;
 const ROW: f32 = 672.0;
 const LABEL: f32 = 190.0;
@@ -102,6 +110,45 @@ impl Grid {
     fn from_right(&self, x: f32) -> f32 {
         self.size.x / self.unit - x
     }
+}
+
+pub fn rim(page: Page) -> f32 {
+    match page {
+        Page::Records | Page::Prepare | Page::Garage | Page::Result => 862.0,
+        _ => FOOT + FRAME.y * LEAN,
+    }
+}
+
+fn light([r, g, b, _]: Colour) -> f32 {
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+fn mixed(a: Colour, b: Colour, share: f32) -> Colour {
+    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * share)
+}
+
+fn faint([r, g, b, _]: Colour, alpha: f32) -> Colour {
+    [r, g, b, alpha]
+}
+
+pub fn deep(tint: Colour, wanted: f32, alpha: f32) -> Colour {
+    let share = wanted / light(tint).max(1e-3);
+    let [r, g, b, _] = tint;
+    [(r * share).min(0.25), (g * share).min(0.25), (b * share).min(0.25), alpha]
+}
+
+pub fn clear(tint: Colour) -> Colour {
+    let (wanted, own) = (READABLE * (WALL + 0.05) - 0.05, light(tint));
+    if own >= wanted { tint } else { mixed(tint, [1.0; 4], (wanted - own) / (1.0 - own)) }
+}
+
+pub fn ink(tint: Colour) -> Colour {
+    let (white, night) = (hex(WHITE, 1.0), hex(NIGHT, 1.0));
+    let against = |colour: Colour| {
+        let (a, b) = (light(colour), light(tint));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    };
+    if against(white) * 1.6 >= against(night) { white } else { night }
 }
 
 fn heading(page: Page, mode: Mode) -> &'static str {
@@ -188,7 +235,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Credits => "크레딧 충전",
         Item::Pack => "묶음",
         Item::Order => "시험 결제하기",
-        Item::Shake => "화면 흔들림",
+        Item::Shake => "화면 움직임",
         Item::Scale => "그리는 크기",
         Item::Detail => "자세한 성능",
         Item::Force => "진동과 휠 힘",
@@ -261,7 +308,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Detail => "그래픽 카드가 단계마다 쓰는 시간을 보여 줍니다.",
         Item::Force => "패드 진동과 레이싱 휠 힘의 세기입니다.",
         Item::Flipped => "휠이 가운데가 아니라 바깥으로 돌면 바꾸세요.",
-        Item::Shake => "빠르게 달릴 때 카메라가 떨리는 효과입니다.",
+        Item::Shake => "끄면 카메라 떨림과 화면 전환 효과가 사라집니다.",
         Item::Keys => "키보드로 달릴 때 쓰는 키를 고릅니다.",
         Item::Key(Action::Throttle | Action::Brake | Action::Left | Action::Right) => "화살표 키는 언제나 함께 쓸 수 있습니다.",
         Item::Key(_) => "Enter를 누른 뒤 새 키를 누르면 바뀝니다.",
@@ -336,7 +383,7 @@ pub fn hit(size: Vec2, menu: &Menu, at: Vec2) -> Option<(Item, Option<Press>)> {
 }
 
 pub fn framing(size: Vec2, yaw: f32, distance: f32, fov: f32) -> Vec3 {
-    let clear = COLUMN * Grid::new(size).unit / size.x;
+    let clear = CLEAR * Grid::new(size).unit / size.x;
     let (sin, cos) = yaw.to_radians().sin_cos();
     Vec3::new(-cos, 0.0, sin) * clear * distance * (fov.to_radians() * 0.5).tan() * size.x / size.y
 }
@@ -402,12 +449,42 @@ pub struct View<'a> {
     pub season: &'a Season,
     pub profile: &'a Profile,
     pub summary: Option<&'a Summary>,
+    pub flow: &'a Flow,
 }
 
 impl View<'_> {
     fn tint(&self, menu: &Menu) -> Colour {
         let [r, g, b] = self.season.teams[menu.settings.team].tint();
         [r, g, b, 1.0]
+    }
+
+    fn wall(&self, canvas: &mut Canvas, page: Page, grid: Grid, tint: Colour, number: &str) {
+        let u = grid.unit;
+        let (head, foot) = (self.flow.rim(page) * u, FOOT * u);
+        let tall = self.size.y;
+        let (top, bottom) = (deep(tint, WALL, COVER), deep(tint, 0.007, COVER));
+        let edge = |from: f32, wide: f32, high: Colour, low: Colour, canvas: &mut Canvas| {
+            canvas.poly(&[Vec2::new(head + from, 0.0), Vec2::new(head + from + wide, 0.0), Vec2::new(foot + from + wide, tall), Vec2::new(foot + from, tall)], &[high, high, low, low]);
+        };
+        canvas.poly(&[Vec2::new(-4.0, 0.0), Vec2::new(head, 0.0), Vec2::new(foot, tall), Vec2::new(-4.0, tall)], &[top, top, bottom, bottom]);
+        canvas.lean = LEAN;
+        canvas.ghost(number, Vec2::new(foot - 60.0 * u, tall + 40.0 * u), Face::Number, 760.0 * u, 1.0, faint(tint, 0.10 * (0.16 / light(tint)).min(1.0)));
+        canvas.lean = 0.0;
+        edge(0.0, 14.0 * u, tint, tint, canvas);
+        edge(22.0 * u, 5.0 * u, hex(WHITE, 0.9), hex(WHITE, 0.9), canvas);
+    }
+
+    fn arrive(&self, canvas: &mut Canvas, order: usize) {
+        let (_, seen) = self.flow.enter(order);
+        canvas.shift = Vec2::X * ((1.0 - seen) * 110.0 * Grid::new(self.size).unit).round();
+        canvas.seen = seen;
+    }
+
+    fn card(&self, canvas: &mut Canvas, area: Area) {
+        let cut = (BEVEL * Grid::new(self.size).unit).min(area.h * 0.4);
+        let Area { x, y, w, h } = area;
+        let points = [Vec2::new(x, y), Vec2::new(x + w, y), Vec2::new(x + w, y + h - cut), Vec2::new(x + w - cut * LEAN * 4.0, y + h), Vec2::new(x, y + h)];
+        canvas.poly(&points, &[hex(NIGHT, PANEL)]);
     }
 
     pub fn draw(&self, canvas: &mut Canvas, menu: &Menu) {
@@ -417,31 +494,47 @@ impl View<'_> {
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
         let tint = self.tint(menu);
         if menu.is_paused() {
-            canvas.fill(Area::new(0.0, 0.0, self.size.x, self.size.y), hex(NIGHT, 0.6));
+            let (_, seen) = self.flow.enter(0);
+            canvas.fill(Area::new(0.0, 0.0, self.size.x, self.size.y), hex(NIGHT, 0.6 * seen));
         }
-        let edge = COLUMN * u;
-        let fade = 120.0 * u;
-        canvas.fill(Area::new(0.0, 0.0, edge, self.size.y), hex(NIGHT, COVER));
-        canvas.shade(Area::new(edge.round(), 0.0, fade, self.size.y), [hex(NIGHT, COVER), hex(NIGHT, 0.0), hex(NIGHT, 0.0), hex(NIGHT, COVER)]);
+        let number = self.season.teams[menu.settings.team].drivers[menu.settings.driver].number.to_string();
+        self.wall(canvas, page, grid, tint, &number);
         let title = heading(page, menu.mode());
+        let (aside, seen) = self.flow.enter(0);
+        (canvas.shift, canvas.seen) = (Vec2::X * (aside * 90.0 * u).round(), seen);
         match page {
             Page::Main => {
-                canvas.text(title, grid.at(MARGIN - 8.0, 300.0), Face::Number, 230.0 * u, 0.0, white);
+                canvas.lean = LEAN;
+                canvas.text(title, grid.at(MARGIN - 8.0, 300.0), Face::Number, 240.0 * u, 0.0, white);
+                canvas.lean = 0.0;
             }
             Page::Pause | Page::Result => {
-                canvas.text(title, grid.at(MARGIN, 220.0), Face::Title, 64.0 * u, 0.0, white);
+                canvas.text(title, grid.at(MARGIN, 220.0), Face::Title, 72.0 * u, 0.0, white);
             }
             _ => {
-                canvas.text(title, grid.at(MARGIN, 138.0), Face::Title, 64.0 * u, 0.0, white);
+                canvas.text(title, grid.at(MARGIN, 140.0), Face::Title, 72.0 * u, 0.0, white);
             }
         }
-        for slot in slots(self.size, menu) {
-            self.slot(canvas, menu, &slot, slot.item == focus, tint, page);
+        canvas.rest();
+        let slots = slots(self.size, menu);
+        let bar = slots.iter().find(|slot| slot.item == focus).map(|slot| self.flow.focus(slot.area));
+        if let Some(bar) = bar {
+            let (_, seen) = self.flow.enter(2);
+            let wide = (MARGIN + ROW + 14.0) * u * seen;
+            canvas.slant(Area::new(-40.0 * u, bar.y, wide + 40.0 * u, bar.h), LEAN, [tint, tint]);
         }
+        for (k, slot) in slots.iter().enumerate() {
+            let (aside, seen) = self.flow.enter(k + 1);
+            (canvas.shift, canvas.seen) = (Vec2::X * (aside * 90.0 * u).round(), seen);
+            let near = bar.map_or(0.0, |bar| 1.0 - ((bar.y - slot.area.y).abs() / slot.area.h).min(1.0));
+            self.slot(canvas, menu, slot, near, tint, page);
+        }
+        canvas.rest();
         let asked = menu.asking().map(|action| format!("'{}'에 쓸 키를 누르세요. Esc를 누르면 그만둡니다.", action_name(action)));
         let advice = menu.said().or(asked.as_deref()).unwrap_or(advice(focus, menu.mode(), page));
         canvas.text(advice, grid.at(MARGIN, 960.0), Face::Text, 24.0 * u, 0.0, white);
         self.hints(canvas, page, grid, soft);
+        self.arrive(canvas, 2);
         match page {
             Page::Main | Page::Settings | Page::Sound | Page::Aids | Page::Keys | Page::School => self.entry(canvas, menu, grid, tint),
             Page::Garage => self.garage(canvas, menu, grid, tint),
@@ -461,6 +554,7 @@ impl View<'_> {
                 }
             }
         }
+        canvas.rest();
     }
 
     fn hints(&self, canvas: &mut Canvas, page: Page, grid: Grid, colour: Colour) {
@@ -474,60 +568,53 @@ impl View<'_> {
             if (meaning == "바꾸기" && !change) || (key == "Esc" || key == "B") && page == Page::Main {
                 continue;
             }
-            x += canvas.text(key, Vec2::new(x, baseline), Face::Title, 21.0 * u, 0.0, hex(WHITE, 1.0)) + 9.0 * u;
+            let cap = canvas.width(key, Face::Title, 19.0 * u) + 20.0 * u;
+            canvas.slant(Area::new(x, baseline - 23.0 * u, cap, 32.0 * u), LEAN, [hex(WHITE, 0.16); 2]);
+            canvas.text(key, Vec2::new(x + cap * 0.5 + 3.0 * u, baseline), Face::Title, 19.0 * u, 0.5, hex(WHITE, 1.0));
+            x += cap + 16.0 * u;
             x += canvas.text(meaning, Vec2::new(x, baseline), Face::Text, 21.0 * u, 0.0, colour) + 30.0 * u;
         }
     }
 
-    fn slot(&self, canvas: &mut Canvas, menu: &Menu, slot: &Slot, focused: bool, tint: Colour, page: Page) {
+    fn slot(&self, canvas: &mut Canvas, menu: &Menu, slot: &Slot, near: f32, tint: Colour, page: Page) {
         let u = Grid::new(self.size).unit;
         let area = slot.area;
         let (_, height) = row(slot.item, page);
         let baseline = area.middle().y + height * u * 0.36;
         let inset = 24.0 * u;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
-        if focused {
-            canvas.fill(area, hex(WHITE, 0.055));
-            for (x, reach) in [(area.x, 1.0), (area.x + area.w, -1.0)] {
-                let (thick, tick) = (5.0 * u, 22.0 * u);
-                let bar = |from: f32, to: f32| (from.min(to), (to - from).abs());
-                let (bx, bw) = bar(x, x + thick * reach);
-                let (tx, tw) = bar(x, x + tick * reach);
-                canvas.fill(Area::new(bx, area.y, bw, area.h), tint);
-                canvas.fill(Area::new(tx, area.y, tw, thick), tint);
-                canvas.fill(Area::new(tx, area.y + area.h - thick, tw, thick), tint);
-            }
-        }
+        let on = ink(tint);
         let face = if slot.item.is_choice() { Face::Text } else { Face::Title };
-        let colour = if focused || !slot.item.is_choice() { white } else { soft };
+        let colour = mixed(if slot.item.is_choice() { soft } else { white }, on, near);
         let shown = if slot.item.is_choice() { height * 0.92 } else { height };
         let words = if slot.item == Item::Deal { self.deal(menu) } else { label(slot.item, menu.mode(), page) };
-        canvas.text(words, Vec2::new(area.x + inset, baseline), face, shown * u, 0.0, colour);
+        canvas.text(words, Vec2::new(area.x + (near * NUDGE * u).round(), baseline), face, shown * u, 0.0, colour);
         if let Item::Key(action) = slot.item {
             let waiting = menu.asking() == Some(action);
             let name = if waiting { "..." } else { menu.settings.keys.name(action) };
-            canvas.text(name, Vec2::new(area.x + area.w - inset, baseline), Face::Title, height * u, 1.0, if waiting { tint } else { white });
+            canvas.text(name, Vec2::new(area.x + area.w - inset, baseline), Face::Title, height * u, 1.0, mixed(white, on, near));
         }
         let tag = match slot.item {
             Item::Lesson(number) if self.profile.lessons.contains(&number) => Some(("마침", hex(GOOD, 1.0))),
-            Item::School if page == Page::Main && self.profile.races == 0 && self.profile.lessons.is_empty() => Some(("처음이면 여기부터", tint)),
+            Item::School if page == Page::Main && self.profile.races == 0 && self.profile.lessons.is_empty() => Some(("처음이면 여기부터", clear(tint))),
             _ => None,
         };
         if let Some((words, colour)) = tag {
-            canvas.text(words, Vec2::new(area.x + area.w - inset, area.middle().y + 24.0 * u * 0.36), Face::Text, 24.0 * u, 1.0, colour);
+            canvas.text(words, Vec2::new(area.x + area.w - inset, area.middle().y + 24.0 * u * 0.36), Face::Text, 24.0 * u, 1.0, mixed(colour, on, near));
         }
         let Some([left, right]) = slot.arrows else { return };
-        let arrow = if focused { white } else { hex(SOFT, 0.45) };
-        for (at, sign) in [(left, "‹"), (right, "›")] {
-            canvas.text(sign, Vec2::new(at.middle().x, baseline), Face::Title, height * 1.2 * u, 0.5, arrow);
+        for (at, sign) in [(left, -1.0), (right, 1.0)] {
+            let (middle, reach) = (at.middle(), height * 0.24 * u);
+            let tip = middle + Vec2::X * sign * reach * 0.6;
+            let points = [tip + Vec2::new(-sign * reach * 1.1, -reach), tip, tip + Vec2::new(-sign * reach * 1.1, reach)];
+            canvas.trail(&points, 3.6 * u, &|_| mixed(hex(SOFT, 0.45), on, near));
         }
         let room = Area::new(left.x + left.w, area.y, right.x - left.x - left.w, area.h);
-        self.value(canvas, menu, slot.item, room, baseline, height * u, tint);
+        self.value(canvas, menu, slot.item, room, baseline, height * u, mixed(clear(tint), on, near), mixed(white, on, near));
     }
 
-    fn value(&self, canvas: &mut Canvas, menu: &Menu, item: Item, room: Area, baseline: f32, size: f32, tint: Colour) {
+    fn value(&self, canvas: &mut Canvas, menu: &Menu, item: Item, room: Area, baseline: f32, size: f32, tint: Colour, white: Colour) {
         let chosen = &menu.settings;
-        let white = hex(WHITE, 1.0);
         let team = &self.season.teams[chosen.team];
         let middle = room.middle();
         let mut plain = |text: &str| {
@@ -589,10 +676,11 @@ impl View<'_> {
                     Item::Ratio => setup.ratio,
                     _ => setup.balance,
                 };
+                let value = self.flow.glide(item, value);
                 let number = size * 2.0;
                 let half = (room.w - number) * 0.5 - size * 0.4;
                 let centre = room.x + size * 0.4 + half;
-                canvas.fill(Area::new(centre - half, middle.y - size * 0.16, half * 2.0, size * 0.32), hex(WHITE, 0.16));
+                canvas.fill(Area::new(centre - half, middle.y - size * 0.16, half * 2.0, size * 0.32), faint(white, 0.22));
                 if value != 0.0 {
                     canvas.fill(Area::new(centre + (value * half).min(0.0), middle.y - size * 0.16, value.abs() * half, size * 0.32), tint);
                 }
@@ -610,13 +698,15 @@ impl View<'_> {
                     Item::Effects => chosen.effects as f32,
                     _ => chosen.crowd as f32,
                 };
+                let goal = value;
+                let value = self.flow.glide(item, value);
                 let number = size * 2.4;
                 let bar = Area::new(room.x + size * 0.4, middle.y - size * 0.16, room.w - number - size * 0.4, size * 0.32);
-                canvas.fill(bar, hex(WHITE, 0.16));
+                canvas.fill(bar, faint(white, 0.22));
                 if value > 0.0 {
                     canvas.fill(Area { w: bar.w * value / 100.0, ..bar }, tint);
                 }
-                canvas.text(&format!("{value:.0}"), Vec2::new(room.x + room.w - size * 0.3, baseline), Face::Number, size * 1.2, 1.0, white);
+                canvas.text(&format!("{goal:.0}"), Vec2::new(room.x + room.w - size * 0.3, baseline), Face::Number, size * 1.2, 1.0, white);
             }
             _ => {}
         }
@@ -627,17 +717,39 @@ impl View<'_> {
         let scale = (Vec2::new(room.w, room.h) / (high - low)).min_element();
         let place = |p: Vec2| room.middle() + (p - (low + high) * 0.5) * scale;
         let points: Vec<Vec2> = circuit.outline.iter().map(|p| place(*p)).collect();
+        let n = points.len();
+        let along = |share: f32| {
+            let at = share.rem_euclid(1.0) * n as f32;
+            points[at as usize % n].lerp(points[(at as usize + 1) % n], at.fract())
+        };
         canvas.ribbon(&points, 13.0 * unit, hex(NIGHT, 0.9));
-        canvas.ribbon(&points, 5.5 * unit, hex(WHITE, 1.0));
+        canvas.ribbon(&points, 5.5 * unit, hex(WHITE, 0.16));
+        let traced = self.flow.traced();
+        if traced >= 1.0 {
+            canvas.ribbon(&points, 5.5 * unit, hex(WHITE, 1.0));
+        } else {
+            let mut line: Vec<Vec2> = points[..(traced * n as f32) as usize].to_vec();
+            line.push(along(traced));
+            if line.len() > 1 {
+                canvas.trail(&line, 5.5 * unit, &|_| hex(WHITE, 1.0));
+            }
+        }
         let across = (points[1] - points[0]).normalize_or(Vec2::X).perp() * 13.0 * unit;
-        canvas.ribbon(&[points[0] - across, points[0] + across], 6.0 * unit, tint);
+        canvas.trail(&[points[0] - across, points[0] + across], 6.0 * unit, &|_| tint);
+        if traced >= 1.0 {
+            let head = self.flow.lapped();
+            let tail: Vec<Vec2> = (0..=24).map(|k| along(head - 0.10 + 0.10 * k as f32 / 24.0)).collect();
+            canvas.trail(&tail, 8.0 * unit, &|share| faint(tint, share * share));
+            canvas.disc(along(head), 4.5 * unit, 9.0 * unit, tint);
+            canvas.disc(along(head), 10.0 * unit, 2.5 * unit, hex(WHITE, 1.0));
+        }
     }
 
     fn circuit(&self, canvas: &mut Canvas, circuit: &Circuit, grid: Grid, tint: Colour) {
         let u = grid.unit;
         let (w, h) = (600.0, 560.0);
         let x = grid.from_right(MARGIN + w);
-        canvas.fill(grid.area(x, 72.0, w, h), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(x, 72.0, w, h));
         self.outline(canvas, circuit, grid.area(x + 60.0, 108.0, w - 120.0, 326.0), u, tint);
         let inset = x + 36.0;
         let size = canvas.fit(&circuit.name, Face::Title, 34.0 * u, (w - 72.0) * u);
@@ -660,14 +772,17 @@ impl View<'_> {
         let driver = &team.drivers[menu.settings.driver];
         let right = grid.from_right(MARGIN);
         let number = driver.number.to_string();
-        let digits = canvas.width(&number, Face::Number, 170.0 * u) / u;
-        let words = canvas.width(&driver.name, Face::Title, 44.0 * u).max(canvas.width(&team.short, Face::Text, 27.0 * u)) / u;
-        let wide = digits + words + 100.0;
-        canvas.fill(grid.area(right - wide, 72.0, wide, 190.0), hex(NIGHT, PANEL));
-        canvas.text(&number, grid.at(right - 34.0, 222.0), Face::Number, 170.0 * u, 1.0, tint);
-        let edge = right - 34.0 - digits - 32.0;
-        canvas.text(&driver.name, grid.at(edge, 166.0), Face::Title, 44.0 * u, 1.0, hex(WHITE, 1.0));
-        canvas.text(&team.short, grid.at(edge, 214.0), Face::Text, 27.0 * u, 1.0, hex(SOFT, 1.0));
+        let digits = canvas.width(&number, Face::Number, 128.0 * u) / u + 64.0;
+        let words = canvas.width(&driver.name, Face::Title, 44.0 * u).max(canvas.width(&team.short, Face::Text, 26.0 * u)) / u + 84.0;
+        let (top, high) = (858.0, 134.0);
+        canvas.slant(grid.area(right - digits - words - 40.0, top, words + 20.0, high), LEAN, [hex(NIGHT, PANEL); 2]);
+        canvas.slant(grid.area(right - digits - 28.0, top, digits, high), LEAN, [tint; 2]);
+        canvas.lean = LEAN;
+        canvas.text(&number, grid.at(right - 54.0, top + 113.0), Face::Number, 128.0 * u, 1.0, ink(tint));
+        canvas.lean = 0.0;
+        let edge = right - digits - words + 8.0;
+        canvas.text(&driver.name, grid.at(edge, top + 64.0), Face::Title, 44.0 * u, 0.0, hex(WHITE, 1.0));
+        canvas.text(&team.short, grid.at(edge, top + 104.0), Face::Text, 26.0 * u, 0.0, hex(SOFT, 1.0));
     }
 
     fn status(&self, canvas: &mut Canvas, standing: &Standing, grid: Grid) {
@@ -681,7 +796,7 @@ impl View<'_> {
         lines.push(("가장 빠른 바퀴", standing.best.map_or("-:--.---".into(), clock)));
         let w = 600.0;
         let x = grid.from_right(MARGIN + w);
-        canvas.fill(grid.area(x, 236.0, w, 40.0 + lines.len() as f32 * 74.0), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(x, 236.0, w, 40.0 + lines.len() as f32 * 74.0));
         for (k, (name, value)) in lines.into_iter().enumerate() {
             let y = 306.0 + k as f32 * 74.0;
             canvas.text(name, grid.at(x + 36.0, y), Face::Text, 25.0 * u, 0.0, hex(SOFT, 1.0));
@@ -701,7 +816,7 @@ impl View<'_> {
     fn purse(&self, canvas: &mut Canvas, grid: Grid) {
         let u = grid.unit;
         let right = grid.from_right(MARGIN);
-        canvas.fill(grid.area(right - 330.0, 72.0, 330.0, 92.0), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(right - 330.0, 72.0, 330.0, 92.0));
         canvas.text("크레딧", grid.at(right - 302.0, 128.0), Face::Text, 24.0 * u, 0.0, hex(SOFT, 1.0));
         canvas.text(&grouped(self.profile.wallet.credits), grid.at(right - 28.0, 132.0), Face::Number, 44.0 * u, 1.0, hex(WHITE, 1.0));
     }
@@ -716,7 +831,9 @@ impl View<'_> {
         canvas.text(&goods.name, grid.at(MARGIN, y), Face::Title, 44.0 * u, 0.0, white);
         for (k, colour) in goods.colours.iter().enumerate() {
             let [r, g, b] = crate::livery::colour(colour).unwrap_or([0.5; 3]);
-            canvas.fill(grid.area(MARGIN + ROW - 46.0 * (goods.colours.len() - k) as f32, y - 36.0, 38.0, 38.0), [r, g, b, 1.0]);
+            let x = MARGIN + ROW - 50.0 * (goods.colours.len() - k) as f32;
+            canvas.slant(grid.area(x - 2.0, y - 38.0, 40.0, 42.0), LEAN, [hex(WHITE, 0.55); 2]);
+            canvas.slant(grid.area(x, y - 36.0, 36.0, 38.0), LEAN, [[r, g, b, 1.0]; 2]);
         }
         let (words, tone) = if wallet.wears(&goods.id) {
             ("지금 쓰는 중".to_string(), hex(GOOD, 1.0))
@@ -750,7 +867,7 @@ impl View<'_> {
         self.garage(canvas, menu, grid, tint);
         let (w, h) = (924.0, 440.0);
         let x = grid.from_right(MARGIN + w);
-        canvas.fill(grid.area(x, 422.0, w, h), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(x, 422.0, w, h));
         let circuit = menu.circuit();
         self.outline(canvas, circuit, grid.area(x + 40.0, 462.0, 420.0, h - 80.0), u, tint);
         let inset = x + 510.0;
@@ -771,19 +888,20 @@ impl View<'_> {
         let (w, h) = (452.0, 330.0);
         let x = grid.from_right(MARGIN + w * 2.0 + 20.0);
         let inset = x + 28.0;
-        canvas.fill(grid.area(x, 72.0, w, h), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(x, 72.0, w, h));
         for (k, (name, value)) in STATS.iter().zip(menu.settings.setup().stats()).enumerate() {
             let y = 128.0 + k as f32 * 58.0;
             canvas.text(name, grid.at(inset, y), Face::Text, 25.0 * u, 0.0, soft);
             let bar = grid.area(x + 180.0, y - 16.0, w - 208.0, 14.0);
             canvas.fill(bar, hex(WHITE, 0.16));
-            canvas.fill(Area { w: bar.w * value.clamp(0.02, 1.0), ..bar }, tint);
+            let value = self.flow.glide(BARS[k], value.clamp(0.02, 1.0));
+            canvas.fill(Area { w: bar.w * value, ..bar }, tint);
             canvas.fill(Area::new(bar.middle().x - 1.0, bar.y - 5.0 * u, 2.0, bar.h + 10.0 * u), white);
         }
         let Some(advice) = menu.advice() else { return };
         let x = x + w + 20.0;
         let inset = x + 28.0;
-        canvas.fill(grid.area(x, 72.0, w, h), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(x, 72.0, w, h));
         let title = format!("엔지니어: {}번 세팅을 추천합니다", advice.pick + 1);
         let size = canvas.fit(&title, Face::Title, 32.0 * u, (w - 56.0) * u);
         canvas.text(&title, grid.at(inset, 132.0), Face::Title, size, 0.0, white);
@@ -806,8 +924,8 @@ impl View<'_> {
         let rating = &self.profile.rating;
         let tier = rating.tier().map_or(format!("등급까지 {}번", PLACEMENTS.saturating_sub(rating.races)), |tier| RANKS[tier as usize].to_string());
         canvas.text("등급 점수", grid.at(MARGIN, 232.0), Face::Text, 25.0 * u, 0.0, soft);
-        canvas.text(&format!("{:.0}", rating.value), grid.at(MARGIN, 356.0), Face::Number, 130.0 * u, 0.0, white);
-        canvas.text(&tier, grid.at(MARGIN + ROW, 352.0), Face::Title, 44.0 * u, 1.0, tint);
+        canvas.text(&format!("{:.0}", rating.value * self.flow.grow() as f32), grid.at(MARGIN, 356.0), Face::Number, 130.0 * u, 0.0, white);
+        canvas.text(&tier, grid.at(MARGIN + ROW, 352.0), Face::Title, 44.0 * u, 1.0, clear(tint));
         let podiums = self.profile.podiums;
         for (k, (name, value)) in [("레이스", self.profile.races), ("우승", self.profile.wins), ("3위 안", podiums)].into_iter().enumerate() {
             let y = 456.0 + k as f32 * 74.0;
@@ -817,12 +935,13 @@ impl View<'_> {
         let w = 900.0;
         let x = grid.from_right(MARGIN + w);
         let high = 34.0;
-        canvas.fill(grid.area(x, 72.0, w, 84.0 + circuits().len() as f32 * high), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(x, 72.0, w, 84.0 + circuits().len() as f32 * high));
         for (name, at, align) in [("서킷", 28.0, 0.0), ("가장 빠른 바퀴", 690.0, 1.0), ("가장 높은 순위", w - 28.0, 1.0)] {
             canvas.text(name, grid.at(x + at, 112.0), Face::Text, 20.0 * u, align, soft);
         }
         for (k, circuit) in circuits().iter().enumerate() {
             let y = 150.0 + k as f32 * high;
+            self.arrive(canvas, 2 + k / 2);
             let record = self.profile.circuits.get(&circuit.id).copied().unwrap_or_default();
             let colour = if record.lap.is_some() || record.place.is_some() { white } else { hex(SOFT, 0.55) };
             let size = canvas.fit(&circuit.name, Face::Text, 21.0 * u, 470.0 * u);
@@ -839,9 +958,10 @@ impl View<'_> {
         let (w, table) = (500.0, 420.0);
         let x = grid.from_right(MARGIN + table);
         let high = 38.0;
-        canvas.fill(grid.area(x, 72.0, table, 36.0 + summary.rows.len() as f32 * high), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(x, 72.0, table, 36.0 + summary.rows.len() as f32 * high));
         for (k, row) in summary.rows.iter().enumerate() {
             let y = 116.0 + k as f32 * high;
+            self.arrive(canvas, 2 + k);
             if row.player {
                 canvas.fill(grid.area(x, y - 28.0, table, high), hex(WHITE, 0.12));
             }
@@ -851,10 +971,11 @@ impl View<'_> {
             canvas.text(&row.code, grid.at(x + 98.0, y), Face::Number, 28.0 * u, 0.0, white);
             canvas.text(&row.time, grid.at(x + table - 24.0, y), Face::Number, 28.0 * u, 1.0, if row.player { white } else { soft });
         }
+        self.arrive(canvas, 3);
         let x = x - 20.0 - w;
         let inset = x + 32.0;
         let room = (w - 64.0) * u;
-        canvas.fill(grid.area(x, 72.0, w, 236.0), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(x, 72.0, w, 236.0));
         let wide = canvas.text(&report.place.to_string(), grid.at(inset, 210.0), Face::Number, 150.0 * u, 0.0, tint) / u;
         canvas.text(&format!("위 / {}대", report.of), grid.at(inset + wide + 14.0, 206.0), Face::Title, 34.0 * u, 0.0, white);
         canvas.text("가장 빠른 바퀴", grid.at(inset, 274.0), Face::Text, 23.0 * u, 0.0, soft);
@@ -862,7 +983,7 @@ impl View<'_> {
         canvas.text(&best, grid.at(x + w - 32.0, 276.0), Face::Number, 38.0 * u, 1.0, if summary.record { hex(GOOD, 1.0) } else { white });
         let mut y = 328.0;
         if let Some(gained) = summary.gained {
-            canvas.fill(grid.area(x, y, w, 90.0), hex(NIGHT, PANEL));
+            self.card(canvas, grid.area(x, y, w, 90.0));
             canvas.text("등급 점수", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
             let sign = format!("{gained:+.0}");
             let end = x + w - 32.0;
@@ -871,7 +992,7 @@ impl View<'_> {
             y += 110.0;
         }
         if let (Some(beaten), Some(rival)) = (summary.beaten, summary.rows.iter().find(|row| row.nemesis)) {
-            canvas.fill(grid.area(x, y, w, 90.0), hex(NIGHT, PANEL));
+            self.card(canvas, grid.area(x, y, w, 90.0));
             canvas.text("라이벌", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
             let words = if beaten { "이겼습니다" } else { "졌습니다" };
             let end = x + w - 32.0;
@@ -879,11 +1000,11 @@ impl View<'_> {
             canvas.text(&rival.code, grid.at(end - used - 22.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
             y += 110.0;
         }
-        canvas.fill(grid.area(x, y, w, 90.0), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(x, y, w, 90.0));
         canvas.text("받은 크레딧", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
-        canvas.text(&format!("+{}", grouped(summary.credits)), grid.at(x + w - 32.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
+        canvas.text(&format!("+{}", grouped((summary.credits as f32 * self.flow.grow()).round() as u32)), grid.at(x + w - 32.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
         y += 110.0;
-        canvas.fill(grid.area(x, y, w, 196.0), hex(NIGHT, PANEL));
+        self.card(canvas, grid.area(x, y, w, 196.0));
         let ahead = summary.ahead.as_deref().unwrap_or("-");
         let lines = match &report.worst {
             Some(loss) => {
@@ -905,24 +1026,45 @@ impl View<'_> {
         let size = canvas.fit(words, Face::Title, 34.0 * u, self.size.x * 0.6 - 72.0 * u);
         let wide = canvas.width(words, Face::Title, size) + 72.0 * u;
         let area = Area::new((self.size.x - wide) * 0.5, 160.0 * u, wide, 84.0 * u);
-        canvas.fill(area, hex(NIGHT, PANEL));
+        self.card(canvas, area);
         canvas.text(words, Vec2::new(area.middle().x, area.middle().y + size * 0.36), Face::Title, size, 0.5, hex(WHITE, 1.0));
     }
 
-    pub fn loading(&self, canvas: &mut Canvas, circuit: &Circuit, seconds: f32) {
+    pub fn loading(&self, canvas: &mut Canvas, menu: &Menu, seconds: f32) {
         let grid = Grid::new(self.size);
         let u = grid.unit;
-        let middle = self.size.x * 0.5;
+        let circuit = menu.circuit();
+        let tint = self.tint(menu);
+        let Vec2 { x: wide, y: tall } = self.size;
+        let (top, bottom) = (deep(tint, WALL, 1.0), deep(tint, 0.006, 1.0));
+        canvas.shade(Area::new(0.0, 0.0, wide, tall), [top, top, bottom, bottom]);
+        for (at, band, alpha) in [(0.60, 210.0, 0.10), (0.755, 60.0, 0.16), (0.81, 18.0, 0.55)] {
+            let drift = (seconds * 0.35 + at * 9.0).sin() * 24.0 * u;
+            canvas.slant(Area::new(wide * at - tall * LEAN * 0.5 + drift, -2.0, band * u, tall + 4.0), LEAN, [faint(tint, alpha); 2]);
+        }
+        let middle = wide * 0.5;
         let room = Area::new(middle - 330.0 * u, grid.at(0.0, 200.0).y, 660.0 * u, 440.0 * u);
-        self.outline(canvas, circuit, room, u * 1.3, hex(0xe8262a, 1.0));
+        self.outline(canvas, circuit, room, u * 1.3, tint);
         let line = |y: f32| Vec2::new(middle, grid.at(0.0, y).y);
-        let size = canvas.fit(&circuit.name, Face::Title, 54.0 * u, self.size.x * 0.9);
-        canvas.text(&circuit.name, line(760.0), Face::Title, size, 0.5, hex(WHITE, 1.0));
-        canvas.text("불러오는 중", line(815.0), Face::Text, 28.0 * u, 0.5, hex(SOFT, 1.0));
-        let (wide, part) = (360.0 * u, 90.0 * u);
+        let size = canvas.fit(&circuit.name, Face::Title, 64.0 * u, wide * 0.9);
+        canvas.text(&circuit.name, line(770.0), Face::Title, size, 0.5, hex(WHITE, 1.0));
+        canvas.text(&format!("{:.2}km, {}바퀴", circuit.length / 1000.0, circuit.laps), line(824.0), Face::Text, 28.0 * u, 0.5, hex(WHITE, 0.75));
+        let (track, part) = (420.0 * u, 110.0 * u);
         let sway = 0.5 - 0.5 * (seconds * 2.2).cos();
-        let y = grid.at(0.0, 850.0).y;
-        canvas.fill(Area::new(middle - wide * 0.5, y, wide, 4.0 * u), hex(WHITE, 0.14));
-        canvas.fill(Area::new(middle - wide * 0.5 + (wide - part) * sway, y, part, 4.0 * u), hex(WHITE, 0.9));
+        let y = grid.at(0.0, 868.0).y;
+        canvas.slant(Area::new(middle - track * 0.5, y, track, 9.0 * u), LEAN, [hex(WHITE, 0.16); 2]);
+        canvas.slant(Area::new(middle - track * 0.5 + (track - part) * sway, y, part, 9.0 * u), LEAN, [tint; 2]);
+        canvas.text("불러오는 중", line(924.0), Face::Text, 26.0 * u, 0.5, hex(WHITE, 0.75));
+    }
+
+    pub fn curtain(&self, canvas: &mut Canvas, menu: &Menu, share: f32) {
+        let tint = self.tint(menu);
+        let Vec2 { x: wide, y: tall } = self.size;
+        let over = tall * LEAN;
+        let gone = ease(share) * (wide + over * 2.0);
+        let deep = deep(tint, WALL, 1.0);
+        for (late, band, colour) in [(0.0, wide + over * 2.0, deep), (-0.030, 0.022 * wide, tint), (-0.055, 0.008 * wide, hex(WHITE, 1.0))] {
+            canvas.slant(Area::new(gone - over + late * wide, -2.0, band, tall + 4.0), LEAN, [colour; 2]);
+        }
     }
 }

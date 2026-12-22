@@ -6,6 +6,7 @@ use crate::game::{parade, Game, View};
 use crate::gpu::Gpu;
 use crate::hud::Status;
 use crate::assets::Sky;
+use crate::flow::Flow;
 use crate::feel::{Feel, Push};
 use crate::force::Force;
 use crate::lesson::Lesson;
@@ -46,6 +47,7 @@ use winit::window::{Window, WindowId};
 const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   A  BOOST   X  PIT STOP   LB RB  GEARS   Y  VIEW   BACK  RESET   START  MENU";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
 const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
+const CURTAIN_SECONDS: f32 = 0.7;
 const NOTHING: &str = "NO CONTROLLER FOUND";
 const READY: &str = "CONTROLLER READY";
 const SOUND: [&str; 2] = ["SOUND ON", "SOUND OFF"];
@@ -132,6 +134,8 @@ struct App {
     menu: Menu,
     kept: Settings,
     canvas: Canvas,
+    flow: Flow,
+    lifted: f32,
     season: Season,
     repeat: Repeat,
     cursor: Vec2,
@@ -218,6 +222,8 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         menu,
         kept,
         canvas: Canvas::new()?,
+        flow: Flow::default(),
+        lifted: 0.0,
         season: Season::load()?,
         repeat: Repeat::default(),
         cursor: Vec2::ZERO,
@@ -422,6 +428,10 @@ impl App {
             self.governor.watch(dt);
         }
         self.rate.count();
+        if let Some(screen) = &self.screen {
+            self.flow.advance(&self.menu, Vec2::new(screen.config.width as f32, screen.config.height as f32), dt.min(0.05));
+        }
+        self.lifted = if self.renderer.is_none() { 0.0 } else { self.lifted + dt.min(0.05) };
         self.paint()
     }
 
@@ -468,7 +478,9 @@ impl App {
                     prompt: prompt.as_ref(),
                     inside: game.view == View::Cockpit,
                     board: board.as_ref(),
+                    seconds: game.time,
                 };
+                renderer.hud.tint = self.season.teams[game.team].tint();
                 renderer.hud.build(room, &status);
             }
             let (camera, mut cars) = if staged { scene(game, &self.menu, room, self.waited, self.launch.grid) } else { (game.camera(), parade(game, self.launch.grid)) };
@@ -500,17 +512,21 @@ impl App {
         }
         self.canvas.begin();
         let standing = Standing::of(game);
-        let pages = Pages { size: room, pad: self.devices.controls().is_some(), standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref() };
+        let pages = Pages { size: room, pad: self.devices.controls().is_some(), standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
         if open {
             pages.draw(&mut self.canvas, &self.menu);
         } else if self.renderer.is_none() {
-            pages.loading(&mut self.canvas, self.menu.circuit(), self.waited);
+            pages.loading(&mut self.canvas, &self.menu, self.waited);
         }
         let taught = self.lesson.as_ref().filter(|_| !open && self.renderer.is_some()).and_then(|lesson| lesson.words(game, &self.keyboard.keys, self.devices.controls().is_some()));
         if let Some(words) = &taught {
             pages.teach(&mut self.canvas, words);
         }
-        if open || self.renderer.is_none() || taught.is_some() {
+        let lifting = self.renderer.is_some() && self.lifted < CURTAIN_SECONDS;
+        if lifting {
+            pages.curtain(&mut self.canvas, &self.menu, self.lifted / CURTAIN_SECONDS);
+        }
+        if open || self.renderer.is_none() || taught.is_some() || lifting {
             screen.overlay.draw(&target, size, &mut self.canvas, self.renderer.is_none());
         }
         self.window.as_ref().expect("window").pre_present_notify();
@@ -632,6 +648,7 @@ impl App {
 
     fn go_to(&mut self, mode: Mode) {
         self.forget();
+        self.lifted = 0.0;
         let mut agreed = self.agreed(mode);
         let same = self.game.track.id == agreed.circuit;
         let track = if same { Ok(self.game.track.clone()) } else { Track::named(&agreed.circuit) };

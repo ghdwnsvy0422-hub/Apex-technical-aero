@@ -344,7 +344,7 @@ impl Page {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
     Race,
     Free,
@@ -515,6 +515,10 @@ impl Menu {
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
         Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None }
+    }
+
+    pub fn depth(&self) -> usize {
+        self.pages.len()
     }
 
     pub fn page(&self) -> Option<Page> {

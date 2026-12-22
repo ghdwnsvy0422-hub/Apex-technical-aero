@@ -10,6 +10,7 @@ use apex::gpu::Gpu;
 use apex::hud::Status;
 use apex::light::{Effects, Time};
 use apex::menu::{Asked, Menu, Mode, Page, Settings};
+use apex::flow::Flow;
 use apex::overlay::Overlay;
 use apex::profile::{Profile, Summary};
 use apex::assist::Aids;
@@ -69,6 +70,7 @@ struct Options {
     drive: bool,
     circuit: Option<String>,
     menu: Option<String>,
+    age: Option<f32>,
     pad: bool,
 }
 
@@ -111,6 +113,7 @@ fn defaults() -> Options {
         drive: false,
         circuit: None,
         menu: None,
+        age: None,
         pad: false,
     }
 }
@@ -179,6 +182,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--wear" => options.wear = value.split(',').map(String::from).collect(),
             "--costs" => options.costs = value == "1",
             "--line" => options.line = true,
+            "--age" => options.age = value.parse().ok(),
             "--menu" => options.menu = Some(value.into()),
             "--pad-hints" => options.pad = true,
             _ => eprintln!("unknown option {key}"),
@@ -223,6 +227,7 @@ struct Shown {
     menu: Menu,
     canvas: Canvas,
     overlay: Overlay,
+    flow: Flow,
     season: Season,
 }
 
@@ -233,7 +238,11 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
     menu.open(Page::Main);
     menu.open(Page::named(name)?);
     let overlay = Overlay::new(renderer.device(), renderer.queue(), FORMAT);
-    Ok(Some(Shown { menu, canvas: Canvas::new()?, overlay, season: Season::load()? }))
+    let mut flow = Flow::settled();
+    if let Some(age) = options.age {
+        flow.advance(&menu, Vec2::new(options.size.0 as f32, options.size.1 as f32), age);
+    }
+    Ok(Some(Shown { menu, canvas: Canvas::new()?, overlay, season: Season::load()?, flow }))
 }
 
 fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Instant) -> Result<(), String> {
@@ -326,7 +335,8 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             renderer.hud.vertices.clear();
             if options.hud && shown.is_none() {
                 let board = game.board();
-                let status = Status { board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit };
+                let status = Status { board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit, seconds: game.time };
+                renderer.hud.tint = Season::load()?.teams[game.team].tint();
                 renderer.hud.build(room, &status);
             }
             renderer.render(&view, options.size, &Scene {
@@ -345,11 +355,11 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 glass: if staged || options.orbit.is_some() { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
             });
         }
-        if let Some(Shown { menu, canvas, overlay, season }) = &mut shown {
+        if let Some(Shown { menu, canvas, overlay, season, flow }) = &mut shown {
             canvas.begin();
             let standing = Standing::of(&game);
             let summary = Summary::of(&game, Some(12.0), 108, false);
-            Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile::default(), summary: summary.as_ref() }.draw(canvas, menu);
+            Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile::default(), summary: summary.as_ref(), flow }.draw(canvas, menu);
             overlay.draw(&view, options.size, canvas, false);
         }
         let device = renderer.device();
