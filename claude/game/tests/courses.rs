@@ -1,0 +1,106 @@
+use apex::course::{Course, BUNDLED};
+use apex::driver::{autopilot, LapTimer};
+use apex::sim::{Car, TICK};
+use apex::track::Track;
+use serde_json::{json, Value};
+
+fn harbor() -> Value {
+    let text = BUNDLED.iter().find(|(id, _)| *id == "harbor_circuit").unwrap().1;
+    serde_json::from_str(text).unwrap()
+}
+
+fn complaint(change: impl Fn(&mut Value)) -> String {
+    let mut data = harbor();
+    change(&mut data);
+    Course::parse(&data.to_string()).err().unwrap_or_else(|| "accepted".into())
+}
+
+#[test]
+fn every_bundled_track_is_valid_and_goes_by_its_own_id() {
+    for (id, text) in BUNDLED {
+        let course = Course::parse(text).unwrap_or_else(|reason| panic!("{id}: {reason}"));
+        assert_eq!(course.id, id);
+        assert!(Track::named(id).is_ok());
+    }
+    assert!(Track::named("nowhere").err().unwrap().contains("harbor_circuit"));
+}
+
+#[test]
+fn a_bad_track_is_refused_with_the_place_and_the_reason() {
+    let cases: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
+        ("schema_version", Box::new(|d| d["schema_version"] = json!(9))),
+        ("width_m", Box::new(|d| d["width_m"] = json!(3.0))),
+        ("2번째 구간의 radius_m", Box::new(|d| d["segments"][1]["radius_m"] = json!(5.0))),
+        ("2번째 구간의 angle_deg", Box::new(|d| d["segments"][1]["angle_deg"] = json!(0.0))),
+        ("1번째 구간의 length_m", Box::new(|d| d["segments"][0]["length_m"] = json!(-40.0))),
+        ("spiral", Box::new(|d| d["segments"][3]["kind"] = json!("spiral"))),
+        ("radius_mm", Box::new(|d| d["segments"][1]["radius_mm"] = json!(20.0))),
+        ("360", Box::new(|d| d["segments"][1]["angle_deg"] = json!(60.0))),
+        ("이어지지 않습니다", Box::new(|d| d["segments"][0]["length_m"] = json!(400.0))),
+        ("높이", Box::new(|d| d["segments"][0]["elevation_m"] = json!(6.0))),
+        ("1번째 구간이 너무 가파릅니다", Box::new(|d| d["segments"][0]["elevation_m"] = json!(60.0))),
+        ("stands", Box::new(|d| d["surroundings"]["stands"][0]["at_m"] = json!(90_000.0))),
+        ("rows", Box::new(|d| d["surroundings"]["stands"][0]["rows"] = json!(0))),
+        ("pit", Box::new(|d| d["pit"]["to_m"] = json!(900.0))),
+        ("garages", Box::new(|d| d["pit"]["garages"] = json!(5))),
+        ("tunnel", Box::new(|d| d["surroundings"]["tunnel"]["to_m"] = json!(1700.0))),
+        ("shore", Box::new(|d| d["surroundings"]["shore"]["inside"] = json!([[500, 20], [100, 20]]))),
+    ];
+    for (expected, change) in cases {
+        let reason = complaint(change);
+        assert!(reason.contains(expected), "expected {expected} in: {reason}");
+    }
+    let reason = Course::parse("{ \"id\": ").err().unwrap();
+    assert!(reason.contains("1번째 줄"), "{reason}");
+}
+
+#[test]
+fn a_track_that_runs_into_itself_is_refused() {
+    let lengths = [400.0, 100.0, 300.0, 20.0, 300.0, 150.0, 404.1, 297.2];
+    let turns = [90.0, 90.0, -95.0, -95.0, 100.0, 90.0, 90.0, 90.0];
+    let mut segments = Vec::new();
+    for (length, turn) in lengths.iter().zip(turns) {
+        segments.push(json!({ "kind": "straight", "length_m": length }));
+        segments.push(json!({ "kind": "corner", "angle_deg": turn, "radius_m": 20.0 }));
+    }
+    let reason = complaint(|d| d["segments"] = json!(segments));
+    assert!(reason.contains("4번째 구간과 10번째 구간이 너무 가깝습니다"), "{reason}");
+}
+
+#[test]
+fn every_problem_is_reported_at_once() {
+    let reason = complaint(|d| {
+        d["width_m"] = json!(3.0);
+        d["segments"][1]["radius_m"] = json!(5.0);
+    });
+    assert!(reason.contains("width_m") && reason.contains("radius_m"), "{reason}");
+}
+
+#[test]
+fn harbor_is_a_seventy_second_lap_with_two_places_to_pass() {
+    let track = Track::named("harbor_circuit").unwrap();
+    let mut car = Car::on_grid(&track, track.length - 12.0, 0.0);
+    let mut timer = LapTimer::new(track.length - 12.0);
+    let (mut slowest, mut fastest, mut closest) = (f32::MAX, 0.0f32, f32::MAX);
+    for _ in 0..(200.0 / TICK) as usize {
+        car.controls = autopilot(&car, &track);
+        car.step(&track);
+        let found = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+        let sample = track.interpolated(found.index, found.blend);
+        closest = closest.min(sample.barrier[(found.d > 0.0) as usize] - found.d.abs());
+        fastest = fastest.max(car.speed_kph());
+        if timer.lap >= 1 {
+            slowest = slowest.min(car.speed_kph());
+        }
+        timer.advance(found.s, track.length, TICK);
+        if timer.lap == 3 {
+            break;
+        }
+    }
+    let lap = timer.best.expect("no completed lap");
+    println!("length {:.0} lap {lap:.2} slowest {slowest:.0} fastest {fastest:.0} closest {closest:.2} passing {:?}", track.length, track.passing_places());
+    assert!((66.0..74.0).contains(&lap), "{lap}");
+    assert!(closest > 1.15, "{closest}");
+    assert!(slowest < 75.0 && fastest > 230.0, "{slowest} {fastest}");
+    assert!(track.passing_places().len() >= 2);
+}

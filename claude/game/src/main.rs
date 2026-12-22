@@ -5,6 +5,7 @@ use apex::hud::Status;
 use apex::light::{Effects, Time};
 use apex::render::{Glass, Quality, Renderer, Scene};
 use apex::sim::Controls;
+use apex::track::Track;
 use apex::window::{run, Launch};
 use apex::world::World;
 use glam::{Vec2, Vec3};
@@ -32,6 +33,8 @@ struct Options {
     drop_device: Option<f32>,
     pads: Option<String>,
     time: String,
+    track: String,
+    check: Option<String>,
     without: String,
     settle: usize,
     tyre: usize,
@@ -57,6 +60,8 @@ fn defaults() -> Options {
         drop_device: None,
         pads: None,
         time: "day".into(),
+        track: "aurora_speedway".into(),
+        check: None,
         without: String::new(),
         settle: 3,
         tyre: 0,
@@ -98,6 +103,8 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--drop-device" => options.drop_device = value.parse().ok(),
             "--pads" => options.pads = Some(value.into()),
             "--time" => options.time = value.into(),
+            "--track" => options.track = value.into(),
+            "--check-track" => options.check = Some(value.into()),
             "--without" => options.without = value.into(),
             "--tyre" => match ["soft", "medium", "hard"].iter().position(|name| *name == value) {
                 Some(tyre) => options.tyre = tyre,
@@ -122,26 +129,26 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
     let clock = Instant::now();
     let first = shots.first().ok_or("nothing to shoot")?;
     let Gpu { device, queue, .. } = Gpu::open(&Instance::default(), None)?;
-    let game = Game::new(first.start);
-    let world = World::build(&game.track);
+    let track = Track::named(&first.track)?;
+    let world = World::build(&track);
     println!("world {:?}", clock.elapsed());
     let quality = Quality::named(&first.quality);
-    let mut renderer = Renderer::new(device, queue, FORMAT, &world, &game.track, quality, &Time::named(&first.time)?)?;
+    let mut renderer = Renderer::new(device, queue, FORMAT, &world, &track, quality, &Time::named(&first.time)?)?;
     println!("renderer {:?} {}", clock.elapsed(), renderer.describe_light());
     for options in shots {
-        shot(&mut renderer, options, &clock)?;
+        shot(&mut renderer, &track, options, &clock)?;
     }
     Ok(())
 }
 
-fn shot(renderer: &mut Renderer, options: &Options, clock: &Instant) -> Result<(), String> {
+fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Instant) -> Result<(), String> {
     let path = options.shot.as_deref().ok_or("a shot needs --shot=path")?;
     let time = Time::named(&options.time)?;
     if *renderer.time() != time {
         renderer.set_sky(&time, Sky::load(&time)?);
     }
     renderer.effects = Effects::without(&options.without)?;
-    let mut game = Game::new(options.start);
+    let mut game = Game::on(track.clone(), options.start);
     game.view = options.view;
     game.autopilot = true;
     game.driver = options.driver;
@@ -243,7 +250,23 @@ fn shot(renderer: &mut Renderer, options: &Options, clock: &Instant) -> Result<(
     Ok(())
 }
 
+fn check(name: &str) -> Result<(), String> {
+    let track = Track::named(name)?;
+    let slowest = track.samples.iter().map(|s| s.speed).fold(f32::MAX, f32::min);
+    let fastest = track.samples.iter().map(|s| s.speed).fold(0.0, f32::max);
+    let lap: f32 = track.samples.iter().map(|s| track.step / s.speed).sum();
+    let climb = track.samples.iter().map(|s| s.pos.y).fold(f32::MIN, f32::max) - track.samples.iter().map(|s| s.pos.y).fold(f32::MAX, f32::min);
+    let places: Vec<String> = track.passing_places().iter().map(|s| format!("{s:.0} m")).collect();
+    println!("{} 이상 없음", track.name);
+    println!("한 바퀴 {:.0} m, 예상 랩타임 {lap:.1}초, 속도 {:.0}~{:.0} km/h, 높이 차 {climb:.0} m", track.length, slowest * 3.6, fastest * 3.6);
+    println!("추월 지점 {}곳: {}", places.len(), places.join(", "));
+    Ok(())
+}
+
 fn start(options: &Options) -> Result<(), String> {
+    if let Some(name) = &options.check {
+        return check(name);
+    }
     match (&options.tour, &options.shot) {
         (Some(path), _) => tour(options, path).and_then(|shots| shoot(&shots)),
         (None, Some(_)) => shoot(std::slice::from_ref(options)),
@@ -262,6 +285,7 @@ fn start(options: &Options) -> Result<(), String> {
             drop_device: options.drop_device,
             pads: options.pads.clone(),
             time: Time::named(&options.time)?,
+            track: Track::named(&options.track)?,
             effects: Effects::without(&options.without)?,
         }),
     }

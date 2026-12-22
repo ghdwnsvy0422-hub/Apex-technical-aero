@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "id": "harbor_circuit",
+  "name": "Harbor Circuit",
+  "type": "street",
+  "width_m": 11.0,
+  "race_laps": 12,
+  "sector_count": 3,
+  "segments": [
+    {"kind": "straight", "length_m": 215},
+    {"kind": "corner", "angle_deg": 84.0, "radius_m": 20.0, "elevation_m": 1.0},
+    {"kind": "straight", "length_m": 110, "elevation_m": 5.0},
+    {"kind": "corner", "angle_deg": -10.0, "radius_m": 220.0, "elevation_m": 2.0},
+    {"kind": "straight", "length_m": 110, "elevation_m": 5.0},
+    {"kind": "corner", "angle_deg": 10.0, "radius_m": 220.0, "elevation_m": 1.0},
+    {"kind": "straight", "length_m": 40, "elevation_m": 1.0},
+    {"kind": "corner", "angle_deg": -72.0, "radius_m": 30.0},
+    {"kind": "straight", "length_m": 34},
+    {"kind": "corner", "angle_deg": 96.0, "radius_m": 28.0},
+    {"kind": "straight", "length_m": 115, "elevation_m": -2.0},
+    {"kind": "corner", "angle_deg": 82.0, "radius_m": 17.0, "elevation_m": -2.0},
+    {"kind": "straight", "length_m": 64, "elevation_m": -2.0},
+    {"kind": "corner", "angle_deg": -172.0, "radius_m": 14.0},
+    {"kind": "straight", "length_m": 52, "elevation_m": -1.0},
+    {"kind": "corner", "angle_deg": 88.0, "radius_m": 18.0, "elevation_m": -1.0},
+    {"kind": "straight", "length_m": 48, "elevation_m": -1.0},
+    {"kind": "corner", "angle_deg": 86.0, "radius_m": 22.0, "elevation_m": -1.0},
+    {"kind": "straight", "length_m": 90, "elevation_m": -1.0},
+    {"kind": "corner", "angle_deg": 14.0, "radius_m": 320.0, "elevation_m": -2.0},
+    {"kind": "straight", "length_m": 453.8, "elevation_m": -2.0},
+    {"kind": "corner", "angle_deg": -38.0, "radius_m": 26.0},
+    {"kind": "straight", "length_m": 18},
+    {"kind": "corner", "angle_deg": 64.0, "radius_m": 26.0},
+    {"kind": "straight", "length_m": 55},
+    {"kind": "corner", "angle_deg": 62.0, "radius_m": 38.0},
+    {"kind": "straight", "length_m": 95},
+    {"kind": "corner", "angle_deg": -34.0, "radius_m": 34.0},
+    {"kind": "straight", "length_m": 22},
+    {"kind": "corner", "angle_deg": 68.0, "radius_m": 34.0},
+    {"kind": "straight", "length_m": 22},
+    {"kind": "corner", "angle_deg": -34.0, "radius_m": 34.0},
+    {"kind": "straight", "length_m": 164.8},
+    {"kind": "corner", "angle_deg": 100.0, "radius_m": 16.0},
+    {"kind": "straight", "length_m": 34},
+    {"kind": "corner", "angle_deg": -34.0, "radius_m": 40.0},
+    {"kind": "straight", "length_m": 172}
+  ],
+  "surroundings": {
+    "kind": "street",
+    "stands": [
+      {"at_m": -60.0, "length_m": 150.0, "gap_m": 3.0, "rows": 12, "side": "left"}
+    ],
+    "screens": [
+      {"at_m": 225.0, "back_m": 8.0, "side": "left"}
+    ],
+    "gantries_m": [1130.0],
+    "tunnel": {"from_m": 1290.0, "to_m": 1510.0},
+    "shore": {"level_m": -3.2, "inside": [[0, 75], [150, 120], [260, 420], [1080, 420], [1230, 60], [1280, 18], [1640, 18], [2250, 20], [2330, 70]], "outside": [[0, 3000], [1560, 3000], [1660, 60], [1740, 24], [2000, 24], [2080, 50], [2200, 3000]]}
+  },
+  "pit": {"from_m": -165.0, "to_m": 185.0, "building_at_m": -140.0, "garages": 44, "lane_speed_kph": 60.0}
+}

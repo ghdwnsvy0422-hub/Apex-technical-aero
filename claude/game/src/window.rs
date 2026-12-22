@@ -1,3 +1,4 @@
+use crate::course::Course;
 use crate::driver::autopilot;
 use crate::game::{parade, Game, View};
 use crate::gpu::Gpu;
@@ -9,6 +10,7 @@ use crate::pads::Devices;
 use crate::plugs::Plugs;
 use crate::render::{Quality, Renderer, Scene};
 use crate::store::Store;
+use crate::track::Track;
 use crate::world::World;
 use glam::Vec2;
 use std::io::Write;
@@ -25,7 +27,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-const HELP: &str = "W S A D   C  VIEW   T  TIME   R  RESET   ESC  QUIT";
+const HELP: &str = "W S A D   C  VIEW   T  TIME   M  TRACK   R  RESET   ESC  QUIT";
 const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   Y  VIEW   BACK  RESET";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
 const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
@@ -52,7 +54,20 @@ pub struct Launch {
     pub drop_device: Option<f32>,
     pub pads: Option<String>,
     pub time: Time,
+    pub track: Track,
     pub effects: Effects,
+}
+
+impl Launch {
+    fn game(&self) -> Game {
+        let mut game = Game::on(self.track.clone(), self.start);
+        game.view = self.view;
+        game.autopilot = self.autopilot;
+        game.team = self.team;
+        game.driver = self.driver;
+        game.tyre = self.tyre;
+        game
+    }
 }
 
 fn renderer_time(renderer: &Option<Renderer>) -> &str {
@@ -82,7 +97,7 @@ struct App {
     plugs: Plugs,
     devices: Devices,
     store: Store,
-    notice: Option<(&'static str, Instant)>,
+    notice: Option<(String, Instant)>,
     window: Option<Arc<Window>>,
     screen: Option<Screen>,
     loading: Option<Receiver<Result<Renderer, String>>>,
@@ -98,12 +113,7 @@ struct App {
 pub fn run(launch: Launch) -> Result<(), String> {
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.set_control_flow(ControlFlow::Wait);
-    let mut game = Game::new(launch.start);
-    game.view = launch.view;
-    game.autopilot = launch.autopilot;
-    game.team = launch.team;
-    game.driver = launch.driver;
-    game.tyre = launch.tyre;
+    let game = launch.game();
     let store = Store::open();
     let binding = store.load(BINDING).unwrap_or_else(|error| {
         eprintln!("{error}");
@@ -218,7 +228,15 @@ impl App {
         let window = self.window.as_ref().expect("window");
         self.renderer = None;
         self.screen = None;
-        let screen = Screen::open(window)?;
+        self.screen = Some(Screen::open(window)?);
+        self.load();
+        Ok(())
+    }
+
+    fn load(&mut self) {
+        let Some(screen) = &self.screen else { return };
+        self.renderer = None;
+        self.dawn = None;
         let (device, queue, format) = (screen.device.clone(), screen.queue.clone(), screen.config.format);
         let (quality, track, time) = (self.launch.quality, self.game.track.clone(), self.launch.time.clone());
         let cars = parade(&self.game, self.launch.grid);
@@ -232,10 +250,8 @@ impl App {
             let _ = send.send(made);
         });
         self.loading = Some(receive);
-        self.screen = Some(screen);
         self.steady = 0;
-        window.set_title("Apex - loading");
-        Ok(())
+        self.window.as_ref().expect("window").set_title("Apex - loading");
     }
 
     fn loaded(&mut self) -> Result<bool, String> {
@@ -288,9 +304,9 @@ impl App {
         let size = (screen.config.width, screen.config.height);
         let game = &self.game;
         if self.launch.hud {
-            let notice = self.notice.filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
+            let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
             let help = if self.devices.controls().is_some() { PAD_HELP } else { HELP };
-            let note = notice.map(|(text, _)| text).or((game.time < HELP_SECONDS && !game.autopilot).then_some(help));
+            let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && !game.autopilot).then_some(help));
             let prompt = self.devices.prompt();
             let status = Status {
                 car: &game.car,
@@ -351,8 +367,8 @@ impl App {
         self.devices.advance(dt);
     }
 
-    fn say(&mut self, text: &'static str) {
-        self.notice = Some((text, Instant::now()));
+    fn say(&mut self, text: &str) {
+        self.notice = Some((text.into(), Instant::now()));
     }
 
     fn keep_binding(&mut self) {
@@ -375,6 +391,17 @@ impl App {
                 });
                 self.dawn = Some(receive);
             }
+            Command::NextTrack => match Track::named(Course::after(&self.launch.track.id)) {
+                Ok(track) => {
+                    self.launch.view = self.game.view;
+                    self.launch.start = None;
+                    self.launch.track = track;
+                    self.game = self.launch.game();
+                    self.say(&self.launch.track.name.to_uppercase());
+                    self.load();
+                }
+                Err(reason) => eprintln!("{reason}"),
+            },
             Command::NextView => self.game.view = self.game.view.next(),
             Command::Reset => self.game.reset(),
             Command::Setup => {
@@ -401,8 +428,8 @@ impl App {
             .map(|ahead| (game.track.at(found.s + ahead).speed.powi(2) + 24.0 * ahead).sqrt())
             .fold(f32::MAX, f32::min);
         println!(
-            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} sky={} device={:?} setup={} size={}x{} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2}",
-            game.time, found.s, found.d, car.speed_kph(), pace * 3.6, game.timer.lap, game.timer.last.unwrap_or(0.0), game.view, renderer_time(&self.renderer),
+            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2}",
+            game.time, found.s, found.d, car.speed_kph(), pace * 3.6, game.timer.lap, game.timer.last.unwrap_or(0.0), game.view, game.track.id, renderer_time(&self.renderer),
             held.device, self.devices.prompt().map_or(0, |prompt| prompt.step),
             self.screen.as_ref().map_or(0, |s| s.config.width), self.screen.as_ref().map_or(0, |s| s.config.height),
             held.throttle, wanted.throttle, held.brake, wanted.brake, held.steer, wanted.steer,

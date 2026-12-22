@@ -1,6 +1,10 @@
-use crate::sim::{Car, Controls, Device};
-use crate::track::{smoothstep, Track};
+use crate::sim::{steer_lock, Car, Controls, Device};
+use crate::track::{mix, smoothstep, Track};
 use glam::Vec3;
+
+const WHEELBASE: f32 = 3.4;
+const UNDERSTEER: f32 = 0.0006;
+const SLIDE_CATCH: f32 = 0.22;
 
 pub fn autopilot(car: &Car, track: &Track) -> Controls {
     let speed = car.velocity.length();
@@ -9,12 +13,19 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
     let braking_target = track.at(located.s + speed * 0.20).speed;
     let planned = target - track.at(located.s).speed;
 
-    let aim = track.at(located.s + (speed * 0.62).clamp(14.0, 75.0)).line_pos;
+    let bend = (-10..9).map(|k| track.at(located.s + k as f32 * 4.0).curvature.abs()).fold(0.0, f32::max);
+    let tight = smoothstep(0.010, 0.022, bend);
+    let reach = mix((speed * 0.62).clamp(14.0, 75.0), (speed * 0.34).clamp(6.5, 24.0), tight);
+    let aim = track.at(located.s + reach).line_pos;
     let mut to_aim = aim - car.position;
     to_aim.y = 0.0;
     let forward = car.forward();
     let right = forward.cross(Vec3::Y).normalize();
-    let steer = (to_aim.normalize_or_zero().dot(right) * 2.6).clamp(-1.0, 1.0);
+    let across = to_aim.normalize_or_zero().dot(right);
+    let pursuit = (2.0 * WHEELBASE * across / to_aim.length().max(1.0)).atan() * (1.0 + speed * speed * UNDERSTEER) / steer_lock(speed);
+    let wanted = 2.0 * across / to_aim.length().max(1.0) * speed;
+    let slide = -car.spin.y - wanted;
+    let steer = mix(across * 2.6, pursuit - slide * SLIDE_CATCH, tight).clamp(-1.0, 1.0);
 
     let brake = if speed < braking_target + 0.6 {
         0.0
@@ -29,6 +40,7 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
     if speed > 5.0 {
         let drift = car.velocity.normalize().dot(right).asin().abs();
         throttle *= 1.0 - smoothstep(0.052, 0.079, drift);
+        throttle *= 1.0 - 0.75 * tight * smoothstep(0.25, 0.75, pursuit.abs());
     }
     Controls { throttle, brake, steer, ..Default::default() }
 }

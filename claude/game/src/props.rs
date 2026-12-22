@@ -1,6 +1,6 @@
 use crate::light::Lamp;
 use crate::mesh::{material as m, Bounds, Frame, Mesh};
-use crate::track::{mix, value_noise, Sample, Track, PIT_WALL};
+use crate::track::{mix, value_noise, Sample, Track};
 use crate::world::{Chunk, Random};
 use glam::{Vec2, Vec3};
 
@@ -372,12 +372,13 @@ impl Props<'_> {
     }
 
     fn pit_building(&mut self) {
+        let track = self.track;
         let teams = crate::teams::Season::load().map(|season| season.teams.len()).unwrap_or(11);
-        let bay = 7.0;
-        let bays = 52;
+        let bay = crate::course::GARAGE;
+        let bays = track.pit.garages;
         for i in 0..bays {
-            let s = 180.0 - 364.0 + i as f32 * bay + 130.0;
-            let frame = self.frame(s + bay * 0.5, PIT_WALL + 17.0);
+            let s = track.pit.building_at_m + i as f32 * bay;
+            let frame = self.frame(s + bay * 0.5, self.track.pit_wall + 17.0);
             let half = bay * 0.5;
             let b = Vec3::new;
             let spare = bays - teams * 4;
@@ -432,7 +433,7 @@ impl Props<'_> {
             let deck = |x: f32, z: f32| frame.at(b(x, 0.06, z));
             mesh.panel([deck(14.0, half), deck(62.0, half), deck(62.0, -half), deck(14.0, -half)], m::PAVING);
             if i % 4 == 1 {
-                let stand = self.frame(s + bay * 0.5, PIT_WALL + 1.6);
+                let stand = self.frame(s + bay * 0.5, self.track.pit_wall + 1.6);
                 self.pit_wall_desk(stand, s, team);
             }
             if i % 2 == 0 {
@@ -545,19 +546,19 @@ impl Props<'_> {
         for i in 0..count {
             let s = (i as f32 + 0.5) * gap;
             let sample = track.at(s);
-            let stand = STANDS.iter().find(|(start, length, ..)| (s - start).rem_euclid(track.length) < *length);
+            let stand = track.surroundings.stands.iter().find(|stand| (s - stand.at_m).rem_euclid(track.length) < stand.length_m);
             let side = match stand {
-                Some(_) => 0,
+                Some(stand) => stand.side.index(),
                 None if track.pit_share(&sample, 1) > 0.0 => 0,
                 None if track.pit_share(&sample, 0) > 0.0 => 1,
                 None => (sample.barrier[1] < sample.barrier[0]) as usize,
             };
             let sign = if side == 0 { -1.0 } else { 1.0 };
             let head = match stand {
-                Some((start, length, gap, rows)) => {
-                    let reach = stand_reach(track, *start, *length, side, *gap);
+                Some(stand) => {
+                    let reach = stand_reach(track, stand.at_m, stand.length_m, side, stand.gap_m);
                     let (height, _) = track.profile(&sample, sign * reach);
-                    (sample.pos + sample.right * sign * (reach - 1.7)).with_y(height + stand_roof(*rows) + 1.5)
+                    (sample.pos + sample.right * sign * (reach - 1.7)).with_y(height + stand_roof(stand.rows) + 1.5)
                 }
                 None => {
                     let (foot, _) = self.wall_point(s, side, 2.1);
@@ -716,8 +717,6 @@ impl Props<'_> {
     }
 }
 
-pub const STANDS: [(f32, f32, f32, usize); 3] = [(-150.0, 330.0, 7.0, 20), (770.0, 90.0, 9.0, 14), (-330.0, 72.0, 9.0, 12)];
-
 fn stand_reach(track: &Track, start: f32, length: f32, side: usize, gap: f32) -> f32 {
     let probes = 40;
     let wall = (0..=probes).map(|k| track.at(start + length * k as f32 / probes as f32).barrier[side]).fold(0.0, f32::max);
@@ -729,8 +728,9 @@ fn stand_roof(rows: usize) -> f32 {
 }
 
 pub fn in_front_of_stand(track: &Track, s: f32, side: usize) -> bool {
-    side == 0
-        && STANDS.iter().any(|(start, length, _, _)| (s - start).rem_euclid(track.length) < length + 20.0 || (start - s).rem_euclid(track.length) < 20.0)
+    track.surroundings.stands.iter().any(|stand| {
+        stand.side.index() == side && ((s - stand.at_m).rem_euclid(track.length) < stand.length_m + 20.0 || (stand.at_m - s).rem_euclid(track.length) < 20.0)
+    })
 }
 
 fn turned(frame: Frame, at: Vec3, angle: f32) -> Frame {
@@ -781,16 +781,18 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>) {
     };
     props.barriers();
     props.boards();
-    for (start, length, gap, rows) in STANDS {
-        props.grandstand(start, length, 0, gap, rows);
+    for stand in &track.surroundings.stands {
+        props.grandstand(stand.at_m, stand.length_m, stand.side.index(), stand.gap_m, stand.rows);
     }
     props.pit_building();
     props.gantry(4.0, true);
-    props.gantry(track.length * 0.52, false);
+    for at in &track.surroundings.gantries_m {
+        props.gantry(*at, false);
+    }
     props.markers();
-    props.big_screen(980.0, 0, 9.0);
-    props.big_screen(track.length - 420.0, 0, 9.0);
-    props.big_screen(330.0, 1, 24.0);
+    for screen in &track.surroundings.screens {
+        props.big_screen(screen.at_m, screen.side.index(), screen.back_m);
+    }
     props.onlookers();
     let lamps = props.floodlights();
     let chunks = props

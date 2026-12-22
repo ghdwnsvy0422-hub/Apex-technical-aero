@@ -65,9 +65,12 @@ pub struct Game {
 
 impl Game {
     pub fn new(start: Option<f32>) -> Game {
-        let track = Track::aurora();
+        Game::on(Track::aurora(), start)
+    }
+
+    pub fn on(track: Track, start: Option<f32>) -> Game {
         let s = start.unwrap_or(track.length - START_BACK);
-        let car = Car::on_grid(&track, s, if start.is_some() { 0.0 } else { -3.2 });
+        let car = Car::on_grid(&track, s, if start.is_some() { 0.0 } else { -track.grid_offset() });
         Game {
             timer: LapTimer::new(s.rem_euclid(track.length)),
             heading: car.forward(),
@@ -241,7 +244,7 @@ pub fn parade(game: &Game, count: usize) -> Vec<CarView> {
     let mut cars = vec![game.car_view()];
     for k in 1..count {
         let s = game.track.length - START_BACK - k as f32 * 8.0;
-        let d = if k % 2 == 1 { 3.2 } else { -3.2 };
+        let d = game.track.grid_offset() * if k % 2 == 1 { 1.0 } else { -1.0 };
         let car = Car::on_grid(&game.track, s, d);
         let turned = |m: Mat4| m * Mat4::from_quat(Quat::IDENTITY);
         cars.push(CarView {

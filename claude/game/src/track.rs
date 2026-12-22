@@ -1,38 +1,20 @@
 use glam::{Vec2, Vec3};
-use serde::Deserialize;
+use crate::course::{Course, Surroundings, Pit};
+pub use crate::course::KERB_WIDTH;
 
-pub const SPACING: f32 = 2.0;
-pub const KERB_WIDTH: f32 = 1.3;
-pub const PIT_WALL: f32 = 11.2;
+const PIT_GAP: f32 = 3.7;
+const STREET_ROOM: f32 = 2.4;
+const STREET_ESCAPE: f32 = 3.0;
 const GRAVITY: f32 = 9.81;
 const LATERAL_G: f32 = 2.3;
 const BRAKING_G: f32 = 2.1;
 const TOP_SPEED: f32 = 86.0;
+const STRAIGHTENINGS: usize = 12000;
 const LINE_MARGIN: f32 = 1.1;
-
-#[derive(Deserialize)]
-struct Source {
-    name: String,
-    width_m: f32,
-    segments: Vec<Segment>,
-}
-
-#[derive(Deserialize)]
-struct Segment {
-    kind: String,
-    #[serde(default)]
-    length_m: f32,
-    #[serde(default)]
-    offset_m: f32,
-    #[serde(default)]
-    angle_deg: f32,
-    #[serde(default)]
-    radius_m: f32,
-    #[serde(default)]
-    banking_deg: f32,
-    #[serde(default)]
-    elevation_m: f32,
-}
+const STREET_GRIP: f32 = 14.0;
+const STREET_DOWNFORCE: f32 = 0.0040;
+const PASSING_DROP: f32 = 85.0 / 3.6;
+const PASSING_RUN: f32 = 150.0;
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Sample {
@@ -48,6 +30,7 @@ pub struct Sample {
     pub kerb: [f32; 2],
     pub runoff: [f32; 2],
     pub barrier: [f32; 2],
+    pub pit: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,24 +72,16 @@ pub struct Located {
 
 #[derive(Clone)]
 pub struct Track {
+    pub id: String,
     pub name: String,
+    pub street: bool,
+    pub surroundings: Surroundings,
+    pub pit: Pit,
+    pub pit_wall: f32,
     pub half_width: f32,
     pub samples: Vec<Sample>,
     pub length: f32,
     pub step: f32,
-}
-
-fn direction(heading: f32) -> Vec3 {
-    Vec3::new(heading.sin(), 0.0, -heading.cos())
-}
-
-fn right_of(heading: f32) -> Vec3 {
-    Vec3::new(heading.cos(), 0.0, heading.sin())
-}
-
-fn turn_right(v: Vec3, angle: f32) -> Vec3 {
-    let (s, c) = angle.sin_cos();
-    Vec3::new(v.x * c - v.z * s, v.y, v.x * s + v.z * c)
 }
 
 pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -131,51 +106,19 @@ fn blur(values: &mut [f32], radius: usize, passes: usize) {
     }
 }
 
-fn trace(source: &Source) -> (Vec<Vec3>, Vec<f32>, Vec3) {
-    let mut points = Vec::new();
-    let mut banks = Vec::new();
-    let mut cursor = Vec3::ZERO;
-    let mut heading = 0.0f32;
-    for segment in &source.segments {
-        let rise = Vec3::Y * segment.elevation_m;
-        match segment.kind.as_str() {
-            "corner" => {
-                let turn = segment.angle_deg.to_radians();
-                let centre = cursor + right_of(heading) * segment.radius_m * turn.signum();
-                let spoke = cursor - centre;
-                let steps = ((turn.abs() * segment.radius_m / SPACING).round() as usize).max(2);
-                for i in 0..steps {
-                    let t = i as f32 / steps as f32;
-                    points.push(centre + turn_right(spoke, turn * t) + rise * t);
-                    banks.push(segment.banking_deg.to_radians());
-                }
-                cursor = centre + turn_right(spoke, turn) + rise;
-                heading += turn;
-            }
-            kind => {
-                let sway = if kind == "chicane" { segment.offset_m } else { 0.0 };
-                let steps = ((segment.length_m / SPACING).round() as usize).max(2);
-                for i in 0..steps {
-                    let t = i as f32 / steps as f32;
-                    let side = right_of(heading) * sway * (std::f32::consts::PI * t).sin();
-                    points.push(cursor + direction(heading) * segment.length_m * t + side + rise * t);
-                    banks.push(0.0);
-                }
-                cursor += direction(heading) * segment.length_m + rise;
-            }
-        }
-    }
-    (points, banks, cursor)
-}
-
 impl Track {
     pub fn aurora() -> Track {
-        Track::from_json(include_str!("../data/aurora_speedway.json")).expect("bundled track is valid")
+        Track::named("aurora_speedway").expect("bundled track is valid")
     }
 
-    pub fn from_json(text: &str) -> Result<Track, serde_json::Error> {
-        let source: Source = serde_json::from_str(text)?;
-        let (mut points, mut banks, end) = trace(&source);
+    pub fn named(name: &str) -> Result<Track, String> {
+        Course::named(name).map(Track::new)
+    }
+
+    pub fn new(course: Course) -> Track {
+        let walk = course.walk();
+        let (mut points, mut banks, end) = (walk.points, walk.banks, walk.end);
+        let street = course.is_street();
         let count = points.len();
         let gap = points[0] - end;
         for (i, point) in points.iter_mut().enumerate() {
@@ -186,7 +129,7 @@ impl Track {
             if axis == 1 {
                 blur(&mut column, 30, 3);
             } else {
-                blur(&mut column, 7, 2);
+                blur(&mut column, if street { 2 } else { 7 }, 2);
             }
             for (point, value) in points.iter_mut().zip(column) {
                 point[axis] = value;
@@ -216,13 +159,18 @@ impl Track {
                 (a.x * b.z - a.z * b.x).clamp(-1.0, 1.0).asin() / (2.0 * step)
             })
             .collect();
-        blur(&mut curvature, 4, 2);
+        blur(&mut curvature, if street { 2 } else { 4 }, 2);
         for (sample, k) in samples.iter_mut().zip(curvature) {
             sample.curvature = k;
         }
         let mut track = Track {
-            name: source.name,
-            half_width: source.width_m * 0.5,
+            id: course.id,
+            name: course.name,
+            street,
+            surroundings: course.surroundings,
+            pit: course.pit,
+            pit_wall: course.width_m * 0.5 + PIT_GAP,
+            half_width: course.width_m * 0.5,
             samples,
             length,
             step,
@@ -230,11 +178,11 @@ impl Track {
         track.plan_line();
         track.plan_speed();
         track.plan_edges();
-        Ok(track)
+        track
     }
 
     fn plan_line(&mut self) {
-        let stride = 4;
+        let stride = if self.street { 2 } else { 4 };
         let coarse: Vec<usize> = (0..self.samples.len()).step_by(stride).collect();
         let n = coarse.len();
         let limit = self.half_width - LINE_MARGIN;
@@ -252,6 +200,9 @@ impl Track {
             }
         }
         let count = self.samples.len();
+        if self.street {
+            self.straighten(&coarse, &mut offsets, limit);
+        }
         let mut fine: Vec<f32> = (0..count)
             .map(|i| {
                 let base = i / stride;
@@ -263,6 +214,24 @@ impl Track {
         for (sample, offset) in self.samples.iter_mut().zip(fine) {
             sample.line = offset;
             sample.line_pos = sample.pos + sample.right * offset;
+        }
+    }
+
+    fn straighten(&self, coarse: &[usize], offsets: &mut [f32], limit: f32) {
+        let n = coarse.len();
+        let place = |k: usize, offsets: &[f32]| {
+            let sample = &self.samples[coarse[k % n]];
+            (sample.pos + sample.right * offsets[k % n]) * Vec3::new(1.0, 0.0, 1.0)
+        };
+        for _ in 0..STRAIGHTENINGS {
+            for i in 0..n {
+                let near = place(i + n - 1, offsets) + place(i + 1, offsets);
+                let far = place(i + n - 2, offsets) + place(i + 2, offsets);
+                let smooth = (near * 4.0 - far) / 6.0;
+                let sample = &self.samples[coarse[i]];
+                let wanted = (smooth - sample.pos).dot(sample.right);
+                offsets[i] = (offsets[i] + (wanted - offsets[i]) * 1.3).clamp(-limit, limit);
+            }
         }
     }
 
@@ -279,16 +248,21 @@ impl Track {
                 2.0 * cross.abs() / (u.length() * v.length() * (c - a).length()).max(1e-3)
             })
             .collect();
-        let limit = LATERAL_G * GRAVITY;
+        let street = self.street;
+        let limit = |v: f32| if street { (STREET_GRIP + STREET_DOWNFORCE * v * v).min(2.6 * GRAVITY) } else { LATERAL_G * GRAVITY };
+        let fastest = |k: f32| {
+            let steady = if street { STREET_GRIP / (k - STREET_DOWNFORCE).max(1e-5) } else { f32::MAX };
+            steady.min(limit(TOP_SPEED) / k).sqrt().min(TOP_SPEED)
+        };
         let mut speed: Vec<f32> = bend
             .iter()
-            .map(|k| (limit / k.max(1e-5)).sqrt().min(TOP_SPEED))
+            .map(|k| fastest(k.max(1e-5)))
             .collect();
         for _ in 0..2 {
             for i in 0..n {
                 let next = (i + 1) % n;
                 let v = speed[i];
-                let spare = (1.0 - (v * v * bend[i] / limit).min(1.0).powi(2)).sqrt();
+                let spare = (1.0 - (v * v * bend[i] / limit(v)).min(1.0).powi(2)).sqrt();
                 let engine = (11.0 - v * 0.122).max(0.3);
                 let gain = engine.min(BRAKING_G * GRAVITY * spare);
                 speed[next] = speed[next].min((v * v + 2.0 * gain * self.step).sqrt());
@@ -296,7 +270,7 @@ impl Track {
             for i in (0..n).rev() {
                 let next = (i + 1) % n;
                 let v = speed[next];
-                let spare = (1.0 - (v * v * bend[next] / limit).min(1.0).powi(2)).sqrt();
+                let spare = (1.0 - (v * v * bend[next] / limit(v)).min(1.0).powi(2)).sqrt();
                 let loss = BRAKING_G * GRAVITY * spare.max(0.15);
                 speed[i] = speed[i].min((v * v + 2.0 * loss * self.step).sqrt());
             }
@@ -318,7 +292,9 @@ impl Track {
     fn plan_edges(&mut self) {
         let n = self.samples.len();
         let limit = self.half_width - LINE_MARGIN;
-        let reach = (90.0 / self.step) as usize;
+        let reach = (if self.street { 24.0 } else { 90.0 } / self.step) as usize;
+        let (near, far) = if self.street { (self.half_width + STREET_ROOM, self.half_width + STREET_ROOM + STREET_ESCAPE) } else { (13.5, 34.0) };
+        let sharp = if self.street { 0.012 } else { 0.0026 };
         for side in 0..2 {
             let sign = if side == 0 { -1.0 } else { 1.0 };
             let mut kerb: Vec<f32> = (0..n)
@@ -333,7 +309,7 @@ impl Track {
                 .map(|i| {
                     (0..=reach + 15).any(|k| {
                         let k = self.samples[(i + n + k - reach) % n].curvature;
-                        k * sign < -0.0026
+                        k * sign < -sharp
                     }) as u32 as f32
                 })
                 .collect();
@@ -343,17 +319,45 @@ impl Track {
                 let sample = &mut self.samples[i];
                 sample.kerb[side] = smoothstep(0.0, 1.0, kerb[i]);
                 sample.runoff[side] = runoff[i];
-                sample.barrier[side] = mix(13.5, 34.0, runoff[i]);
+                sample.barrier[side] = mix(near, far, runoff[i]);
                 if side == 1 {
-                    let pit = self.length - s;
-                    let inside = 1.0 - smoothstep(560.0, 600.0, s);
-                    let before = smoothstep(self.length - 190.0, self.length - 150.0, s);
-                    let share = if s < pit { inside } else { before };
-                    sample.barrier[side] = mix(sample.barrier[side], PIT_WALL, share);
+                    let from = (s - self.pit.from_m + 60.0).rem_euclid(self.length) - 60.0;
+                    let long = self.pit.to_m - self.pit.from_m;
+                    let share = smoothstep(-20.0, 20.0, from) * (1.0 - smoothstep(long - 20.0, long + 20.0, from));
+                    sample.barrier[side] = mix(sample.barrier[side], self.pit_wall, share);
                     sample.runoff[side] *= 1.0 - share;
+                    sample.pit = smoothstep(0.1, 1.0, share);
                 }
             }
         }
+    }
+
+    pub fn grid_offset(&self) -> f32 {
+        if self.street { 2.4 } else { 3.2 }
+    }
+
+    pub fn passing_places(&self) -> Vec<f32> {
+        let n = self.samples.len();
+        let speed = |i: usize| self.samples[i % n].speed;
+        let mut found = Vec::new();
+        let start = (0..n).min_by(|a, b| speed(*a).total_cmp(&speed(*b))).unwrap_or(0);
+        let (mut slow, mut fast) = (start, start);
+        for i in start..=start + n {
+            if speed(i) > speed(fast) {
+                fast = i;
+            }
+            let dropped = speed(fast) - speed(i) > PASSING_DROP;
+            let turned = speed(i + 1) > speed(i);
+            if dropped && turned {
+                if (fast - slow) as f32 * self.step > PASSING_RUN {
+                    found.push((fast % n) as f32 * self.step);
+                }
+            }
+            if turned && speed(i) < speed(fast) {
+                (slow, fast) = (i, i);
+            }
+        }
+        found
     }
 
     pub fn sample_at(&self, s: f32) -> (usize, f32) {
@@ -379,6 +383,7 @@ impl Track {
             kerb: pair(a.kerb, b.kerb),
             runoff: pair(a.runoff, b.runoff),
             barrier: pair(a.barrier, b.barrier),
+            pit: mix(a.pit, b.pit, t),
         }
     }
 
@@ -445,14 +450,24 @@ impl Track {
             return (height, Surface::Road);
         }
         let kerb = sample.kerb[side];
+        let lip = if self.street { 0.035 } else { 0.055 };
         if a <= kerb_edge {
             let t = (a - half) / KERB_WIDTH;
-            height += kerb * 0.055 * (t * std::f32::consts::PI * 0.62).sin();
-            let surface = if kerb > 0.3 { Surface::Kerb } else { Surface::Grass };
+            height += kerb * lip * (t * std::f32::consts::PI * 0.62).sin();
+            let surface = if kerb > 0.3 {
+                Surface::Kerb
+            } else if self.street {
+                Surface::Asphalt
+            } else {
+                Surface::Grass
+            };
             return (height, surface);
         }
         let past = a - kerb_edge;
-        height += kerb * 0.051 * (1.0 - smoothstep(0.0, 0.5, past));
+        height += kerb * lip * 0.93 * (1.0 - smoothstep(0.0, 0.5, past));
+        if self.street {
+            return (height - 0.006 * past.min(12.0), Surface::Asphalt);
+        }
         height -= 0.015 * past.min(12.0);
         let barrier = sample.barrier[side];
         height += 1.6 * smoothstep(barrier + 1.5, barrier + 14.0, a) * (1.0 - self.pit_share(sample, side));
@@ -461,7 +476,7 @@ impl Track {
 
     pub fn pit_share(&self, sample: &Sample, side: usize) -> f32 {
         if side == 1 {
-            1.0 - smoothstep(PIT_WALL, PIT_WALL + 2.0, sample.barrier[1])
+            sample.pit
         } else {
             0.0
         }

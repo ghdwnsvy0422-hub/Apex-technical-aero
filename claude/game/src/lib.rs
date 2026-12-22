@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod cockpit;
+pub mod course;
 pub mod driver;
 pub mod game;
 pub mod gpu;

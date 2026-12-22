@@ -234,10 +234,7 @@ fn open_ground(track: &Track, x: f32, z: f32, room: f32) -> Option<(f32, f32)> {
     if track.pit_share(&sample, side) > 0.1 {
         clear = 70.0;
     }
-    let stand = located.s < 220.0
-        || located.s > track.length - 350.0
-        || (740.0..890.0).contains(&located.s);
-    if side == 0 && stand {
+    if crate::props::in_front_of_stand(track, located.s, side) {
         clear += 26.0;
     }
     (distance >= clear).then_some((height, distance - clear))

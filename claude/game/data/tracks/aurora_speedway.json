@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "aurora_speedway",
+  "name": "Aurora Speedway",
+  "type": "high_speed",
+  "width_m": 15.0,
+  "race_laps": 8,
+  "sector_count": 3,
+  "segments": [
+    {"kind": "straight", "length_m": 850.0},
+    {"kind": "corner", "angle_deg": 90.0, "radius_m": 120.0, "banking_deg": 3.0},
+    {"kind": "straight", "length_m": 300.0},
+    {"kind": "corner", "angle_deg": 45.0, "radius_m": 260.0, "elevation_m": 8.0},
+    {"kind": "straight", "length_m": 220.0},
+    {"kind": "chicane", "length_m": 90.0, "offset_m": 12.0},
+    {"kind": "straight", "length_m": 354.1},
+    {"kind": "corner", "angle_deg": 60.0, "radius_m": 150.0},
+    {"kind": "straight", "length_m": 180.0},
+    {"kind": "corner", "angle_deg": 45.0, "radius_m": 200.0},
+    {"kind": "straight", "length_m": 764.4},
+    {"kind": "corner", "angle_deg": 90.0, "radius_m": 110.0, "elevation_m": -8.0},
+    {"kind": "straight", "length_m": 240.0},
+    {"kind": "corner", "angle_deg": 30.0, "radius_m": 300.0}
+  ],
+  "surroundings": {
+    "kind": "countryside",
+    "stands": [
+      {"at_m": -150.0, "length_m": 330.0, "gap_m": 7.0, "rows": 20, "side": "left"},
+      {"at_m": 770.0, "length_m": 90.0, "gap_m": 9.0, "rows": 14, "side": "left"},
+      {"at_m": -330.0, "length_m": 72.0, "gap_m": 9.0, "rows": 12, "side": "left"}
+    ],
+    "screens": [
+      {"at_m": 980.0, "back_m": 9.0, "side": "left"},
+      {"at_m": -420.0, "back_m": 9.0, "side": "left"},
+      {"at_m": 330.0, "back_m": 24.0, "side": "right"}
+    ],
+    "gantries_m": [2080.0]
+  },
+  "pit": {"from_m": -170.0, "to_m": 580.0, "building_at_m": -54.0, "garages": 52, "lane_speed_kph": 80.0}
+}

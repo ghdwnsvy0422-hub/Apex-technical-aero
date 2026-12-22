@@ -227,7 +227,7 @@ impl Car {
         let speed = self.velocity.length();
         let authority = match self.controls.device {
             Device::Wheel => 1.0,
-            _ => 1.0 + (HIGH_SPEED_STEER - 1.0) * (speed / STEER_REFERENCE).min(1.0),
+            _ => steer_lock(speed) / MAX_STEER,
         };
         let angle = self.controls.steer.clamp(-1.0, 1.0) * MAX_STEER * authority;
         self.wheels[0].steer = angle;
@@ -418,6 +418,10 @@ impl Car {
             self.impact = self.impact.max(-closing);
         }
     }
+}
+
+pub fn steer_lock(speed: f32) -> f32 {
+    MAX_STEER * (1.0 + (HIGH_SPEED_STEER - 1.0) * (speed / STEER_REFERENCE).min(1.0))
 }
 
 fn integrate_spin(wheel: &mut Wheel, drive: f32, braking: f32, tyre: f32, inertia: f32, stiffness: f32) {
