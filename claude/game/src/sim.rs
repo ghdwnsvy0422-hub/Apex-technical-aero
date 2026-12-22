@@ -497,17 +497,17 @@ impl Car {
     }
 
     fn resolve_barriers(&mut self, track: &Track) {
+        let centre = track.locate(self.position.x, self.position.z, Some(self.hint)).d;
         for (x, z) in HULL {
             let arm = self.rotation * Vec3::new(x, 0.0, z);
             let point = self.position + arm;
             let located = track.locate(point.x, point.z, Some(self.hint));
             let sample = track.interpolated(located.index, located.blend);
-            let side = (located.d > 0.0) as usize;
-            let depth = located.d.abs() - sample.barrier[side];
+            let (low, high) = track.bounds_from(&sample, located.s, centre);
+            let (depth, normal) = if located.d > (low + high) * 0.5 { (located.d - high, -sample.right) } else { (low - located.d, sample.right) };
             if depth <= 0.0 {
                 continue;
             }
-            let normal = if side == 1 { -sample.right } else { sample.right };
             self.position += normal * depth;
             let closing = (self.velocity + self.spin.cross(arm)).dot(normal);
             if closing >= 0.0 {

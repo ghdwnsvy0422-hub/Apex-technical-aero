@@ -8,6 +8,7 @@ const USUAL_STOP: f32 = 10.0;
 const FRESH: [f32; 3] = [0.0, 1.6, 3.0];
 const FADING: [f32; 3] = [2.4, 1.2, 0.5];
 const LEAST_GRIP: f32 = 0.55;
+const WORN_OUT: f32 = 0.66;
 const STEPS: usize = 17;
 const BLANKET: f32 = 80.0;
 const AMBIENT: f32 = 28.0;
@@ -55,12 +56,13 @@ pub struct Law {
 impl Law {
     pub fn new(ladder: &Ladder, laps: u32, stop: f32) -> Law {
         let laps = (laps as f32).max(NEVER_STOPPING);
-        let scale = stop / USUAL_STOP;
         let stretch = NEVER_STOPPING / laps;
         let pairs = |n: f32| n * (n - 1.0) * 0.5;
         let half = (laps * 0.5).floor();
         let single = pairs(NEVER_STOPPING) / pairs(laps);
         let double = (pairs(2.0) + pairs(3.0)) / (pairs(half) + pairs(laps - half));
+        let worst = FRESH[1] * stretch + FADING[1] * single * (laps - 0.5);
+        let scale = (stop / USUAL_STOP).min((ladder.lap(WORN_OUT) - ladder.lap(1.0)) / worst);
         let best = ladder.lap(1.0);
         Law {
             fresh: FRESH.map(|loss| loss * scale * stretch),

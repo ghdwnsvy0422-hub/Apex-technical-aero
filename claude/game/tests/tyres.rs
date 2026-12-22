@@ -43,6 +43,16 @@ fn stopping_once_and_never_stopping_cost_the_same_at_any_distance() {
 }
 
 #[test]
+fn nobody_has_to_race_on_tyres_without_grip() {
+    for id in ["aurora_speedway", "spielberg", "monza", "monaco"] {
+        let law = Law::new(&Ladder::new(&Track::named(id).unwrap()), 5, 24.0);
+        for compound in [Compound::Medium, Compound::Hard] {
+            assert!(law.grip(compound, 5.0) > 0.645, "{id} {compound:?} {}", law.grip(compound, 5.0));
+        }
+    }
+}
+
+#[test]
 fn cold_and_overheated_tyres_grip_less() {
     assert!((warmth(100.0) - 1.0).abs() < 1e-3);
     assert!(warmth(40.0) < 0.95 && warmth(40.0) > 0.8);

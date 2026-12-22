@@ -15,6 +15,7 @@ pub enum Command {
     Easier,
     Harder,
     Mute,
+    Pit,
 }
 
 #[derive(Default)]
@@ -38,6 +39,7 @@ impl Keyboard {
             KeyCode::Minus => Some(Command::Easier),
             KeyCode::Equal => Some(Command::Harder),
             KeyCode::KeyK => Some(Command::Mute),
+            KeyCode::KeyP => Some(Command::Pit),
             KeyCode::Enter => Some(Command::Skip),
             _ => None,
         }

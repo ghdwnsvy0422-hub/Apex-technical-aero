@@ -15,6 +15,7 @@ pub mod marks;
 pub mod mesh;
 pub mod overpass;
 pub mod pads;
+pub mod pits;
 pub mod plugs;
 pub mod props;
 pub mod race;

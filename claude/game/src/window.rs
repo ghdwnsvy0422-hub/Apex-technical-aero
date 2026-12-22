@@ -454,6 +454,9 @@ impl App {
                 self.devices.skip();
                 self.keep_binding();
             }
+            Command::Pit => {
+                self.game.call_pit();
+            }
             Command::Mute => self.say(SOUND[self.sound.toggle_mute() as usize]),
             Command::Quit => self.devices.cancel_setup(),
         }

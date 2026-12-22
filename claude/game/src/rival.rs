@@ -1,4 +1,5 @@
-use crate::driver::steer_along;
+use crate::driver::{steer_along, steer_towards};
+use crate::pits::Lane;
 use crate::sim::{cornering, pull, stopping, Car, Controls, TICK};
 use crate::track::{mix, smoothstep, Located, Track};
 use std::sync::Arc;
@@ -61,6 +62,10 @@ impl Ladder {
         let j = (i + 1) % n;
         let f = place.fract();
         mix(mix(low.0[i], low.0[j], f), mix(high.0[i], high.0[j], f), t)
+    }
+
+    pub fn fastest(&self, s: f32) -> f32 {
+        self.speed(s, LIMIT)
     }
 
     pub fn pace(self: &Arc<Self>, difficulty: f32) -> Pace {
@@ -191,6 +196,35 @@ impl Rival {
         } else {
             let demand = (soon.max(target) - speed) * 0.5 + (soon - target).max(0.0) * 2.0;
             controls.throttle *= demand.clamp(0.0, (0.30 + speed / 16.0).min(1.0));
+        }
+        controls
+    }
+
+    pub fn visit(&mut self, car: &Car, track: &Track, lane: &Lane, stall: Option<usize>, near: &[Near], me: usize) -> Controls {
+        let located = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+        self.settled = false;
+        let along = lane.along(located.s);
+        let speed = car.velocity.length();
+        let drift = DRIFT * TICK;
+        self.shift -= self.shift.clamp(-drift, drift);
+        let shift = if along < 0.0 { self.shift } else { 0.0 };
+        let path = |s: f32| lane.path(lane.along(s), track.at(s).line, track.half_width, stall) + shift;
+        let mut controls = steer_towards(car, track, &located, (along > -20.0) as u8 as f32, path);
+        let queue = near
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| *k != me)
+            .map(|(_, other)| (lane.along(other.s) - along, other))
+            .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && (other.d - located.d).abs() < 2.3)
+            .map(|(gap, other)| (other.speed.powi(2) + 2.0 * EASY_BRAKING * (gap - LENGTH - 1.5).max(0.0)).sqrt())
+            .fold(f32::MAX, f32::min);
+        let pace = self.pace.with(located.s + speed * 0.12, car.tyres.overall()) * 0.97;
+        let target = lane.speed(along + speed * 0.05, stall).min(queue).min(pace);
+        if speed > target + 0.1 || target < 0.4 {
+            controls.brake = ((speed - target) * 0.35 + if target < 1.0 { 0.4 } else { 0.0 }).clamp(0.0, 1.0);
+            controls.throttle = 0.0;
+        } else {
+            controls.throttle *= ((target - speed) * 0.4).clamp(0.0, (0.25 + speed / 20.0).min(1.0));
         }
         controls
     }
