@@ -296,3 +296,11 @@ fn no_barrier_is_buried_by_the_road_next_to_it() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[test]
+fn an_official_length_far_from_the_path_is_refused() {
+    let mut circuit = ring(200, 320.0);
+    circuit["official_m"] = json!(9000.0);
+    let reason = Course::parse(&circuit.to_string()).err().unwrap();
+    assert!(reason.contains("official_m 9000"), "{reason}");
+}

@@ -726,3 +726,9 @@ fn team_colours_stay_readable_on_their_own_wall() {
         assert!(ratio(0.44, wall) >= 4.5, "{}", team.short);
     }
 }
+
+#[test]
+fn circuits_show_their_official_length() {
+    let shown = |id: &str| apex::menu::circuits().iter().find(|c| c.id == id).unwrap().length;
+    assert_eq!((shown("monaco"), shown("spa"), shown("monza")), (3337.0, 7004.0, 5793.0));
+}

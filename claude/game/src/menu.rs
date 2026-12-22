@@ -79,7 +79,7 @@ impl Circuit {
         Some(Circuit {
             place: PLACES.iter().find(|(known, _)| *known == id).map_or("", |(_, place)| place),
             laps: course.race_laps,
-            length: points.len() as f32 * SPACING,
+            length: course.official_m.unwrap_or(points.len() as f32 * SPACING),
             outline: points.iter().step_by(OUTLINE_STEP).map(|p| Vec2::new(p.x, p.z)).collect(),
             id: course.id,
             name: course.name,

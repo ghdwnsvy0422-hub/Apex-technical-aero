@@ -9,6 +9,7 @@ pub const PIT_DEPTH: f32 = 14.0;
 
 const WIDTHS: (f32, f32) = (9.0, 18.0);
 const LENGTHS: (f32, f32) = (1200.0, 8000.0);
+const OFFICIAL_SLACK: f32 = 0.015;
 const ROWS: (usize, usize) = (4, 30);
 const TIGHTEST: f32 = 11.0;
 const STEEPEST: f32 = 0.12;
@@ -269,6 +270,8 @@ pub struct Course {
     pub style: String,
     pub width_m: f32,
     pub race_laps: u32,
+    #[serde(default)]
+    pub official_m: Option<f32>,
     pub sector_count: u32,
     #[serde(default)]
     pub segments: Vec<Segment>,
@@ -498,6 +501,9 @@ impl Course {
         let length = n as f32 * SPACING;
         if !within(length, LENGTHS) {
             return vec![format!("한 바퀴가 {length:.0} m입니다. {}~{} m여야 합니다.", LENGTHS.0, LENGTHS.1)];
+        }
+        if let Some(official) = self.official_m.filter(|official| (length / official - 1.0).abs() > OFFICIAL_SLACK) {
+            return vec![format!("official_m {official:.0}가 path의 길이 {length:.0} m와 너무 다릅니다. 차이가 {:.1}% 안이어야 합니다.", OFFICIAL_SLACK * 100.0)];
         }
         let mut found = Vec::new();
         let turns = self.path_turns(&points);
