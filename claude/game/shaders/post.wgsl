@@ -354,12 +354,12 @@ fn ghosts(uv: vec2f) -> vec3f {
     let at = uv + across * reach[i];
     let edge = smoothstep(0.75, 0.2, length(at - 0.5));
     let c = textureSampleLevel(second, smooth_sampler, at, 0.0).rgb / 6.0 * post.look.y;
-    total += max(c - 2.5, vec3f(0.0)) * tints[i] * edge;
+    total += max(c - 7.0, vec3f(0.0)) * tints[i] * edge;
   }
   let ring = uv + normalize(across + 1e-5) * 0.42;
   let halo = textureSampleLevel(second, smooth_sampler, ring, 0.0).rgb / 6.0 * post.look.y;
-  total += max(halo - 3.0, vec3f(0.0)) * vec3f(0.7, 0.8, 1.0) * smoothstep(0.7, 0.3, length(ring - 0.5)) * 0.6;
-  return min(total * 0.007, vec3f(0.16)) / post.look.y;
+  total += max(halo - 8.0, vec3f(0.0)) * vec3f(0.7, 0.8, 1.0) * smoothstep(0.7, 0.3, length(ring - 0.5)) * 0.6;
+  return min(total * 0.006, vec3f(0.06)) / post.look.y;
 }
 
 @fragment fn compose_fragment(in: Screen) -> @location(0) vec4f {

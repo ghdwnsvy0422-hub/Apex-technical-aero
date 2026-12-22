@@ -35,6 +35,7 @@ struct Options {
     without: String,
     settle: usize,
     tyre: usize,
+    inputs: Vec<(Option<Controls>, f32)>,
 }
 
 fn defaults() -> Options {
@@ -59,7 +60,18 @@ fn defaults() -> Options {
         without: String::new(),
         settle: 3,
         tyre: 0,
+        inputs: Vec::new(),
     }
+}
+
+fn step(text: &str) -> Option<(Option<Controls>, f32)> {
+    let (pedals, seconds) = text.split_once('@')?;
+    let values: Vec<f32> = pedals.split(',').filter_map(|v| v.parse().ok()).collect();
+    let controls = match values[..] {
+        [throttle, brake, steer] => Some(Controls { throttle, brake, steer, ..Default::default() }),
+        _ => None,
+    };
+    Some((controls, seconds.parse().ok()?))
 }
 
 fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Options {
@@ -91,6 +103,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
                 Some(tyre) => options.tyre = tyre,
                 None => eprintln!("unknown tyre {value}"),
             },
+            "--inputs" => options.inputs = value.split(';').filter_map(step).collect(),
             "--settle" => options.settle = value.parse().unwrap_or(3).max(1),
             "--autopilot" => options.autopilot = true,
             _ => eprintln!("unknown option {key}"),
@@ -141,6 +154,15 @@ fn shot(renderer: &mut Renderer, options: &Options, clock: &Instant) -> Result<(
     for _ in 0..steps {
         game.advance(Controls::default(), frame);
     }
+    let mut held = Controls::default();
+    for (controls, seconds) in &options.inputs {
+        game.autopilot = controls.is_none();
+        held = controls.unwrap_or_default();
+        for _ in 0..(seconds / frame) as usize {
+            game.advance(held, frame);
+        }
+    }
+    let moving = options.run > 0.0 || !options.inputs.is_empty();
     let target = renderer.device().create_texture(&TextureDescriptor {
         label: None,
         size: Extent3d { width, height, depth_or_array_layers: 1 },
@@ -158,8 +180,8 @@ fn shot(renderer: &mut Renderer, options: &Options, clock: &Instant) -> Result<(
         game.team = *team;
         let path = &path.replace("{}", &team.to_string());
         for pass in 0..passes {
-            if pass > 0 && options.run > 0.0 {
-                game.advance(Controls::default(), frame);
+            if pass > 0 && moving {
+                game.advance(held, frame);
             }
             let camera = match &options.orbit {
                 Some(v) if v.len() >= 3 => {
@@ -179,9 +201,10 @@ fn shot(renderer: &mut Renderer, options: &Options, clock: &Instant) -> Result<(
                 camera,
                 cars: &cars,
                 particles: &game.particles,
+                skids: &game.skids,
                 time: game.time,
                 shutter: 0.5,
-                start_lights: if options.run > 0.0 { 0.0 } else { 1.0 },
+                start_lights: if moving { 0.0 } else { 1.0 },
                 own: game.view == View::Cockpit && options.orbit.is_none(),
                 mirrors: options.orbit.is_none() && matches!(game.view, View::Cockpit | View::Overhead),
                 refresh_reflections: pass == 0 && game.time == started,

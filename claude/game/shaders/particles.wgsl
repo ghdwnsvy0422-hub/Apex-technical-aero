@@ -22,13 +22,13 @@ struct PuffOut {
   var right = normalize(cross(vec3f(0.0, 1.0, 0.0), toward));
   var up = cross(toward, right);
   var extent = vec2f(puff.size);
-  if (puff.look.w > 1.5) {
+  if (puff.look.w > 1.5 && puff.look.w < 2.5) {
     let along = normalize(puff.velocity + vec3f(1e-4));
     up = along;
     right = normalize(cross(along, toward));
-    extent = vec2f(0.006, 0.02 + length(puff.velocity) * 0.008);
+    extent = vec2f(max(0.0045, distance(puff.pos, frame.eye.xyz) * 0.00035) * puff.size, 0.015 + length(puff.velocity) * 0.0065);
   } else {
-    let angle = puff.look.z * 6.28 + puff.age * (puff.look.z - 0.5);
+    let angle = puff.look.z * 6.28 + puff.age * (puff.look.z - 0.5) * select(1.0, 24.0, puff.look.w > 2.5);
     let turned = right * cos(angle) + up * sin(angle);
     up = up * cos(angle) - right * sin(angle);
     right = turned;
@@ -44,20 +44,41 @@ struct PuffOut {
 
 @fragment fn puff_fragment(in: PuffOut) -> @location(0) vec4f {
   let life = in.age / in.look.x;
-  if (in.look.w > 1.5) {
-    let heat = 1.0 - life;
-    return vec4f(vec3f(60.0, 22.0, 5.0) * heat, 0.0);
-  }
   let radius = length(in.uv);
-  let texture_noise = layered_noise(in.uv * 1.7 + in.look.z * 50.0 + in.age * 0.35);
+  let kind = u32(in.look.w + 0.5);
+  if (kind == 2u) {
+    let heat = 1.0 - life;
+    let body = smoothstep(1.0, 0.2, abs(in.uv.x)) * smoothstep(1.0, 0.5, abs(in.uv.y));
+    return vec4f(mix(vec3f(26.0, 5.0, 0.6), vec3f(90.0, 48.0, 16.0), heat * heat) * (0.25 + heat) * body, 0.0);
+  }
+  if (kind == 5u) {
+    let body = smoothstep(1.0, 0.1, radius + (noise(in.uv * 3.0 + in.look.z * 40.0) - 0.5) * 0.7) * (1.0 - life);
+    return vec4f(mix(vec3f(16.0, 4.0, 0.7), vec3f(10.0, 12.0, 26.0), smoothstep(0.45, 0.0, radius)) * body, 0.0);
+  }
+  if (kind > 2u) {
+    let ragged = radius + (noise(in.uv * 2.3 + in.look.z * 70.0) - 0.5) * 0.7;
+    if (ragged > 0.72) { discard; }
+    let turf = mix(vec3f(0.055, 0.085, 0.022), vec3f(0.085, 0.058, 0.035), step(0.45, in.look.z));
+    let matter = select(turf, vec3f(0.34, 0.31, 0.26) * mix(0.6, 1.15, in.look.z), kind == 3u);
+    let top = normalize(vec3f(in.uv.x * 0.5, 0.8 + in.uv.y * 0.4, 0.2));
+    let lit = sky_irradiance(top) / PI + frame.sun_colour.rgb * sun_visibility(in.world, top, in.clip.xy) * 0.55 / PI + lamp_glow(in.world) * 0.5 / PI;
+    return vec4f(haze(matter * lit, in.world), 1.0);
+  }
+  let swirl = vec2f(noise(in.uv * 1.1 + in.look.z * 31.0 + in.age * 0.5), noise(in.uv * 1.1 + in.look.z * 57.0 - in.age * 0.4)) - 0.5;
+  let texture_noise = layered_noise(in.uv * 1.7 + swirl * 1.1 + in.look.z * 50.0 + in.age * 0.35);
   var density = smoothstep(1.0, 0.15, radius + (texture_noise - 0.5) * 0.9);
   density *= in.look.y * (1.0 - life) * smoothstep(0.0, 0.06, life);
   let depth = textureLoad(scene_depth, vec2i(in.clip.xy), 0);
   let behind = 0.1 / max(depth, 1e-5) - 0.1 / max(in.clip.z, 1e-5);
   density *= clamp(behind / 0.5, 0.0, 1.0);
   if (density < 0.003) { discard; }
-  let albedo = select(vec3f(0.30, 0.25, 0.18), vec3f(0.62), in.look.w < 0.5);
+  let albedo = select(vec3f(0.36, 0.30, 0.22), vec3f(0.66), in.look.w < 0.5);
   let up = vec3f(0.0, 1.0, 0.0);
-  let light = sky_irradiance(up) / PI + frame.sun_colour.rgb * sun_visibility(in.world, up, in.clip.xy) * 0.30 / PI * (1.0 + texture_noise) + lamp_glow(in.world) * 0.35 / PI;
+  let toward = normalize(in.world - frame.eye.xyz);
+  let side = normalize(cross(toward, up));
+  let bulge = normalize(side * in.uv.x + cross(side, toward) * in.uv.y - toward * 0.7 + (texture_noise - 0.5) * 1.2);
+  let facing = clamp(dot(bulge, frame.sun_direction.xyz) * 0.5 + 0.5, 0.0, 1.0);
+  let through = pow(max(dot(toward, frame.sun_direction.xyz), 0.0), 6.0) * (1.0 - density) * 1.6;
+  let light = sky_irradiance(up) / PI + frame.sun_colour.rgb * sun_visibility(in.world, up, in.clip.xy) * (0.12 + 0.55 * facing * facing + through) / PI * (0.75 + 0.5 * texture_noise) + lamp_glow(in.world) * 0.35 / PI;
   return vec4f(haze(albedo * light, in.world) * density, density);
 }

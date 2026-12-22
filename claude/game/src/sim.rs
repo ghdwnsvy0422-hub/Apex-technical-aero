@@ -77,7 +77,7 @@ pub struct Wheel {
     pub grounded: bool,
     pub contact: Vec3,
     pub surface: Surface,
-    heat: f32,
+    pub heat: f32,
 }
 
 impl Default for Wheel {

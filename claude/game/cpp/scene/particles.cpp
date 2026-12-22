@@ -18,11 +18,15 @@ extern "C" uint32_t apex_update_particles(Particle* particles, uint32_t count, c
     Particle p = particles[i];
     p.age += dt;
     if (p.age >= p.life) continue;
-    bool spark = p.kind > 1.5f;
-    if (spark) {
+    bool solid = p.kind > 1.5f && p.kind < 4.5f;
+    if (solid) {
       p.velocity.y -= 9.81f * dt;
-      if (p.pos.y < 0.01f && p.velocity.y < 0.0f) p.velocity.y *= -0.35f;
-    } else {
+      if (p.pos.y + p.velocity.y * dt < p.alpha && p.velocity.y < 0.0f) {
+        p.velocity = p.velocity * (p.kind < 2.5f ? 0.80f : 0.45f);
+        p.velocity.y *= -0.42f;
+      }
+      p.velocity = p.velocity * std::exp(-0.9f * dt);
+    } else if (p.kind < 4.5f) {
       float settle = 1.0f - std::exp(-2.6f * dt);
       p.velocity = mix(p.velocity, *wind + V3{0, 0.55f, 0}, settle);
       float angle = p.seed * kTau + p.age * 2.0f;

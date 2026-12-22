@@ -6,6 +6,7 @@ use crate::hud::{Hud, HudVertex, PANEL_SIZE};
 use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
 use crate::sim::wheel_centre;
+use crate::skids::{Mark, Skids, CAPACITY};
 use crate::track::Track;
 use crate::world::{Chunk, Plant, PlantPatch, World};
 use bytemuck::{Pod, Zeroable};
@@ -138,6 +139,7 @@ pub struct Scene<'a> {
     pub camera: Camera,
     pub cars: &'a [CarView],
     pub particles: &'a [Particle],
+    pub skids: &'a Skids,
     pub time: f32,
     pub shutter: f32,
     pub start_lights: f32,
@@ -264,6 +266,10 @@ pub struct Renderer {
     blended: RenderPipeline,
     grass: RenderPipeline,
     puff: RenderPipeline,
+    skid: RenderPipeline,
+    skid_buffer: Buffer,
+    skid_seen: u64,
+    skid_count: u32,
     ao_pipeline: RenderPipeline,
     ao_blur_pipeline: RenderPipeline,
     motion_pipeline: RenderPipeline,
@@ -537,6 +543,7 @@ const LEAF_ATTRIBUTES: [VertexAttribute; 4] = vertex_attr_array![0 => Float32x3,
 const ROOT_ATTRIBUTES: [VertexAttribute; 3] = vertex_attr_array![4 => Float32x3, 5 => Float32, 6 => Float32x4];
 const PUFF_ATTRIBUTES: [VertexAttribute; 5] =
     vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x3, 3 => Float32, 4 => Float32x4];
+const SKID_ATTRIBUTES: [VertexAttribute; 4] = vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
 const HUD_ATTRIBUTES: [VertexAttribute; 3] = vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4];
 
 fn vertex_layout<T>(attributes: &[VertexAttribute], step_mode: VertexStepMode) -> VertexBufferLayout<'_> {
@@ -927,6 +934,7 @@ impl Renderer {
             &include_str!("../shaders/plants.wgsl").replace("SPANS", &spans),
             include_str!("../shaders/passes.wgsl"),
             include_str!("../shaders/trees.wgsl"),
+            include_str!("../shaders/skids.wgsl"),
             include_str!("../shaders/particles.wgsl"),
         ]
         .join("\n");
@@ -965,6 +973,7 @@ impl Renderer {
             vertex_layout::<Plant>(&ROOT_ATTRIBUTES, VertexStepMode::Instance),
         ];
         let puff_buffers = [vertex_layout::<Particle>(&PUFF_ATTRIBUTES, VertexStepMode::Instance)];
+        let skid_buffers = [vertex_layout::<Mark>(&SKID_ATTRIBUTES, VertexStepMode::Instance)];
         let hud_buffers = [vertex_layout::<HudVertex>(&HUD_ATTRIBUTES, VertexStepMode::Vertex)];
         let base = || Recipe {
             layout: Some(&pipeline_layout),
@@ -1135,6 +1144,17 @@ impl Renderer {
                 depth: Some((CompareFunction::Greater, false)),
                 ..base()
             }),
+            skid: pipeline(&device, Recipe {
+                vertex: "skid_vertex",
+                fragment: Some("skid_fragment"),
+                buffers: &skid_buffers,
+                blend: premultiplied,
+                depth: Some((CompareFunction::GreaterEqual, false)),
+                ..base()
+            }),
+            skid_buffer: vertex_buffer((CAPACITY * std::mem::size_of::<Mark>()) as u64),
+            skid_seen: 0,
+            skid_count: 0,
             ao_pipeline: post("occlusion_fragment", ao_format),
             ao_blur_pipeline: post("occlusion_blur_fragment", ao_format),
             motion_pipeline: post("motion_fragment", HDR),
@@ -1268,6 +1288,7 @@ impl Renderer {
         self.near_ready = false;
         self.next_face = 0;
         self.settled = 0;
+        self.skid_seen = 0;
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -1411,6 +1432,21 @@ impl Renderer {
                     eprintln!("{error}");
                 }
             }
+        }
+    }
+
+    fn upload_skids(&mut self, skids: &Skids) {
+        let (marks, total) = (skids.marks(), skids.total());
+        self.skid_count = marks.len() as u32;
+        let fresh = if total < self.skid_seen { total } else { total - self.skid_seen };
+        self.skid_seen = total;
+        if fresh >= marks.len() as u64 {
+            self.queue.write_buffer(&self.skid_buffer, 0, bytemuck::cast_slice(marks));
+            return;
+        }
+        for number in total - fresh..total {
+            let slot = (number % CAPACITY as u64) as usize;
+            self.queue.write_buffer(&self.skid_buffer, (slot * std::mem::size_of::<Mark>()) as u64, bytemuck::bytes_of(&marks[slot]));
         }
     }
 
@@ -1591,6 +1627,7 @@ impl Renderer {
         self.queue.write_buffer(&self.post_buffer, 0, bytemuck::bytes_of(&post));
         let particles = &scene.particles[..scene.particles.len().min(MAX_PARTICLES as usize)];
         self.queue.write_buffer(&self.particle_buffer, 0, bytemuck::cast_slice(particles));
+        self.upload_skids(scene.skids);
         let hud_count = self.hud.vertices.len().min(MAX_HUD as usize);
         self.queue.write_buffer(&self.overlay_buffer, 0, bytemuck::cast_slice(&self.hud.vertices[..hud_count]));
         let canvas = [size.0 as f32, size.1 as f32, 0.0, 0.0];
@@ -1793,6 +1830,11 @@ impl Renderer {
         self.draw_world(&mut pass, &self.main, matrix, eye);
         pass.set_pipeline(&self.near_tree);
         self.draw_near_trees(&mut pass);
+        if self.skid_count > 0 {
+            pass.set_pipeline(&self.skid);
+            pass.set_vertex_buffer(0, self.skid_buffer.slice(..));
+            pass.draw(0..6, 0..self.skid_count);
+        }
         pass.set_pipeline(&self.grass);
         self.draw_plants(&mut pass, &self.grass_plants, 27, matrix, eye, self.quality.grass_distance);
         pass.set_pipeline(&self.main.sky);

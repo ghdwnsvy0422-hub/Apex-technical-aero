@@ -309,6 +309,7 @@ impl App {
             camera: game.camera(),
             cars: &cars,
             particles: &game.particles,
+            skids: &game.skids,
             time: game.time,
             shutter: 0.5,
             start_lights: 0.0,

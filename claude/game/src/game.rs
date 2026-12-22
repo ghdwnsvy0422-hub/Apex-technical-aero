@@ -1,10 +1,11 @@
 use crate::cockpit;
 use crate::driver::{autopilot, LapTimer, Smoother};
 use crate::mesh::{update_particles, Particle};
+use crate::skids::Skids;
+use crate::spray::Spray;
 use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
-use crate::track::{Surface, Track};
-use crate::world::Random;
+use crate::track::Track;
 use glam::{Mat4, Quat, Vec3};
 
 const START_BACK: f32 = 12.0;
@@ -55,11 +56,11 @@ pub struct Game {
     shown: Car,
     safe: f32,
     smoother: Smoother,
-    random: Random,
     leftover: f32,
     heading: Vec3,
     lag: Vec3,
-    emission: f32,
+    spray: Spray,
+    pub skids: Skids,
 }
 
 impl Game {
@@ -84,9 +85,9 @@ impl Game {
             view: View::Chase,
             time: 0.0,
             smoother: Smoother::default(),
-            random: Random::new(77),
             leftover: 0.0,
-            emission: 0.0,
+            spray: Spray::default(),
+            skids: Skids::default(),
         }
     }
 
@@ -120,6 +121,8 @@ impl Game {
             let located = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
             self.safe = located.s;
             self.timer.advance(located.s, self.track.length, TICK);
+            let right = self.car.rotation * Vec3::X;
+            self.skids.record(0, &self.car.wheels, right, self.car.velocity);
         }
         if self.car.needs_rescue() {
             self.reset();
@@ -129,7 +132,7 @@ impl Game {
             self.before = before;
         }
         self.shown = self.before.towards(&self.car, self.leftover / TICK);
-        self.emit(dt);
+        self.spray.emit(&self.car, self.safe, &mut self.particles, dt);
         update_particles(&mut self.particles, Vec3::new(1.4, 0.0, 0.6), dt);
         let speed = self.car.velocity.length();
         let along = if speed > 6.0 {
@@ -139,54 +142,6 @@ impl Game {
         };
         self.heading = self.heading.lerp(along, 1.0 - (-dt * 7.5).exp()).normalize();
         self.lag = self.lag.lerp(self.car.acceleration * 0.011, 1.0 - (-dt * 5.0).exp());
-    }
-
-    fn emit(&mut self, dt: f32) {
-        self.emission += dt * 70.0;
-        let bursts = self.emission.floor();
-        self.emission -= bursts;
-        for _ in 0..bursts as usize {
-            for index in 0..4 {
-                let wheel = self.car.wheels[index];
-                if !wheel.grounded || self.particles.len() > 3500 {
-                    continue;
-                }
-                let speed = self.car.velocity.length();
-                let loose = matches!(wheel.surface, Surface::Grass | Surface::Gravel) && speed > 8.0;
-                let smoking = wheel.sliding > 7.0;
-                if !loose && !smoking {
-                    continue;
-                }
-                let strength = if loose { (speed / 45.0).min(1.0) } else { ((wheel.sliding - 7.0) / 14.0).min(1.0) };
-                let scatter = Vec3::new(self.random.range(-0.5, 0.5), self.random.range(0.1, 0.8), self.random.range(-0.5, 0.5));
-                self.particles.push(Particle {
-                    pos: (wheel.contact + Vec3::Y * 0.12 + scatter * 0.2).into(),
-                    size: 0.24,
-                    velocity: (self.car.velocity * 0.35 + scatter * 2.0).into(),
-                    age: 0.0,
-                    life: self.random.range(0.9, 2.0),
-                    alpha: strength * if loose { 0.42 } else { 0.30 },
-                    seed: self.random.next(),
-                    kind: if loose { 1.0 } else { 0.0 },
-                });
-            }
-        }
-        if self.car.impact > 3.0 {
-            let side = self.car.rotation * Vec3::X;
-            for _ in 0..14 {
-                let scatter = Vec3::new(self.random.range(-1.0, 1.0), self.random.range(0.0, 1.0), self.random.range(-1.0, 1.0));
-                self.particles.push(Particle {
-                    pos: (self.car.position + side * scatter.x + Vec3::Y * 0.1).into(),
-                    size: 0.02,
-                    velocity: (self.car.velocity * 0.7 + scatter * 5.0).into(),
-                    age: 0.0,
-                    life: self.random.range(0.2, 0.7),
-                    alpha: 1.0,
-                    seed: self.random.next(),
-                    kind: 2.0,
-                });
-            }
-        }
     }
 
     pub fn car_view(&self) -> CarView {
