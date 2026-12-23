@@ -16,7 +16,7 @@ use crate::rating::{artificial, PLACEMENTS};
 use crate::render::{Camera, CarView};
 use crate::report::Loss;
 use crate::rival::Forecast;
-use crate::setup::Change;
+use crate::setup::{Change, Step};
 use crate::teams::Season;
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -45,7 +45,7 @@ const BAD: u32 = 0xff7a70;
 
 const FRAME: Vec2 = Vec2::new(1920.0, 1080.0);
 const COVER: f32 = 1.0;
-const PANEL: f32 = 0.96;
+const PANEL: f32 = 0.99;
 const WALL: f32 = 0.0016;
 const SHARDS: [f32; 6] = [0.0, 0.55, 0.2, 0.9, 0.35, 1.0];
 const LATEST: f32 = 0.34;
@@ -481,6 +481,34 @@ fn compared(own: &Forecast, right: &Forecast) -> [(&'static str, [String; 2], Op
     ]
 }
 
+fn sides(step: &Step) -> String {
+    let side = |place: &str, won: f32| {
+        let won = (won * 100.0).round() / 100.0;
+        (won != 0.0).then(|| (won, format!("{place} {:.2}초", won.abs())))
+    };
+    let (mut won, mut lost) = (Vec::new(), Vec::new());
+    for (gain, words) in [side("코너에서", step.bends), side("직선에서", step.straights)].into_iter().flatten() {
+        if gain > 0.0 { &mut won } else { &mut lost }.push(words);
+    }
+    match (won.join(", "), lost.join(", ")) {
+        (won, lost) if lost.is_empty() => format!("{won} 빨라집니다."),
+        (won, lost) => format!("{won} 벌고 {lost} 잃습니다."),
+    }
+}
+
+pub fn effect(summary: &Summary) -> Option<String> {
+    let now = summary.now?;
+    let Some(past) = summary.past else { return Some(format!("차고의 예상 기록은 {}, 실제는 {}입니다.", clock(summary.told), clock(now.lap))) };
+    let won = ((past.lap - now.lap) * 100.0).round() / 100.0;
+    if past.setup != now.setup {
+        return Some(format!("세팅을 바꾼 효과: 예상 {:+.2}초, 실제 {:+.2}초", summary.hoped, now.lap - past.lap));
+    }
+    Some(match won {
+        0.0 => "지난 레이스와 같은 세팅, 같은 기록입니다.".into(),
+        won => format!("지난 레이스와 같은 세팅으로 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
+    })
+}
+
 fn remedy(change: Change) -> String {
     let trim = |name: &str, value: f32| {
         let steps = (value * 4.0).round() as i32;
@@ -491,6 +519,12 @@ fn remedy(change: Change) -> String {
         Change::Wing(wing) => trim("날개 각도를", wing),
         Change::Ratio(ratio) => trim("기어비를", ratio),
     }
+}
+
+fn order(change: Change) -> String {
+    let words = remedy(change);
+    let stem = words.trim_end_matches("바꾸면").trim_end_matches("맞추면").trim_end();
+    format!("{stem} {}", if matches!(change, Change::Part(..)) { "바꾸세요" } else { "맞추세요" })
 }
 
 fn slower(loss: &Loss) -> String {
@@ -1086,7 +1120,14 @@ impl View<'_> {
         let x = x + w + 20.0;
         let inset = x + 28.0;
         self.card(canvas, grid.area(x, 72.0, w, h));
-        let title = format!("엔지니어: {}번 세팅을 추천합니다", advice.pick + 1);
+        let gain = outlook.map_or(0.0, |(own, right)| own.lap - right.lap);
+        let fitted = menu.page() == Some(Page::Prepare);
+        let title = match advice.step {
+            Some(step) => format!("엔지니어: {}", order(step.change)),
+            None if fitted => format!("엔지니어: {}번 세팅을 추천합니다", advice.pick + 1),
+            None if gain > 0.005 => "엔지니어: 추천 세팅을 쓰세요".to_string(),
+            None => "엔지니어: 지금 세팅이 가장 빠릅니다".to_string(),
+        };
         let size = canvas.fit(&title, Face::Title, 32.0 * u, (w - 56.0) * u);
         canvas.text(&title, grid.at(inset, 132.0), Face::Title, size, 0.0, white);
         let straights = if advice.straights == 0 { "긴 직선이 없습니다".to_string() } else { format!("긴 직선이 {}개 있습니다", advice.straights) };
@@ -1095,9 +1136,12 @@ impl View<'_> {
             w if w > 0.0 => "날개를 세우면 코너에서 더 벌 수 있습니다.",
             _ => "날개는 가운데가 가장 빠릅니다.",
         };
-        let gain = outlook.map_or(0.0, |(own, right)| own.lap - right.lap);
-        let gain = if gain > 0.005 { format!("추천을 쓰면 한 바퀴 {gain:.2}초 빨라집니다.") } else { "지금 세팅이 추천만큼 빠릅니다.".to_string() };
-        let lines = [menu.circuit().place.to_string(), format!("{straights}."), wing.to_string(), gain];
+        let reason = match advice.step {
+            Some(step) => sides(&step),
+            None => wing.to_string(),
+        };
+        let gain = if gain > 0.005 { format!("{} 한 바퀴 {gain:.2}초 빨라집니다.", if fitted { "추천을 쓰면" } else { "추천을 모두 쓰면" }) } else { "지금 세팅이 추천만큼 빠릅니다.".to_string() };
+        let lines = [menu.circuit().place.to_string(), format!("{straights}."), reason, gain];
         for (k, line) in lines.iter().enumerate() {
             let size = canvas.fit(line, Face::Text, 24.0 * u, (w - 56.0) * u);
             canvas.text(line, grid.at(inset, 192.0 + k as f32 * 55.0), Face::Text, size, 0.0, if k == 0 { soft } else { white });
@@ -1308,31 +1352,41 @@ impl View<'_> {
     fn verdict(&self, canvas: &mut Canvas, summary: &Summary, grid: Grid) {
         let u = grid.unit;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
-        let (mine, theirs) = (MARGIN + 360.0, MARGIN + 540.0);
+        let (mine, theirs, before) = (MARGIN + 290.0, MARGIN + 450.0, MARGIN + 610.0);
         if let Some(own) = &summary.report.own {
             let other = summary.report.other.as_ref();
-            canvas.text("내 차", grid.at(mine, 724.0), Face::Text, 22.0 * u, 1.0, soft);
+            canvas.text("내 차", grid.at(mine, 712.0), Face::Text, 22.0 * u, 1.0, soft);
             if let (Some(_), Some(ahead)) = (other, &summary.ahead) {
-                canvas.text(ahead, grid.at(theirs, 725.0), Face::Number, 27.0 * u, 1.0, soft);
+                canvas.text(ahead, grid.at(theirs, 713.0), Face::Number, 27.0 * u, 1.0, soft);
             }
+            let past = summary.past.and_then(|past| past.measured);
+            if past.is_some() {
+                canvas.text("지난 레이스", grid.at(before, 712.0), Face::Text, 22.0 * u, 1.0, soft);
+            }
+            let old = past.unwrap_or(*own);
             let against = other.unwrap_or(own);
-            let rows = [("최고 속도", [own.top, against.top].map(speed), own.top - against.top), ("코너에서", [own.bends, against.bends].map(spent), against.bends - own.bends), ("직선에서", [own.straights, against.straights].map(spent), against.straights - own.straights)];
-            for (k, (name, [own, right], better)) in rows.into_iter().enumerate() {
-                let y = 768.0 + k as f32 * 42.0;
+            let rows = [("최고 속도", [own.top, against.top, old.top].map(speed), own.top - against.top), ("코너에서", [own.bends, against.bends, old.bends].map(spent), against.bends - own.bends), ("직선에서", [own.straights, against.straights, old.straights].map(spent), against.straights - own.straights)];
+            for (k, (name, [own, right, old], better)) in rows.into_iter().enumerate() {
+                let y = 752.0 + k as f32 * 39.0;
                 canvas.text(name, grid.at(MARGIN, y - 1.0), Face::Text, 24.0 * u, 0.0, soft);
                 let colour = if own == right { white } else { hex(if better > 0.0 { GOOD } else { BAD }, 1.0) };
                 canvas.text(&own, grid.at(mine, y), Face::Number, 32.0 * u, 1.0, colour);
                 if other.is_some() {
                     canvas.text(&right, grid.at(theirs, y), Face::Number, 32.0 * u, 1.0, soft);
                 }
+                if past.is_some() {
+                    canvas.text(&old, grid.at(before, y), Face::Number, 32.0 * u, 1.0, soft);
+                }
             }
         }
-        let words = match summary.change {
-            Some((change, gain)) => format!("{} 한 바퀴 {gain:.2}초 빨라집니다.", remedy(change)),
+        let next = match summary.step {
+            Some(step) => format!("{} {}", remedy(step.change), sides(&step)),
             None => "이 서킷에 가장 빠른 세팅으로 달렸습니다.".to_string(),
         };
-        let size = canvas.fit(&words, Face::Title, 27.0 * u, 640.0 * u);
-        canvas.text(&words, grid.at(MARGIN, 902.0), Face::Title, size, 0.0, white);
+        for (words, y) in effect(summary).into_iter().zip([874.0]).chain([(next, 912.0)]) {
+            let size = canvas.fit(&words, Face::Title, 27.0 * u, 640.0 * u);
+            canvas.text(&words, grid.at(MARGIN, y), Face::Title, size, 0.0, white);
+        }
     }
 
     pub fn teach(&self, canvas: &mut Canvas, words: &str) {

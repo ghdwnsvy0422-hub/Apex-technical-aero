@@ -1,6 +1,8 @@
 use apex::assist::Aids;
 use apex::game::Game;
 use apex::menu::{Item, Menu, Page, Press, Settings};
+use apex::pages::effect;
+use apex::profile::{Past, Profile, Summary};
 use apex::race::Phase;
 use apex::report::report;
 use apex::rival::Course;
@@ -100,4 +102,77 @@ fn the_flaps_stand_where_the_setup_puts_them() {
     let steep = lift(Setup { aero: 2, wing: 1.0, ..Setup::default() });
     assert_eq!(usual, 0.0);
     assert!(flat > 0.3 && steep < -0.3, "{flat} {steep}");
+}
+
+#[test]
+fn the_engineer_names_the_wrong_part_whatever_is_fitted() {
+    let mut told = Vec::new();
+    for aero in 0..3 {
+        let mut menu = Menu::new(Settings { circuit: "monaco".into(), slot: 1, ..Settings::default() });
+        menu.settings.kit.setups[1] = Setup { aero, energy: 0, balance: 0.5, ..menu.settings.kit.setups[1] };
+        let others = menu.settings.kit.setups;
+        menu.open(Page::Garage);
+        told.push(menu.outlook().unwrap().1.lap);
+        if aero == 0 {
+            let step = menu.advice().unwrap().step.unwrap();
+            assert_eq!(step.change, Change::Part(0, 2));
+            assert!(step.bends > 0.1 && step.gain > 0.1 && (step.bends + step.straights - step.gain).abs() < 0.01, "{step:?}");
+        }
+        menu.point(Item::Advise);
+        menu.press(Press::Accept);
+        let made = *menu.settings.setup();
+        assert_eq!((menu.settings.slot, made.aero, made.energy, made.balance), (1, 2, 0, 0.5));
+        assert_eq!((menu.settings.kit.setups[0], menu.settings.kit.setups[2]), (others[0], others[2]));
+        assert!(menu.advice().unwrap().step.is_none(), "{:?}", menu.advice());
+    }
+    assert!(told.iter().all(|lap| (lap - told[0]).abs() < 0.001), "{told:?}");
+}
+
+#[test]
+fn the_engineer_follows_the_setup_on_the_stand() {
+    let mut menu = Menu::new(Settings { circuit: "monza".into(), slot: 0, ..Settings::default() });
+    menu.settings.kit.setups[1] = Setup { aero: 2, ..Setup::default() };
+    menu.open(Page::Garage);
+    menu.point(Item::Slot);
+    menu.press(Press::Right);
+    assert_eq!(menu.advice().unwrap().pick, 1);
+    assert!(matches!(menu.advice().unwrap().step.unwrap().change, Change::Part(0, _)));
+}
+
+#[test]
+fn nothing_is_left_to_say_after_the_advice_is_taken() {
+    for (name, _) in apex::course::BUNDLED {
+        let course = Course::new(&Track::named(name).unwrap());
+        let right = best(&course).0;
+        for level in [0.0, 60.0, 100.0] {
+            assert_eq!(improve(&course, &right, level), None, "{name} at {level}");
+        }
+    }
+}
+
+#[test]
+fn the_result_tells_what_the_new_setup_did() {
+    let first = driven("monza", Setup { aero: 2, wing: 1.0, ..Setup::default() }, 60.0);
+    let second = driven("monza", Setup { aero: 0, ..Setup::default() }, 60.0);
+    let mut profile = Profile::default();
+    let past = Past::of(&first).unwrap();
+    assert_eq!(profile.remember("monza", past), None);
+    let kept: Profile = serde_json::from_str(&serde_json::to_string(&profile).unwrap()).unwrap();
+    assert_eq!(kept, profile);
+    let now = Past::of(&second).unwrap();
+    let before = profile.remember("monza", now);
+    assert_eq!(before, Some(past));
+    let summary = Summary::of(&second, None, 0, false, before).unwrap();
+    let said = effect(&summary).unwrap();
+    println!("{said}");
+    assert!(now.lap < past.lap);
+    assert!(said.contains(&format!("실제 {:+.2}초", now.lap - past.lap)), "{said}");
+    let course = Course::new(&second.track);
+    let hoped = course.forecast(&second.setup.tune(), 60.0).lap - course.forecast(&first.setup.tune(), 60.0).lap;
+    assert!(hoped < -0.1 && said.contains(&format!("예상 {hoped:+.2}초")), "{said}");
+    let alike = Summary::of(&second, None, 0, false, Some(Past { lap: now.lap + 0.5, ..now })).unwrap();
+    assert_eq!(effect(&alike).unwrap(), "지난 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
+    let harder = Summary::of(&second, None, 0, false, Some(Past { level: 90.0, ..past })).unwrap();
+    assert_eq!(harder.past, None);
+    assert!(effect(&harder).unwrap().contains("예상 기록"));
 }

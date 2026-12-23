@@ -7,7 +7,7 @@ use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{CIRCUIT, LESSONS};
 use crate::light::times;
 use crate::rival::{Course as Road, Forecast, HARDEST};
-use crate::setup::{advise, outlook, Advice, Kit, Setup};
+use crate::setup::{advise, fit, outlook, step, Advice, Kit, Setup};
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
 use crate::track::Track;
@@ -732,14 +732,21 @@ impl Menu {
     }
 
     fn consult(&mut self) {
-        self.advice = survey(&self.circuit().id).map(|course| advise(&course, &self.settings.kit));
+        let fitted = self.page() == Some(Page::Prepare);
+        let (kit, slot) = (&self.settings.kit, self.settings.slot);
+        self.advice = survey(&self.circuit().id).map(|course| if fitted { advise(&course, kit) } else { fit(&course, kit, slot) });
         self.weigh();
     }
 
     fn weigh(&mut self) {
         let course = survey(&self.circuit().id);
         let level = self.terms.filter(|_| self.is_in_season()).unwrap_or(self.settings.level);
-        self.outlook = course.zip(self.advice.as_ref()).map(|(course, advice)| outlook(&course, self.settings.setup(), &advice.setup, level));
+        let fitted = self.page() == Some(Page::Prepare);
+        let own = *self.settings.setup();
+        self.outlook = course.zip(self.advice.as_mut()).map(|(course, advice)| {
+            advice.step = step(&course, &own, level).filter(|_| !fitted);
+            outlook(&course, &own, &advice.setup, level)
+        });
     }
 
     fn compare(&mut self, before: Option<Forecast>) {
@@ -1021,11 +1028,11 @@ impl Menu {
         }
         let before = self.outlook.map(|(own, _)| own);
         match item {
-            Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy => self.consult(),
-            Item::Slot | Item::Wing | Item::Ratio => self.weigh(),
+            Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy | Item::Slot | Item::Balance => self.consult(),
+            Item::Wing | Item::Ratio => self.weigh(),
             _ => return,
         }
-        if item != Item::Energy {
+        if !matches!(item, Item::Energy | Item::Balance) {
             self.compare(before);
         }
     }

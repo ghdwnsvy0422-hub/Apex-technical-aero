@@ -18,7 +18,7 @@ use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::opening::{Look, Opening, Still};
 use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
-use crate::profile::{Profile, Summary};
+use crate::profile::{Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{Devices, Signal};
 use crate::pages::{hit, scene, Standing, View as Pages};
@@ -1122,6 +1122,7 @@ impl App {
     fn tally(&mut self) {
         if let Some(outcome) = self.game.outcome() {
             let ranked = self.menu.mode() == Mode::Ranked;
+            let past = Past::of(&self.game).and_then(|now| self.profile.remember(&outcome.circuit, now));
             let gained = self.profile.finish(&outcome, ranked);
             self.keep_profile();
             if let (Mode::School(_), Some(level)) = (self.menu.mode(), outcome.pace) {
@@ -1138,7 +1139,7 @@ impl App {
                     self.settle_season();
                 }
             }
-            self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked), self.record);
+            self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked), self.record, past);
             self.ended = Some(0.0);
         }
     }

@@ -142,7 +142,7 @@ fn a_finished_race_is_counted_once() {
     assert_eq!(seen.len(), 1);
     assert_eq!((seen[0].circuit.as_str(), seen[0].of, seen[0].level), ("aurora_speedway", 2, 0.0));
     assert!(seen[0].best.is_some() && (1..=2).contains(&seen[0].place));
-    let summary = Summary::of(&game, None, 60, false).unwrap();
+    let summary = Summary::of(&game, None, 60, false, None).unwrap();
     assert_eq!(summary.rows.len(), 2);
     assert!(summary.rows[seen[0].place - 1].player && summary.ahead.is_some());
     assert!(summary.rows[1].time.starts_with('+'));
@@ -336,7 +336,7 @@ fn the_result_lists_laps_stops_tyres_and_penalties() {
     race.racers[2].stops = 1;
     race.racers[2].used = vec![Compound::Soft, Compound::Hard];
     race.racers[2].conduct.penalty = 5.0;
-    let summary = Summary::of(&game, None, 0, false).unwrap();
+    let summary = Summary::of(&game, None, 0, false, None).unwrap();
     let last = &summary.rows[3];
     assert_eq!((last.stops, last.penalty, last.best, last.tyres.as_slice()), (1, 5.0, Some(50.0), &[Compound::Soft, Compound::Hard][..]));
     assert!(summary.rows[0].quickest && !last.quickest);

@@ -17,7 +17,8 @@ use apex::menu::{Asked, Menu, Mode, Page, Press, Settings};
 use apex::flow::Flow;
 use apex::overlay::Overlay;
 use apex::championship::{Championship, Terms};
-use apex::profile::{Profile, Summary};
+use apex::profile::{Past, Profile, Summary};
+use apex::setup::Setup;
 use apex::assist::Aids;
 use apex::probe::STAGES;
 use apex::radio::Radio;
@@ -250,6 +251,11 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
         println!("memory textures and buffers {:?} MB", renderer.memory().map(|bytes| bytes >> 20));
     }
     Ok(())
+}
+
+fn sampled(game: &Game) -> Option<Past> {
+    let setup = Setup { aero: 2 - game.setup.aero, ..game.setup };
+    Past::of(game).map(|now| Past { setup, lap: now.lap + 0.42, ..now })
 }
 
 fn sample(options: &Options) -> Championship {
@@ -545,7 +551,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         if let Some(Shown { menu, canvas, overlay, season, flow }) = shown.as_mut().filter(|_| options.hud) {
             canvas.begin();
             let standing = Standing::of(&game);
-            let summary = Summary::of(&game, Some(12.0), 108, false);
+            let summary = Summary::of(&game, Some(12.0), 108, false, sampled(&game));
             let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile { championship: Some(sample(options)), ..Default::default() }, summary: summary.as_ref(), flow };
             pages.draw(canvas, menu);
             if let Some((phase, side)) = flow.wipe() {

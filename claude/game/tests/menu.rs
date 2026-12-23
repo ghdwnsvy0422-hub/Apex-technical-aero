@@ -8,8 +8,8 @@ use apex::lesson::{CIRCUIT, LESSONS};
 use apex::menu::{circuits, Act, Item, Menu, Mode, Page, Press, Repeat, Settings};
 use apex::pads::{Devices, Part, Signal};
 use apex::pages::{hit, slots, stage, Standing, View};
-use apex::profile::{Line, Outcome, Profile, Summary};
-use apex::setup::Change;
+use apex::profile::{Line, Outcome, Past, Profile, Summary};
+use apex::setup::{Change, Step};
 use apex::report::{Measured, Loss, Report, Tip};
 use apex::setup::Setup;
 use apex::input::{Action, Keys};
@@ -66,6 +66,10 @@ fn raced() -> Profile {
     profile
 }
 
+fn past(lap: f32, aero: usize) -> Past {
+    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }) }
+}
+
 fn summary() -> Summary {
     let line = |k: usize| Line { code: "HUL".into(), team: k % 11, colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
     Summary {
@@ -78,7 +82,11 @@ fn summary() -> Summary {
         beaten: Some(false),
         record: true,
         carried: true,
-        change: Some((Change::Part(2, 0), 0.38)),
+        step: Some(Step { change: Change::Part(2, 0), gain: 0.38, bends: 0.88, straights: -0.88 }),
+        told: 118.888,
+        now: Some(past(118.888, 0)),
+        past: Some(past(128.888, 2)),
+        hoped: -0.88,
     }
 }
 
@@ -507,13 +515,17 @@ fn the_garage_keeps_three_setups() {
 #[test]
 fn the_engineer_picks_a_setup_for_the_circuit() {
     let picked = |circuit: &str| {
-        let mut menu = Menu::new(Settings { circuit: circuit.into(), ..Default::default() });
-        choose(&mut menu, Item::Race);
-        choose(&mut menu, Item::Garage);
+        let mut menu = Menu::new(Settings::default());
+        choose(&mut menu, Item::Ranked);
+        menu.reveal(circuit);
+        assert_eq!(menu.page(), Some(Page::Prepare));
+        let kit = menu.settings.kit.clone();
         let advice = menu.advice().unwrap().clone();
         assert_eq!(choose(&mut menu, Item::Advise), None);
-        assert_eq!(menu.page(), Some(Page::Garage));
         assert_eq!((menu.settings.slot, *menu.settings.setup()), (advice.pick, advice.setup));
+        for part in 0..apex::setup::PARTS {
+            assert_eq!(menu.settings.setup().get(part), kit.setups[advice.pick].get(part));
+        }
         advice.pick
     };
     assert_eq!((picked("monza"), picked("monaco"), picked("lusail")), (0, 1, 2));

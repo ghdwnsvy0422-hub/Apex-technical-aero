@@ -3,9 +3,9 @@ use crate::course::BUNDLED;
 use crate::game::Game;
 use crate::hud::clock;
 use crate::rating::{artificial, Rating};
-use crate::report::{report, Report};
+use crate::report::{report, Measured, Report};
 use crate::rival::{Course, HARDEST};
-use crate::setup::{improve, Change};
+use crate::setup::{step, Setup, Step};
 use crate::shop::Wallet;
 use crate::store::Store;
 use crate::tyres::Compound;
@@ -21,6 +21,7 @@ const WINNING: u32 = 36;
 const NEMESIS: u32 = 30;
 const USUAL_LAPS: f32 = 5.0;
 const LONGEST: f32 = 4.0;
+const ALIKE: f32 = 0.5;
 
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -28,6 +29,29 @@ pub struct Record {
     pub races: u32,
     pub place: Option<usize>,
     pub lap: Option<f32>,
+    pub last: Option<Past>,
+}
+
+#[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Past {
+    pub setup: Setup,
+    pub lap: f32,
+    pub level: f32,
+    pub carried: bool,
+    pub measured: Option<Measured>,
+}
+
+impl Past {
+    pub fn of(game: &Game) -> Option<Past> {
+        let race = game.race.as_ref()?;
+        let own = &race.racers[race.player?];
+        Some(Past { setup: game.setup, lap: own.best?, level: game.level, carried: game.is_carried(), measured: own.trace.measured(&race.bent, race.step) })
+    }
+
+    fn is_like(&self, other: &Past) -> bool {
+        self.carried == other.carried && (self.level - other.level).abs() < ALIKE
+    }
 }
 
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
@@ -94,11 +118,15 @@ pub struct Summary {
     pub beaten: Option<bool>,
     pub record: bool,
     pub carried: bool,
-    pub change: Option<(Change, f32)>,
+    pub step: Option<Step>,
+    pub told: f32,
+    pub now: Option<Past>,
+    pub past: Option<Past>,
+    pub hoped: f32,
 }
 
 impl Summary {
-    pub fn of(game: &Game, gained: Option<f32>, credits: u32, record: bool) -> Option<Summary> {
+    pub fn of(game: &Game, gained: Option<f32>, credits: u32, record: bool, past: Option<Past>) -> Option<Summary> {
         let race = game.race.as_ref()?;
         let board = game.board()?;
         let report = report(race)?;
@@ -122,7 +150,13 @@ impl Summary {
             tyres: race.racers[order[k]].used.clone(),
             penalty: race.racers[order[k]].conduct.penalty,
         };
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), change: improve(&Course::new(&game.track), &game.setup, game.level) })
+        let now = Past::of(game);
+        let past = past.filter(|past| now.is_some_and(|now| now.is_like(past)));
+        let course = Course::new(&game.track);
+        let lap = |setup: &Setup| course.forecast(&setup.tune(), game.level).lap;
+        let told = lap(&game.setup);
+        let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.setup, game.level), told, now, past, hoped })
     }
 }
 
@@ -149,6 +183,10 @@ impl Profile {
         let better = record.lap.is_none_or(|best| time < best);
         record.lap = Some(record.lap.map_or(time, |best| best.min(time)));
         better
+    }
+
+    pub fn remember(&mut self, circuit: &str, now: Past) -> Option<Past> {
+        self.circuits.entry(circuit.into()).or_default().last.replace(now)
     }
 
     pub fn level(&self) -> f32 {

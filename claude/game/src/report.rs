@@ -1,6 +1,7 @@
 use crate::race::Race;
 use crate::sim::{Car, TICK};
 use crate::track::Track;
+use serde::{Deserialize, Serialize};
 
 const BENT: f32 = 0.0045;
 const JOINED: f32 = 45.0;
@@ -56,7 +57,8 @@ pub struct Loss {
     pub slower: f32,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Measured {
     pub top: f32,
     pub bends: f32,

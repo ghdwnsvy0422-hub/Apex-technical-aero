@@ -174,6 +174,20 @@ pub fn improve(course: &Course, setup: &Setup, level: f32) -> Option<(Change, f3
         .filter(|(_, gain)| *gain > WORTH)
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Step {
+    pub change: Change,
+    pub gain: f32,
+    pub bends: f32,
+    pub straights: f32,
+}
+
+pub fn step(course: &Course, setup: &Setup, level: f32) -> Option<Step> {
+    let (change, gain) = improve(course, setup, level)?;
+    let (now, then) = outlook(course, setup, &change.on(*setup), level);
+    Some(Step { change, gain, bends: now.bends - then.bends, straights: now.straights - then.straights })
+}
+
 pub fn outlook(course: &Course, own: &Setup, right: &Setup, level: f32) -> (Forecast, Forecast) {
     (course.forecast(&own.tune(), level), course.forecast(&right.tune(), level))
 }
@@ -185,6 +199,7 @@ pub struct Advice {
     pub lap: f32,
     pub straights: usize,
     pub mean: f32,
+    pub step: Option<Step>,
 }
 
 fn trimmed(course: &Course, setup: Setup) -> (Setup, f32) {
@@ -231,5 +246,16 @@ pub fn advise(course: &Course, kit: &Kit) -> Advice {
         .enumerate()
         .min_by(|a, b| a.1 .1.total_cmp(&b.1 .1))
         .expect("three setups");
-    Advice { pick, setup, lap, straights: course.straights(LONG_STRAIGHT), mean: course.length / lap * 3.6 }
+    told(course, pick, setup, lap)
+}
+
+pub fn fit(course: &Course, kit: &Kit, slot: usize) -> Advice {
+    let pick = slot.min(kit.setups.len() - 1);
+    let own = kit.setups[pick];
+    let (right, lap) = best(course);
+    told(course, pick, Setup { energy: own.energy, balance: own.balance, ..right }, lap)
+}
+
+fn told(course: &Course, pick: usize, setup: Setup, lap: f32) -> Advice {
+    Advice { pick, setup, lap, straights: course.straights(LONG_STRAIGHT), mean: course.length / lap * 3.6, step: None }
 }
