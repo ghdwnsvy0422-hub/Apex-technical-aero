@@ -55,6 +55,7 @@ pub mod scale;
 pub mod scene;
 pub mod setup;
 pub mod ship;
+pub mod shelf;
 pub mod shop;
 pub mod shore;
 pub mod sim;

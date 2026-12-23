@@ -2,6 +2,7 @@ use super::tone::Ease;
 use crate::course::BUNDLED;
 use crate::menu::Page;
 use crate::race::Phase;
+use crate::shelf;
 use lewton::inside_ogg::OggStreamReader;
 use std::io::Cursor;
 use std::sync::OnceLock;
@@ -29,9 +30,17 @@ const OPENINGS: [(&str, &[u8]); BUNDLED.len()] = openings!(
 struct Song {
     rate: f32,
     frames: Vec<[i16; 2]>,
+    bpm: Option<f32>,
 }
 
 static SONGS: [OnceLock<Result<Song, String>>; 2 + OPENINGS.len()] = [const { OnceLock::new() }; 2 + OPENINGS.len()];
+
+fn own(circuit: &str) -> Option<Song> {
+    let path = shelf::find(circuit)?;
+    let cut = shelf::read(&path).inspect_err(|error| eprintln!("{}: {error}", path.display())).ok()?;
+    println!("{circuit} {} {:.1} bpm", path.display(), cut.bpm);
+    Some(Song { rate: cut.rate, frames: cut.frames, bpm: Some(cut.bpm) })
+}
 
 fn read(bytes: &[u8]) -> Result<Song, String> {
     let told = |error: lewton::VorbisError| format!("음악을 읽을 수 없습니다: {error}");
@@ -47,7 +56,7 @@ fn read(bytes: &[u8]) -> Result<Song, String> {
     if frames.len() < 2 {
         return Err("음악이 비어 있습니다".into());
     }
-    Ok(Song { rate: reader.ident_hdr.audio_sample_rate as f32, frames })
+    Ok(Song { rate: reader.ident_hdr.audio_sample_rate as f32, frames, bpm: None })
 }
 
 impl Tune {
@@ -78,12 +87,17 @@ impl Tune {
     }
 
     pub fn load(self) -> Result<f32, String> {
+        let mine = || if let Tune::Opening(k) = self { own(OPENINGS[k].0) } else { None };
         let bytes: &[u8] = match self {
             Tune::Theme => include_bytes!("../../data/sound/theme.ogg"),
             Tune::Finish => include_bytes!("../../data/sound/finish.ogg"),
             Tune::Opening(k) => OPENINGS[k].1,
         };
-        SONGS[self.number()].get_or_init(|| read(bytes)).as_ref().map(|song| song.frames.len() as f32 / song.rate).map_err(String::clone)
+        SONGS[self.number()].get_or_init(|| mine().map_or_else(|| read(bytes), Ok)).as_ref().map(|song| song.frames.len() as f32 / song.rate).map_err(String::clone)
+    }
+
+    pub fn bpm(self) -> Option<f32> {
+        self.song()?.bpm
     }
 
     fn song(self) -> Option<&'static Song> {

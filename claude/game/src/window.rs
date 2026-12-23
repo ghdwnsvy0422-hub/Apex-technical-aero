@@ -25,7 +25,8 @@ use crate::plugs::Plugs;
 use crate::render::{Glass, Quality, Renderer, Scene};
 use crate::rival::{Ladder, HARDEST};
 use crate::race::{ranked_laps, Kind, Phase};
-use crate::sound::{score, Chime, Mix, Sound};
+use crate::shelf;
+use crate::sound::{score, Chime, Mix, Sound, Tune};
 use crate::shop::{catalogue, TestTill, Till};
 use crate::store::Store;
 use crate::teams::Season;
@@ -196,6 +197,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.set_control_flow(ControlFlow::Wait);
     let store = Store::open();
+    shelf::open(shelf::usual(store.folder()));
     let kept = Settings::load(&store);
     let usual = Settings::default();
     let base = match launch.menu {
@@ -445,7 +447,7 @@ impl App {
             if let Some(opening) = self.opening.as_mut().filter(|opening| opening.tune().is_ready()) {
                 opening.advance(dt);
             }
-        } else if self.renderer.is_some() && self.devices.prompt().is_none() {
+        } else if self.renderer.is_some() && self.devices.prompt().is_none() && !self.is_tuning_up() {
             if let Some(opening) = &mut self.opening {
                 opening.advance(dt);
             }
@@ -478,14 +480,17 @@ impl App {
         self.renderer.is_some() && !self.menu.is_open() && self.opening.as_ref().is_some_and(|opening| !opening.is_over())
     }
 
+    fn is_tuning_up(&self) -> bool {
+        let lined = self.game.race.as_ref().is_some_and(|race| race.kind == Kind::Race && race.phase() == Phase::Grid);
+        self.due && lined && self.menu.settings.opening && Tune::opening(&self.game.track.id).is_some_and(|tune| !tune.is_ready())
+    }
+
     fn introduce(&mut self) {
-        if !self.due || self.menu.is_open() || self.renderer.is_none() {
+        if !self.due || self.menu.is_open() || self.renderer.is_none() || self.is_tuning_up() {
             return;
         }
         if let Some(opening) = Opening::new(&self.game) {
             self.due = false;
-            let tune = opening.tune();
-            thread::spawn(move || tune.load().inspect_err(|error| eprintln!("{error}")));
             self.opening = Some(opening).filter(|_| self.menu.settings.opening);
         }
     }
@@ -840,6 +845,9 @@ impl App {
                     self.keep_profile();
                 }
                 self.due = !matches!(mode, Mode::School(_));
+                if let Some(tune) = Tune::opening(&self.game.track.id).filter(|_| self.due && self.menu.settings.opening) {
+                    thread::spawn(move || tune.load().inspect_err(|error| eprintln!("{error}")));
+                }
                 self.lesson = if let Mode::School(number) = mode { Some(Lesson::new(number)) } else { None };
                 self.light();
                 if !same {

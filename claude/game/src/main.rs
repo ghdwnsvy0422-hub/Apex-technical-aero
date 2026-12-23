@@ -18,7 +18,9 @@ use apex::profile::{Profile, Summary};
 use apex::assist::Aids;
 use apex::probe::STAGES;
 use apex::radio::Radio;
+use apex::shelf;
 use apex::shop::catalogue;
+use apex::sound::Tune;
 use apex::pages::{scene, Standing, View as Pages};
 use apex::render::{Glass, Quality, Renderer, Scene};
 use apex::sim::Controls;
@@ -344,6 +346,8 @@ fn reel(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     game.team = options.teams.first().copied().unwrap_or(0);
     game.driver = options.driver;
     game.line_up(options.cars.unwrap_or(8).clamp(2, 22), options.level.unwrap_or(60.0), options.laps, 1);
+    shelf::open(shelf::usual(Store::open().folder()));
+    Tune::opening(&track.id).ok_or("this circuit has no song")?.load()?;
     let opening = Opening::new(&game).ok_or("this circuit has no opening")?;
     renderer.load_bodies(&game.views());
     renderer.resize(options.size.0, options.size.1);

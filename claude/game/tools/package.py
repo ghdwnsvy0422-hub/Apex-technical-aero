@@ -80,6 +80,12 @@ def windows_text(text, target):
     target.write_bytes(text.replace("\n", "\r\n").encode("utf-8-sig"))
 
 
+def songs():
+    wanted = json.loads((GAME / "data/anthems.json").read_text(encoding="utf-8"))["circuits"]
+    lines = ["이 폴더에 노래 파일을 넣으면 레이스 오프닝에 나옵니다.", "파일 이름에 노래 제목이나 서킷 이름(왼쪽)이 들어 있으면 됩니다.", ""]
+    return "\n".join([*lines, *(f"{name:<16} {song['artist']} - {song['title']}" for name, song in wanted.items())]) + "\n"
+
+
 def stage(folder, program, names):
     if folder.exists():
         shutil.rmtree(folder)
@@ -88,6 +94,8 @@ def stage(folder, program, names):
     windows_text((GAME / "data/windows/readme.txt").read_text(encoding="utf-8"), folder / "읽어보기.txt")
     windows_text(credits(), folder / "자료 출처.txt")
     windows_text(notices(), folder / "라이브러리 사용 조건.txt")
+    (folder / "music").mkdir()
+    windows_text(songs(), folder / "music" / "노래 목록.txt")
     for name in names:
         target = folder / "assets" / name
         target.parent.mkdir(parents=True, exist_ok=True)

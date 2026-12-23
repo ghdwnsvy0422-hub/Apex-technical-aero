@@ -24,6 +24,7 @@ gilrs = "0.11"
 cpal = { version = "0.18", optional = true }
 gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_texture_transform", "import"], optional = true }
 lewton = "0.10.2"
+symphonia = { version = "0.5.4", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 
 [build-dependencies]
 cc = "1"
