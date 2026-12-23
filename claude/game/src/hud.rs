@@ -40,6 +40,7 @@ pub struct Hud {
     lean: f32,
     time: Option<f32>,
     step: f32,
+    dark: f32,
     rows: HashMap<String, Runner>,
     notes: HashMap<&'static str, (f32, bool)>,
 }
@@ -66,6 +67,12 @@ const LEAN: f32 = 0.21;
 const FEATHER: f32 = 1.0;
 const ROW_RATE: f32 = 9.0;
 const NOTE_SECONDS: f32 = 0.28;
+const DARK_SECONDS: f32 = 1.4;
+const LAMP_REACH: f32 = 2.2;
+const LAMPS: [&str; 5] = ["lamp 1", "lamp 2", "lamp 3", "lamp 4", "lamp 5"];
+const HOUSING: [f32; 4] = [0.0065, 0.007, 0.008, 1.0];
+const METAL: [f32; 4] = [0.045, 0.048, 0.054, 1.0];
+const EDGE: [f32; 4] = [0.13, 0.14, 0.15, 1.0];
 const GAIN_SECONDS: f32 = 2.2;
 const DARK: [f32; 4] = [0.003, 0.004, 0.006, 1.0];
 const TRACK: [f32; 4] = [0.05, 0.055, 0.065, 1.0];
@@ -210,6 +217,7 @@ impl Hud {
             lean: 0.0,
             time: None,
             step: 0.0,
+            dark: DARK_SECONDS,
             rows: HashMap::new(),
             notes: HashMap::new(),
         }
@@ -350,10 +358,11 @@ impl Hud {
             self.time = None;
             self.rows.clear();
             self.notes.clear();
+            self.dark = DARK_SECONDS;
         }
         self.step = gone.clamp(0.0, 0.1);
         self.timing(status);
-        if status.board.is_none_or(|board| board.lights <= 0.0 && !board.over && !board.done) {
+        if status.board.is_none_or(|board| board.lights <= 0.0 && self.dark >= DARK_SECONDS && !board.over && !board.done) {
             self.delta(status.timer);
         }
         if !status.inside {
@@ -574,25 +583,45 @@ impl Hud {
         }
     }
 
+    fn signal(&mut self, lit: f32) {
+        self.dark = if lit > 0.0 { 0.0 } else { self.dark + self.step };
+        if self.dark >= DARK_SECONDS {
+            return;
+        }
+        let u = self.unit;
+        let middle = self.size.x * 0.5;
+        let away = ease(((self.dark - DARK_SECONDS + 0.4) / 0.4).clamp(0.0, 1.0));
+        let lift = (1.0 - self.arrive("lights")).max(away) * 160.0 * u;
+        let (step, half, top, low) = (74.0 * u, 29.0 * u, 34.0 * u - lift, 142.0 * u - lift);
+        for x in [-2.0, 2.0] {
+            self.rect(middle + x * step - 3.0 * u, -lift, 6.0 * u, 34.0 * u, METAL);
+        }
+        self.rect(middle - step * 2.5, 20.0 * u - lift, step * 5.0, 9.0 * u, METAL);
+        self.rect(middle - step * 2.5, 20.0 * u - lift, step * 5.0, 1.5 * u, EDGE);
+        for k in 0..5 {
+            let x = middle + (k as f32 - 2.0) * step;
+            let level = if lit > k as f32 { (self.arrive(LAMPS[k]) * 2.5).min(1.0) } else { 0.0 };
+            let box_at = |grow: f32, cut: f32| {
+                let (w, a, b) = (half + grow, top - grow, low + grow);
+                [(cut - w, a), (w - cut, a), (w, a + cut), (w, b - cut), (w - cut, b), (cut - w, b), (-w, b - cut), (-w, a + cut)].map(|(dx, y)| Vec2::new(x + dx, y))
+            };
+            self.rect(x - 4.0 * u, 27.0 * u - lift, 8.0 * u, 8.0 * u, METAL);
+            self.poly(&box_at(2.0 * u, 9.0 * u), EDGE);
+            self.poly(&box_at(0.0, 8.0 * u), HOUSING);
+            for row in [0.27, 0.73] {
+                let at = Vec2::new(x, top + (low - top) * row);
+                let reach = 21.0 * u * LAMP_REACH;
+                let corner = |x: f32, y: f32| (at + Vec2::new(x, y) * reach, Vec2::new(x * LAMP_REACH - 10.0, y * LAMP_REACH));
+                let all = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
+                self.quad(all.map(|c| c.0), all.map(|c| c.1), [level, 0.0, 0.0, 1.0]);
+            }
+        }
+    }
+
     fn start(&mut self, board: &Board) {
         let u = self.unit;
         let middle = self.size.x * 0.5;
-        if board.lights > 0.0 {
-            let share = self.arrive("lights");
-            let (step, tall) = (78.0 * u, 92.0 * u);
-            let top = 44.0 * u - (1.0 - share) * 150.0 * u;
-            self.slant(middle - step * 2.7, top, step * 5.4, tall, [0.004, 0.005, 0.008, 0.95]);
-            for k in 0..5 {
-                let at = Vec2::new(middle + (k as f32 - 2.0) * step + 8.0 * u, top + tall * 0.5);
-                if board.lights > k as f32 {
-                    self.arc(at, 36.0 * u, 12.0 * u, 0.0, TAU, [1.0, 0.03, 0.01, 0.16]);
-                    self.disc(at, 28.0 * u, [1.0, 0.03, 0.01, 1.0]);
-                    self.disc(at - Vec2::new(7.0, 8.0) * u, 9.0 * u, [1.0, 0.30, 0.22, 0.75]);
-                } else {
-                    self.disc(at, 28.0 * u, [0.022, 0.022, 0.026, 1.0]);
-                }
-            }
-        }
+        self.signal(board.lights);
         if (board.over || board.done) && !board.qualifying {
             let place = board.rows.iter().position(|r| r.player).map_or(0, |k| k + 1);
             let share = self.arrive("over");

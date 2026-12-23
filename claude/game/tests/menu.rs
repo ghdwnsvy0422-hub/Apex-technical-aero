@@ -826,3 +826,20 @@ fn the_level_is_set_from_a_lesson() {
     assert_eq!(menu.settings.level, 35.0);
     assert!(menu.said().is_some_and(|words| words.contains("35")));
 }
+
+#[test]
+fn the_season_shows_and_changes_the_car_it_is_driven_with() {
+    let season = apex::championship::Championship::new(2, 1, 22, 5, Default::default());
+    let mut menu = menu();
+    (menu.settings.team, menu.settings.driver) = (0, 0);
+    menu.follow(Some(&season));
+    assert_eq!(menu.seat(), (0, 0));
+    menu.show_season();
+    assert_eq!(menu.seat(), (2, 1));
+    to(&mut menu, Item::Team);
+    menu.press(Press::Right);
+    assert_eq!(menu.seat(), (3, 1));
+    assert_eq!(menu.settings.team, 0);
+    menu.press(Press::Back);
+    assert_eq!(menu.seat(), (0, 0));
+}

@@ -8,7 +8,7 @@ use crate::profile::Outcome;
 use crate::phantom::{Phantom, Reference};
 use crate::race::{Kind, Phase, Race};
 use crate::setup::Setup;
-use crate::rival::Ladder;
+use crate::rival::{Ladder, Rival};
 use crate::skids::{Mark, Skids};
 use crate::teams::Season;
 use crate::shop::Dress;
@@ -69,6 +69,8 @@ pub struct Game {
     fresh: bool,
     pub particles: Vec<Particle>,
     pub autopilot: bool,
+    chauffeur: Option<Rival>,
+    carried: bool,
     pub team: usize,
     pub driver: usize,
     pub tyre: usize,
@@ -146,6 +148,8 @@ impl Game {
             car,
             particles: Vec::new(),
             autopilot: false,
+            chauffeur: None,
+            carried: false,
             team: 0,
             driver: 0,
             tyre: 0,
@@ -216,7 +220,7 @@ impl Game {
         }
         let player = race.player?;
         let place = race.order().iter().position(|k| *k == player)? + 1;
-        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best, laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured() })
+        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best.filter(|_| !self.carried), laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured().filter(|_| !self.carried) })
     }
 
     pub fn settle(&mut self) -> bool {
@@ -235,7 +239,7 @@ impl Game {
     }
 
     pub fn fresh_best(&mut self) -> Option<f32> {
-        let best = self.timer.best.filter(|best| self.fastest.is_none_or(|before| *best < before))?;
+        let best = self.timer.best.filter(|_| self.chauffeur.is_none()).filter(|best| self.fastest.is_none_or(|before| *best < before))?;
         self.fastest = Some(best);
         Some(best)
     }
@@ -248,7 +252,7 @@ impl Game {
     }
 
     pub fn fresh_reference(&mut self) -> Option<Reference> {
-        let fresh = std::mem::take(&mut self.fresh) && !self.autopilot;
+        let fresh = std::mem::take(&mut self.fresh) && !self.autopilot && self.chauffeur.is_none();
         let (trail, wheels) = self.phantom.saved();
         fresh.then(|| Reference { length: self.track.length, marks: self.timer.marks().to_vec(), trail, wheels })
     }
@@ -295,6 +299,28 @@ impl Game {
             let car = &mut race.racers[race.player.unwrap_or(0)].car;
             (car.aided, car.manual) = (aids.grip, !aids.gears);
         }
+        self.hand_over();
+    }
+
+    fn hand_over(&mut self) {
+        let auto = self.aids.auto;
+        if auto != self.chauffeur.is_some() {
+            self.chauffeur = auto.then(|| Rival::new(Arc::new(Arc::new(Ladder::tuned(&self.track, &self.setup.tune())).pace(self.level)), 1));
+            self.smoother = Smoother::default();
+            self.back = false;
+        }
+        self.carried |= auto;
+        if let Some(race) = &mut self.race {
+            race.drive_itself(&self.track, auto);
+            if auto {
+                race.racers[race.player.unwrap_or(0)].car.manual = false;
+            }
+        }
+        self.car.manual &= !auto;
+    }
+
+    pub fn is_driven(&self) -> bool {
+        self.chauffeur.is_some()
     }
 
     pub fn shift(&mut self, by: i32) {
@@ -364,6 +390,8 @@ impl Game {
         self.smoother = Smoother::default();
         self.others = race.racers.iter().map(|r| r.car.clone()).collect();
         self.race = Some(race);
+        self.carried = false;
+        self.hand_over();
         self.stand();
     }
 
@@ -442,7 +470,7 @@ impl Game {
             self.car = Car::on_grid(&self.track, self.safe, self.track.at(self.safe).line * 0.5);
         }
         self.car.tune = self.setup.tune();
-        (self.car.aided, self.car.manual) = (self.aids.grip, !self.aids.gears);
+        (self.car.aided, self.car.manual) = (self.aids.grip, !self.aids.gears && !self.aids.auto);
         if let Some(race) = &mut self.race {
             race.racers[race.player.unwrap_or(0)].car = self.car.clone();
         }
@@ -486,6 +514,8 @@ impl Game {
             before = Some(self.car.clone());
             let controls = if self.autopilot {
                 autopilot(&self.car, &self.track)
+            } else if let Some(chauffeur) = &mut self.chauffeur {
+                if self.race.is_some() { Controls::default() } else { chauffeur.alone(&self.car, &self.track) }
             } else {
                 let wanted = self.smoother.advance(wanted, TICK);
                 self.choose_direction(&wanted);

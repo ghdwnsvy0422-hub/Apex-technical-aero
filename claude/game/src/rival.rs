@@ -327,6 +327,10 @@ impl Rival {
         Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, burning: false, thrift: THRIFT.0 + THRIFT.1 * (seed.wrapping_mul(2_654_435_761) >> 24) as f32 / 256.0, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, turning: false }
     }
 
+    pub fn aim_for(&mut self, difficulty: f32) {
+        self.pace = Arc::new(self.pace.ladder.pace(difficulty));
+    }
+
     pub fn alone(&mut self, car: &Car, track: &Track) -> Controls {
         self.drive(car, track, &[], 0)
     }

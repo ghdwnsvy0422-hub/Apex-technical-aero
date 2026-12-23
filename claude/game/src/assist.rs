@@ -35,21 +35,22 @@ pub struct Aids {
     pub line: bool,
     pub gears: bool,
     pub keys: bool,
+    pub auto: bool,
 }
 
 impl Default for Aids {
     fn default() -> Aids {
-        Aids { brake: false, steer: false, grip: true, line: false, gears: true, keys: true }
+        Aids { brake: false, steer: false, grip: true, line: false, gears: true, keys: true, auto: false }
     }
 }
 
 impl Aids {
     pub fn all() -> Aids {
-        Aids { brake: true, steer: true, grip: true, line: true, gears: true, keys: true }
+        Aids { brake: true, steer: true, grip: true, line: true, gears: true, keys: true, auto: false }
     }
 
     pub fn none() -> Aids {
-        Aids { brake: false, steer: false, grip: false, line: false, gears: false, keys: false }
+        Aids { brake: false, steer: false, grip: false, line: false, gears: false, keys: false, auto: false }
     }
 }
 

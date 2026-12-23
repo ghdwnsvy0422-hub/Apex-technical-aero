@@ -349,28 +349,28 @@ impl Page {
 
     fn items(self, mode: Mode) -> &'static [Item] {
         match self {
-            Page::Pause if mode == Mode::Ranked => &[Item::Resume, Item::Settings, Item::Leave],
+            Page::Pause if mode == Mode::Ranked => &[Item::Resume, Item::Auto, Item::Settings, Item::Leave],
             Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Leave],
             Page::Pause if matches!(mode, Mode::School(_)) => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
-            Page::Pause if mode == Mode::Season => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
+            Page::Pause if mode == Mode::Season => &[Item::Resume, Item::Restart, Item::Auto, Item::Settings, Item::Leave],
             Page::Result if mode == Mode::Season => &[Item::Season, Item::Leave],
-            Page::Season => &[Item::Qualifying, Item::Tyre, Item::Garage, Item::Go, Item::Fresh, Item::Back],
+            Page::Season => &[Item::Team, Item::Driver, Item::Qualifying, Item::Tyre, Item::Garage, Item::Auto, Item::Go, Item::Fresh, Item::Back],
             Page::Founding => &[Item::Team, Item::Driver, Item::Level, Item::Cars, Item::Rounds, Item::Distance, Item::Go, Item::Back],
             Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Leave],
             Page::School => &[Item::Lesson(0), Item::Lesson(1), Item::Lesson(2), Item::Lesson(LESSONS), Item::Back],
-            Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Ready, Item::Back],
+            Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Auto, Item::Ready, Item::Back],
             Page::Main => &[Item::Ranked, Item::Season, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit],
             Page::Shop => &[Item::Kind, Item::Goods, Item::Deal, Item::Credits, Item::Back],
             Page::Confirm => &[Item::Back, Item::Pay],
             Page::Credits => &[Item::Pack, Item::Order, Item::Back],
             Page::Race => &[
                 Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Level, Item::Cars, Item::Laps, Item::Time, Item::Qualifying,
-                Item::Garage, Item::Go, Item::Back,
+                Item::Garage, Item::Auto, Item::Go, Item::Back,
             ],
-            Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Garage, Item::Go, Item::Back],
+            Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Garage, Item::Auto, Item::Go, Item::Back],
             Page::Settings => &[Item::Full, Item::Quality, Item::Scale, Item::Field, Item::Units, Item::Frames, Item::Detail, Item::Shake, Item::Blur, Item::Opening, Item::Sound, Item::Aids, Item::Keys, Item::Back],
             Page::Keys => &KEY_ROWS,
-            Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Settings, Item::Leave],
+            Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Auto, Item::Settings, Item::Leave],
             Page::Garage => &[
                 Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Back,
             ],
@@ -446,6 +446,7 @@ pub enum Item {
     Shake,
     Blur,
     Typed,
+    Auto,
     Opening,
     Keys,
     Key(Action),
@@ -496,7 +497,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Opening | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Auto | Opening | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
         )
     }
 
@@ -533,6 +534,7 @@ pub struct Menu {
     asking: Option<Action>,
     said: Option<String>,
     season: Option<String>,
+    seat: Option<(usize, usize)>,
 }
 
 #[derive(Clone)]
@@ -567,7 +569,15 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, season: None }
+        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, season: None, seat: None }
+    }
+
+    pub fn seat(&self) -> (usize, usize) {
+        self.seat.filter(|_| self.is_in_season()).unwrap_or((self.settings.team, self.settings.driver))
+    }
+
+    fn is_in_season(&self) -> bool {
+        self.pages.iter().any(|(page, _)| *page == Page::Season) || self.is_paused() && self.mode == Mode::Season
     }
 
     pub fn depth(&self) -> usize {
@@ -637,6 +647,7 @@ impl Menu {
 
     pub fn follow(&mut self, season: Option<&Championship>) {
         self.season = season.and_then(Championship::next).map(String::from);
+        self.seat = season.map(|season| (season.team, season.driver));
     }
 
     pub fn show_season(&mut self) {
@@ -848,6 +859,11 @@ impl Menu {
             Item::Kind => self.kind = turned(self.kind, Kind::ALL.len(), by),
             Item::Goods => self.shelves[self.kind] = turned(self.shelves[self.kind], catalogue().of(self.kind()).count(), by),
             Item::Pack => self.pack = turned(self.pack, catalogue().packs.len(), by),
+            Item::Team | Item::Driver if self.is_in_season() => {
+                let (team, driver) = self.seat();
+                self.seat = Some(if item == Item::Team { (turned(team, TEAMS, by), driver) } else { (team, turned(driver, 2, by)) });
+                return;
+            }
             _ => {}
         }
         let longest = self.circuit().laps;
@@ -898,10 +914,12 @@ impl Menu {
             Item::Balance => trim(&mut chosen.kit.setups[chosen.slot].balance),
             Item::Preset => {
                 let all = PRESETS.map(|(_, aids)| aids());
-                chosen.aids = match all.iter().position(|aids| *aids == chosen.aids) {
+                let auto = chosen.aids.auto;
+                chosen.aids = match all.iter().position(|aids| Aids { auto, ..*aids } == chosen.aids) {
                     Some(at) => all[turned(at, all.len(), by)],
                     None => all[if by > 0 { 0 } else { all.len() - 1 }],
                 };
+                chosen.aids.auto = auto;
             }
             Item::Brake => chosen.aids.brake = !chosen.aids.brake,
             Item::Steer => chosen.aids.steer = !chosen.aids.steer,
@@ -913,6 +931,7 @@ impl Menu {
             Item::Shake => chosen.shake = !chosen.shake,
             Item::Blur => chosen.blur = turned(chosen.blur as usize, BLURS.len(), by) as u32,
             Item::Typed => chosen.aids.keys = !chosen.aids.keys,
+            Item::Auto => chosen.aids.auto = !chosen.aids.auto,
             Item::Opening => chosen.opening = !chosen.opening,
             Item::Full => chosen.full = !chosen.full,
             Item::Field => chosen.field = stepped(chosen.field as usize, by * FIELD_STEP, FIELDS) as u32,

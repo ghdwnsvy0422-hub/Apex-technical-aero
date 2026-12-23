@@ -1749,7 +1749,22 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = 0.42;
       s.albedo *= mix(0.72, 1.0, smoothstep(0.0, 0.16, abs(rib - 0.5) * 2.0));
     }
-    case 43u: { s.albedo = vec3f(0.06, 0.004, 0.004); s.roughness = 0.2; s.coat = 0.8; s.emission = vec3f(24.0, 0.7, 0.3) * frame.options.w; }
+    case 43u: {
+      let place = floor(in.uv * 0.5);
+      let p = (in.uv - place * 2.0) * 2.0 - 1.0;
+      let r = length(p);
+      let grain = length(fwidth(in.uv)) * 2.0;
+      let q = p * 5.6 / vec2f(1.0, 1.7320508);
+      let near = min(length((q - round(q)) * vec2f(1.0, 1.7320508)), length((q + 0.5 - round(q + 0.5)) * vec2f(1.0, 1.7320508)));
+      let dots = mix(smoothstep(0.46, 0.18, near), 0.34, smoothstep(0.06, 0.20, grain));
+      let lens = 1.0 - smoothstep(0.94 - grain, 0.94 + grain, r);
+      let tint = select(select(vec3f(0.002, 0.018, 0.006), vec3f(0.028, 0.012, 0.002), place.y < 2.5), vec3f(0.028, 0.002, 0.002), place.y < 1.5);
+      let lit = step(place.x + 0.5, frame.options.w) * step(place.y, 1.5);
+      s.albedo = mix(vec3f(0.012), tint * mix(0.35, 1.3, dots), lens);
+      s.roughness = mix(0.6, 0.18, lens);
+      s.coat = 0.8 * lens;
+      s.emission = vec3f(9.0, 0.10, 0.04) * lens * lit * mix(0.35, 2.4, dots);
+    }
     case 44u: { s.albedo = vec3f(0.24, 0.25, 0.27); s.roughness = 0.7; s.emission = vec3f(0.07, 0.073, 0.08) * mix(0.35, 1.5, hash21(floor(in.world.xz * 0.16))) * (1.0 + frame.lens.w * 1.6) * mix(0.35, 1.0, smoothstep(0.0, 3.0, in.uv.y)) * mix(0.7, 1.0, noise(in.uv * 1.3)); }
     case 45u: {
       let cell = floor(in.uv * vec2f(2.2, 5.0));

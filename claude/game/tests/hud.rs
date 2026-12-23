@@ -188,3 +188,36 @@ fn korean_words_on_the_hud_have_letters_and_fit_their_panels() {
     hud.clear();
     assert!(hud.captions.is_empty());
 }
+
+fn lamps(hud: &Hud) -> Vec<(f32, f32)> {
+    hud.vertices.iter().filter(|v| v.uv[0] < -5.0).collect::<Vec<_>>().chunks(6).map(|six| (six.iter().map(|v| v.pos[0]).sum::<f32>() / 6.0, six[0].colour[0])).collect()
+}
+
+#[test]
+fn start_lights_come_on_in_columns_and_go_out_together() {
+    let game = Game::on(Track::aurora(), None);
+    let mut board = board(8);
+    let size = Vec2::new(1920.0, 1080.0);
+    let mut hud = hud();
+    draw(&mut hud, size, &game, Some(&board), 1.0, None);
+    let mut now = 1.0;
+    for lit in 1..=5 {
+        board.lights = lit as f32;
+        for _ in 0..30 {
+            now += 1.0 / 60.0;
+            draw(&mut hud, size, &game, Some(&board), now, None);
+        }
+        let all = lamps(&hud);
+        assert_eq!(all.len(), 10);
+        let edge = all.iter().filter(|lamp| lamp.1 > 0.9).map(|lamp| lamp.0).fold(0.0, f32::max);
+        assert_eq!(all.iter().filter(|lamp| lamp.1 > 0.9).count(), lit * 2);
+        assert!(all.iter().all(|lamp| lamp.1 > 0.9 || (lamp.1 == 0.0 && lamp.0 > edge)));
+    }
+    board.lights = 0.0;
+    draw(&mut hud, size, &game, Some(&board), now + 0.1, None);
+    assert!(lamps(&hud).len() == 10 && lamps(&hud).iter().all(|lamp| lamp.1 == 0.0));
+    for k in 0..120 {
+        draw(&mut hud, size, &game, Some(&board), now + 0.1 + k as f32 / 60.0, None);
+    }
+    assert!(lamps(&hud).is_empty());
+}

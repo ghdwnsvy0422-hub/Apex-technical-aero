@@ -1,3 +1,4 @@
+use crate::assist::Aids;
 use crate::championship::Championship;
 use crate::canvas::{hex, Area, Canvas, Colour, Face};
 use crate::flow::{ease, Flow};
@@ -266,6 +267,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Shake => "화면 움직임",
         Item::Blur => "움직임 흐림",
         Item::Typed => "키보드 보정",
+        Item::Auto => "자동 운전",
         Item::Opening => "레이스 오프닝",
         Item::Scale => "그리는 크기",
         Item::Detail => "자세한 성능",
@@ -354,6 +356,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Full => "전체 화면이나 창으로 바꿉니다. 달리는 중에는 F11을 누르세요.",
         Item::Field => "운전석 시점의 시야각입니다. 다른 시점도 같은 비율로 넓어집니다.",
         Item::Blur => "빠르게 달릴 때 흐려지는 정도입니다. 끄면 가장 또렷합니다.",
+        Item::Auto => "켜면 차가 스스로 달립니다. 고른 부품과 세부 조정이 결과를 정합니다.",
         Item::Typed => "키보드로 달릴 때 길을 따라 핸들을 잡아 주고 미끄러지지 않게 합니다.",
         Item::Shake => "끄면 카메라 떨림과 화면 전환 효과가 사라집니다.",
         Item::Opening => "레이스를 시작할 때 서킷을 음악과 함께 보여 줍니다. 아무 키나 누르면 건너뜁니다.",
@@ -386,8 +389,8 @@ fn row(item: Item, page: Page) -> (f32, f32) {
         Page::Main => (58.0, 35.0),
         Page::Pause | Page::Result => (84.0, 40.0),
         Page::Race if item == Item::Go => (70.0, 32.0),
-        Page::Settings => (52.0, 25.0),
-        Page::Race | Page::Keys => (56.0, 25.0),
+        Page::Settings | Page::Race => (52.0, 25.0),
+        Page::Keys => (56.0, 25.0),
         _ if matches!(item, Item::Go | Item::Ready) => (78.0, 34.0),
         _ => (66.0, 27.0),
     }
@@ -503,7 +506,7 @@ pub struct View<'a> {
 
 impl View<'_> {
     fn tint(&self, menu: &Menu) -> Colour {
-        let [r, g, b] = self.season.teams[menu.settings.team].tint();
+        let [r, g, b] = self.season.teams[menu.seat().0].tint();
         [r, g, b, 1.0]
     }
 
@@ -545,7 +548,8 @@ impl View<'_> {
             let (_, seen) = self.flow.enter(0);
             canvas.fill(Area::new(0.0, 0.0, self.size.x, self.size.y), hex(NIGHT, 0.6 * seen));
         }
-        let number = self.season.teams[menu.settings.team].drivers[menu.settings.driver].number.to_string();
+        let (team, driver) = menu.seat();
+        let number = self.season.teams[team].drivers[driver].number.to_string();
         self.wall(canvas, page, grid, tint, &number);
         let crowned = page == Page::Founding && self.profile.championship.as_ref().is_some_and(Championship::is_over);
         let title = if crowned { "시즌 종료" } else { heading(page, menu.mode()) };
@@ -700,7 +704,8 @@ impl View<'_> {
 
     fn value(&self, canvas: &mut Canvas, menu: &Menu, item: Item, room: Area, baseline: f32, size: f32, tint: Colour, white: Colour) {
         let chosen = &menu.settings;
-        let team = &self.season.teams[chosen.team];
+        let seat = menu.seat();
+        let team = &self.season.teams[seat.0];
         let middle = room.middle();
         let mut plain = |text: &str| {
             let size = canvas.fit(text, Face::Title, size, room.w - 8.0);
@@ -724,6 +729,7 @@ impl View<'_> {
             Item::Shake => plain(SWITCH[chosen.shake as usize]),
             Item::Blur => plain(["끔", "약하게", "강하게"][chosen.blur as usize]),
             Item::Typed => plain(SWITCH[chosen.aids.keys as usize]),
+            Item::Auto => plain(SWITCH[chosen.aids.auto as usize]),
             Item::Opening => plain(SWITCH[chosen.opening as usize]),
             Item::Mute => plain(SWITCH[!chosen.muted as usize]),
             Item::Qualifying => plain(SWITCH[chosen.qualifying as usize]),
@@ -732,7 +738,7 @@ impl View<'_> {
             Item::Grip => plain(SWITCH[chosen.aids.grip as usize]),
             Item::Line => plain(SWITCH[chosen.aids.line as usize]),
             Item::Gears => plain(["수동", "자동"][chosen.aids.gears as usize]),
-            Item::Preset => plain(PRESETS.iter().find(|(_, aids)| aids() == chosen.aids).map_or("직접 고름", |(name, _)| name)),
+            Item::Preset => plain(PRESETS.iter().find(|(_, aids)| Aids { auto: chosen.aids.auto, ..aids() } == chosen.aids).map_or("직접 고름", |(name, _)| name)),
             Item::Slot => plain(&format!("{}번", chosen.slot + 1)),
             Item::Kind => plain(KINDS[Kind::ALL.iter().position(|kind| *kind == menu.kind()).unwrap_or(0)]),
             Item::Goods => plain(menu.goods().map_or("", |goods| &goods.name)),
@@ -744,7 +750,7 @@ impl View<'_> {
             Item::Units => plain(if chosen.miles { "mph" } else { "km/h" }),
             Item::Frames => plain(SWITCH[chosen.frames as usize]),
             Item::Team | Item::Driver | Item::Tyre => {
-                let driver = &team.drivers[chosen.driver];
+                let driver = &team.drivers[seat.1];
                 let (text, lead) = match item {
                     Item::Team => (team.short.as_str(), size * 2.5),
                     Item::Driver => (driver.name.as_str(), size * 1.5),
@@ -757,7 +763,7 @@ impl View<'_> {
                     Item::Team => {
                         let area = Area::new(x, middle.y - lead * 0.25, lead, lead * 0.5);
                         canvas.slant(Area::new(area.x - size * 0.2, area.y - size * 0.1, area.w + size * 0.2, area.h + size * 0.2), LEAN, [wall(1.0); 2]);
-                        canvas.picture(area, logos::dark(chosen.team), 1.0);
+                        canvas.picture(area, logos::dark(seat.0), 1.0);
                     }
                     Item::Driver => {
                         canvas.text(&driver.number.to_string(), Vec2::new(x + lead, baseline), Face::Number, size * 1.25, 1.0, tint);
@@ -866,8 +872,9 @@ impl View<'_> {
 
     fn entry(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
         let u = grid.unit;
-        let team = &self.season.teams[menu.settings.team];
-        let driver = &team.drivers[menu.settings.driver];
+        let seat = menu.seat();
+        let team = &self.season.teams[seat.0];
+        let driver = &team.drivers[seat.1];
         let right = grid.from_right(MARGIN);
         let number = driver.number.to_string();
         let digits = canvas.width(&number, Face::Number, 128.0 * u) / u + 64.0;
@@ -879,7 +886,7 @@ impl View<'_> {
         canvas.text(&number, grid.at(right - 54.0, top + 113.0), Face::Number, 128.0 * u, 1.0, ink(tint));
         canvas.lean = 0.0;
         let edge = right - digits - words + 8.0 + EMBLEM;
-        canvas.picture(grid.area(edge - EMBLEM + 4.0, top + (high - EMBLEM * 0.42) * 0.5, EMBLEM * 0.84, EMBLEM * 0.42), logos::dark(menu.settings.team), 1.0);
+        canvas.picture(grid.area(edge - EMBLEM + 4.0, top + (high - EMBLEM * 0.42) * 0.5, EMBLEM * 0.84, EMBLEM * 0.42), logos::dark(seat.0), 1.0);
         canvas.text(&driver.name, grid.at(edge, top + 64.0), Face::Title, 44.0 * u, 0.0, hex(WHITE, 1.0));
         canvas.text(&team.short, grid.at(edge, top + 104.0), Face::Text, 26.0 * u, 0.0, hex(SOFT, 1.0));
     }
@@ -1316,7 +1323,7 @@ impl View<'_> {
         let shown = (1.0 - (phase - 1.0).abs() * 2.4).clamp(0.0, 1.0);
         if shown > 0.0 {
             let h = tall * 0.34 * (1.0 + (1.0 - shown) * 0.12);
-            canvas.picture(Area::new(wide * 0.5 - h, tall * 0.5 - h * 0.5, h * 2.0, h), logos::dark(menu.settings.team), shown);
+            canvas.picture(Area::new(wide * 0.5 - h, tall * 0.5 - h * 0.5, h * 2.0, h), logos::dark(menu.seat().0), shown);
         }
     }
 }

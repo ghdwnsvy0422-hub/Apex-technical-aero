@@ -58,6 +58,15 @@ impl Championship {
         self.team * 2 + self.driver
     }
 
+    pub fn sit(&mut self, team: usize, driver: usize) {
+        let before = self.own();
+        (self.team, self.driver) = (team, driver);
+        let now = self.own();
+        for seat in self.rounds.iter_mut().flat_map(|round| &mut round.order) {
+            *seat = if *seat == before { now } else if *seat == now { before } else { *seat };
+        }
+    }
+
     pub fn done(&self) -> usize {
         self.rounds.len()
     }

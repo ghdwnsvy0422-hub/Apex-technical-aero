@@ -228,3 +228,14 @@ fn a_round_can_be_started_again_only_twice() {
     assert!(season.score(&circuit, &order, 20));
     assert_eq!(season.retries(), 2);
 }
+
+#[test]
+fn changing_seats_takes_the_points_along() {
+    let mut season = Championship::new(2, 0, 22, 5, Terms::default());
+    let first = season.next().unwrap().to_string();
+    season.score(&first, &[4, 0, 5], 3);
+    season.sit(0, 0);
+    assert_eq!((season.team, season.driver), (0, 0));
+    assert_eq!(season.drivers()[0], (0, POINTS[0]));
+    assert_eq!(season.drivers()[1], (4, POINTS[1]));
+}

@@ -512,7 +512,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 dress: &game.dress,
                 time: game.time,
                 shutter: shutter(1, 0.0),
-                start_lights: if moving { 0.0 } else { 1.0 },
+                start_lights: game.race.as_ref().map_or(if moving { 0.0 } else { 5.0 }, |race| race.lights()),
                 own: game.view == View::Cockpit && !staged && options.orbit.is_none(),
                 mirrors: options.orbit.is_none() && !staged && matches!(game.view, View::Cockpit | View::Overhead),
                 refresh_reflections: pass == 0 && game.time == started,

@@ -24,6 +24,7 @@ use crate::pads::{Devices, Signal};
 use crate::pages::{hit, scene, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::render::{Glass, Quality, Renderer, Scene};
+use crate::assist::Aids;
 use crate::rival::{Ladder, HARDEST};
 use crate::race::{ranked_laps, Kind, Phase};
 use crate::shelf;
@@ -63,6 +64,7 @@ const LEVEL_STEP: f32 = 5.0;
 const NOTICE_SECONDS: f32 = 6.0;
 const CALM_SECONDS: f32 = 0.35;
 const HELP_SECONDS: f32 = 6.0;
+const DRIVEN: &str = "자동 운전으로 달립니다. Esc를 누르면 끌 수 있습니다.";
 const RIVALS: usize = 7;
 const RESULT_SECONDS: f32 = 6.0;
 const STEADY_FRAMES: u32 = 60;
@@ -88,13 +90,12 @@ impl Launch {
     fn game(&self, track: Track, chosen: &Settings, mode: Mode) -> Game {
         let mut game = Game::on(track, self.start);
         game.view = self.view;
-        game.autopilot = self.autopilot;
         game.team = chosen.team;
         game.driver = chosen.driver;
         game.tyre = chosen.tyre;
         game.level = chosen.level;
         game.set_setup(*chosen.setup());
-        game.set_aids(chosen.aids);
+        game.set_aids(Aids { auto: chosen.aids.auto || self.autopilot, ..chosen.aids });
         game.shake = chosen.shake;
         game.field = chosen.field as f32;
         game.free = mode == Mode::Race;
@@ -578,7 +579,7 @@ impl App {
             if self.launch.hud && !open && still.is_none() {
                 let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
                 let help = if self.devices.controls().is_some() { PAD_HELP.to_string() } else { help(&self.keyboard.keys) };
-                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && !game.autopilot && self.lesson.is_none()).then_some(help.as_str()));
+                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && self.lesson.is_none()).then_some(if game.is_driven() { DRIVEN } else { help.as_str() }));
                 let prompt = self.devices.prompt();
                 let board = game.board();
                 let status = Status {
@@ -623,7 +624,7 @@ impl App {
                 dress: &game.dress,
                 time: game.time + self.opening.as_ref().map_or(0.0, |opening| opening.clock().min(opening.seconds())),
                 shutter: if staged { 0.0 } else if still.is_some() { 0.7 } else { shutter(self.menu.settings.blur, self.rate.shown.map_or(0.0, |rate| 1.0 / rate.max(1.0))) },
-                start_lights: game.race.as_ref().map_or(0.0, |race| (race.lights() > 0.0) as u8 as f32),
+                start_lights: game.race.as_ref().map_or(0.0, |race| race.lights()),
                 own: game.view == View::Cockpit && !staged && still.is_none(),
                 mirrors: matches!(game.view, View::Cockpit | View::Overhead) && !staged && still.is_none(),
                 refresh_reflections: true,
@@ -709,8 +710,17 @@ impl App {
 
     fn carry(&mut self, press: Press) {
         let before = self.menu.settings.clone();
+        let (page, seat) = (self.menu.page(), self.menu.seat());
         let act = self.menu.press(press);
         self.settle(&before);
+        if page == Some(Page::Season) && self.menu.page() == page && self.menu.seat() != seat {
+            let (team, driver) = self.menu.seat();
+            if let Some(season) = &mut self.profile.championship {
+                season.sit(team, driver);
+            }
+            self.changed = Instant::now();
+            self.keep_profile();
+        }
         if matches!(act, Some(Act::Restart | Act::Leave)) && self.game.settle() {
             self.tally();
             if act == Some(Act::Restart) && self.menu.mode() == Mode::Season {
@@ -920,7 +930,8 @@ impl App {
     fn show_choice(&mut self) {
         if !self.menu.is_paused() && self.changed.elapsed().as_secs_f32() > CALM_SECONDS {
             let chosen = &self.menu.settings;
-            (self.game.team, self.game.driver, self.game.tyre) = (chosen.team, chosen.driver, chosen.tyre);
+            (self.game.team, self.game.driver) = self.menu.seat();
+            self.game.tyre = chosen.tyre;
             self.light();
         }
     }
@@ -943,7 +954,8 @@ impl App {
         let chosen = &self.menu.settings;
         let part = |value: u32| value as f32 / 100.0;
         self.sound.set_mix(Mix { master: part(chosen.volume), engine: part(chosen.engine), others: part(chosen.others), effects: part(chosen.effects), crowd: part(chosen.crowd), music: part(chosen.music) });
-        self.game.set_aids(self.agreed(self.menu.mode()).aids);
+        let aids = self.agreed(self.menu.mode()).aids;
+        self.game.set_aids(Aids { auto: aids.auto || self.launch.autopilot, ..aids });
         self.game.shake = self.menu.settings.shake;
         self.devices.reach = self.menu.settings.wheel as f32 / 100.0;
         self.game.field = self.menu.settings.field as f32;

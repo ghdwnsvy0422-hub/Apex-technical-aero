@@ -991,10 +991,24 @@ impl Props<'_> {
         mesh.block(frame, b(left + 0.9, 5.95, -0.60), b(right - 0.9, 7.95, 0.60), m::DARK);
         if start {
             for k in 0..5 {
-                let x = (k as f32 - 2.0) * 1.05 - 1.2;
-                mesh.block(frame, b(x - 0.32, 4.55, 0.35), b(x + 0.32, 5.85, 0.55), m::DARK);
-                for y in [4.88, 5.48] {
-                    mesh.blob(frame, b(x, y, 0.56), b(0.20, 0.20, 0.05), 6, 14, Vec2::ZERO, m::RED_LAMP);
+                let x = (k as f32 - 2.0) * 0.86 - 1.2;
+                mesh.block(frame, b(x - 0.24, 4.56, 0.35), b(x + 0.24, 5.88, 0.55), m::DARK);
+                for row in 0..4 {
+                    let (y, r) = (4.74 + row as f32 * 0.32, 0.14);
+                    let uv = Vec2::new(k as f32, row as f32) * 2.0;
+                    mesh.quad(
+                        [b(x - r, y - r, 0.58), b(x + r, y - r, 0.58), b(x + r, y + r, 0.58), b(x - r, y + r, 0.58)].map(|p| frame.at(p)),
+                        [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y].map(|corner| uv + corner),
+                        m::RED_LAMP,
+                    );
+                    let rim = |t: f32| b(x - (t * PI).cos() * (r + 0.02), y + (t * PI).sin() * (r + 0.02), 0.0);
+                    for part in 0..8 {
+                        let [t0, t1] = [part, part + 1].map(|part| rim(part as f32 / 8.0));
+                        let deep = |p: Vec3, z: f32| frame.at(b(p.x, p.y, z));
+                        for corners in [[deep(t0, 0.55), deep(t1, 0.55), deep(t1, 0.80), deep(t0, 0.80)], [deep(t0, 0.80), deep(t1, 0.80), deep(t1, 0.55), deep(t0, 0.55)]] {
+                            mesh.quad(corners, [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y], m::DARK);
+                        }
+                    }
                 }
             }
         }
