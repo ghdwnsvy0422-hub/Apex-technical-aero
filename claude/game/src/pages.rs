@@ -7,7 +7,9 @@ use crate::hud::{clock, rubber};
 use crate::input::Action;
 use crate::logos;
 use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press, PRESETS};
+use crate::opening::{Caption, Shot, Still, SKIP};
 use crate::profile::{Profile, Summary};
+use crate::track::smoothstep;
 use crate::shop::Kind;
 use crate::rating::{artificial, PLACEMENTS};
 use crate::render::{Camera, CarView};
@@ -66,6 +68,7 @@ const LIFT: f32 = 1.75;
 const WIDEST: f32 = 0.85;
 const ELBOW: f32 = 0.8;
 const EMBLEM: f32 = 226.0;
+const REEL_BAR: f32 = 0.09;
 
 pub struct Slot {
     pub item: Item,
@@ -261,6 +264,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Full => "화면",
         Item::Field => "시야각",
         Item::Shake => "화면 움직임",
+        Item::Opening => "레이스 오프닝",
         Item::Scale => "그리는 크기",
         Item::Detail => "자세한 성능",
         Item::Force => "진동과 휠 힘",
@@ -346,6 +350,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Full => "전체 화면이나 창으로 바꿉니다. 달리는 중에는 F11을 누르세요.",
         Item::Field => "운전석 시점의 시야각입니다. 다른 시점도 같은 비율로 넓어집니다.",
         Item::Shake => "끄면 카메라 떨림과 화면 전환 효과가 사라집니다.",
+        Item::Opening => "레이스를 시작할 때 서킷을 음악과 함께 보여 줍니다. 아무 키나 누르면 건너뜁니다.",
         Item::Keys => "키보드로 달릴 때 쓰는 키를 고릅니다.",
         Item::Key(Action::Throttle | Action::Brake | Action::Left | Action::Right) => "화살표 키는 언제나 함께 쓸 수 있습니다.",
         Item::Key(_) => "Enter를 누른 뒤 새 키를 누르면 바뀝니다.",
@@ -710,6 +715,7 @@ impl View<'_> {
             Item::Full => plain(["창", "전체 화면"][chosen.full as usize]),
             Item::Field => plain(&format!("{}도", chosen.field)),
             Item::Shake => plain(SWITCH[chosen.shake as usize]),
+            Item::Opening => plain(SWITCH[chosen.opening as usize]),
             Item::Mute => plain(SWITCH[!chosen.muted as usize]),
             Item::Qualifying => plain(SWITCH[chosen.qualifying as usize]),
             Item::Brake => plain(SWITCH[chosen.aids.brake as usize]),
@@ -1200,6 +1206,45 @@ impl View<'_> {
         let area = Area::new((self.size.x - wide) * 0.5, 160.0 * u, wide, 84.0 * u);
         self.card(canvas, area);
         canvas.text(words, Vec2::new(area.middle().x, area.middle().y + size * 0.36), Face::Title, size, 0.5, hex(WHITE, 1.0));
+    }
+
+    pub fn reel(&self, canvas: &mut Canvas, caption: &Caption, still: &Still) {
+        let grid = Grid::new(self.size);
+        let u = grid.unit;
+        let Vec2 { x: wide, y: tall } = self.size;
+        let [r, g, b] = self.season.teams[still.cars[0].team].tint();
+        let tint = [r, g, b, 1.0];
+        let landing = if still.shot == Shot::Home { smoothstep(0.6, 1.5, still.since) } else { 0.0 };
+        let bar = tall * REEL_BAR * (1.0 - landing);
+        if bar > 0.5 {
+            canvas.fill(Area::new(0.0, 0.0, wide, bar), wall(1.0));
+            canvas.fill(Area::new(0.0, tall - bar, wide, bar), wall(1.0));
+        }
+        if still.title > 0.0 {
+            let (middle, shown) = (wide * 0.5, still.title);
+            let size = canvas.fit(&caption.title, Face::Title, 190.0 * u, wide * 0.86) * (1.0 + 0.10 * (-still.since * 5.0).exp() + 0.015 * still.since);
+            let line = tall * 0.5 + size * 0.30;
+            canvas.text(&caption.title, Vec2::new(middle, line), Face::Title, size, 0.5, hex(WHITE, shown));
+            let below = smoothstep(0.45, 0.75, still.since) * shown;
+            canvas.text(&caption.line, Vec2::new(middle, line + 78.0 * u), Face::Title, 42.0 * u, 0.5, hex(WHITE, below));
+        }
+        if let Some(name) = still.place.as_ref().filter(|_| still.title == 0.0) {
+            let slide = (1.0 - (-still.since * 16.0).exp()).min(1.0);
+            let size = 58.0 * u;
+            let room = canvas.width(name, Face::Title, size) + 64.0 * u;
+            let (left, foot) = (70.0 * u, tall - tall * REEL_BAR - 40.0 * u);
+            canvas.slant(Area::new(left, foot - 78.0 * u, 12.0 * u, 78.0 * u), LEAN, [tint; 2]);
+            canvas.slant(Area::new(left + 18.0 * u, foot - 78.0 * u, room * slide, 78.0 * u), LEAN, [wall(0.82); 2]);
+            canvas.text(name, Vec2::new(left + 58.0 * u, foot - 20.0 * u), Face::Title, size, 0.0, hex(WHITE, slide));
+        }
+    }
+
+    pub fn skippable(&self, canvas: &mut Canvas, clock: f32) {
+        let shown = smoothstep(0.8, 1.2, clock) * (1.0 - smoothstep(4.0, 4.6, clock));
+        if shown > 0.0 {
+            let u = Grid::new(self.size).unit;
+            canvas.text(SKIP[self.pad as usize], Vec2::new(self.size.x - 60.0 * u, self.size.y * (1.0 - REEL_BAR * 0.36)), Face::Text, 26.0 * u, 1.0, hex(WHITE, 0.7 * shown));
+        }
     }
 
     pub fn loading(&self, canvas: &mut Canvas, menu: &Menu, seconds: f32) {

@@ -6,6 +6,7 @@ struct Post {
   extra: vec4f,
   grade: vec4f,
   focus: vec4f,
+  cut: vec4f,
 }
 
 const SMOOTH: u32 = 1u;
@@ -389,6 +390,10 @@ fn ghosts(uv: vec2f) -> vec3f {
     let shift = centred * dot(centred, centred) * 0.0016;
     colour = vec3f(exposed(in.uv - shift).r, colour.g, exposed(in.uv + shift).b);
   }
+  if (post.cut.y > 0.0) {
+    let push = centred * post.cut.y * 0.028;
+    colour = vec3f(exposed(in.uv - push).r, colour.g, exposed(in.uv + push).b);
+  }
   let limit = colour * 0.35 + 0.02;
   colour = max(colour + clamp((colour - around) * select(0.28, 0.42, has(SMOOTH)), -limit, limit), vec3f(0.0));
   if (has(BLOOM)) {
@@ -404,6 +409,16 @@ fn ghosts(uv: vec2f) -> vec3f {
   colour = film(colour * gain);
   colour = mix(vec3f(luminance(colour)), colour, post.grade.y);
   colour = max(mix(vec3f(0.18), colour, post.grade.x), vec3f(0.0));
+  if (post.cut.w > 0.0) {
+    let shade = luminance(colour);
+    let stark = mix(vec3f(shade), colour, 0.35) * vec3f(0.94, 0.99, 1.08);
+    colour = mix(colour, max(mix(vec3f(0.18), stark, 1.28), vec3f(0.0)), post.cut.w);
+  }
+  if (post.cut.w < 0.0) {
+    let bold = mix(vec3f(luminance(colour)), colour, 1.05);
+    colour = mix(colour, max(mix(vec3f(0.20), bold, 1.13), vec3f(0.0)), -post.cut.w);
+  }
+  colour = mix(colour, vec3f(1.0), post.cut.x) * (1.0 - post.cut.z);
   if (has(GRAIN)) {
     let grain = interleaved(in.clip.xy + vec2f(post.look.z * 37.0, post.look.z * 17.0)) - 0.5;
     colour = max(colour + grain * 0.0045 * sqrt(colour + 0.002), vec3f(0.0));

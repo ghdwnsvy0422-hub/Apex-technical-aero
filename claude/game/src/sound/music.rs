@@ -1,4 +1,5 @@
 use super::tone::Ease;
+use crate::course::BUNDLED;
 use crate::menu::Page;
 use crate::race::Phase;
 use lewton::inside_ogg::OggStreamReader;
@@ -13,14 +14,24 @@ const FIRST: usize = 44_100 * 240;
 pub enum Tune {
     Theme,
     Finish,
+    Opening(usize),
 }
+
+macro_rules! openings {
+    ($($id:literal),* $(,)?) => { [$(($id, include_bytes!(concat!("../../data/sound/anthems/", $id, ".ogg")))),*] };
+}
+
+const OPENINGS: [(&str, &[u8]); BUNDLED.len()] = openings!(
+    "aurora_speedway", "melbourne", "shanghai", "suzuka", "bahrain", "jeddah", "miami", "montreal", "monaco", "barcelona", "spielberg", "silverstone", "spa",
+    "budapest", "zandvoort", "monza", "madrid", "baku", "singapore", "austin", "mexico", "interlagos", "las_vegas", "lusail", "yas_marina",
+);
 
 struct Song {
     rate: f32,
     frames: Vec<[i16; 2]>,
 }
 
-static SONGS: [OnceLock<Result<Song, String>>; 2] = [OnceLock::new(), OnceLock::new()];
+static SONGS: [OnceLock<Result<Song, String>>; 2 + OPENINGS.len()] = [const { OnceLock::new() }; 2 + OPENINGS.len()];
 
 fn read(bytes: &[u8]) -> Result<Song, String> {
     let told = |error: lewton::VorbisError| format!("음악을 읽을 수 없습니다: {error}");
@@ -42,24 +53,50 @@ fn read(bytes: &[u8]) -> Result<Song, String> {
 impl Tune {
     pub const ALL: [Tune; 2] = [Tune::Theme, Tune::Finish];
 
+    pub fn opening(circuit: &str) -> Option<Tune> {
+        OPENINGS.iter().position(|(id, _)| *id == circuit).map(Tune::Opening)
+    }
+
+    pub fn number(self) -> usize {
+        match self {
+            Tune::Theme => 0,
+            Tune::Finish => 1,
+            Tune::Opening(k) => 2 + k,
+        }
+    }
+
+    pub fn at(number: usize) -> Option<Tune> {
+        match number {
+            0 => Some(Tune::Theme),
+            1 => Some(Tune::Finish),
+            _ => Some(number - 2).filter(|k| *k < OPENINGS.len()).map(Tune::Opening),
+        }
+    }
+
+    pub fn is_ready(self) -> bool {
+        SONGS[self.number()].get().is_some()
+    }
+
     pub fn load(self) -> Result<f32, String> {
         let bytes: &[u8] = match self {
             Tune::Theme => include_bytes!("../../data/sound/theme.ogg"),
             Tune::Finish => include_bytes!("../../data/sound/finish.ogg"),
+            Tune::Opening(k) => OPENINGS[k].1,
         };
-        SONGS[self as usize].get_or_init(|| read(bytes)).as_ref().map(|song| song.frames.len() as f32 / song.rate).map_err(String::clone)
+        SONGS[self.number()].get_or_init(|| read(bytes)).as_ref().map(|song| song.frames.len() as f32 / song.rate).map_err(String::clone)
     }
 
     fn song(self) -> Option<&'static Song> {
-        SONGS[self as usize].get()?.as_ref().ok()
+        SONGS[self.number()].get()?.as_ref().ok()
     }
 }
 
-pub fn score(page: Option<Page>, phase: Option<Phase>) -> Option<Tune> {
+pub fn score(page: Option<Page>, phase: Option<Phase>, opening: Option<Tune>) -> Option<Tune> {
     match (page, phase) {
         (Some(Page::Result), _) => Some(Tune::Finish),
         (Some(Page::Pause), _) => None,
-        (Some(_), _) | (None, Some(Phase::Grid)) => Some(Tune::Theme),
+        (None, Some(Phase::Grid)) => opening.or(Some(Tune::Theme)),
+        (Some(_), _) => Some(Tune::Theme),
         _ => None,
     }
 }
@@ -89,6 +126,10 @@ impl Band {
                 return;
             }
             let gain = self.gain.to(target);
+            if self.place >= song.frames.len() as f64 {
+                self.gain.set(0.0);
+                return;
+            }
             let (from, share) = (self.place as usize, self.place.fract() as f32);
             let (here, next) = (song.frames[from], song.frames[(from + 1) % song.frames.len()]);
             *frame = std::array::from_fn(|k| {
@@ -96,7 +137,7 @@ impl Band {
                 super::over(frame[k], sound / 32_768.0 * gain)
             });
             self.place += (song.rate / self.rate) as f64;
-            if self.place >= song.frames.len() as f64 {
+            if self.place >= song.frames.len() as f64 && !matches!(self.playing, Some(Tune::Opening(_))) {
                 self.place -= song.frames.len() as f64;
             }
         }

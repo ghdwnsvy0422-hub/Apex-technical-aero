@@ -806,3 +806,15 @@ fn the_window_and_the_field_can_be_changed_and_stay_in_range() {
     let mut keyboard = Keyboard::default();
     assert_eq!(keyboard.press(KeyCode::F11), Some(Command::Full));
 }
+
+#[test]
+fn the_race_opening_can_be_switched_off_and_stays_off() {
+    let mut menu = Menu::new(Settings::default());
+    assert!(menu.settings.opening);
+    menu.open(Page::Settings);
+    to(&mut menu, Item::Opening);
+    menu.press(Press::Right);
+    assert!(!menu.settings.opening);
+    let kept = serde_json::to_value(&menu.settings).unwrap();
+    assert!(!Settings::read(&kept).opening);
+}

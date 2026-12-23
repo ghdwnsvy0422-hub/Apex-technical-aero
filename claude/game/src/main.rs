@@ -9,6 +9,7 @@ use apex::game::{orbit, parade, Game, View};
 use apex::gpu::Gpu;
 use apex::hud::Status;
 use apex::light::{Effects, Time};
+use apex::opening::{Look, Opening};
 use apex::menu::{Asked, Menu, Mode, Page, Press, Settings};
 use apex::flow::Flow;
 use apex::overlay::Overlay;
@@ -74,6 +75,8 @@ struct Options {
     age: Option<f32>,
     struck: Option<f32>,
     pad: bool,
+    opening: Option<String>,
+    film: Option<f32>,
 }
 
 fn defaults() -> Options {
@@ -118,6 +121,8 @@ fn defaults() -> Options {
         age: None,
         struck: None,
         pad: false,
+        opening: None,
+        film: None,
     }
 }
 
@@ -188,6 +193,8 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--age" => options.age = value.parse().ok(),
             "--struck" => options.struck = value.parse().ok(),
             "--menu" => options.menu = Some(value.into()),
+            "--opening" => options.opening = Some(value.into()),
+            "--film" => options.film = value.parse().ok(),
             "--pad-hints" => options.pad = true,
             _ => eprintln!("unknown option {key}"),
         }
@@ -222,7 +229,11 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
     let mut renderer = Renderer::new(device, queue, FORMAT, &world, &track, quality, &Time::named(&first.time)?)?;
     println!("renderer {:?} {}", clock.elapsed(), renderer.describe_light());
     for options in shots {
-        shot(&mut renderer, &track, options, &clock)?;
+        if options.opening.is_some() {
+            reel(&mut renderer, &track, options, &clock)?;
+        } else {
+            shot(&mut renderer, &track, options, &clock)?;
+        }
     }
     Ok(())
 }
@@ -276,6 +287,123 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
         }
     }
     Ok(Some(Shown { menu, canvas: Canvas::new()?, overlay, season: Season::load()?, flow }))
+}
+
+fn canvas_texture(renderer: &Renderer, (width, height): (u32, u32)) -> Texture {
+    renderer.device().create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: FORMAT,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+fn keep(renderer: &Renderer, target: &Texture, path: &str) -> Result<(), String> {
+    let (width, height) = (target.width(), target.height());
+    let device = renderer.device();
+    let row = (width * 4).next_multiple_of(256);
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: None,
+        size: (row * height) as u64,
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        target.as_image_copy(),
+        TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+        },
+        target.size(),
+    );
+    renderer.queue().submit([encoder.finish()]);
+    buffer.slice(..).map_async(MapMode::Read, |result| result.expect("readback"));
+    device.poll(PollType::Wait).map_err(|e| e.to_string())?;
+    if let Some(costs) = renderer.costs() {
+        STAGES.iter().zip(costs).for_each(|(name, cost)| println!("{name} {cost:.2} ms"));
+    }
+    let data = buffer.slice(..).get_mapped_range();
+    let pixels: Vec<u8> = data
+        .chunks(row as usize)
+        .flat_map(|line| line[..width as usize * 4].chunks(4).flat_map(|p| [p[0], p[1], p[2]]))
+        .collect();
+    let image = image::RgbImage::from_raw(width, height, pixels).ok_or("bad frame")?;
+    image.save(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn reel(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Instant) -> Result<(), String> {
+    let path = options.shot.as_deref().ok_or("an opening needs --shot=path with {}")?;
+    let mut game = Game::on(track.clone(), None);
+    game.view = options.view;
+    game.team = options.teams.first().copied().unwrap_or(0);
+    game.driver = options.driver;
+    game.line_up(options.cars.unwrap_or(8).clamp(2, 22), options.level.unwrap_or(60.0), options.laps, 1);
+    let opening = Opening::new(&game).ok_or("this circuit has no opening")?;
+    renderer.load_bodies(&game.views());
+    renderer.resize(options.size.0, options.size.1);
+    let beat = opening.seconds() / 40.0;
+    let mut cuts = opening.beats();
+    cuts.push(40.0);
+    let (times, step, passes): (Vec<f32>, f32, usize) = match (options.film, options.opening.as_deref()) {
+        (Some(rate), _) => ((0..(opening.seconds() * rate) as usize).map(|k| k as f32 / rate).collect(), 1.0 / rate, 1),
+        (_, Some("cuts")) => (cuts.windows(2).map(|pair| (pair[0] + (pair[1] - pair[0]) * 0.55) * beat).collect(), 1.0 / 60.0, options.settle),
+        (_, list) => (list.unwrap_or("0").split(',').filter_map(|at| at.parse().ok()).collect(), 1.0 / 60.0, options.settle),
+    };
+    let target = canvas_texture(renderer, options.size);
+    let view = target.create_view(&Default::default());
+    let overlay_size = Vec2::new(options.size.0 as f32, options.size.1 as f32);
+    let mut overlay = Overlay::new(renderer.device(), renderer.queue(), FORMAT)?;
+    let mut canvas = Canvas::new()?;
+    let (season, flow, profile) = (Season::load()?, Flow::settled(), Profile::default());
+    let pages = Pages { size: overlay_size, pad: options.pad, standing: None, season: &season, profile: &profile, summary: None, flow: &flow };
+    let mut film = Opening::new(&game).ok_or("this circuit has no opening")?;
+    for (number, at) in times.iter().enumerate() {
+        if options.film.is_none() {
+            film = Opening::new(&game).ok_or("this circuit has no opening")?;
+            film.advance((at - step * (passes - 1) as f32).max(0.0));
+        }
+        for pass in 0..passes {
+            let still = film.still(&game);
+            let mut cars = still.cars.clone();
+            cars.extend(renderer.parked(&cars, still.camera.eye));
+            renderer.hud.clear();
+            renderer.render(&view, options.size, &Scene {
+                camera: still.camera,
+                cars: &cars,
+                particles: &[],
+                skids: &game.skids,
+                guide: &[],
+                dress: &game.dress,
+                time: film.clock(),
+                shutter: 0.7,
+                start_lights: 0.0,
+                own: false,
+                mirrors: false,
+                refresh_reflections: true,
+                glass: still.glass,
+                look: still.look,
+                fresh: still.fresh,
+            });
+            if pass + 1 == passes {
+                canvas.begin();
+                pages.reel(&mut canvas, film.caption(), &still);
+                pages.skippable(&mut canvas, film.clock());
+                overlay.draw(&view, options.size, &mut canvas, false);
+                keep(renderer, &target, &path.replace("{}", &format!("{number:04}")))?;
+                if options.film.is_none() || number % 30 == 0 {
+                    println!("{number} {at:.2} {:?} {:?}", still.shot, clock.elapsed());
+                }
+            }
+            film.advance(step);
+        }
+    }
+    Ok(())
 }
 
 fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Instant) -> Result<(), String> {
@@ -333,16 +461,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         }
     }
     let moving = steps > 0 || !options.inputs.is_empty();
-    let target = renderer.device().create_texture(&TextureDescriptor {
-        label: None,
-        size: Extent3d { width, height, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: FORMAT,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
+    let target = canvas_texture(renderer, options.size);
     let view = target.create_view(&Default::default());
     let passes = options.settle;
     renderer.probing = options.costs;
@@ -392,6 +511,8 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 mirrors: options.orbit.is_none() && !staged && matches!(game.view, View::Cockpit | View::Overhead),
                 refresh_reflections: pass == 0 && game.time == started,
                 glass: if staged || options.orbit.is_some() { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
+                look: Look::default(),
+                fresh: false,
             });
         }
         if !renderer.hud.captions.is_empty() {
@@ -411,36 +532,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             }
             overlay.draw(&view, options.size, canvas, false);
         }
-        let device = renderer.device();
-        let row = (width * 4).next_multiple_of(256);
-        let buffer = device.create_buffer(&BufferDescriptor {
-            label: None,
-            size: (row * height) as u64,
-            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            target.as_image_copy(),
-            TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
-            },
-            target.size(),
-        );
-        renderer.queue().submit([encoder.finish()]);
-        buffer.slice(..).map_async(MapMode::Read, |result| result.expect("readback"));
-        device.poll(PollType::Wait).map_err(|e| e.to_string())?;
-        if let Some(costs) = renderer.costs() {
-            STAGES.iter().zip(costs).for_each(|(name, cost)| println!("{name} {cost:.2} ms"));
-        }
-        let data = buffer.slice(..).get_mapped_range();
-        let pixels: Vec<u8> = data
-            .chunks(row as usize)
-            .flat_map(|line| line[..width as usize * 4].chunks(4).flat_map(|p| [p[0], p[1], p[2]]))
-            .collect();
-        let image = image::RgbImage::from_raw(width, height, pixels).ok_or("bad frame")?;
-        image.save(path).map_err(|e| e.to_string())?;
+        keep(renderer, &target, path)?;
         println!("{path} {:?} {:.0} km/h", clock.elapsed(), game.car.speed_kph());
     }
     Ok(())

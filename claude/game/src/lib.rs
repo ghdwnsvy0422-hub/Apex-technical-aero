@@ -31,6 +31,7 @@ pub mod logos;
 pub mod marks;
 pub mod menu;
 pub mod mesh;
+pub mod opening;
 pub mod overlay;
 pub mod overpass;
 pub mod pads;

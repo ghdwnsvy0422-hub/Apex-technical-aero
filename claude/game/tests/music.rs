@@ -1,3 +1,4 @@
+use apex::course::BUNDLED;
 use apex::menu::{Page, Settings};
 use apex::race::Phase;
 use apex::sound::{score, Chime, Mix, Player, Shared, Tune};
@@ -71,13 +72,13 @@ fn mute_volume_and_leaving_the_window_silence_the_music() {
 
 #[test]
 fn music_belongs_to_the_menu_and_the_grid_not_to_the_driving() {
-    assert_eq!(score(Some(Page::Main), None), Some(Tune::Theme));
-    assert_eq!(score(Some(Page::Prepare), Some(Phase::Grid)), Some(Tune::Theme));
-    assert_eq!(score(Some(Page::Result), Some(Phase::Over)), Some(Tune::Finish));
-    assert_eq!(score(None, Some(Phase::Grid)), Some(Tune::Theme));
-    assert_eq!(score(None, Some(Phase::Green)), None);
-    assert_eq!(score(Some(Page::Pause), Some(Phase::Green)), None);
-    assert_eq!(score(None, None), None);
+    assert_eq!(score(Some(Page::Main), None, None), Some(Tune::Theme));
+    assert_eq!(score(Some(Page::Prepare), Some(Phase::Grid), None), Some(Tune::Theme));
+    assert_eq!(score(Some(Page::Result), Some(Phase::Over), None), Some(Tune::Finish));
+    assert_eq!(score(None, Some(Phase::Grid), None), Some(Tune::Theme));
+    assert_eq!(score(None, Some(Phase::Green), None), None);
+    assert_eq!(score(Some(Page::Pause), Some(Phase::Green), None), None);
+    assert_eq!(score(None, None, None), None);
 }
 
 #[test]
@@ -108,4 +109,46 @@ fn the_music_has_its_own_volume() {
     assert!(chosen.music > 0 && chosen.music <= 100);
     chosen.music = 900;
     assert_eq!(chosen.sane().music, 100);
+}
+
+#[test]
+fn every_circuit_opens_with_its_own_song() {
+    let mut heads: Vec<Vec<u32>> = Vec::new();
+    for (id, _) in BUNDLED {
+        let tune = Tune::opening(id).unwrap_or_else(|| panic!("{id} has no song"));
+        let seconds = tune.load().unwrap();
+        assert!((14.0..26.0).contains(&seconds), "{id} {seconds}");
+        let (mut player, _shared) = playing(tune);
+        let heard = listen(&mut player, 10.0);
+        assert!(level(&heard[RATE * 5..]) > 0.05, "{id}");
+        assert!(heard.iter().flatten().all(|sample| sample.abs() < 0.8), "{id}");
+        let head: Vec<u32> = heard[RATE..RATE + 64].iter().map(|[l, _]| l.to_bits()).collect();
+        assert!(!heads.contains(&head), "{id} sounds like another circuit");
+        heads.push(head);
+    }
+    assert_eq!(Tune::opening("nowhere"), None);
+}
+
+#[test]
+fn an_opening_song_ends_instead_of_going_round() {
+    let tune = Tune::opening("monaco").unwrap();
+    let (mut player, shared) = playing(tune);
+    let seconds = tune.load().unwrap();
+    listen(&mut player, seconds + 0.1);
+    assert_eq!(level(&listen(&mut player, 3.0)), 0.0);
+    Tune::Theme.load().unwrap();
+    shared.score(Some(Tune::Theme));
+    assert!(level(&listen(&mut player, 4.0)[RATE * 2..]) > 0.02);
+}
+
+#[test]
+fn the_grid_after_an_opening_keeps_its_song_instead_of_the_theme() {
+    let song = Tune::opening("spa");
+    assert_eq!(opening_score(song, Some(Phase::Grid)), song);
+    assert_eq!(opening_score(None, Some(Phase::Grid)), Some(Tune::Theme));
+    assert_eq!(opening_score(song, Some(Phase::Green)), None);
+}
+
+fn opening_score(song: Option<Tune>, phase: Option<Phase>) -> Option<Tune> {
+    score(None, phase, song)
 }

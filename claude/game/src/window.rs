@@ -15,6 +15,7 @@ use crate::radio::Radio;
 use crate::scale::Governor;
 use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
+use crate::opening::{Look, Opening, Still};
 use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
 use crate::profile::{Profile, Summary};
 use crate::overlay::Overlay;
@@ -167,6 +168,9 @@ struct App {
     till: TestTill,
     summary: Option<Summary>,
     lesson: Option<Lesson>,
+    opening: Option<Opening>,
+    due: bool,
+    showed: bool,
     governor: Governor,
     radio: Radio,
     feel: Feel,
@@ -219,6 +223,9 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         till: TestTill,
         summary: None,
         lesson: None,
+        opening: None,
+        due: false,
+        showed: false,
         governor: Governor::default(),
         radio: Radio::default(),
         feel: Feel::default(),
@@ -424,7 +431,8 @@ impl App {
             self.go_to(mode);
             self.show_cursor();
         }
-        self.sound.score(score(self.menu.page(), self.game.race.as_ref().map(|race| race.phase())));
+        self.introduce();
+        self.sound.score(score(self.menu.page(), self.game.race.as_ref().map(|race| race.phase()), self.opening.as_ref().filter(|opening| !opening.is_skipped()).map(Opening::tune)));
         let mut push = Push::default();
         let held = self.clicked.or_else(|| self.keyboard.direction()).or_else(|| self.devices.direction()).filter(|_| self.menu.is_open());
         if let Some(press) = self.repeat.advance(held, dt) {
@@ -432,7 +440,14 @@ impl App {
         }
         if self.menu.is_open() {
             self.show_choice();
+        } else if self.is_showing() {
+            if let Some(opening) = self.opening.as_mut().filter(|opening| opening.tune().is_ready()) {
+                opening.advance(dt);
+            }
         } else if self.renderer.is_some() && self.devices.prompt().is_none() {
+            if let Some(opening) = &mut self.opening {
+                opening.advance(dt);
+            }
             let controller = self.devices.controls().filter(|_| self.focused);
             self.game.advance(choose(self.keyboard.controls(), controller), dt);
             self.sound.hear(&self.game);
@@ -458,7 +473,25 @@ impl App {
         self.paint()
     }
 
+    fn is_showing(&self) -> bool {
+        self.renderer.is_some() && !self.menu.is_open() && self.opening.as_ref().is_some_and(|opening| !opening.is_over())
+    }
+
+    fn introduce(&mut self) {
+        if !self.due || self.menu.is_open() || self.renderer.is_none() {
+            return;
+        }
+        if let Some(opening) = Opening::new(&self.game) {
+            self.due = false;
+            let tune = opening.tune();
+            thread::spawn(move || tune.load().inspect_err(|error| eprintln!("{error}")));
+            self.opening = Some(opening).filter(|_| self.menu.settings.opening);
+        }
+    }
+
     fn paint(&mut self) -> Result<(), String> {
+        let still: Option<Still> = if self.is_showing() { self.opening.as_mut().map(|opening| opening.still(&self.game)) } else { None };
+        let left = std::mem::replace(&mut self.showed, still.is_some()) && still.is_none();
         let Some(screen) = &mut self.screen else { return Ok(()) };
         if self.renderer.is_none() {
             thread::sleep(Duration::from_millis(15));
@@ -484,7 +517,7 @@ impl App {
             let costs = renderer.costs().copied();
             renderer.hud.clear();
             renderer.hud.miles = self.menu.settings.miles;
-            if self.launch.hud && !open {
+            if self.launch.hud && !open && still.is_none() {
                 let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
                 let help = if self.devices.controls().is_some() { PAD_HELP.to_string() } else { help(&self.keyboard.keys) };
                 let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && !game.autopilot && self.lesson.is_none()).then_some(help.as_str()));
@@ -506,7 +539,7 @@ impl App {
                 renderer.hud.tint = self.season.teams[game.team].tint();
                 renderer.hud.build(room, &status);
             }
-            let (camera, mut cars) = if staged { scene(game, &self.menu, room, self.waited, self.launch.grid) } else { (game.camera(), parade(game, self.launch.grid)) };
+            let (camera, mut cars) = if let Some(still) = &still { (still.camera, still.cars.clone()) } else if staged { scene(game, &self.menu, room, self.waited, self.launch.grid) } else { (game.camera(), parade(game, self.launch.grid)) };
             if staged {
                 renderer.fetch_bodies(&cars);
                 if let (Some((team, driver)), false) = (self.parked, renderer.has_bodies(&cars[..1])) {
@@ -521,22 +554,28 @@ impl App {
                 bays.retain(|car| renderer.has_bodies(&[*car]));
                 cars.extend(bays);
             }
-            let guide = if staged { Vec::new() } else { game.guide() };
+            let guide = if staged || still.is_some() { Vec::new() } else { game.guide() };
             renderer.hud.display(&game.car, &game.timer);
             renderer.render(&target, size, &Scene {
                 camera,
                 cars: &cars,
-                particles: &game.particles,
+                particles: if still.is_some() { &[] } else { &game.particles },
                 skids: &game.skids,
                 guide: &guide,
                 dress: &game.dress,
-                time: game.time,
-                shutter: if staged { 0.0 } else { 0.5 },
+                time: game.time + self.opening.as_ref().map_or(0.0, |opening| opening.clock().min(opening.seconds())),
+                shutter: if staged { 0.0 } else if still.is_some() { 0.7 } else { 0.5 },
                 start_lights: game.race.as_ref().map_or(0.0, |race| (race.lights() > 0.0) as u8 as f32),
-                own: game.view == View::Cockpit && !staged,
-                mirrors: matches!(game.view, View::Cockpit | View::Overhead) && !staged,
+                own: game.view == View::Cockpit && !staged && still.is_none(),
+                mirrors: matches!(game.view, View::Cockpit | View::Overhead) && !staged && still.is_none(),
                 refresh_reflections: true,
-                glass: if staged { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
+                glass: if let Some(still) = &still { still.glass } else if staged { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
+                look: match (&still, &self.opening) {
+                    (Some(still), _) => still.look,
+                    (None, Some(opening)) if !staged && game.shake => opening.echo(),
+                    _ => Look::default(),
+                },
+                fresh: left || still.as_ref().is_some_and(|still| still.fresh),
             });
         }
         self.canvas.begin();
@@ -546,6 +585,10 @@ impl App {
             pages.draw(&mut self.canvas, &self.menu);
         } else if self.renderer.is_none() {
             pages.loading(&mut self.canvas, &self.menu, self.waited);
+        }
+        if let (Some(still), Some(opening)) = (&still, &self.opening) {
+            pages.reel(&mut self.canvas, opening.caption(), still);
+            pages.skippable(&mut self.canvas, opening.clock());
         }
         let worded = !open && self.renderer.as_ref().is_some_and(|renderer| !renderer.hud.captions.is_empty());
         if let Some(renderer) = self.renderer.as_ref().filter(|_| worded) {
@@ -563,7 +606,7 @@ impl App {
         if let Some((phase, side)) = wiping {
             pages.wipe(&mut self.canvas, &self.menu, phase, side);
         }
-        if open || self.renderer.is_none() || worded || taught.is_some() || lifting || wiping.is_some() {
+        if open || self.renderer.is_none() || worded || still.is_some() || taught.is_some() || lifting || wiping.is_some() {
             screen.overlay.draw(&target, size, &mut self.canvas, self.renderer.is_none());
         }
         self.window.as_ref().expect("window").pre_present_notify();
@@ -705,6 +748,7 @@ impl App {
 
     fn forget(&mut self) {
         (self.summary, self.ended, self.record) = (None, None, false);
+        self.opening = None;
     }
 
     fn find_match(&mut self) {
@@ -765,6 +809,7 @@ impl App {
                     self.profile.stake(&agreed.circuit, agreed.level, agreed.cars);
                     self.keep_profile();
                 }
+                self.due = !matches!(mode, Mode::School(_));
                 self.lesson = if let Mode::School(number) = mode { Some(Lesson::new(number)) } else { None };
                 self.light();
                 if !same {
@@ -898,7 +943,16 @@ impl App {
         }
     }
 
+    fn pass_over(&mut self) -> bool {
+        let showing = self.is_showing();
+        if let Some(opening) = self.opening.as_mut().filter(|_| showing) {
+            opening.skip();
+        }
+        showing
+    }
+
     fn pause(&mut self) {
+        self.pass_over();
         self.menu.pause();
         self.show_cursor();
     }
@@ -970,6 +1024,9 @@ impl App {
                 }
                 _ => {}
             }
+            return;
+        }
+        if self.pass_over() {
             return;
         }
         let ranked = self.menu.mode() == Mode::Ranked;
@@ -1068,11 +1125,11 @@ impl App {
             format!("phase={:?} place={place} level={:.0} leader={:.0}", race.phase(), game.level, race.racers[order[0]].distance)
         });
         println!(
-            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} kind={} waiting={:.0} rating={:.0} page={} team={} parked={} cars={} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2} {race}",
+            "frame time={:.2} s={:.1} d={:.2} kph={:.0} pace={:.0} lap={} last={:.3} view={:?} track={} sky={} device={:?} setup={} size={}x{} kind={} waiting={:.0} rating={:.0} opening={:.2} page={} team={} parked={} cars={} throttle={:.2}/{:.2} brake={:.2}/{:.2} steer={:.2}/{:.2} {race}",
             game.time, found.s, found.d, car.speed_kph(), pace * 3.6, game.timer.lap, game.timer.last.unwrap_or(0.0), game.view, game.track.id, renderer_time(&self.renderer),
             held.device, self.devices.prompt().map_or(0, |prompt| prompt.step),
             self.screen.as_ref().map_or(0, |s| s.config.width), self.screen.as_ref().map_or(0, |s| s.config.height),
-            game.race.as_ref().map_or("None".into(), |race| format!("{:?}", race.kind)), game.race.as_ref().and_then(|race| race.waiting()).unwrap_or(0.0), self.profile.rating.value,
+            game.race.as_ref().map_or("None".into(), |race| format!("{:?}", race.kind)), game.race.as_ref().and_then(|race| race.waiting()).unwrap_or(0.0), self.profile.rating.value, self.opening.as_ref().filter(|opening| !opening.is_over()).map_or(0.0, Opening::clock),
             self.menu.page().map_or("None".into(), |page| format!("{page:?}")), game.team, self.parked.map_or("None".into(), |(team, _)| team.to_string()), parade(game, self.launch.grid).len(),
             held.throttle, wanted.throttle, held.brake, wanted.brake, held.steer, wanted.steer,
         );
@@ -1168,6 +1225,8 @@ impl ApplicationHandler for App {
                     }
                 } else if let Some(command) = command {
                     self.obey(command);
+                } else {
+                    self.pass_over();
                 }
                 self.leave(events);
             }
@@ -1179,6 +1238,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.clicked = None,
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                self.pass_over();
                 if let Some((item, press)) = self.under_cursor() {
                     self.menu.point(item);
                     if let Some(press) = press {

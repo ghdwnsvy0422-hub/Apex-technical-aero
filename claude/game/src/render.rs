@@ -1,4 +1,5 @@
 use crate::assets::{self, Ink, Pixels, Sky};
+use crate::opening::Look;
 use crate::people::{Person, Skinned};
 use crate::troupe::{Troupe, Watched};
 use crate::cockpit::{self, Layout};
@@ -49,6 +50,7 @@ const NEAR: f32 = 0.1;
 const MAX_NEAR_TREES: usize = 2048;
 const SHADED_CARS: usize = 4;
 const TOP_SPEED: f32 = 90.0;
+const NIGHT_GRADE: f32 = 0.3;
 const INDOOR_EXPOSURE: f32 = 0.52;
 const USUAL_EXPOSURE: f32 = 0.95;
 const TALLEST: f32 = 28.0;
@@ -129,6 +131,7 @@ struct PostData {
     extra: Vec4,
     grade: Vec4,
     focus: Vec4,
+    cut: Vec4,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -183,6 +186,8 @@ pub struct Scene<'a> {
     pub own: bool,
     pub mirrors: bool,
     pub glass: Glass,
+    pub look: Look,
+    pub fresh: bool,
 }
 
 struct Draw {
@@ -1745,6 +1750,9 @@ impl Renderer {
     }
 
     pub fn render(&mut self, output: &TextureView, size: (u32, u32), scene: &Scene) {
+        if scene.fresh {
+            self.forget();
+        }
         let (width, height) = {
             let targets = self.targets.as_ref().expect("resize before render");
             (targets.width, targets.height)
@@ -1809,6 +1817,7 @@ impl Renderer {
             extra: Vec4::new(height as f32 * 0.5 / (camera.fov * 0.5).tan(), 1.0 / (self.settled + 1) as f32, self.effects.bits() as f32, phase),
             grade: Vec4::new(self.time.contrast, self.time.saturation, self.time.shimmer, scene.time % 64.0),
             focus: Vec4::new(scene.glass.distance, scene.glass.blur, 1.0 - (-(scene.time - self.clock).clamp(0.0, 0.1) * 2.2).exp(), indoors as u8 as f32),
+            cut: Vec4::new(scene.look.flash, scene.look.split, scene.look.dark, scene.look.grey * if self.time.lamps > 0.0 { NIGHT_GRADE } else { 1.0 }),
         };
         self.queue.write_buffer(&self.post_buffer, 0, bytemuck::bytes_of(&post));
         let particles = &scene.particles[..scene.particles.len().min(MAX_PARTICLES as usize)];

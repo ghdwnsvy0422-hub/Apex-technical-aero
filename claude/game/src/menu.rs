@@ -91,6 +91,10 @@ impl Circuit {
     }
 }
 
+pub fn circuit(id: &str) -> &'static Circuit {
+    circuits().iter().find(|circuit| circuit.id == id).unwrap_or(&circuits()[0])
+}
+
 pub fn circuits() -> &'static [Circuit] {
     static ALL: LazyLock<Vec<Circuit>> = LazyLock::new(|| BUNDLED.iter().filter_map(|(id, _)| Circuit::read(id)).collect());
     &ALL
@@ -126,6 +130,7 @@ pub struct Settings {
     pub miles: bool,
     pub frames: bool,
     pub shake: bool,
+    pub opening: bool,
     pub detail: bool,
     pub full: bool,
     pub field: u32,
@@ -164,6 +169,7 @@ impl Default for Settings {
             miles: false,
             frames: true,
             shake: true,
+            opening: true,
             detail: false,
             full: false,
             field: FIELD as u32,
@@ -202,7 +208,7 @@ impl Settings {
     }
 
     pub fn circuit(&self) -> &'static Circuit {
-        circuits().iter().find(|c| c.id == self.circuit).unwrap_or(&circuits()[0])
+        circuit(&self.circuit)
     }
 
     pub fn setup(&self) -> &Setup {
@@ -356,7 +362,7 @@ impl Page {
                 Item::Garage, Item::Go, Item::Back,
             ],
             Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Garage, Item::Go, Item::Back],
-            Page::Settings => &[Item::Full, Item::Quality, Item::Scale, Item::Field, Item::Units, Item::Frames, Item::Detail, Item::Shake, Item::Sound, Item::Aids, Item::Keys, Item::Back],
+            Page::Settings => &[Item::Full, Item::Quality, Item::Scale, Item::Field, Item::Units, Item::Frames, Item::Detail, Item::Shake, Item::Opening, Item::Sound, Item::Aids, Item::Keys, Item::Back],
             Page::Keys => &KEY_ROWS,
             Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Settings, Item::Leave],
             Page::Garage => &[
@@ -432,6 +438,7 @@ pub enum Item {
     Pack,
     Order,
     Shake,
+    Opening,
     Keys,
     Key(Action),
     Usual,
@@ -481,7 +488,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Opening | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
         )
     }
 
@@ -891,6 +898,7 @@ impl Menu {
             Item::Units => chosen.miles = !chosen.miles,
             Item::Frames => chosen.frames = !chosen.frames,
             Item::Shake => chosen.shake = !chosen.shake,
+            Item::Opening => chosen.opening = !chosen.opening,
             Item::Full => chosen.full = !chosen.full,
             Item::Field => chosen.field = stepped(chosen.field as usize, by * FIELD_STEP, FIELDS) as u32,
             Item::Detail => chosen.detail = !chosen.detail,

@@ -105,7 +105,7 @@ impl Shared {
     }
 
     pub fn score(&self, tune: Option<Tune>) {
-        self.tune.store(tune.map_or(0, |tune| tune as usize + 1), Relaxed);
+        self.tune.store(tune.map_or(0, |tune| tune.number() + 1), Relaxed);
     }
 
     pub fn mix(&self) -> Mix {
@@ -162,7 +162,7 @@ impl Player {
         let rung = self.shared.rung.load(Relaxed);
         let mix = self.shared.mix();
         let open = if self.shared.is_muted() || self.shared.away.load(Relaxed) { 0.0 } else { mix.master };
-        let tune = self.shared.tune.load(Relaxed).checked_sub(1).and_then(|k| Tune::ALL.get(k).copied());
+        let tune = self.shared.tune.load(Relaxed).checked_sub(1).and_then(Tune::at);
         self.band.add(tune, open * mix.music, frames);
         let loud = open * mix.effects;
         if std::mem::replace(&mut self.rung, rung) != rung {

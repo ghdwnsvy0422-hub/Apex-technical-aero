@@ -662,7 +662,7 @@ fn name_plates(team: &crate::teams::Team) -> [(String, [f32; 3]); 2] {
     std::array::from_fn(|k| (team.drivers.get(k).map_or(String::new(), |d| d.code.clone()), colour))
 }
 
-fn portrait(car: &Car, seat: (usize, usize), tyre: usize) -> CarView {
+pub(crate) fn portrait(car: &Car, seat: (usize, usize), tyre: usize) -> CarView {
     CarView {
         ghost: false,
         body: car.body_transform(),
