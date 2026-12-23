@@ -345,12 +345,22 @@ fn film(colour: vec3f) -> vec3f {
   v = agx_curve((v + 12.47393) / 16.5);
   let luma = dot(v, vec3f(0.2126, 0.7152, 0.0722));
   v = pow(max(v, vec3f(0.0)), vec3f(1.32));
-  v = max(mix(vec3f(pow(luma, 1.32)), v, 1.38), vec3f(0.0));
+  v = max(mix(vec3f(pow(luma, 1.32)), v, mix(0.92, 1.38, smoothstep(0.04, 0.34, luma))), vec3f(0.0));
   return pow(clamp(out * v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
 }
 
 fn exposed(uv: vec2f) -> vec3f {
   return textureSampleLevel(first, smooth_sampler, uv, 0.0).rgb;
+}
+
+fn blurred(uv: vec2f) -> vec3f {
+  let t = vec2f(9.0, 16.0) / 1000.0;
+  var total = vec3f(0.0);
+  for (var k = 0; k < 8; k++) {
+    let turn = f32(k) * 0.7854;
+    total += textureSampleLevel(second, smooth_sampler, uv + vec2f(cos(turn), sin(turn)) * t * select(1.0, 2.0, k % 2 == 1), 0.0).rgb;
+  }
+  return total / 48.0 * post.look.y;
 }
 
 fn ghosts(uv: vec2f) -> vec3f {
@@ -361,11 +371,11 @@ fn ghosts(uv: vec2f) -> vec3f {
   for (var i = 0; i < 4; i++) {
     let at = uv + across * reach[i];
     let edge = smoothstep(0.75, 0.2, length(at - 0.5));
-    let c = textureSampleLevel(second, smooth_sampler, at, 0.0).rgb / 6.0 * post.look.y;
+    let c = blurred(at);
     total += max(c - 7.0, vec3f(0.0)) * tints[i] * edge;
   }
   let ring = uv + normalize(across + 1e-5) * 0.42;
-  let halo = textureSampleLevel(second, smooth_sampler, ring, 0.0).rgb / 6.0 * post.look.y;
+  let halo = blurred(ring);
   total += max(halo - 8.0, vec3f(0.0)) * vec3f(0.7, 0.8, 1.0) * smoothstep(0.7, 0.3, length(ring - 0.5)) * 0.6;
   return min(total * 0.006, vec3f(0.06)) / post.look.y;
 }

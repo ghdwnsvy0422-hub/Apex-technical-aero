@@ -60,31 +60,71 @@ fn everyone_slows_down_together_while_the_race_is_neutral() {
     assert!(worst < 1.12, "{worst}");
 }
 
-#[test]
-fn a_driver_who_ignores_the_slow_speed_is_penalised_once_and_a_careful_one_is_not() {
+fn neutral_drive(share: Option<f32>) -> (f32, Vec<Verdict>) {
     let track = Track::named("bahrain").unwrap();
-    for careful in [false, true] {
-        let mut race = broken_down(&track, 4, Some(0), 4, 3, 1.3);
-        let pace = apex::rival::Pace::new(&track, 90.0);
-        let mut driver = apex::rival::Rival::new(std::sync::Arc::new(pace), 1);
-        let (mut seen, mut verdicts) = (0.0, 0);
-        while race.phase() != Phase::Over && (seen == 0.0 || race.neutral().is_some()) {
-            let mut controls = driver.alone(&race.racers[0].car, &track);
-            if let Some(limit) = race.allowed(race.racers[0].s).filter(|_| careful) {
-                if race.racers[0].car.velocity.length() > limit * 0.98 {
-                    (controls.throttle, controls.brake) = (0.0, 0.5);
-                }
-            }
-            let before = race.racers[0].conduct.penalty;
-            race.step(&track, controls);
-            seen += if race.neutral().is_some() { TICK } else { 0.0 };
-            if race.racers[0].conduct.penalty > before {
-                assert_eq!(race.racers[0].conduct.last.unwrap().0, Verdict::TooFast);
-                verdicts += 1;
+    let mut race = broken_down(&track, 4, Some(0), 4, 3, 1.3);
+    let pace = apex::rival::Pace::new(&track, 90.0);
+    let mut driver = apex::rival::Rival::new(std::sync::Arc::new(pace), 1);
+    let (mut seen, mut verdicts) = (0.0, Vec::new());
+    while race.phase() != Phase::Over && (seen == 0.0 || race.neutral().is_some()) {
+        let mut controls = driver.alone(&race.racers[0].car, &track);
+        if let Some((limit, share)) = race.allowed(race.racers[0].s).zip(share) {
+            let over = race.racers[0].car.velocity.length() - limit * share;
+            if over > -0.5 {
+                (controls.throttle, controls.brake) = (0.0, (over * 0.5).clamp(0.0, 1.0));
             }
         }
-        assert!(seen > 20.0);
-        assert_eq!(race.racers[0].conduct.penalty, if careful { 0.0 } else { PENALTY }, "{careful} {verdicts}");
+        let before = race.racers[0].conduct.penalty;
+        race.step(&track, controls);
+        seen += if race.neutral().is_some() { TICK } else { 0.0 };
+        if race.racers[0].conduct.penalty > before {
+            verdicts.push(race.racers[0].conduct.last.unwrap().0);
+        }
+    }
+    assert!(seen > 20.0);
+    (race.racers[0].conduct.penalty, verdicts)
+}
+
+#[test]
+fn ignoring_the_slow_speed_costs_more_than_it_gains() {
+    let (careful, told) = neutral_drive(Some(0.98));
+    assert_eq!(careful, 0.0, "{told:?}");
+    let (greedy, told) = neutral_drive(Some(1.06));
+    assert!(greedy >= PENALTY, "{greedy} {told:?}");
+    let (careless, told) = neutral_drive(None);
+    assert!(careless > PENALTY + 10.0, "{careless}");
+    assert!(told.iter().all(|verdict| matches!(verdict, Verdict::TooFast(_))), "{told:?}");
+    assert_eq!(*told.last().unwrap(), Verdict::TooFast(careless as u32));
+}
+
+#[test]
+fn passing_a_healthy_car_in_a_neutral_race_is_penalised_even_at_the_allowed_speed() {
+    let track = Track::named("monza").unwrap();
+    for (closing, expected) in [(1.0, true), (0.75, false)] {
+        let mut race = broken_down(&track, 4, Some(0), 5, 3, 1.02);
+        while race.neutral().is_none_or(|left| left > 30.0) {
+            race.step(&track, Controls::default());
+            assert!(race.phase() != Phase::Over, "{:?} {:?}", race.fate(), race.racers.iter().map(|racer| racer.distance / track.length).collect::<Vec<_>>());
+        }
+        let at = 180.0;
+        let limit = race.allowed(at).unwrap();
+        let slower = limit * 0.88 * closing;
+        for (k, (s, d, speed)) in [(0, (at, 3.0, limit)), (1, (at + 7.0, -3.0, slower)), (3, (at + 900.0, 0.0, limit))] {
+            let racer = &mut race.racers[k];
+            racer.put(&track, s, d);
+            racer.car.roll(speed);
+            (racer.s, racer.d, racer.distance) = (s, d, track.length * 2.0 + s);
+            racer.conduct.penalty = 0.0;
+        }
+        for _ in 0..(4.0 / TICK) as usize {
+            race.racers[1].car.roll(slower);
+            let own = limit.min(race.allowed(race.racers[0].s).unwrap()) * 0.99;
+            race.racers[0].car.roll(own);
+            race.step(&track, Controls::default());
+        }
+        assert!(race.racers[0].distance > race.racers[1].distance);
+        let told = race.racers[0].conduct.last.map(|(verdict, _)| verdict);
+        assert_eq!(told == Some(Verdict::PassedUnderYellow), expected, "{closing} {told:?} {}", race.racers[0].conduct.penalty);
     }
 }
 

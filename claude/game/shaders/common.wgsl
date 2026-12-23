@@ -208,7 +208,7 @@ fn lamp_cell(world: vec3f) -> u32 {
 }
 
 fn lamp_strength(lamp: Lamp, toward: vec3f, distance: f32) -> vec3f {
-  let beam = smoothstep(-0.05, 0.80, dot(-toward, lamp.aim.xyz));
+  let beam = smoothstep(mix(-0.05, 0.34, lamp.colour.w), mix(0.80, 0.98, lamp.colour.w), dot(-toward, lamp.aim.xyz));
   let near = distance / lamp.place.w;
   let window = max(1.0 - near * near * near * near, 0.0);
   let far = distance / 22.0;

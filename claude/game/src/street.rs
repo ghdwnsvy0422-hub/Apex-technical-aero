@@ -14,9 +14,9 @@ const CELL: f32 = 160.0;
 const FINE_CELL: f32 = 60.0;
 const FINE_REACH: f32 = 170.0;
 const PLAIN_FROM: f32 = 150.0;
-const CROWD_FROM: f32 = 45.0;
+const CROWD_FROM: f32 = 35.0;
 const CROWD_REACH: f32 = 500.0;
-const CROWD_CELL: f32 = 25.0;
+const CROWD_CELL: f32 = 16.0;
 const STOREY: f32 = 3.1;
 const BAY: f32 = 3.3;
 const AVENUE_GAP: f32 = 24.0;
@@ -168,9 +168,9 @@ impl Builder<'_> {
         distant(self.cell(p, CROWD_CELL, Grain::Crowd), frame, &who, pose.hips.y < 0.3);
     }
 
-    pub(crate) fn fan(&mut self, frame: Frame, who: Who, pose: f32) {
+    pub(crate) fn fan(&mut self, frame: Frame, who: Who, pose: f32, front: bool) {
         let p = flat(frame.origin);
-        fan(self.cell(p, CROWD_CELL, Grain::People), frame, &who, pose);
+        fan(self.cell(p, CROWD_CELL, Grain::People), frame, &who, pose, front);
         distant(self.cell(p, CROWD_CELL, Grain::Crowd), frame, &who, true);
     }
 

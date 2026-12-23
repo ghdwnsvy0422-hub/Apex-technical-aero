@@ -61,7 +61,7 @@ impl Law {
         let pairs = |n: f32| n * (n - 1.0) * 0.5;
         let single = pairs(NEVER_STOPPING) / pairs(laps);
         let worst = FRESH[1] * stretch + FADING[1] * single * (laps - 0.5);
-        let scale = (stop / USUAL_STOP).min((ladder.lap(WORN_OUT) - ladder.lap(1.0)) / worst);
+        let scale = (stop / USUAL_STOP).min(1.0).min((ladder.lap(WORN_OUT) - ladder.lap(1.0)) / worst);
         let best = ladder.lap(1.0);
         Law {
             fresh: FRESH.map(|loss| loss * scale * stretch),

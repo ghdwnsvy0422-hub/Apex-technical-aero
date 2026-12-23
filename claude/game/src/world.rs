@@ -1,4 +1,5 @@
 use crate::overpass::BANKED;
+use crate::render::CarView;
 use crate::marks::Marks;
 use crate::mesh::{Bounds, GroundVertex};
 use crate::track::{mix, smoothstep, value_noise, Track, KERB_WIDTH, STRIP};
@@ -41,6 +42,14 @@ pub struct World {
     pub lamps: Vec<crate::light::Lamp>,
     pub hall: (Chunk<crate::mesh::Vertex>, Vec<crate::light::Lamp>),
     pub berths: Vec<crate::street::Berth>,
+    pub bays: Vec<CarView>,
+}
+
+const PARKED_REACH: f32 = 95.0;
+
+pub fn parked(bays: &[CarView], out: &[CarView], eye: Vec3) -> Vec<CarView> {
+    let away = |car: &CarView| out.iter().all(|other| other.ghost || (other.team, other.driver) != (car.team, car.driver));
+    bays.iter().filter(|car| car.body.w_axis.truncate().distance(eye) < PARKED_REACH && away(car)).copied().collect()
 }
 
 pub struct Random(u64);
@@ -67,7 +76,7 @@ impl World {
     pub fn build(track: &Track) -> World {
         let mut ground = road_strip(track);
         ground.extend(if track.city.is_some() { crate::shore::ground(track) } else { terrain(track) });
-        let (mut props, mut lamps, footings) = crate::props::build(track);
+        let (mut props, mut lamps, footings, bays) = crate::props::build(track);
         let mut berths = Vec::new();
         if let Some(city) = &track.city {
             let street = crate::street::build(track, city, &footings);
@@ -87,6 +96,7 @@ impl World {
             lamps,
             hall: crate::hall::build(track),
             berths,
+            bays,
             trees: if let Some(city) = &track.city { crate::street::trees(track, city) } else { trees(track) },
             grass: if track.street { Vec::new() } else { grass(track) },
         }
@@ -357,11 +367,13 @@ fn tree(place: [f32; 3], firs: f32, old: f32, random: &mut Random) -> Plant {
     let (kind, size) = if conifer && pick < 0.85 {
         ((random.next() * 3.0).floor(), random.range(0.85, 1.35))
     } else if pick < 0.55 {
-        (3.0, random.range(0.55, 0.95))
+        (3.0, random.range(0.60, 1.00))
     } else if pick < 0.82 {
-        (4.0, random.range(1.6, 2.5))
+        (3.0, random.range(0.38, 0.62))
+    } else if pick < 0.92 {
+        (4.0, random.range(0.85, 1.25))
     } else {
-        (5.0, random.range(1.2, 2.2))
+        (5.0, random.range(0.95, 1.40))
     };
     planted(place, kind, size * (1.0 + 0.5 * old), random)
 }
@@ -454,8 +466,8 @@ fn grass(track: &Track) -> Vec<PlantPatch> {
             continue;
         }
         let bare = sample.kerb[side] > 0.05;
-        let start = if bare { kerb + 1.45 } else { track.half_width + 0.25 };
-        let a = start + random.next().powf(1.5) * 13.0;
+        let start = if bare { kerb + 1.45 } else { track.half_width + 0.06 };
+        let a = start + random.next().powf(1.9) * 13.0;
         let (_, surface) = track.profile(&sample, sign * a);
         if surface != crate::track::Surface::Grass || (a - sample.barrier[side]).abs() < 0.12 {
             continue;
@@ -474,7 +486,7 @@ fn grass(track: &Track) -> Vec<PlantPatch> {
         let trimmed = if a < sample.barrier[side] - 0.35 { 1.0 } else { 2.4 };
         plants.push(Plant {
             pos: [p.x, height + 0.015, p.z],
-            size: random.range(0.045, 0.085) * trimmed,
+            size: random.range(0.040, 0.075) * trimmed,
             kind: random.next(),
             turn: random.next() * std::f32::consts::TAU,
             tint: random.next(),

@@ -4,7 +4,9 @@ use std::cmp::Reverse;
 
 pub const POINTS: [u32; 10] = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 pub const LENGTHS: [u32; 4] = [5, 8, 12, 24];
-pub const PRIZES: [u32; 3] = [600, 400, 250];
+pub const SHARES: [u32; 4] = [10, 25, 50, 100];
+const PRIZES: [u32; 3] = [120, 80, 50];
+const SHORTEST: u32 = 3;
 const INVENTED: usize = 1;
 
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
@@ -14,12 +16,26 @@ pub struct Round {
     pub finished: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Terms {
+    pub level: f32,
+    pub share: u32,
+}
+
+impl Default for Terms {
+    fn default() -> Terms {
+        Terms { level: 60.0, share: SHARES[0] }
+    }
+}
+
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Championship {
     pub team: usize,
     pub driver: usize,
     pub cars: usize,
+    pub terms: Terms,
     pub circuits: Vec<String>,
     pub rounds: Vec<Round>,
 }
@@ -29,11 +45,11 @@ fn earned(place: usize, round: &Round) -> u32 {
 }
 
 impl Championship {
-    pub fn new(team: usize, driver: usize, cars: usize, length: u32) -> Championship {
+    pub fn new(team: usize, driver: usize, cars: usize, length: u32, terms: Terms) -> Championship {
         let real = BUNDLED.len() - INVENTED;
         let length = (length as usize).clamp(2, real);
         let circuits = (0..length).map(|k| BUNDLED[INVENTED + (k * (real - 1) + (length - 1) / 2) / (length - 1)].0.to_string()).collect();
-        Championship { team, driver, cars, circuits, rounds: Vec::new() }
+        Championship { team, driver, cars, terms, circuits, rounds: Vec::new() }
     }
 
     pub fn own(&self) -> usize {
@@ -97,8 +113,16 @@ impl Championship {
         self.drivers().iter().position(|(seat, _)| *seat == self.own()).map_or(1, |at| at + 1)
     }
 
+    pub fn laps(&self, whole: u32) -> u32 {
+        ((whole * self.terms.share + 50) / 100).max(SHORTEST).min(whole)
+    }
+
+    pub fn champion(&self) -> Option<usize> {
+        self.drivers().first().map(|(seat, _)| *seat).filter(|_| self.is_over())
+    }
+
     pub fn prize(&self) -> u32 {
-        PRIZES.get(self.standing() - 1).copied().filter(|_| self.is_over()).unwrap_or(0)
+        PRIZES.get(self.standing() - 1).map_or(0, |prize| prize * self.rounds.len() as u32 * self.is_over() as u32)
     }
 }
 

@@ -113,13 +113,13 @@ impl Builder<'_> {
                 for y in [0.35, 0.75, 1.15] {
                     mesh.rod(place(s, back, top + y), place(e, back, top + y), 0.022, 5, m::STEEL);
                 }
-                for (k, [there, tone, shade]) in spots.into_iter().enumerate() {
+                for (k, [there, tone, shade]) in spots.iter().copied().enumerate() {
                     let (row, seat) = (k / 11, k % 11);
                     if there > 0.90 || seat == 5 {
                         continue;
                     }
                     let at = place(s + 0.35 + seat as f32 * SEAT_GAP, row as f32 * TREAD + 0.55, LOWEST + row as f32 * RISE + 0.42);
-                    self.fan(Frame { origin: at, right: sample.right * sign, back: -sample.tangent }, Who::public(tone, shade), (tone * 5.7 + shade).fract());
+                    self.fan(Frame { origin: at, right: sample.right * sign, back: -sample.tangent }, Who::public(tone, shade), (tone * 5.7 + shade).fract(), row < 2 || spots[k - 11][0] > 0.90);
                 }
             }
         }

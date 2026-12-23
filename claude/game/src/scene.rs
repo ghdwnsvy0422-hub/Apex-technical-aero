@@ -10,6 +10,8 @@ macro_rules! scenes {
     ($($id:literal),* $(,)?) => { [$(($id, include_str!(concat!("../data/scenes/", $id, ".json")))),*] };
 }
 
+const GROUNDS: f32 = 160.0;
+const OFFICE: f32 = 9.0;
 const BUNDLED: [(&str, &str); 17] = scenes!(
     "melbourne", "shanghai", "suzuka", "bahrain", "montreal", "barcelona", "spielberg", "silverstone", "spa", "budapest", "zandvoort", "monza", "austin", "mexico", "interlagos", "lusail", "yas_marina",
 );
@@ -122,12 +124,20 @@ impl Scene {
             .into_iter()
             .filter_map(|plot| {
                 let ring = ring(plot.ring);
+                let mut away = f32::MAX;
                 let feet = ring.iter().map(|p| {
                     let (land, nearest) = track.terrain_height(p.x, p.y);
+                    away = away.min(nearest);
                     scene.shaped(*p, land, nearest)
                 });
                 let (low, high) = feet.fold((f32::MAX, f32::MIN), |(low, high), y| (low.min(y), high.max(y)));
-                Block::new(ring, [low, high, plot.tall], plot.look)
+                let flats = matches!(plot.look, Look::Old | Look::Balconies);
+                let look = match () {
+                    _ if !flats || away > GROUNDS && track.sand() < 0.5 => plot.look,
+                    _ if plot.tall > OFFICE => Look::Glass,
+                    _ => Look::Hall,
+                };
+                Block::new(ring, [low, high, plot.tall], look)
             })
             .collect();
         scene.town = City::settlement(blocks);

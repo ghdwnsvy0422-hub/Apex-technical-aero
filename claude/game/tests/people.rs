@@ -1,5 +1,5 @@
 use apex::mesh::{Frame, Mesh};
-use apex::people::{distant, figure, reach, Head, Pose, Who};
+use apex::people::{distant, fan, figure, reach, Head, Pose, Who};
 use glam::Vec3;
 
 const FRAME: Frame = Frame { origin: Vec3::ZERO, right: Vec3::X, back: Vec3::Z };
@@ -122,6 +122,74 @@ fn neighbouring_faces_of_a_person_never_turn_opposite_ways() {
             let mut seen = std::collections::HashSet::new();
             let torn = mesh.indices.chunks(3).flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).filter(|edge| !seen.insert(*edge)).count();
             assert_eq!(torn, 0, "{head:?}");
+        }
+    }
+}
+
+fn holes(mesh: &Mesh) -> usize {
+    let place = |i: u32| mesh.vertices[i as usize].pos.map(|x| (x * 20_000.0).round() as i32);
+    let mut edges = std::collections::HashMap::new();
+    for t in mesh.indices.chunks(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let (a, b) = (place(a), place(b));
+            if a != b {
+                *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+            }
+        }
+    }
+    edges.values().filter(|count| **count % 2 == 1).count()
+}
+
+#[test]
+fn a_person_has_no_holes_even_from_far() {
+    for who in [Who { fine: false, ..PUBLIC }, Who::crew(0.4, 3.0), Who::crew(0.8, 3.0)] {
+        for pose in [Pose::standing(0.1), Pose::seated(), Pose::working(0.4)] {
+            assert_eq!(holes(&of(&pose, &who).0), 0, "{who:?}");
+        }
+    }
+    for k in 0..20 {
+        let mut mesh = Mesh::default();
+        fan(&mut mesh, FRAME, &PUBLIC, k as f32 / 20.0, k % 2 == 0);
+        assert_eq!(holes(&mesh), 0, "{k}");
+    }
+}
+
+#[test]
+fn a_seated_fan_has_legs_and_hands_and_does_one_of_many_things() {
+    let mut poses = std::collections::BTreeSet::new();
+    for k in 0..20 {
+        let mut mesh = Mesh::default();
+        fan(&mut mesh, FRAME, &PUBLIC, (k as f32 + 0.5) / 20.0, true);
+        let low = mesh.vertices.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min);
+        assert!((-0.46..-0.36).contains(&low), "{low}");
+        assert!(mesh.indices.len() / 3 < 460, "{}", mesh.indices.len() / 3);
+        let hands = parts(&mesh, 1).into_iter().filter(|p| p.y < 0.5 || p.z.abs() > 0.12 || p.x < -0.2);
+        let sum = hands.fold(Vec3::ZERO, |sum, p| sum + p);
+        poses.insert((sum * 0.5).round().to_array().map(|x| x as i32));
+    }
+    assert!(poses.len() >= 6, "{poses:?}");
+}
+
+#[test]
+fn the_legs_of_a_distant_person_reach_the_ground_with_full_width() {
+    let mut mesh = Mesh::default();
+    distant(&mut mesh, FRAME, &PUBLIC, false);
+    let feet: Vec<Vec3> = parts(&mesh, 2).into_iter().filter(|p| p.y.abs() < 0.02).collect();
+    let wide = feet.iter().map(|p| p.z).fold(0.0, f32::max) - feet.iter().map(|p| p.z).fold(0.0, f32::min);
+    assert!(wide > 0.24, "{wide}");
+}
+
+#[test]
+fn a_fan_behind_others_costs_half_and_looks_the_same_from_the_front() {
+    for k in 0..20 {
+        let (mut full, mut plain) = (Mesh::default(), Mesh::default());
+        fan(&mut full, FRAME, &PUBLIC, k as f32 / 20.0, true);
+        fan(&mut plain, FRAME, &PUBLIC, k as f32 / 20.0, false);
+        assert!(plain.indices.len() / 3 < 210, "{}", plain.indices.len() / 3);
+        for part in [0, 1, 3] {
+            let reach = |mesh: &Mesh| parts(mesh, part).into_iter().fold((Vec3::MAX, Vec3::MIN), |(low, high), p| (low.min(p), high.max(p)));
+            let (a, b) = (reach(&full), reach(&plain));
+            assert!((a.0 - b.0).abs().max_element() < 0.05 && (a.1 - b.1).abs().max_element() < 0.05, "{k} {part} {a:?} {b:?}");
         }
     }
 }

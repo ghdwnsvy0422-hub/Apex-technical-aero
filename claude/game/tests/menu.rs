@@ -57,7 +57,7 @@ fn raced() -> Profile {
         }
     }
     profile.rating.value = 2088.0;
-    let mut season = Championship::new(3, 1, 22, 24);
+    let mut season = Championship::new(3, 1, 22, 24, Default::default());
     while let Some(circuit) = season.next().map(String::from) {
         season.score(&circuit, &(0..22).collect::<Vec<_>>(), 22);
     }

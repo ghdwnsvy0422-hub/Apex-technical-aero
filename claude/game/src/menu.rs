@@ -1,6 +1,6 @@
 use crate::course::{Course, BUNDLED, SPACING};
 use crate::assist::Aids;
-use crate::championship::{Championship, LENGTHS};
+use crate::championship::{Championship, LENGTHS, SHARES};
 use crate::cockpit::FIELD;
 use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{CIRCUIT, LESSONS};
@@ -106,6 +106,7 @@ pub struct Settings {
     pub cars: usize,
     pub laps: u32,
     pub rounds: u32,
+    pub distance: u32,
     pub time: String,
     pub quality: String,
     pub qualifying: bool,
@@ -142,6 +143,7 @@ impl Default for Settings {
             cars: 8,
             laps: 5,
             rounds: LENGTHS[1],
+            distance: SHARES[0],
             time: "day".into(),
             quality: "high".into(),
             qualifying: true,
@@ -338,8 +340,8 @@ impl Page {
             Page::Pause if matches!(mode, Mode::School(_)) => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
             Page::Pause if mode == Mode::Season => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
             Page::Result if mode == Mode::Season => &[Item::Season, Item::Leave],
-            Page::Season => &[Item::Level, Item::Laps, Item::Qualifying, Item::Tyre, Item::Garage, Item::Go, Item::Fresh, Item::Back],
-            Page::Founding => &[Item::Team, Item::Driver, Item::Cars, Item::Rounds, Item::Go, Item::Back],
+            Page::Season => &[Item::Qualifying, Item::Tyre, Item::Garage, Item::Go, Item::Fresh, Item::Back],
+            Page::Founding => &[Item::Team, Item::Driver, Item::Level, Item::Cars, Item::Rounds, Item::Distance, Item::Go, Item::Back],
             Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Leave],
             Page::School => &[Item::Lesson(0), Item::Lesson(1), Item::Lesson(2), Item::Lesson(LESSONS), Item::Back],
             Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Ready, Item::Back],
@@ -441,6 +443,7 @@ pub enum Item {
     Wheel,
     Season,
     Rounds,
+    Distance,
     Fresh,
 }
 
@@ -475,13 +478,13 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
         )
     }
 
     fn is_option(self) -> bool {
         use Item::*;
-        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Qualifying | Kind | Goods | Pack | Rounds)
+        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Qualifying | Kind | Goods | Pack | Rounds | Distance)
     }
 }
 
@@ -859,6 +862,7 @@ impl Menu {
             Item::Effects => louder(&mut chosen.effects),
             Item::Crowd => louder(&mut chosen.crowd),
             Item::Rounds => chosen.rounds = LENGTHS[turned(LENGTHS.iter().position(|known| *known == chosen.rounds).unwrap_or(0), LENGTHS.len(), by)],
+            Item::Distance => chosen.distance = SHARES[turned(SHARES.iter().position(|known| *known == chosen.distance).unwrap_or(0), SHARES.len(), by)],
             Item::Qualifying => chosen.qualifying = !chosen.qualifying,
             Item::Slot => chosen.slot = turned(chosen.slot, chosen.kit.setups.len(), by),
             Item::Aero => part(&mut chosen.kit.setups[chosen.slot].aero),

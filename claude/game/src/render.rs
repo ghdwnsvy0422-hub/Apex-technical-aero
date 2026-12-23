@@ -34,6 +34,7 @@ const CASCADE_ENDS: [f32; 4] = [0.0, 26.0, 130.0, 520.0];
 const CAR_RADIUS: f32 = 3.1;
 const OBJECT_STRIDE: u64 = 256;
 const MAX_OBJECTS: u64 = 256;
+const LEAP: f32 = 8.0;
 const PARTS_PER_CAR: usize = 10;
 const COCKPIT: usize = 1000;
 const SIMPLER: usize = 10000;
@@ -347,6 +348,7 @@ pub struct Renderer {
     prop_spans: Vec<Span>,
     car_spans: HashMap<usize, Span>,
     workshop: Workshop<Vec<(usize, Span)>>,
+    bays: Vec<CarView>,
     spoiled: Vec<usize>,
     season: Season,
     trees: Plants,
@@ -1324,6 +1326,7 @@ impl Renderer {
             ground_spans: world.ground.iter().map(|chunk| ground_span(&device, chunk)).collect(),
             prop_spans: world.props.iter().chain([&world.hall.0]).filter(|_| !quality.bare).map(|c| Span { from: c.from, reach: c.reach, ..object_span(&device, &c.vertices, &c.indices, c.bounds) }).collect(),
             car_spans,
+            bays: world.bays.clone(),
             workshop,
             spoiled: Vec::new(),
             season,
@@ -1543,6 +1546,10 @@ impl Renderer {
         self.quality.bare || cars.iter().all(|car| self.car_spans.contains_key(&(4 + car.team)))
     }
 
+    pub fn parked(&self, out: &[CarView], eye: Vec3) -> Vec<CarView> {
+        if self.quality.bare { Vec::new() } else { crate::world::parked(&self.bays, out, eye) }
+    }
+
     pub fn load_bodies(&mut self, cars: &[CarView]) {
         for car in cars {
             if !self.has_bodies(&[*car]) {
@@ -1588,7 +1595,7 @@ impl Renderer {
         };
         write(0, Mat4::IDENTITY, Mat4::IDENTITY, Vec4::ZERO, Vec4::ZERO, [Vec4::ZERO; 2]);
         for (index, car) in cars.iter().take((MAX_OBJECTS as usize - 1) / PARTS_PER_CAR).enumerate() {
-            let old_body = self.previous_objects.get(matrices.len()).copied().unwrap_or(car.body);
+            let old_body = self.previous_objects.get(matrices.len()).copied().filter(|old| old.w_axis.distance(car.body.w_axis) < LEAP).unwrap_or(car.body);
             let centre = car.body.transform_point3(Vec3::new(0.0, 0.5, 0.0));
             let bounds = Bounds { low: centre - Vec3::splat(3.6), high: centre + Vec3::splat(3.6) };
             let first = index == 0;

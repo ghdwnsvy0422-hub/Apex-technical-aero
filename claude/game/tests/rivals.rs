@@ -1,5 +1,5 @@
 use apex::driver::{autopilot, LapTimer};
-use apex::rival::{Pace, Rival, HARDEST};
+use apex::rival::{Near, Pace, Rival, HARDEST};
 use apex::sim::{Car, Controls, TICK};
 use apex::track::Track;
 use std::sync::Arc;
@@ -71,7 +71,7 @@ fn every_step_of_difficulty_is_worth_the_same_time() {
             .map(|k| {
                 Box::new(move || {
                     let track = Track::named(id).unwrap();
-                    rival_run(&track, k as f32 * 25.0, 0, 2).laps[1]
+                    rival_run(&track, k as f32 * 25.0, 0, 4).laps[1..].iter().copied().fold(f32::MAX, f32::min)
                 }) as Box<dyn Fn() -> f32 + Send + Sync>
             })
             .collect();
@@ -148,4 +148,53 @@ fn a_much_faster_rival_comes_through_the_field() {
     let places = together(jobs.into());
     println!("{places:?}");
     assert!(places.iter().sum::<usize>() <= 26 && places.iter().filter(|place| **place == 1).count() >= 3, "{places:?}");
+}
+
+#[test]
+fn rivals_run_wide_now_and_then_and_more_often_under_pressure() {
+    let track = Track::named("bahrain").unwrap();
+    let slips = |level: f32, pressed: bool| {
+        let pace = Arc::new(Pace::new(&track, level));
+        (0..12u32)
+            .map(|seed| {
+                let mut rival = Rival::new(pace.clone(), seed * 7919 + 3);
+                let mut car = Car::on_grid(&track, 10.0, 0.0);
+                let (mut count, mut before) = (0, false);
+                for _ in 0..(110.0 / TICK) as usize {
+                    let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+                    let speed = car.velocity.length();
+                    let own = Near { s: place.s, d: place.d, speed, drift: 0.0, distance: place.s };
+                    let chaser = Near { s: place.s - speed * 0.4, distance: place.s - speed * 0.4, ..own };
+                    let near = [own, chaser];
+                    car.controls = rival.drive(&car, &track, &near[..1 + pressed as usize], 0);
+                    car.step(&track);
+                    let now = rival.has_slipped();
+                    count += (now && !before) as u32;
+                    before = now;
+                }
+                count
+            })
+            .sum::<u32>()
+    };
+    let counts = [slips(90.0, false), slips(30.0, false), slips(30.0, true)];
+    println!("{counts:?}");
+    assert!(counts[0] <= 3 && counts[1] > counts[0] && counts[2] > counts[1] && counts[2] < 24, "{counts:?}");
+}
+
+#[test]
+fn starting_first_does_not_settle_the_race() {
+    let jobs = [("monza", 1), ("silverstone", 2), ("bahrain", 1), ("austin", 1), ("spa", 3), ("shanghai", 2), ("montreal", 3), ("suzuka", 3), ("monza", 2), ("austin", 2)].map(|(id, seed)| {
+        Box::new(move || {
+            let track = Track::named(id).unwrap();
+            let mut race = apex::race::Race::new(&track, 8, None, 60.0, 5, seed);
+            while race.phase() != apex::race::Phase::Over {
+                race.step(&track, Controls::default());
+            }
+            (id, race.order()[0])
+        }) as Box<dyn Fn() -> (&'static str, usize) + Send + Sync>
+    });
+    let results = together(jobs.into());
+    let held = results.iter().filter(|(_, winner)| *winner == 0).count();
+    println!("{results:?}");
+    assert!((3..=8).contains(&held), "{results:?}");
 }

@@ -17,7 +17,7 @@ use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
 use crate::track::Track;
 use crate::tyres::Compound;
-use glam::{Mat4, Quat, Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -76,6 +76,7 @@ pub struct Game {
     pub time: f32,
     pub race: Option<Race>,
     pub level: f32,
+    easiest: f32,
     pub setup: Setup,
     pub aids: Aids,
     after: Option<u32>,
@@ -126,6 +127,7 @@ impl Game {
             lag: Vec3::ZERO,
             race: None,
             level: 60.0,
+            easiest: 60.0,
             setup: Setup::default(),
             aids: Aids::default(),
             after: None,
@@ -170,7 +172,7 @@ impl Game {
 
     pub fn line_up(&mut self, count: usize, level: f32, laps: u32, seed: u32) {
         let race = Race::new(&self.track, count, Some(count - 1), level, laps, seed);
-        self.level = level;
+        (self.level, self.easiest) = (level, level);
         let teams = Season::load().map(|season| season.teams).unwrap_or_default();
         self.names = teams.iter().map(name_plates).collect();
         self.ranks = teams.iter().map(|team| std::array::from_fn(|k| team.drivers.get(k).map_or(0.0, |driver| driver.rank as f32))).collect();
@@ -214,7 +216,13 @@ impl Game {
         }
         let player = race.player?;
         let place = race.order().iter().position(|k| *k == player)? + 1;
-        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best, laps: race.laps, level: self.level, beaten: race.beaten() })
+        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best, laps: race.laps, level: self.easiest, beaten: race.beaten() })
+    }
+
+    pub fn settle(&mut self) -> bool {
+        let Some(race) = self.race.as_mut().filter(|race| !self.counted && race.kind == Kind::Race && race.is_done()) else { return false };
+        race.conclude(&self.track);
+        true
     }
 
     pub fn abandoned(&self, of: usize) -> Outcome {
@@ -263,6 +271,7 @@ impl Game {
 
     pub fn set_level(&mut self, level: f32) {
         self.level = level;
+        self.easiest = self.easiest.min(level);
         if let Some(race) = &mut self.race {
             race.set_difficulty(level);
         }
@@ -361,7 +370,7 @@ impl Game {
     pub fn seats(&self) -> (Vec<usize>, usize) {
         let Some(race) = &self.race else { return (Vec::new(), 0) };
         let order = race.order().into_iter().map(|k| self.seat(k)).map(|(team, driver)| team * 2 + driver).collect();
-        (order, race.racers.iter().filter(|racer| !racer.retired).count())
+        (order, race.classified(self.track.length))
     }
 
     pub fn seat(&self, racer: usize) -> (usize, usize) {
@@ -369,6 +378,10 @@ impl Game {
     }
 
     fn seat_from(&self, racer: usize, player: usize) -> (usize, usize) {
+        if self.formed {
+            let place = (player + 22 - racer) % 22;
+            return ((self.team + place / 2 * 4) % 11, (self.driver + place) % 2);
+        }
         let mine = self.team * 2 + self.driver;
         let ahead = (racer + 22 - player) % 22;
         let seat = (mine + ahead * 5) % 22;
@@ -533,11 +546,8 @@ impl Game {
         self.spray.emit(&self.car, self.safe, &mut self.particles, dt);
         update_particles(&mut self.particles, Vec3::new(1.4, 0.0, 0.6), dt);
         let speed = self.car.velocity.length();
-        let along = if speed > 6.0 {
-            (self.car.forward() * 0.65 + self.car.velocity / speed * 0.35).normalize()
-        } else {
-            self.car.forward()
-        };
+        let drawn = 0.35 * crate::track::smoothstep(5.0, 12.0, speed);
+        let along = self.car.forward().lerp(self.car.velocity / speed.max(1.0), drawn).normalize();
         self.heading = self.heading.lerp(along, 1.0 - (-dt * 7.5).exp()).normalize();
         self.lag = self.lag.lerp(self.car.acceleration * 0.011, 1.0 - (-dt * 5.0).exp());
     }
@@ -592,7 +602,7 @@ impl Game {
                 let shake = Vec3::new((self.time * 71.0).sin(), (self.time * 93.0).sin(), 0.0) * harsh * 0.006;
                 Camera {
                     eye: origin - flat * (5.35 + speed * 0.006) + Vec3::Y * 1.62 - self.lag + shake,
-                    target: origin + flat * 4.0 + Vec3::Y * 0.62,
+                    target: origin + flat * 4.0 + Vec3::Y * (0.28 + 0.34 * (speed / 45.0).min(1.0)),
                     up: Vec3::Y,
                     fov: ((50.0 + speed * 0.13) * wide).to_radians(),
                 }
@@ -688,6 +698,10 @@ pub fn orbit(body: Mat4, yaw: f32, pitch: f32, distance: f32, focus: Vec3, fov: 
     }
 }
 
+pub fn standing(car: &Car, seat: (usize, usize), tyre: usize) -> CarView {
+    CarView { heat: 0.0, braking: 0.0, lights: 0.0, ..portrait(car, seat, tyre) }
+}
+
 pub fn parade(game: &Game, count: usize) -> Vec<CarView> {
     if game.race.is_some() || count < 2 {
         return game.views();
@@ -697,28 +711,7 @@ pub fn parade(game: &Game, count: usize) -> Vec<CarView> {
         let s = game.track.length - START_BACK - k as f32 * 8.0;
         let d = game.track.grid_offset() * if k % 2 == 1 { 1.0 } else { -1.0 };
         let car = Car::on_grid(&game.track, s, d);
-        let turned = |m: Mat4| m * Mat4::from_quat(Quat::IDENTITY);
-        cars.push(CarView {
-            ghost: false,
-            body: car.body_transform(),
-            wheels: std::array::from_fn(|i| turned(car.wheel_transform(i))),
-            spin: 0.0,
-            heat: 0.0,
-            braking: 0.0,
-            team: (game.team + k / 2 + k % 2) % 11,
-            driver: k % 2,
-            compound: (k % 5 % 3) as f32,
-            turn: 0.0,
-            lights: 0.0,
-            soil: Default::default(),
-            wing: 0.0,
-            broken: 0.0,
-            lean: Vec3::ZERO,
-            speed: 0.0,
-            squash: [0.0; 4],
-            shear: [0.0; 4],
-            worn: 0.0,
-        });
+        cars.push(standing(&car, ((game.team + k / 2 + k % 2) % 11, k % 2), k % 5 % 3));
     }
     cars
 }

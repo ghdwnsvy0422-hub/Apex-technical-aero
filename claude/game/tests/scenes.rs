@@ -1,3 +1,4 @@
+use apex::city::Look;
 use apex::course::BUNDLED;
 use apex::mesh::material as m;
 use apex::track::Track;
@@ -52,6 +53,19 @@ fn buildings_and_trees_keep_off_the_road_and_the_water() {
             }
         }
     }
+}
+
+#[test]
+fn no_old_flats_stand_at_a_circuit_or_in_the_desert() {
+    for track in OPEN.iter() {
+        let scene = track.scene.as_ref().unwrap();
+        let away = |p: Vec2| track.samples.iter().step_by(4).map(|s| Vec2::new(s.pos.x, s.pos.z).distance(p)).fold(f32::MAX, f32::min);
+        let flats = |look| matches!(look, Some(Look::Old | Look::Balconies) | None);
+        let odd = scene.town.blocks.iter().filter(|block| flats(block.look) && (track.sand() > 0.5 || block.ring.iter().any(|p| away(*p) < 150.0))).count();
+        assert_eq!(odd, 0, "{}", track.id);
+    }
+    let old = OPEN.iter().map(|track| track.scene.as_ref().unwrap().town.blocks.iter().filter(|block| block.look == Some(Look::Old)).count()).sum::<usize>();
+    assert!(old > 500, "{old}");
 }
 
 #[test]

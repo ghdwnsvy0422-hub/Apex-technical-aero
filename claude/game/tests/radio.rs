@@ -41,7 +41,38 @@ fn the_engineer_speaks_once_about_each_problem() {
     game.race.as_mut().unwrap().racers[player].car.charge = 0.8;
     assert!(heard(&mut radio, &game, 5.0).is_empty());
     game.race.as_mut().unwrap().racers[player].car.charge = 0.05;
+    assert!(heard(&mut radio, &game, 30.0).is_empty());
+    let length = game.track.length;
+    game.race.as_mut().unwrap().racers.iter_mut().for_each(|racer| racer.distance += length);
+    game.race.as_mut().unwrap().racers[player].car.charge = 0.8;
+    heard(&mut radio, &game, 1.0);
+    game.race.as_mut().unwrap().racers[player].car.charge = 0.05;
     assert_eq!(heard(&mut radio, &game, 30.0).len(), 1);
+}
+
+#[test]
+fn an_urgent_call_cuts_in_and_an_old_one_is_not_read_out() {
+    let (mut game, player) = racing();
+    spread(&mut game);
+    let mut radio = Radio::default();
+    heard(&mut radio, &game, 1.0);
+    let length = game.track.length;
+    let race = game.race.as_mut().unwrap();
+    race.racers[player].car.damage.wing = 2;
+    race.racers[(player + 1) % 6].distance = race.racers[player].distance - 20.0;
+    assert_eq!(heard(&mut radio, &game, 1.0).len(), 1);
+    game.race.as_mut().unwrap().racers[(player + 1) % 6].distance = length;
+    let later = heard(&mut radio, &game, 20.0);
+    assert!(later.iter().all(|words| !words.contains("뒤차")), "{later:?}");
+    game.race.as_mut().unwrap().racers[player].car.charge = 0.05;
+    assert_eq!(heard(&mut radio, &game, 1.0).len(), 1);
+    let race = game.race.as_mut().unwrap();
+    race.break_down((player + 2) % 6, 0.0);
+    while race.neutral().is_none() {
+        race.step(&game.track, Default::default());
+    }
+    let words = heard(&mut radio, &game, 0.5);
+    assert!(words.len() == 1 && words[0].contains("세이프티카"), "{words:?}");
 }
 
 #[test]

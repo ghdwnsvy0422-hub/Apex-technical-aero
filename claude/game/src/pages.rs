@@ -207,6 +207,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Season if page == Page::Result => "시즌 순위",
         Item::Season => "시즌",
         Item::Rounds => "경기 수",
+        Item::Distance => "레이스 거리",
         Item::Fresh => "새 시즌 시작",
         Item::Go => "출발",
         Item::Back => "뒤로",
@@ -295,6 +296,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Season if page == Page::Result => "점수를 보고 다음 그랑프리로 갑니다.",
         Item::Season => "그랑프리를 차례로 달려 챔피언을 가립니다.",
         Item::Rounds => "24경기는 실제 시즌 전체입니다.",
+        Item::Distance => "실제 그랑프리 거리에 대한 비율입니다. 시즌 동안 바꿀 수 없습니다.",
         Item::Fresh => "지금 시즌의 점수는 지워집니다.",
         Item::Go => "이대로 달리기 시작합니다.",
         Item::Back => "이전 화면으로 돌아갑니다.",
@@ -531,7 +533,8 @@ impl View<'_> {
         }
         let number = self.season.teams[menu.settings.team].drivers[menu.settings.driver].number.to_string();
         self.wall(canvas, page, grid, tint, &number);
-        let title = heading(page, menu.mode());
+        let crowned = page == Page::Founding && self.profile.championship.as_ref().is_some_and(Championship::is_over);
+        let title = if crowned { "시즌 종료" } else { heading(page, menu.mode()) };
         let (aside, seen) = self.flow.enter(0);
         (canvas.shift, canvas.seen) = (Vec2::X * (aside * 90.0 * u).round(), seen);
         match page {
@@ -694,6 +697,7 @@ impl View<'_> {
             Item::Cars => plain(&format!("{}대", chosen.cars)),
             Item::Laps => plain(&format!("{}바퀴", chosen.laps.min(menu.circuit().laps))),
             Item::Rounds => plain(&format!("{}경기", chosen.rounds)),
+            Item::Distance => plain(&format!("{}%", chosen.distance)),
             Item::Time => plain(named(&TIMES, &chosen.time)),
             Item::Quality => plain(named(&QUALITIES, &chosen.quality)),
             Item::Detail => plain(SWITCH[chosen.detail as usize]),
@@ -1028,7 +1032,21 @@ impl View<'_> {
             canvas.text(&points.to_string(), grid.at(right + w - 28.0, y), Face::Number, 27.0 * u, 1.0, white);
         }
         self.arrive(canvas, 5);
-        let top = 72.0 + tall + 20.0;
+        let mut top = 72.0 + tall + 20.0;
+        if let Some(seat) = season.champion() {
+            let driver = &self.season.teams[seat / 2].drivers[seat % 2];
+            canvas.slant(grid.area(right, top, w, 132.0), LEAN * 0.4, [tint, tint]);
+            let on = ink(tint);
+            canvas.text("챔피언", grid.at(right + 34.0, top + 38.0), Face::Text, 24.0 * u, 0.0, on);
+            let size = canvas.fit(&driver.name, Face::Title, 42.0 * u, (w - 76.0) * u);
+            canvas.text(&driver.name, grid.at(right + 34.0, top + 82.0), Face::Title, size, 0.0, on);
+            let own = match season.prize() {
+                0 => format!("내 순위 {}위", season.standing()),
+                prize => format!("내 순위 {}위, 시즌 상금 {prize} 크레딧", season.standing()),
+            };
+            canvas.text(&own, grid.at(right + 34.0, top + 114.0), Face::Text, 24.0 * u, 0.0, on);
+            top += 152.0;
+        }
         let fits = (((ROOM - top - 40.0) / high) as usize).min(season.circuits.len());
         let first = (season.done() + 1).saturating_sub(fits / 2 + 1).min(season.circuits.len() - fits);
         self.card(canvas, grid.area(right, top, w, 40.0 + fits as f32 * high));

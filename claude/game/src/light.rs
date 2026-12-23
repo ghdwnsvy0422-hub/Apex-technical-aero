@@ -63,6 +63,11 @@ impl Lamp {
         lamp
     }
 
+    pub fn narrow(mut self) -> Lamp {
+        self.more = 1.0;
+        self
+    }
+
     pub fn always(mut self) -> Lamp {
         self.spare = 1.0;
         self
@@ -72,7 +77,8 @@ impl Lamp {
         let to = Vec3::from(self.pos) - p;
         let distance = to.length();
         let toward = to / distance.max(1e-3);
-        let beam = crate::track::smoothstep(-0.05, 0.80, -toward.dot(Vec3::from(self.aim)));
+        let mix = crate::track::mix;
+        let beam = crate::track::smoothstep(mix(-0.05, 0.34, self.more), mix(0.80, 0.98, self.more), -toward.dot(Vec3::from(self.aim)));
         let window = (1.0 - (distance / self.reach).powi(4)).max(0.0);
         let fall = window * window / (1.0 + (distance / SOFTNESS).powi(2));
         Vec3::from(self.colour) * beam * fall * normal.dot(toward).max(0.0)
@@ -105,8 +111,11 @@ impl LampGrid {
             for z in from.y as usize..=(to.y as usize).min(size[1] - 1) {
                 for x in from.x as usize..=(to.x as usize).min(size[0] - 1) {
                     let centre = low + Vec2::new(x as f32 + 0.5, z as f32 + 0.5) * CELL;
-                    let p = Vec3::new(centre.x, lamp.pos[1] - 14.0, centre.y);
-                    let strength = lamp.light(p, (Vec3::from(lamp.pos) - p).normalize()).max_element();
+                    let light = |across: f32, along: f32| {
+                        let p = Vec3::new(centre.x + across * CELL * 0.5, lamp.pos[1] - 14.0, centre.y + along * CELL * 0.5);
+                        lamp.light(p, (Vec3::from(lamp.pos) - p).normalize()).max_element()
+                    };
+                    let strength = [(0.0, 0.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(x, z)| light(x, z)).iter().sum::<f32>() / 5.0;
                     if strength > FAINTEST {
                         found[z * size[0] + x].push((strength, index as u32));
                     }

@@ -8,12 +8,15 @@ use crate::street::Berth;
 use crate::track::GARAGE_DOOR;
 use crate::track::{mix, value_noise, Sample, Track};
 use crate::world::{Chunk, Random};
-use glam::{Vec2, Vec3};
+use crate::render::CarView;
+use crate::sim::Car;
+use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::FRAC_PI_2;
 
 const GROUND_FLOOR: f32 = 4.6;
 const STOREY: f32 = 3.7;
-pub const CROWD_PLAIN: f32 = 42.0;
+pub const CROWD_PLAIN: f32 = 34.0;
+const CROWD_CELL: f32 = 24.0;
 pub const CROWD_REACH: f32 = 1100.0;
 const DROPPED: f32 = 1.2;
 const PARKED: f32 = 39.0;
@@ -29,6 +32,7 @@ struct Props<'a> {
     random: Random,
     edge: Option<f32>,
     footings: Vec<Berth>,
+    bays: Vec<CarView>,
 }
 
 impl Props<'_> {
@@ -381,11 +385,13 @@ impl Props<'_> {
                 mesh.rod(place(s + 3.06, x, y), place(s + 3.06, x, y + 1.0), 0.025, 6, m::STEEL);
                 mesh.rod(place(s + 3.06, x, y + 1.0), place(s + 3.06, x + depth * 0.4, y + 1.0 + depth * 0.4 / 0.82 * rise), 0.025, 6, m::STEEL);
             }
+            let taken: std::collections::HashSet<(usize, usize)> = people.iter().map(|person| (person.0, person.1)).collect();
             for (row, seat, colour, tone, pose) in people {
+                let seen = row < 3 || !taken.contains(&(row - 1, seat));
                 let z = (0.30 + seat as f32 * 0.54) * unit;
                 let seat_place = place(s + z, row as f32 * 0.82 + 0.60, front + row as f32 * rise + 0.43);
                 let frame = Frame { origin: seat_place, right: sample.right * sign, back: -sample.tangent };
-                spectator(mesh, frame, colour, tone, pose);
+                spectator(mesh, frame, colour, tone, pose, seen);
             }
             slab(mesh, [back, back + 0.2], [-0.5, top + 1.6], [s, e], m::CLADDING);
             for x in [depth * 0.35, depth * 0.75] {
@@ -481,15 +487,22 @@ impl Props<'_> {
         let mut kit = Kit { mesh, frame, team: team as f32 };
         match slot {
             0 => kit.tyre_trolley(kit.at(b(1.7, 0.03, 0.45 - half + 1.3), 1.45), 1.0),
-            1 => kit.jack(kit.at(b(1.3, 0.03, -0.3), 0.3)),
+            1 => kit.jack(kit.at(b(0.95, 0.03, -1.7), 0.3)),
             2 => kit.spare_nose(kit.at(b(2.4, 0.03, half - 1.7), 0.2)),
             _ => kit.tyre_trolley(kit.at(b(1.7, 0.03, half - 1.45), -1.45), 0.0),
         }
         kit.extinguisher(kit.at(b(0.75, 0.03, half - 0.78), 0.0));
         let mesh = self.bucket(s);
         for (k, [x, z, tone, turn]) in crew.into_iter().enumerate() {
-            let at = if k == 3 { b(-0.3 - x * 0.9, 0.0, (z - 0.5) * 5.0) } else { b(1.2 + x * 6.0, 0.03, (z - 0.42) * 4.0) };
-            bystander(mesh, turned(frame, at, turn * std::f32::consts::TAU), Vec2::new(6.0 + tone * 0.9, team as f32), tone);
+            let beside = (z - 0.5).signum() * (1.35 + 0.35 * z) - 0.1;
+            let at = if k == 3 { b(-0.3 - x * 0.9, 0.0, (z - 0.5) * 5.0) } else { b(1.2 + x * 6.0, 0.03, if slot % 2 == 1 { beside } else { (z - 0.42) * 4.0 }) };
+            let turn = if slot % 2 == 1 && k != 3 { beside.signum() * -FRAC_PI_2 + (turn - 0.5) * 0.9 } else { turn * std::f32::consts::TAU };
+            bystander(mesh, turned(frame, at, turn), Vec2::new(6.0 + tone * 0.9, team as f32), tone);
+        }
+        if slot % 2 == 1 {
+            let place = Mat4::from_cols((-frame.back).extend(0.0), Vec3::Y.extend(0.0), frame.right.extend(0.0), frame.at(b(4.25, low, -0.09)).extend(1.0));
+            let car = Car::on_grid(self.track, 0.0, 0.0);
+            self.bays.push(crate::hall::place(place, &crate::game::standing(&car, (team, slot / 2), (team + slot / 2) % 3)));
         }
     }
 
@@ -820,7 +833,7 @@ impl Props<'_> {
             };
             let (height, _) = track.profile(&sample, 0.0);
             let target = (sample.pos - sample.right * sign * 1.0).with_y(height);
-            let lamp = Lamp::new(head, target, 78.0, Vec3::new(1.03, 1.0, 0.95), 0.62);
+            let lamp = Lamp::new(head, target, 78.0, Vec3::new(1.03, 1.0, 0.95), 0.74).narrow();
             let aim = Vec3::from(lamp.aim);
             let along = aim.cross(Vec3::Y).normalize();
             let lift = along.cross(aim);
@@ -1153,9 +1166,9 @@ pub(crate) fn turned(frame: Frame, at: Vec3, angle: f32) -> Frame {
     Frame { origin: frame.at(at), right: frame.right * cos + frame.back * sin, back: frame.back * cos - frame.right * sin }
 }
 
-fn spectator(mesh: &mut Mesh, frame: Frame, tone: f32, shade: f32, pose: f32) {
+fn spectator(mesh: &mut Mesh, frame: Frame, tone: f32, shade: f32, pose: f32, front: bool) {
     let who = Who::public(tone, shade);
-    fan(mesh, frame, &who, pose);
+    fan(mesh, frame, &who, pose, front);
     let first = mesh.vertices.len();
     distant(mesh, frame, &who, true);
     mesh.vertices[first..].iter_mut().for_each(|v| v.material = m::FAR_PERSON);
@@ -1184,11 +1197,16 @@ pub(crate) fn tyre_stack(mesh: &mut Mesh, frame: Frame, at: Vec3, count: usize, 
 }
 
 pub(crate) fn part(mesh: &Mesh, reach: f32, wanted: impl Fn(u32) -> bool) -> Chunk<crate::mesh::Vertex> {
-    let mut places = vec![u32::MAX; mesh.vertices.len()];
+    some(mesh, &mesh.indices, reach, wanted)
+}
+
+fn some(mesh: &Mesh, from: &[u32], reach: f32, wanted: impl Fn(u32) -> bool) -> Chunk<crate::mesh::Vertex> {
+    let (first, last) = from.iter().fold((u32::MAX, 0), |(low, high), index| (low.min(*index), high.max(*index)));
+    let mut places = vec![u32::MAX; (last + 1).saturating_sub(first) as usize];
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
-    for index in mesh.indices.chunks(3).filter(|t| wanted(mesh.vertices[t[0] as usize].material)).flatten() {
-        let place = &mut places[*index as usize];
+    for index in from.chunks(3).filter(|t| wanted(mesh.vertices[t[0] as usize].material)).flatten() {
+        let place = &mut places[(*index - first) as usize];
         if *place == u32::MAX {
             *place = vertices.len() as u32;
             vertices.push(mesh.vertices[*index as usize]);
@@ -1198,13 +1216,31 @@ pub(crate) fn part(mesh: &Mesh, reach: f32, wanted: impl Fn(u32) -> bool) -> Chu
     Chunk { bounds: Bounds::around(vertices.iter().map(|v| &v.pos)), vertices, indices, from: 0.0, reach }
 }
 
-pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<Berth>) {
+fn gathered(mesh: &Mesh) -> Vec<Vec<u32>> {
+    let mut groups: std::collections::BTreeMap<[i32; 2], Vec<u32>> = Default::default();
+    let (mut cell, mut before) = ([0; 2], m::FAR_PERSON);
+    for t in mesh.indices.chunks(3) {
+        let first = &mesh.vertices[t[0] as usize];
+        if !matches!(first.material, m::PERSON | m::SKIN | m::FAR_PERSON) {
+            continue;
+        }
+        if before == m::FAR_PERSON && first.material != m::FAR_PERSON {
+            cell = [first.pos[0], first.pos[2]].map(|x| (x / CROWD_CELL).floor() as i32);
+        }
+        before = first.material;
+        groups.entry(cell).or_default().extend(t);
+    }
+    groups.into_values().collect()
+}
+
+pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<Berth>, Vec<CarView>) {
     let mut props = Props {
         track,
         meshes: vec![Mesh::default(); (track.length / 60.0) as usize],
         random: Random::new(11),
         edge: None,
         footings: Vec::new(),
+        bays: Vec::new(),
     };
     props.barriers();
     props.pit_lane();
@@ -1231,13 +1267,21 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<
         .filter(|mesh| !mesh.indices.is_empty())
         .flat_map(|mesh| {
             let near = |kind: u32| matches!(kind, m::PERSON | m::SKIN);
-            let mut far = part(&mesh, CROWD_REACH, |kind| kind == m::FAR_PERSON);
-            far.from = CROWD_PLAIN;
-            far.vertices.iter_mut().for_each(|v| v.material = m::PERSON);
-            [part(&mesh, CROWD_PLAIN, near), far, part(&mesh, f32::MAX, |kind| kind != m::FAR_PERSON && !near(kind))]
+            let rest = part(&mesh, f32::MAX, |kind| kind != m::FAR_PERSON && !near(kind));
+            let mut chunks = vec![rest];
+            for group in gathered(&mesh) {
+                let mut close = some(&mesh, &group, CROWD_PLAIN, near);
+                let mut far = some(&mesh, &group, CROWD_REACH, |kind| kind == m::FAR_PERSON);
+                far.from = CROWD_PLAIN;
+                let bounds = Bounds { low: close.bounds.low.min(far.bounds.low), high: close.bounds.high.max(far.bounds.high) };
+                (close.bounds, far.bounds) = (bounds, bounds);
+                far.vertices.iter_mut().for_each(|v| v.material = m::PERSON);
+                chunks.extend([close, far]);
+            }
+            chunks
         })
         .filter(|chunk| !chunk.indices.is_empty())
         .collect();
-    (chunks, lamps, props.footings)
+    (chunks, lamps, props.footings, props.bays)
 }
 

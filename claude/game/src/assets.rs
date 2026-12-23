@@ -171,9 +171,48 @@ pub fn atlas(name: &str) -> Result<(Pixels, Pixels), String> {
     ))
 }
 
+const GROUNDED: f32 = 0.05;
+const JOINED: f32 = 0.028;
+
 pub struct TreeShape {
     pub vertices: Vec<[f32; 10]>,
     pub indices: Vec<u32>,
+}
+
+fn rooted(mut shape: TreeShape) -> TreeShape {
+    fn head(parents: &mut [u32], mut k: u32) -> u32 {
+        while parents[k as usize] != k {
+            parents[k as usize] = parents[parents[k as usize] as usize];
+            k = parents[k as usize];
+        }
+        k
+    }
+    let tall = shape.vertices.iter().map(|v| v[1]).fold(0.0, f32::max);
+    let woody = |t: &[u32]| shape.vertices[t[0] as usize][9] <= 0.0;
+    let mut parents: Vec<u32> = (0..shape.vertices.len() as u32).collect();
+    for t in shape.indices.chunks(3).filter(|t| woody(t)) {
+        for k in [t[1], t[2]] {
+            let (a, b) = (head(&mut parents, t[0]), head(&mut parents, k));
+            parents[b as usize] = a;
+        }
+    }
+    let mut pieces: std::collections::BTreeMap<u32, Vec<Vec3>> = Default::default();
+    for t in shape.indices.chunks(3).filter(|t| woody(t)) {
+        for k in t {
+            pieces.entry(head(&mut parents, *k)).or_default().push(Vec3::from_slice(&shape.vertices[*k as usize][..3]));
+        }
+    }
+    let (mut fresh, mut loose): (Vec<_>, Vec<_>) = pieces.into_iter().partition(|(_, points)| points.iter().any(|p| p.y < tall * GROUNDED));
+    let mut held = std::collections::HashSet::new();
+    while !fresh.is_empty() {
+        held.extend(fresh.iter().map(|(name, _)| *name));
+        let touches = |points: &Vec<Vec3>| points.iter().any(|p| fresh.iter().any(|(_, others)| others.iter().any(|q| p.distance_squared(*q) < (tall * JOINED).powi(2))));
+        let (next, rest): (Vec<_>, Vec<_>) = loose.into_iter().partition(|(_, points)| touches(points));
+        (fresh, loose) = (next, rest);
+    }
+    let kept: Vec<u32> = shape.indices.chunks(3).filter(|t| !woody(t) || held.contains(&head(&mut parents, t[0]))).flatten().copied().collect();
+    shape.indices = kept;
+    shape
 }
 
 pub fn tree_shapes() -> Result<Vec<TreeShape>, String> {
@@ -191,10 +230,10 @@ pub fn tree_shapes() -> Result<Vec<TreeShape>, String> {
     (0..count)
         .map(|_| {
             let (vertices, indices) = (number(&take(4)?), number(&take(4)?));
-            Ok(TreeShape {
+            Ok(rooted(TreeShape {
                 vertices: bytemuck::pod_collect_to_vec(&take(vertices * 40)?),
                 indices: bytemuck::pod_collect_to_vec(&take(indices * 4)?),
-            })
+            }))
         })
         .collect()
 }

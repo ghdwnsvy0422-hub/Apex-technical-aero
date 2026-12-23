@@ -37,12 +37,16 @@ fn pose(track: &Track) -> Mat4 {
 }
 
 pub fn park(track: &Track, car: &CarView) -> CarView {
-    let turn = pose(track) * Mat4::from_scale_rotation_translation(Vec3::ONE, car.body.to_scale_rotation_translation().1, car.body.w_axis.truncate()).inverse();
+    place(pose(track), car)
+}
+
+pub fn place(at: Mat4, car: &CarView) -> CarView {
+    let turn = at * Mat4::from_scale_rotation_translation(Vec3::ONE, car.body.to_scale_rotation_translation().1, car.body.w_axis.truncate()).inverse();
     let mut parked = car.clone();
     parked.body = turn * car.body;
     parked.wheels = car.wheels.map(|wheel| turn * wheel);
     let floor = parked.wheels.iter().map(|wheel| wheel.w_axis.y).sum::<f32>() / 4.0 - WHEEL_RADIUS;
-    let settle = Mat4::from_translation(Vec3::Y * (LEVEL - floor));
+    let settle = Mat4::from_translation(Vec3::Y * (at.w_axis.y - floor));
     parked.body = settle * parked.body;
     parked.wheels = parked.wheels.map(|wheel| settle * wheel);
     parked

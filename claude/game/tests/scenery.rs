@@ -222,6 +222,7 @@ fn a_distant_crowd_is_drawn_plainly_and_does_not_vanish() {
         world.props.iter().filter(|c| (c.from..c.reach).contains(&away(c))).map(|c| c.indices.len() / 3).sum()
     };
     let most = (0..track.length as usize / 40).map(|k| drawn(track.at(k as f32 * 40.0).pos)).max().unwrap();
+    println!("{} people close, {most} drawn", count(&close));
     assert!(most < 3_200_000, "{most}");
 }
 
@@ -269,4 +270,50 @@ fn the_ardennes_are_a_closed_forest() {
     }
     let area = track.length * 860.0;
     assert!(near as f32 / area > 1.0 / 260.0, "{near} trees, one per {:.0} m2", area / near as f32);
+}
+
+fn pieces(shape: &assets::TreeShape) -> Vec<Vec<glam::Vec3>> {
+    let place = |i: u32| glam::Vec3::from_slice(&shape.vertices[i as usize][..3]);
+    let mut parent: Vec<u32> = (0..shape.vertices.len() as u32).collect();
+    fn top(parent: &mut [u32], mut k: u32) -> u32 {
+        while parent[k as usize] != k {
+            parent[k as usize] = parent[parent[k as usize] as usize];
+            k = parent[k as usize];
+        }
+        k
+    }
+    let wood: Vec<&[u32]> = shape.indices.chunks(3).filter(|t| shape.vertices[t[0] as usize][9] <= 0.0).collect();
+    for t in &wood {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|k| top(&mut parent, k));
+        parent[b as usize] = a;
+        let c = top(&mut parent, c);
+        parent[c as usize] = top(&mut parent, a);
+    }
+    let mut found: std::collections::HashMap<u32, Vec<glam::Vec3>> = std::collections::HashMap::new();
+    for t in wood {
+        let name = top(&mut parent, t[0]);
+        found.entry(name).or_default().extend(t.iter().map(|k| place(*k)));
+    }
+    found.into_values().collect()
+}
+
+#[test]
+fn no_branch_hangs_in_the_air() {
+    for (k, shape) in assets::tree_shapes().unwrap().iter().enumerate() {
+        let tall = shape.vertices.iter().map(|v| v[1]).fold(0.0, f32::max);
+        let mut loose = pieces(shape);
+        let (mut held, mut rest): (Vec<_>, Vec<_>) = loose.drain(..).partition(|piece| piece.iter().any(|p| p.y < tall * 0.06));
+        loop {
+            let points: Vec<glam::Vec3> = held.iter().flatten().copied().collect();
+            let near = |piece: &Vec<glam::Vec3>| piece.iter().any(|p| points.iter().any(|q| p.distance(*q) < tall * 0.03));
+            let (joined, left): (Vec<_>, Vec<_>) = rest.into_iter().partition(near);
+            rest = left;
+            if joined.is_empty() {
+                break;
+            }
+            held.extend(joined);
+        }
+        println!("tree {k}: {} held, {} loose, {} faces", held.len(), rest.len(), shape.indices.len() / 3);
+        assert!(!held.is_empty() && rest.is_empty(), "tree {k}: {} loose", rest.len());
+    }
 }

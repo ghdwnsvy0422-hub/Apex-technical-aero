@@ -1,5 +1,5 @@
 use crate::canvas::Canvas;
-use crate::championship::Championship;
+use crate::championship::{Championship, Terms};
 use crate::course::Course;
 use crate::desktop;
 use crate::driver::autopilot;
@@ -513,6 +513,12 @@ impl App {
                 cars.retain(|car| renderer.has_bodies(&[*car]));
                 self.parked = cars.first().map(|car| (car.team, car.driver));
             }
+            if !staged {
+                let mut bays = renderer.parked(&cars, camera.eye);
+                renderer.fetch_bodies(&bays);
+                bays.retain(|car| renderer.has_bodies(&[*car]));
+                cars.extend(bays);
+            }
             let guide = if staged { Vec::new() } else { game.guide() };
             renderer.hud.display(&game.car, &game.timer);
             renderer.render(&target, size, &Scene {
@@ -601,6 +607,12 @@ impl App {
         let before = self.menu.settings.clone();
         let act = self.menu.press(press);
         self.settle(&before);
+        if matches!(act, Some(Act::Restart | Act::Leave)) && self.game.settle() {
+            self.tally();
+            if act == Some(Act::Restart) && self.menu.mode() == Mode::Season {
+                return self.show_result();
+            }
+        }
         if act == Some(Act::Leave) {
             self.withdraw();
         }
@@ -644,7 +656,7 @@ impl App {
             Some(Act::Match) => self.find_match(),
             Some(Act::Found) => {
                 let chosen = &self.menu.settings;
-                self.profile.championship = Some(Championship::new(chosen.team, chosen.driver, chosen.cars, chosen.rounds));
+                self.profile.championship = Some(Championship::new(chosen.team, chosen.driver, chosen.cars, chosen.rounds, Terms { level: chosen.level, share: chosen.distance }));
                 self.keep_profile();
                 self.menu.follow(self.profile.championship.as_ref());
                 self.menu.show_season();
@@ -706,9 +718,8 @@ impl App {
         match mode {
             Mode::Ranked => Settings { cars: RIVALS + 1, level: self.profile.level(), qualifying: true, ..chosen },
             Mode::Season => {
-                let laps = chosen.laps.min(self.menu.circuit().laps);
                 let season = self.profile.championship.clone().unwrap_or_default();
-                Settings { team: season.team, driver: season.driver, cars: season.cars.max(2), laps, ..chosen }
+                Settings { team: season.team, driver: season.driver, cars: season.cars.max(2), laps: season.laps(self.menu.circuit().laps), level: season.terms.level, ..chosen }
             }
             Mode::School(number) => {
                 let plan = Lesson::new(number).plan();
@@ -830,6 +841,16 @@ impl App {
                 eprintln!("{error}");
             }
         }
+        self.tally();
+        if let Some(since) = &mut self.ended {
+            *since += dt;
+            if *since > RESULT_SECONDS {
+                self.show_result();
+            }
+        }
+    }
+
+    fn tally(&mut self) {
         if let Some(outcome) = self.game.outcome() {
             let ranked = self.menu.mode() == Mode::Ranked;
             let gained = self.profile.finish(&outcome, ranked);
@@ -845,12 +866,6 @@ impl App {
             }
             self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked), self.record);
             self.ended = Some(0.0);
-        }
-        if let Some(since) = &mut self.ended {
-            *since += dt;
-            if *since > RESULT_SECONDS {
-                self.show_result();
-            }
         }
     }
 
@@ -958,7 +973,7 @@ impl App {
         let ranked = self.menu.mode() == Mode::Ranked;
         match command {
             Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if ranked => self.say("경쟁전에서는 쓸 수 없습니다"),
-            Command::NextTrack | Command::NewRace if self.menu.mode() == Mode::Season && self.game.race.is_some() => self.say("시즌에서는 쓸 수 없습니다"),
+            Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if self.menu.mode() == Mode::Season && self.game.race.is_some() => self.say("시즌에서는 쓸 수 없습니다"),
             Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if self.lesson.is_some() => self.say("연습 중에는 쓸 수 없습니다"),
             Command::NextTrack | Command::NewRace if self.is_racing() && !self.confirm.agrees(command, self.waited) => {
                 self.say(if command == Command::NewRace { "한 번 더 누르면 이 레이스를 버리고 새로 시작합니다" } else { "한 번 더 누르면 이 레이스를 버리고 서킷을 바꿉니다" });

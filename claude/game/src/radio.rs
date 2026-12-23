@@ -47,6 +47,8 @@ pub struct Radio {
     place: Option<usize>,
     best: Option<f32>,
     settled: f32,
+    drained: Option<u32>,
+    urgent: bool,
 }
 
 fn gap(ahead: &Racer, behind: &Racer) -> f32 {
@@ -60,11 +62,16 @@ impl Radio {
 
     fn call(&mut self, call: Call, now: bool, text: impl FnOnce() -> String) {
         let armed = std::mem::replace(&mut self.armed[call as usize], !now);
-        if now && armed {
-            self.waiting.retain(|(known, _)| *known != call);
+        let held = self.waiting.iter().any(|(known, _)| *known == call);
+        self.forget(call);
+        if now && (armed || held) {
             self.waiting.push((call, text()));
             self.waiting.sort_by_key(|(call, _)| *call);
         }
+    }
+
+    fn forget(&mut self, call: Call) {
+        self.waiting.retain(|(known, _)| *known != call);
     }
 
     pub fn listen(&mut self, game: &Game, dt: f32) -> bool {
@@ -99,7 +106,13 @@ impl Radio {
         self.call(Call::Damaged, damage.is_serious(), || "차가 파손됐습니다. 피트에서 고치세요".into());
         let left = race.laps.saturating_sub(lap);
         self.call(Call::WornTyres, own.car.tyres.life() < WORN && left > 0, || "타이어가 다 닳았습니다. 피트로 들어오세요".into());
-        self.call(Call::FlatBattery, own.car.charge < EMPTY, || "배터리가 비었습니다. 일찍 떼서 충전하세요".into());
+        let flat = own.car.charge < EMPTY;
+        if flat || self.drained != Some(lap) {
+            self.call(Call::FlatBattery, flat, || "배터리가 비었습니다. 일찍 떼서 충전하세요".into());
+        } else {
+            self.forget(Call::FlatBattery);
+        }
+        self.drained = if flat { Some(lap) } else { self.drained };
         let same = own.used.iter().all(|compound| *compound == own.used[0]) && own.call.is_none_or(|compound| compound == own.used[0]);
         self.call(Call::OneCompound, race.needs_two_compounds() && same && working && left > 0 && left <= 2 && lap > 1, || "다른 종류 타이어로 바꿔야 합니다. 안 바꾸면 30초 벌칙입니다".into());
         self.call(Call::LastLap, lap == race.laps && race.laps > 1, || "마지막 바퀴입니다. 전부 쓰세요".into());
@@ -112,7 +125,7 @@ impl Radio {
                         Call::Attack => format!("앞차 {} {seconds:.1}초. 부스트를 쓰세요", name(at)),
                         _ => format!("뒤차 {} {seconds:.1}초. 안쪽을 막으세요", name(at)),
                     }),
-                    Some((_, seconds)) if seconds < APART => {}
+                    Some((_, seconds)) if seconds < APART => self.forget(call),
                     _ => self.call(call, false, String::new),
                 }
             }
@@ -124,6 +137,7 @@ impl Radio {
             let better = self.place.is_some_and(|old| place < old);
             let call = if better { Call::Gained } else { Call::Lost };
             self.armed[call as usize] = true;
+            self.forget(if better { Call::Lost } else { Call::Gained });
             if lap > 1 {
                 self.call(call, true, || if better { format!("좋습니다. P{}", place + 1) } else { format!("P{} 밀렸습니다. 되찾으세요", place + 1) });
             }
@@ -135,9 +149,12 @@ impl Radio {
             self.call(Call::Fastest, fastest && self.best.is_some(), || "이번 레이스에서 가장 빠른 바퀴입니다".into());
             self.best = own.best;
         }
-        if self.current.is_some() || self.quiet > 0.0 || self.waiting.is_empty() {
+        let urgent = self.waiting.first().is_some_and(|(call, _)| *call <= Call::Neutral);
+        let busy = self.current.is_some() || self.quiet > 0.0;
+        if self.waiting.is_empty() || busy && (!urgent || self.urgent) {
             return false;
         }
+        self.urgent = urgent;
         let (_, text) = self.waiting.remove(0);
         self.current = Some(Message { text, age: 0.0 });
         self.quiet = SHOWN + SPACING;

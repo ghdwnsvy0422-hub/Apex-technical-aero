@@ -230,3 +230,124 @@ fn one_bad_value_does_not_erase_the_whole_record() {
     assert_eq!(loaded.rating, Profile::default().rating);
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn rolling_back_over_the_line_is_not_a_new_lap() {
+    let track = Track::aurora();
+    let mut race = green(&track, 2, Some(1), 40.0, 5);
+    let tank = race.racers[1].car.boost;
+    move_to(&mut race, &track, 1, track.length - 20.0, 30.0);
+    let roll = |race: &mut Race, speed: f32, until: &dyn Fn(f32) -> bool| {
+        while !until(race.racers[1].distance / track.length) {
+            let s = (race.racers[1].s + speed * TICK).rem_euclid(track.length);
+            race.racers[1].put(&track, s, track.at(s).line);
+            race.step(&track, Controls::default());
+        }
+    };
+    roll(&mut race, 30.0, &|laps| laps > 1.003);
+    race.racers[1].car.boost = 0.0;
+    move_to(&mut race, &track, 1, track.length - 4.0, 0.0);
+    for _ in 0..600 {
+        race.racers[1].car.roll(0.0);
+        race.step(&track, Controls::default());
+    }
+    roll(&mut race, 30.0, &|laps| laps > 1.003);
+    assert_eq!(race.racers[1].best, None);
+    assert!(tank > 0.0 && race.racers[1].car.boost < 1e-3, "{}", race.racers[1].car.boost);
+    roll(&mut race, 90.0, &|laps| laps > 2.001);
+    assert!(race.racers[1].best.is_some_and(|best| best > track.length / 100.0), "{:?}", race.racers[1].best);
+}
+
+fn over(game: &mut Game) {
+    let race = game.race.as_mut().unwrap();
+    while race.phase() == Phase::Grid {
+        race.step(&game.track, Controls::default());
+    }
+    for k in 0..race.racers.len() {
+        move_to(race, &game.track, k, game.track.length * 3.0 - 15.0 - k as f32 * 12.0, 50.0);
+    }
+    while race.phase() != Phase::Over {
+        race.step(&game.track, Controls { throttle: 0.5, ..Default::default() });
+    }
+}
+
+#[test]
+fn a_rival_gets_away_from_behind_a_car_that_does_not_start() {
+    for id in ["monza", "monaco"] {
+        let track = Track::named(id).unwrap();
+        let mut race = Race::new(&track, 4, Some(0), 60.0, 5, 3);
+        while race.green() < 25.0 {
+            race.step(&track, Controls::default());
+        }
+        let far: Vec<f32> = race.racers.iter().map(|racer| racer.distance).collect();
+        assert!(far[1..].iter().all(|distance| *distance > 200.0), "{id} {far:?}");
+    }
+}
+
+#[test]
+fn a_reward_follows_the_easiest_level_of_the_race() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.begin(4, 30.0, 3, 1, false);
+    game.set_level(10.0);
+    game.set_level(100.0);
+    game.proceed();
+    over(&mut game);
+    assert_eq!(game.outcome().unwrap().level, 10.0);
+    game.begin(4, 60.0, 3, 1, false);
+    game.proceed();
+    over(&mut game);
+    assert_eq!(game.outcome().unwrap().level, 60.0);
+}
+
+#[test]
+fn a_result_is_settled_as_soon_as_the_player_has_finished() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.begin(4, 30.0, 3, 1, false);
+    game.proceed();
+    assert!(!game.settle() && game.outcome().is_none());
+    let length = game.track.length;
+    let race = game.race.as_mut().unwrap();
+    while race.phase() == Phase::Grid {
+        race.step(&game.track, Controls::default());
+    }
+    for (k, back) in [(3, 20.0), (0, 200.0), (1, 300.0), (2, 400.0)] {
+        move_to(race, &game.track, k, length * 3.0 - back, 60.0);
+    }
+    while !race.is_done() {
+        race.step(&game.track, Controls { throttle: 1.0, ..Default::default() });
+    }
+    assert!(race.phase() != Phase::Over);
+    assert!(game.settle());
+    assert_eq!(game.outcome().unwrap().place, 1);
+    assert!(!game.settle());
+}
+
+#[test]
+fn nobody_is_hit_in_the_pit_lane() {
+    let counts: Vec<(String, usize)> = std::thread::scope(|scope| {
+        let runs: Vec<_> = [("bahrain", 22, 1), ("jeddah", 12, 2), ("monza", 22, 3), ("silverstone", 22, 4)]
+            .map(|(id, cars, seed)| {
+                scope.spawn(move || {
+                    let track = Track::named(id).unwrap();
+                    let lane = track.lane.unwrap();
+                    let mut race = Race::new(&track, cars, None, 70.0, 5, seed);
+                    let mut harm: Vec<f32> = vec![0.0; cars];
+                    let mut hits = 0;
+                    while race.phase() != Phase::Over && race.racers.iter().any(|racer| racer.stops == 0 && racer.finish.is_none() || racer.pitting) {
+                        race.step(&track, Controls::default());
+                        for (k, racer) in race.racers.iter().enumerate() {
+                            let now = racer.car.damage.repair();
+                            hits += (now > harm[k] + 1e-3 && lane.holds(racer.s, racer.d)) as usize;
+                            harm[k] = now;
+                        }
+                    }
+                    (format!("{id} {cars}"), hits)
+                })
+            })
+            .into_iter()
+            .collect();
+        runs.into_iter().map(|run| run.join().unwrap()).collect()
+    });
+    assert!(counts.iter().map(|(_, hits)| hits).sum::<usize>() <= 1, "{counts:?}");
+    println!("{counts:?}");
+}

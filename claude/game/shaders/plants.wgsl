@@ -96,8 +96,8 @@ struct GrassOut {
 }
 
 @vertex fn grass_vertex(@builtin(vertex_index) index: u32, plant: PlantIn) -> GrassOut {
-  let blade = index / 9u;
-  let corner = index % 9u;
+  let blade = index / 3u;
+  let corner = index % 3u;
   let seed = hash22(vec2f(plant.look.y * 13.7 + f32(blade) * 7.1, plant.look.z * 91.3));
   let angle = plant.look.y + f32(blade) * 2.1 + seed.x;
   let out_direction = vec3f(cos(angle), 0.0, sin(angle));
@@ -105,12 +105,12 @@ struct GrassOut {
   let distance = length(plant.pos - frame.eye.xyz);
   let fade = 1.0 - smoothstep(55.0, 80.0, distance);
   let height = plant.size * mix(0.65, 1.25, seed.y) * fade;
-  let level = array<f32, 9>(0.0, 0.0, 0.55, 0.0, 0.55, 0.55, 0.55, 0.55, 1.0)[corner];
-  let edge = array<f32, 9>(-1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 0.0)[corner];
+  let level = array<f32, 3>(0.0, 0.0, 1.0)[corner];
+  let edge = array<f32, 3>(-1.0, 1.0, 0.0)[corner];
   let sway = sin(frame.options.z * 2.1 + plant.pos.x * 0.7 + plant.pos.z * 0.9) * 0.10;
-  let width = mix(0.0022, 0.0040, seed.x) * (1.0 + distance * 0.085) * (1.0 - level * 0.35);
+  let width = mix(0.0028, 0.0050, seed.x) * (1.0 + distance * 0.085) * (1.0 - level * 0.35);
   let lean = mix(0.25, 0.8, seed.x) + sway;
-  let base = plant.pos + out_direction * (0.02 + 0.03 * seed.y);
+  let base = plant.pos + out_direction * (0.015 + 0.10 * seed.y);
   var out: GrassOut;
   out.world = base + vec3f(0.0, height * level, 0.0) + out_direction * (lean * height * level * level) + side * edge * width;
   out.normal = normalize(vec3f(0.0, 1.0, 0.0) + out_direction * 0.35 + side * edge * 0.25);

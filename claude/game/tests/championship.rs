@@ -1,4 +1,4 @@
-use apex::championship::{Championship, LENGTHS, POINTS};
+use apex::championship::{Championship, Terms, LENGTHS, POINTS, SHARES};
 use apex::course::BUNDLED;
 use apex::game::Game;
 use apex::menu::{Act, Item, Menu, Mode, Page, Press, Settings};
@@ -14,18 +14,18 @@ fn field() -> Vec<usize> {
 #[test]
 fn a_season_visits_real_circuits_in_calendar_order() {
     for length in LENGTHS {
-        let season = Championship::new(3, 1, 20, length);
+        let season = Championship::new(3, 1, 20, length, Terms::default());
         assert_eq!(season.circuits.len(), length as usize);
         let at: Vec<usize> = season.circuits.iter().map(|id| BUNDLED.iter().position(|(known, _)| known == id).unwrap()).collect();
         assert!(at.windows(2).all(|pair| pair[0] < pair[1]) && at[0] >= 1, "{at:?}");
     }
-    assert_eq!(Championship::new(0, 0, 20, 24).circuits[0], "melbourne");
-    assert_eq!(Championship::new(0, 0, 20, 5).circuits.last().unwrap(), "yas_marina");
+    assert_eq!(Championship::new(0, 0, 20, 24, Terms::default()).circuits[0], "melbourne");
+    assert_eq!(Championship::new(0, 0, 20, 5, Terms::default()).circuits.last().unwrap(), "yas_marina");
 }
 
 #[test]
 fn places_pay_the_real_points_and_a_car_that_is_out_gets_none() {
-    let mut season = Championship::new(0, 0, 22, 5);
+    let mut season = Championship::new(0, 0, 22, 5, Terms::default());
     let first = season.next().unwrap().to_string();
     assert!(season.score(&first, &field(), 9));
     let points = season.drivers();
@@ -37,7 +37,7 @@ fn places_pay_the_real_points_and_a_car_that_is_out_gets_none() {
 
 #[test]
 fn a_race_counts_once_and_only_on_its_own_circuit() {
-    let mut season = Championship::new(0, 0, 22, 5);
+    let mut season = Championship::new(0, 0, 22, 5, Terms::default());
     let first = season.next().unwrap().to_string();
     assert!(!season.score("aurora_speedway", &field(), 22));
     assert!(season.score(&first, &field(), 22));
@@ -47,7 +47,7 @@ fn a_race_counts_once_and_only_on_its_own_circuit() {
 
 #[test]
 fn equal_points_are_split_by_better_places() {
-    let mut season = Championship::new(0, 0, 22, 5);
+    let mut season = Championship::new(0, 0, 22, 5, Terms::default());
     for order in [vec![5, 1, 2, 7, 3], vec![1, 5, 2, 7, 3], vec![2, 9, 5, 1, 3]] {
         let circuit = season.next().unwrap().to_string();
         season.score(&circuit, &order, order.len());
@@ -58,12 +58,19 @@ fn equal_points_are_split_by_better_places() {
 
 #[test]
 fn a_finished_season_has_a_champion_and_no_next_race() {
-    let mut season = Championship::new(2, 0, 22, 5);
+    let mut season = Championship::new(2, 0, 22, 5, Terms::default());
     assert_eq!(season.standing(), 1);
     while let Some(circuit) = season.next().map(String::from) {
         season.score(&circuit, &[4, 5, 6], 3);
     }
     assert_eq!((season.done(), season.standing()), (5, 1));
+    assert_eq!(season.champion(), Some(4));
+    let mut long = Championship::new(2, 0, 22, 24, Terms::default());
+    assert_eq!((long.champion(), long.prize()), (None, 0));
+    while let Some(circuit) = long.next().map(String::from) {
+        long.score(&circuit, &[4, 5, 6], 3);
+    }
+    assert!(season.prize() > 0 && long.prize() > season.prize() * 4);
     assert!(season.is_over());
 }
 
@@ -72,7 +79,7 @@ fn a_season_is_kept_with_the_profile() {
     let folder = std::env::temp_dir().join(format!("apex_season_{}", std::process::id()));
     let store = Store::at(folder.clone());
     let mut profile = Profile::default();
-    let mut season = Championship::new(3, 1, 18, 12);
+    let mut season = Championship::new(3, 1, 18, 12, Terms { level: 70.0, share: 25 });
     let first = season.next().unwrap().to_string();
     season.score(&first, &field()[..18], 17);
     profile.championship = Some(season);
@@ -118,9 +125,12 @@ fn a_result_names_the_seats_that_finished() {
     (game.team, game.driver) = (3, 1);
     game.begin(6, 60.0, 4, 1, false);
     let race = game.race.as_mut().unwrap();
+    let far = game.track.length * 4.0;
+    race.racers.iter_mut().for_each(|racer| racer.distance = far * 0.95);
     race.racers[0].retired = true;
+    race.racers[1].distance = far * 0.6;
     let (order, finished) = game.seats();
-    assert_eq!((order.len(), finished), (6, 5));
+    assert_eq!((order.len(), finished), (6, 4));
     assert!(order.contains(&7) && order.iter().collect::<std::collections::HashSet<_>>().len() == 6);
 }
 
@@ -146,7 +156,7 @@ fn the_menu_founds_a_season_then_leads_to_each_race() {
     assert_ne!(menu.settings.rounds, before);
     to(&mut menu, Item::Go);
     assert_eq!(menu.press(Press::Accept), Some(Act::Found));
-    let season = Championship::new(0, 0, 8, 5);
+    let season = Championship::new(0, 0, 8, 5, Terms::default());
     menu.follow(Some(&season));
     menu.show_season();
     assert_eq!(menu.page(), Some(Page::Season));
@@ -160,4 +170,42 @@ fn the_menu_founds_a_season_then_leads_to_each_race() {
     menu.press(Press::Back);
     assert_eq!(menu.page(), Some(Page::Main));
     assert_eq!(menu.circuit().id, menu.settings.circuit);
+}
+
+#[test]
+fn a_season_keeps_the_terms_it_was_founded_with() {
+    let season = Championship::new(0, 0, 10, 5, Terms { level: 70.0, share: 50 });
+    assert_eq!(season.terms.level, 70.0);
+    assert_eq!(season.laps(52), 26);
+    assert_eq!(Championship::new(0, 0, 10, 5, Terms { level: 70.0, share: 100 }).laps(52), 52);
+    assert_eq!(Championship::new(0, 0, 10, 5, Terms { level: 70.0, share: SHARES[0] }).laps(44), 4);
+    let mut menu = Menu::new(Settings::default());
+    menu.follow(Some(&season));
+    menu.show_season();
+    for _ in 0..12 {
+        assert!(!matches!(menu.item(), Some(Item::Level | Item::Laps | Item::Distance)), "{:?}", menu.item());
+        menu.press(Press::Down);
+    }
+    menu.open(Page::Founding);
+    let before = menu.settings.distance;
+    to(&mut menu, Item::Distance);
+    menu.press(Press::Right);
+    assert_ne!(menu.settings.distance, before);
+    to(&mut menu, Item::Level);
+}
+
+#[test]
+fn a_season_field_is_made_of_whole_teams() {
+    for cars in [4, 8, 14, 22] {
+        for (team, driver) in [(0, 0), (3, 1), (10, 0)] {
+            let mut game = Game::on(Track::aurora(), None);
+            game.formed = true;
+            (game.team, game.driver) = (team, driver);
+            game.begin(cars, 60.0, 5, 1, false);
+            let seats: std::collections::BTreeSet<usize> = game.seats().0.into_iter().collect();
+            assert_eq!(seats.len(), cars);
+            assert!(seats.contains(&(team * 2 + driver)));
+            assert!(seats.iter().all(|seat| seats.contains(&(seat ^ 1))), "{cars} {seats:?}");
+        }
+    }
 }

@@ -2,6 +2,7 @@ use crate::sim::{steer_lock, Car, Controls, Device};
 use crate::track::{mix, smoothstep, Located, Track};
 use glam::Vec3;
 
+const TURNING_IN_PLACE: (f32, f32) = (7.0, 12.0);
 const WHEELBASE: f32 = 3.4;
 const UNDERSTEER: f32 = 0.0006;
 const SLIDE_CATCH: f32 = 0.22;
@@ -63,7 +64,7 @@ pub fn steer_towards(car: &Car, track: &Track, place: &Located, close: f32, path
     let mut throttle = 1.0;
     if speed > 5.0 {
         let drift = car.velocity.normalize().dot(right).asin().abs();
-        throttle *= 1.0 - smoothstep(0.052, 0.079, drift);
+        throttle *= 1.0 - smoothstep(0.052, 0.079, drift) * smoothstep(TURNING_IN_PLACE.0, TURNING_IN_PLACE.1, speed);
         throttle *= 1.0 - 0.75 * tight * smoothstep(0.25, 0.75, pursuit.abs());
     }
     Controls { throttle, steer, ..Default::default() }

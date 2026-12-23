@@ -1267,7 +1267,7 @@ fn person(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   switch (part) {
     case 0: {
       colour = select(shirt_colour(fract(tone * 7.31 + depth * 3.17), depth), dress.back, crew);
-      if (!crew && fract(tone * 31.0) > 0.80) { colour = mix(colour, vec3f(0.55), step(0.5, fract(above * 9.0)) * 0.8); }
+      if (!crew && fract(tone * 31.0) > 0.95) { colour = mix(colour, vec3f(0.42), smoothstep(0.42, 0.58, abs(fract(above * 7.0) * 2.0 - 1.0)) * 0.55 * exp(-fwidth(above) * 30.0)); }
     }
     case 1: { colour = skin; (*s).roughness = 0.52; (*s).translucency = 0.05; }
     case 2: {
@@ -1360,7 +1360,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
   let ln = normalize(in.local_normal) * face;
   var s = plain_surface(n);
   var alpha = 1.0;
-  s.occlusion = 1.0 - select(in.cover.y, in.cover.x, front);
+  s.occlusion = 1.0 - 0.84 * select(in.cover.y, in.cover.x, front);
   let hidden = (in.cover.z * 255.0 - 128.0) / 2000.0;
   let hidden_width = max(fwidth(hidden) * 0.7, 0.0002);
   let concealed = smoothstep(-hidden_width, hidden_width, hidden) * step(0.002, in.cover.z);
@@ -1483,8 +1483,8 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     }
     case 19u: { s.albedo = vec3f(0.004, 0.005, 0.009); s.roughness = 0.05; s.coat = 1.0; }
     case 4u: { lid(&s, p, ln, in.world, pixel, concealed); }
-    case 5u: { s.albedo = vec3f(0.012); s.roughness = 0.82; }
-    case 6u: { overall(&s, p, ln, in.world, pixel); s.albedo *= mix(0.70, 0.42, after_dark()); s.occlusion *= 0.55; }
+    case 5u: { s.albedo = vec3f(0.020); s.roughness = 0.82; }
+    case 6u: { overall(&s, p, ln, in.world, pixel); s.albedo *= mix(0.70, 0.42, after_dark()); s.occlusion *= 0.80; }
     case 7u: { s.albedo = vec3f(0.006, 0.006, 0.009); s.roughness = 0.08; s.coat = 1.0; }
     case 8u: {
       let cell = length(fract(p.xy * 90.0) - 0.5);
@@ -1800,7 +1800,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       }
     }
     case 53u: {
-      s.albedo = vec3f(0.30, 0.31, 0.32) * mix(0.85, 1.05, noise(in.world.xz * 0.7));
+      s.albedo = vec3f(0.165, 0.170, 0.178) * mix(0.85, 1.05, noise(in.world.xz * 0.7));
       s.albedo *= 1.0 - 0.4 * smoothstep(0.62, 0.75, noise(in.world.xz * 1.9));
       s.roughness = 0.16;
       if (indoors(in.world)) {

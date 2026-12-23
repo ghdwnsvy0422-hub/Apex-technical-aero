@@ -52,7 +52,7 @@ fn swayed(p: vec3f, flex: f32, root: vec3f, time: f32) -> vec3f {
 }
 
 fn season(look: vec4f) -> vec3f {
-  let warm = mix(vec3f(0.62, 0.76, 0.56), vec3f(0.70, 0.74, 0.47), look.z);
+  let warm = mix(vec3f(0.54, 0.70, 0.53), vec3f(0.63, 0.71, 0.47), look.z);
   let town = select(vec3f(1.0), vec3f(0.60, 0.66, 0.62), frame.marks.w > 0.5);
   let parched = mix(vec3f(1.0), vec3f(1.04, 0.90, 0.70), smoothstep(0.1, 0.9, select(frame.hall.w, frame.hall.w - 4.0, frame.hall.w > 2.0)));
   return town * parched * warm * mix(0.72, 1.08, hash21(vec2f(look.z * 91.0, 3.0)));

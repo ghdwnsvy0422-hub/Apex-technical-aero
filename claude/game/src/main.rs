@@ -12,7 +12,7 @@ use apex::light::{Effects, Time};
 use apex::menu::{Asked, Menu, Mode, Page, Press, Settings};
 use apex::flow::Flow;
 use apex::overlay::Overlay;
-use apex::championship::Championship;
+use apex::championship::{Championship, Terms};
 use apex::profile::{Profile, Summary};
 use apex::assist::Aids;
 use apex::probe::STAGES;
@@ -228,9 +228,10 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
 }
 
 fn sample(options: &Options) -> Championship {
-    let mut season = Championship::new(options.asked.team.unwrap_or(0), options.asked.driver.unwrap_or(0), 22, 24);
+    let mut season = Championship::new(options.asked.team.unwrap_or(0), options.asked.driver.unwrap_or(0), 22, 24, Terms::default());
     let mut order = vec![3, 4, 2, 0, 7, 6, 1, 5, 10, 18, 11, 19, 15, 17, 16, 9, 14, 12, 8, 13, 21, 20];
-    for lead in [0, 2, 1, 4] {
+    let rounds = if options.menu.as_deref() == Some("founding") { 24 } else { 4 };
+    for lead in [0, 2, 1, 4].into_iter().cycle().take(rounds) {
         order.swap(0, lead);
         order.swap(5, lead + 7);
         let circuit = season.next().unwrap_or_default().to_string();
@@ -364,6 +365,10 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 }
                 _ => camera,
             };
+            let mut cars = cars;
+            if !staged {
+                cars.extend(renderer.parked(&cars, camera.eye));
+            }
             let guide = game.guide();
             renderer.hud.display(&game.car, &game.timer);
             renderer.hud.clear();

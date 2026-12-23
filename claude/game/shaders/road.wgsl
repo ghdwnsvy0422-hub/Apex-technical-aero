@@ -78,16 +78,57 @@ fn repairs(uv: vec2f, pw: vec2f) -> Repair {
   return out;
 }
 
-fn cracks(uv: vec2f, pw: f32) -> vec2f {
-  let wobble = vec2f(noise(uv * 0.9), noise(uv * 0.9 + 40.0)) * 0.55 + vec2f(noise(uv * 6.0), noise(uv * 6.0 + 9.0)) * 0.10;
-  let q = uv * vec2f(0.21, 0.022) + wobble * 0.035;
-  let ridge = abs(noise(q) - 0.5);
-  let zone = smoothstep(0.84, 0.90, noise(uv * vec2f(0.05, 0.009) + 70.0));
-  let sealed = (1.0 - smoothstep(0.002, 0.0045 + pw * 0.05, ridge)) * zone;
-  let fine_ridge = abs(noise(uv * vec2f(0.9, 0.6) + wobble) * 0.6 + noise(uv * 2.3 + wobble * 2.0) * 0.4 - 0.5);
-  let fine_zone = smoothstep(0.86, 0.94, noise(uv * vec2f(0.16, 0.04) + 20.0));
-  let open = (1.0 - smoothstep(0.004, 0.010 + pw * 0.5, fine_ridge)) * fine_zone * exp(-pw * 14.0);
+fn cracks(uv: vec2f, pw: vec2f) -> vec2f {
+  let soft = max(pw.x, pw.y);
+  let strip = 5.3;
+  let part = 34.0;
+  let id = vec2f(floor(uv.x / strip), floor(uv.y / part));
+  let pick = hash22(id * 3.0 + 61.0);
+  let place = hash22(id * 5.0 + 17.0);
+  let along = fract(uv.y / part);
+  let wander = (noise(vec2f(uv.y * 0.35, id.x * 9.0)) - 0.5) * 0.9 + (noise(vec2f(uv.y * 2.1, id.x * 7.0 + 3.0)) - 0.5) * 0.16;
+  let off = abs(uv.x - (id.x + mix(0.3, 0.7, place.x)) * strip - wander);
+  let ends = smoothstep(0.04, 0.10, along - place.y * 0.4) * (1.0 - smoothstep(0.0, 0.10, along - place.y * 0.4 - mix(0.2, 0.5, pick.y)));
+  let width = 0.026 + 0.016 * noise(uv * vec2f(1.0, 3.0));
+  let sealed = (1.0 - smoothstep(width, width + 0.010 + pw.x, off)) * width / (width + pw.x) * step(pick.x, 0.10) * smoothstep(0.0, 0.3, ends);
+  let gap = 11.0;
+  let line = floor(uv.y / gap);
+  let chance = hash22(vec2f(line, 83.0));
+  let centre = mix(-frame.blob.x, frame.blob.x, chance.y);
+  let across = (line + 0.5) * gap + (noise(vec2f(uv.x * 0.9, line)) - 0.5) * 1.3 + (noise(vec2f(uv.x * 6.0, line + 5.0)) - 0.5) * 0.22;
+  let reach = 1.0 - smoothstep(1.2, 2.2, abs(uv.x - centre));
+  let open = (1.0 - smoothstep(0.003, 0.008 + pw.y, abs(uv.y - across))) * 0.012 / (0.012 + pw.y) * reach * step(chance.x, 0.16) * exp(-soft * 6.0);
   return vec2f(sealed, open);
+}
+
+struct Chips {
+  tone: f32,
+  gap: f32,
+  lean: vec2f,
+}
+
+fn chips(uv: vec2f, size: f32, seed: f32) -> Chips {
+  let q = uv / size;
+  let home = floor(q);
+  let inside = fract(q);
+  var best = vec3f(9.0, 0.0, 0.0);
+  var second = 9.0;
+  var stone = home;
+  for (var y = -1.0; y < 1.5; y += 1.0) {
+    for (var x = -1.0; x < 1.5; x += 1.0) {
+      let cell = vec2f(x, y);
+      let to = cell + hash22(home + cell + seed) * 0.8 + 0.1 - inside;
+      let far = dot(to, to);
+      if (far < best.x) {
+        second = best.x;
+        best = vec3f(far, to);
+        stone = home + cell;
+      } else if (far < second) {
+        second = far;
+      }
+    }
+  }
+  return Chips(hash21(stone * 1.31 + seed), sqrt(second) - sqrt(best.x), -best.yz);
 }
 
 fn spots(uv: vec2f, cell: f32, share: f32, seed: f32) -> f32 {
@@ -144,19 +185,27 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   let lane_tone = hash21(vec2f(paver, floor(uv.y / 260.0) + 50.0));
   let fix = repairs(uv, pw);
 
-  var base = mix(0.050, 0.080, old) * mix(0.90, 1.10, lane_tone) * fix.shade;
+  var base = mix(0.064, 0.094, old) * mix(0.90, 1.10, lane_tone) * fix.shade;
   base *= mix(1.0, wide, 0.85) * mix(1.0, middle, 0.55);
   base *= mix(0.86, 1.14, layered_noise(vec2f(uv.x * 0.6, uv.y * 0.09)));
   var colour = vec3f(1.0, 0.978, 0.945) * base * clamp(mix(1.0, grain, 0.58 * near + 0.06), 0.50, 1.40);
-  let speck = noise(uv * 47.0) * 0.55 + noise(uv * 21.0 + 7.0) * 0.45 - 0.5;
-  colour *= 1.0 + speck * 0.62 * (1.0 - smoothstep(0.008, 0.045, soft));
+  var fine = Chips(0.5, 0.3, vec2f(0.0));
+  var coarse = fine;
+  if (soft < 0.016) { fine = chips(uv, 0.013, 5.0); }
+  if (soft < 0.050) { coarse = chips(uv + 0.37, 0.034, 9.0); }
+  let fine_seen = 1.0 - smoothstep(0.003, 0.016, soft);
+  let coarse_seen = 1.0 - smoothstep(0.010, 0.050, soft);
+  let pebble = mix(0.62, 1.05, smoothstep(0.02, 0.22, fine.gap)) * mix(0.72, 1.55, fine.tone * fine.tone);
+  let gravel = mix(0.80, 1.36, coarse.tone * coarse.tone * coarse.tone) * mix(0.86, 1.02, smoothstep(0.0, 0.14, coarse.gap));
+  colour *= mix(1.0, pebble, fine_seen * 0.85) * mix(1.0, gravel, coarse_seen * 0.80);
+  colour *= mix(vec3f(1.0), mix(vec3f(0.96, 0.99, 1.04), vec3f(1.06, 1.0, 0.93), hash21(vec2f(coarse.tone * 91.0, 3.0))), coarse_seen);
   var rough = mix(0.78, 0.93, stone.colour.a);
   var relief = 0.62;
 
   let lateral = abs(fract((uv.x + frame.blob.x) / 3.75 + 0.5) - 0.5) * 3.75 + (noise(vec2f(uv.y * 0.7, paver)) - 0.5) * 0.03;
   let joint = abs(fract(uv.y / 260.0 + 0.5) - 0.5) * 260.0;
   let seam = max((1.0 - smoothstep(0.006, 0.016 + pw.x, lateral)) * 0.012 / (0.012 + pw.x), (1.0 - smoothstep(0.02, 0.04 + pw.y, joint)) * 0.05 / (0.05 + pw.y)) * is_road;
-  let broken = cracks(uv, soft);
+  let broken = cracks(uv, pw);
   let tar = clamp(max(fix.seal, broken.x * (1.0 - fix.fresh)) + seam * 0.8, 0.0, 1.0);
   colour = mix(colour, vec3f(0.013, 0.013, 0.014), tar * 0.78);
   rough = mix(rough, 0.62, tar);
@@ -173,7 +222,8 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   rough = mix(rough, 0.50, paint);
   relief = mix(relief, 0.7, paint);
 
-  let gripping = clamp(worn.x * mix(1.0, 0.62 + 0.5 * grain, near), 0.0, 1.0);
+  let rubbed = worn.x * mix(1.0, 0.80 + 0.35 * fine.tone, fine_seen);
+  let gripping = clamp(rubbed * 1.22 * mix(1.0, 0.70 + 0.4 * grain, near), 0.0, 1.0);
   colour = mix(colour, vec3f(0.0135, 0.0132, 0.0138) * mix(1.0, grain, 0.45 * near), gripping * 0.93);
   rough = mix(rough, mix(0.47, 0.40, after_dark()), gripping * 0.85);
   relief *= 1.0 - gripping * 0.55;
@@ -185,7 +235,9 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   let roll = vec3f(noise(uv * vec2f(0.55, 0.16)) - 0.5, 0.0, noise(uv * vec2f(0.4, 0.22) + 30.0) - 0.5) * 0.022;
   s.albedo = colour;
   s.roughness = rough;
-  s.normal = perturb(normalize(n + roll), vec3f(1.0, 0.0, 0.0), stone.normal, relief * near);
+  let dome = (fine.lean * fine_seen * 0.42 + coarse.lean * coarse_seen * 0.20) * relief;
+  let facet = normalize(stone.normal + vec3f(dome, 0.0));
+  s.normal = perturb(normalize(n + roll), vec3f(1.0, 0.0, 0.0), facet, mix(relief * near, 0.62, max(fine_seen, coarse_seen * 0.5)));
   s.occlusion = mix(1.0, clamp(0.55 + grain * 0.45, 0.4, 1.0), near * 0.8);
   return s;
 }
