@@ -954,7 +954,10 @@ fn joined<T>(handle: std::thread::ScopedJoinHandle<T>) -> T {
     handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
-fn moulds(device: &Device) -> Result<Moulds, String> {
+pub fn scene_source() -> Result<String, String> {
+    if let Ok(path) = std::env::var("APEX_SCENE_SHADER") {
+        return std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"));
+    }
     let pair = |back: &str, ink: &str| -> Result<String, String> {
         let show = |c: [f32; 3]| format!("vec3f({:.4}, {:.4}, {:.4})", c[0], c[1], c[2]);
         Ok(format!("Tones({}, {})", show(crate::livery::colour(back)?), show(crate::livery::colour(ink)?)))
@@ -971,7 +974,7 @@ fn moulds(device: &Device) -> Result<Moulds, String> {
     let object_shader = include_str!("../shaders/object.wgsl").replace("SIGN_TONES", &table(&signs)).replace("TEAM_TONES", &table(&teams)).replace("GROUND_TONES", &crate::logos::table()?);
     let spans: Vec<f32> = serde_json::from_str(include_str!("../data/trees.json")).map_err(|e| e.to_string())?;
     let spans = spans.iter().map(|s| format!("{s:.3}")).collect::<Vec<_>>().join(", ");
-    let source = [
+    Ok([
         include_str!("../shaders/common.wgsl"),
         include_str!("../shaders/road.wgsl"),
         include_str!("../shaders/ground.wgsl"),
@@ -983,11 +986,15 @@ fn moulds(device: &Device) -> Result<Moulds, String> {
         include_str!("../shaders/particles.wgsl"),
         include_str!("../shaders/people.wgsl"),
     ]
-    .join("\n");
+    .join("\n"))
+}
+
+fn moulds(device: &Device) -> Result<Moulds, String> {
     let compile = |label: &str, source: &str| {
-        device.create_shader_module(ShaderModuleDescriptor { label: Some(label), source: ShaderSource::Wgsl(source.into()) })
+        let checks = ShaderRuntimeChecks { force_loop_bounding: false, ..ShaderRuntimeChecks::checked() };
+        unsafe { device.create_shader_module_trusted(ShaderModuleDescriptor { label: Some(label), source: ShaderSource::Wgsl(source.into()) }, checks) }
     };
-    let scene_module = compile("scene", &source);
+    let scene_module = compile("scene", &scene_source()?);
     let post_module = compile("post", include_str!("../shaders/post.wgsl"));
     let cube_module = compile("cube", include_str!("../shaders/cube.wgsl"));
     let overlay_module = compile("overlay", include_str!("../shaders/overlay.wgsl"));

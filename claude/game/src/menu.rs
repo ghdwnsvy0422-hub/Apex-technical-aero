@@ -318,6 +318,9 @@ pub enum Page {
     Founding,
 }
 
+const MAIN: [Item; 9] = [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit];
+const MAIN_RENEWED: [Item; 10] = [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Renew, Item::Quit];
+
 impl Page {
     pub fn is_indoors(self) -> bool {
         !matches!(self, Page::Race | Page::Free | Page::Prepare | Page::Pause | Page::Result | Page::Season)
@@ -359,7 +362,7 @@ impl Page {
             Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Leave],
             Page::School => &[Item::Lesson(0), Item::Lesson(1), Item::Lesson(2), Item::Lesson(LESSONS), Item::Back],
             Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Auto, Item::Ready, Item::Back],
-            Page::Main => &[Item::Ranked, Item::Season, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit],
+            Page::Main => &MAIN,
             Page::Shop => &[Item::Kind, Item::Goods, Item::Deal, Item::Credits, Item::Back],
             Page::Confirm => &[Item::Back, Item::Pay],
             Page::Credits => &[Item::Pack, Item::Order, Item::Back],
@@ -387,6 +390,7 @@ pub enum Item {
     Race,
     Free,
     Settings,
+    Renew,
     Quit,
     Circuit,
     Team,
@@ -518,6 +522,7 @@ pub enum Act {
     Resume,
     Restart,
     Leave,
+    Renew,
     Quit,
 }
 
@@ -535,6 +540,7 @@ pub struct Menu {
     said: Option<String>,
     season: Option<String>,
     seat: Option<(usize, usize)>,
+    renewed: bool,
 }
 
 #[derive(Clone)]
@@ -569,7 +575,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, season: None, seat: None }
+        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, season: None, seat: None, renewed: false }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -600,12 +606,25 @@ impl Menu {
         self.pages.first().is_some_and(|(page, _)| matches!(page, Page::Pause | Page::Result))
     }
 
+    fn rows(&self, page: Page) -> &'static [Item] {
+        if page == Page::Main && self.renewed { &MAIN_RENEWED } else { page.items(self.mode) }
+    }
+
+    pub fn offer_renewal(&mut self) {
+        let item = self.pages.first().map(|(page, at)| self.rows(*page)[*at]);
+        self.renewed = true;
+        if let (Some(item), Some((page, _))) = (item, self.pages.first().copied()) {
+            self.pages[0].1 = self.rows(page).iter().position(|known| *known == item).unwrap_or(0);
+        }
+        self.tell("새 버전을 다 받았습니다. 메인 메뉴의 \"새 버전으로 바꾸기\"를 누르면 바로 바뀝니다.".into());
+    }
+
     pub fn items(&self) -> &'static [Item] {
-        self.page().map_or(&[], |page| page.items(self.mode))
+        self.page().map_or(&[], |page| self.rows(page))
     }
 
     pub fn item(&self) -> Option<Item> {
-        self.pages.last().map(|(page, at)| page.items(self.mode)[*at])
+        self.pages.last().map(|(page, at)| self.rows(*page)[*at])
     }
 
     pub fn open(&mut self, page: Page) {
@@ -696,8 +715,9 @@ impl Menu {
     }
 
     pub fn point(&mut self, item: Item) {
-        if let Some((page, at)) = self.pages.last_mut() {
-            *at = page.items(self.mode).iter().position(|known| *known == item).unwrap_or(*at);
+        let row = self.items().iter().position(|known| *known == item);
+        if let (Some(row), Some((_, at))) = (row, self.pages.last_mut()) {
+            *at = row;
         }
     }
 
@@ -758,8 +778,9 @@ impl Menu {
     }
 
     fn travel(&mut self, by: i32) {
-        if let Some((page, at)) = self.pages.last_mut() {
-            *at = turned(*at, page.items(self.mode).len(), by);
+        let count = self.items().len();
+        if let Some((_, at)) = self.pages.last_mut() {
+            *at = turned(*at, count, by);
         }
     }
 
@@ -798,6 +819,7 @@ impl Menu {
             Item::Settings => self.open(Page::Settings),
             Item::Change => self.open(if self.mode == Mode::Free { Page::Free } else { Page::Race }),
             Item::Back => return self.back(),
+            Item::Renew => return Some(Act::Renew),
             Item::Quit => return Some(Act::Quit),
             Item::Resume => return self.close(Act::Resume),
             Item::Restart | Item::Again => return self.close(Act::Restart),

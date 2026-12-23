@@ -562,7 +562,13 @@ fn lid_mark(kind: u32, uv: vec2f, soft: f32) -> f32 {
   return max(1.0 - smoothstep(0.26 - soft, 0.26 + soft, u), 1.0 - smoothstep(0.20 - soft, 0.20 + soft, abs(v - 0.25))) * step(u, 1.0) * step(abs(v), 1.0);
 }
 
-fn lid_trim(at: u32, q: vec3f, n: vec3f, pw: f32) -> f32 {
+fn lid_flow(q: vec3f, shift: f32, count: f32, strength: f32) -> f32 {
+  let flow = q / 0.125;
+  let twist = noise(vec2f(flow.y * 1.1 + shift, flow.z * 1.2 + abs(flow.x) * 0.6)) * strength;
+  return sin((flow.y * 0.6 + flow.z * 0.35) * count * 0.16 + twist * 3.0 + shift) * 0.5 + 0.5;
+}
+
+fn lid_trim(at: u32, q: vec3f, n: vec3f, pw: f32, across: vec3f, down: vec3f) -> f32 {
   let kind = u32(paint[at].w) / 10u;
   let view = u32(paint[at].w) % 10u;
   let a = paint[at + 1u];
@@ -595,10 +601,9 @@ fn lid_trim(at: u32, q: vec3f, n: vec3f, pw: f32) -> f32 {
     return step(hash21(floor(skew) * 2.0 + vec2f(half_side, a.x * 3.0)), b.w) * inside;
   }
   if (kind == 11u) {
-    let flow = q / 0.125;
-    let twist = noise(vec2f(flow.y * 1.1 + a.x, flow.z * 1.2 + abs(flow.x) * 0.6)) * b.w;
-    let value = sin((flow.y * 0.6 + flow.z * 0.35) * b.z * 0.16 + twist * 3.0 + a.x) * 0.5 + 0.5;
-    return band(value, b.x, b.y + step(0.999, b.y), max(fwidth(value), 0.004)) * inside;
+    let value = lid_flow(q, a.x, b.z, b.w);
+    let width = abs(lid_flow(q + across, a.x, b.z, b.w) - value) + abs(lid_flow(q + down, a.x, b.z, b.w) - value);
+    return band(value, b.x, b.y + step(0.999, b.y), max(width, 0.004)) * inside;
   }
   var spot = vec2f(0.0);
   var facing = 0.0;
@@ -626,6 +631,8 @@ fn lid_trim(at: u32, q: vec3f, n: vec3f, pw: f32) -> f32 {
 
 fn lid(s: ptr<function, Surface>, p: vec3f, n: vec3f, world: vec3f, pixel: f32, concealed: f32) {
   let q = p - vec3f(0.0, 0.748, -0.300);
+  let across = dpdx(p);
+  let down = dpdy(p);
   let pw = max(pixel, 0.0003);
   let more = paint_slot(2u);
   let first = u32(more.z);
@@ -638,7 +645,7 @@ fn lid(s: ptr<function, Surface>, p: vec3f, n: vec3f, world: vec3f, pixel: f32, 
     (*s).coat = 1.0;
     if (count > 0u) {
       let at = first + (count - 1u) * 5u;
-      (*s).albedo = mix((*s).albedo, paint[at].rgb, lid_trim(at, q, n, pw));
+      (*s).albedo = mix((*s).albedo, paint[at].rgb, lid_trim(at, q, n, pw, across, down));
     }
     let tab = band(length(vec2f(q.y - 0.010, q.z + 0.012)), 0.0, 0.0085, pw) * step(0.06, abs(q.x));
     let screw = band(length(vec2f(q.y - 0.010, q.z + 0.012)), 0.0, 0.0045, pw) * step(0.06, abs(q.x));
@@ -652,7 +659,7 @@ fn lid(s: ptr<function, Surface>, p: vec3f, n: vec3f, world: vec3f, pixel: f32, 
   if (count > 0u) {
     for (var i = 0u; i + 1u < count; i++) {
       let at = first + i * 5u;
-      let cover = lid_trim(at, q, n, pw);
+      let cover = lid_trim(at, q, n, pw, across, down);
       colour = mix(colour, paint[at].rgb, cover);
       sticker = max(sticker, cover * 0.5);
     }

@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -6,11 +7,13 @@ import subprocess
 import sys
 import zipfile
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 
 GAME = Path(__file__).resolve().parent.parent
 TARGET = "x86_64-pc-windows-gnu"
 NAME = "Apex"
+PARTS = "assets/parts.json"
 LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 IMPORT = re.compile(r"DLL Name: (\S+)")
 GROUPS = {
@@ -23,6 +26,8 @@ GROUPS = {
     "logos": "팀 로고",
     "sky": "하늘",
     "font_": "글꼴",
+    "songs/": "음악",
+    "parts": "프로그램과 글",
 }
 OWN_LIBRARIES = ("libstdc++", "libgcc", "libwinpthread")
 
@@ -100,6 +105,18 @@ def stage(folder, program, names):
         target = folder / "assets" / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(GAME / "assets" / name, target)
+    (folder / "assets/songs").mkdir()
+    sound = GAME / "data/sound"
+    for song in [*sound.glob("anthems/*.ogg"), sound / "theme.ogg", sound / "finish.ogg"]:
+        shutil.copyfile(song, folder / "assets/songs" / song.name)
+    write_parts(folder)
+
+
+def write_parts(folder):
+    listed = [path for path in sorted(folder.rglob("*")) if path.is_file() and path != folder / PARTS]
+    parts = [{"path": path.relative_to(folder).as_posix(), "sha": hashlib.sha256(path.read_bytes()).hexdigest(), "size": path.stat().st_size} for path in listed]
+    number = int(datetime.now(timezone.utc).strftime("%Y%m%d%H%M"))
+    (folder / PARTS).write_text(json.dumps({"number": number, "parts": parts}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def pack(folder, target):
@@ -137,6 +154,7 @@ def main():
     parser.add_argument("--quality", nargs="+", default=["high"], help="차체를 미리 만들어 둘 화질")
     parser.add_argument("--jobs", default="2")
     parser.add_argument("--small", action="store_true", help="zip보다 작은 7z 파일 하나로 만든다")
+    parser.add_argument("--folder", action="store_true", help="압축하지 않고 폴더만 만든다 (업데이트용)")
     found = parser.parse_args()
     run("cargo", "build", "--release", "--target", TARGET, "--bin", "apex", "-j", found.jobs)
     run("cargo", "build", "--example", "ship", "-j", found.jobs)
@@ -146,6 +164,8 @@ def main():
     folder = GAME / "dist" / NAME
     target = GAME / "dist/apex-windows.zip"
     stage(folder, program, names)
+    if found.folder:
+        return
     if found.small:
         squeeze(folder, target.with_suffix(".7z"))
         return

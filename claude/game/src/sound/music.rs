@@ -1,10 +1,12 @@
 use super::tone::Ease;
+use crate::assets;
 use crate::course::BUNDLED;
 use crate::menu::Page;
 use crate::race::Phase;
 use crate::shelf;
 use lewton::inside_ogg::OggStreamReader;
 use std::io::Cursor;
+use std::path::Path;
 use std::sync::OnceLock;
 
 const FADE: f32 = 0.25;
@@ -18,14 +20,10 @@ pub enum Tune {
     Opening(usize),
 }
 
-macro_rules! openings {
-    ($($id:literal),* $(,)?) => { [$(($id, include_bytes!(concat!("../../data/sound/anthems/", $id, ".ogg")))),*] };
-}
-
-const OPENINGS: [(&str, &[u8]); BUNDLED.len()] = openings!(
+const OPENINGS: [&str; BUNDLED.len()] = [
     "aurora_speedway", "melbourne", "shanghai", "suzuka", "bahrain", "jeddah", "miami", "montreal", "monaco", "barcelona", "spielberg", "silverstone", "spa",
     "budapest", "zandvoort", "monza", "madrid", "baku", "singapore", "austin", "mexico", "interlagos", "las_vegas", "lusail", "yas_marina",
-);
+];
 
 struct Song {
     rate: f32,
@@ -40,6 +38,16 @@ fn own(circuit: &str) -> Option<Song> {
     let cut = shelf::read(&path).inspect_err(|error| eprintln!("{}: {error}", path.display())).ok()?;
     println!("{circuit} {} {:.1} bpm", path.display(), cut.bpm);
     Some(Song { rate: cut.rate, frames: cut.frames, bpm: Some(cut.bpm) })
+}
+
+fn bundled(name: &str) -> Result<Vec<u8>, String> {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/sound");
+    let mut places = vec![assets::folder().join("songs")];
+    if !cfg!(windows) {
+        places.extend([source.join("anthems"), source]);
+    }
+    let path = places.iter().map(|place| place.join(format!("{name}.ogg"))).find(|path| path.is_file()).ok_or(format!("{name} 음악을 찾지 못했습니다"))?;
+    std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn read(bytes: &[u8]) -> Result<Song, String> {
@@ -63,7 +71,7 @@ impl Tune {
     pub const ALL: [Tune; 2] = [Tune::Theme, Tune::Finish];
 
     pub fn opening(circuit: &str) -> Option<Tune> {
-        OPENINGS.iter().position(|(id, _)| *id == circuit).map(Tune::Opening)
+        OPENINGS.iter().position(|id| *id == circuit).map(Tune::Opening)
     }
 
     pub fn number(self) -> usize {
@@ -87,13 +95,13 @@ impl Tune {
     }
 
     pub fn load(self) -> Result<f32, String> {
-        let mine = || if let Tune::Opening(k) = self { own(OPENINGS[k].0) } else { None };
-        let bytes: &[u8] = match self {
-            Tune::Theme => include_bytes!("../../data/sound/theme.ogg"),
-            Tune::Finish => include_bytes!("../../data/sound/finish.ogg"),
-            Tune::Opening(k) => OPENINGS[k].1,
+        let mine = || if let Tune::Opening(k) = self { own(OPENINGS[k]) } else { None };
+        let name = match self {
+            Tune::Theme => "theme",
+            Tune::Finish => "finish",
+            Tune::Opening(k) => OPENINGS[k],
         };
-        SONGS[self.number()].get_or_init(|| mine().map_or_else(|| read(bytes), Ok)).as_ref().map(|song| song.frames.len() as f32 / song.rate).map_err(String::clone)
+        SONGS[self.number()].get_or_init(|| mine().map_or_else(|| bundled(name).and_then(|bytes| read(&bytes)), Ok)).as_ref().map(|song| song.frames.len() as f32 / song.rate).map_err(String::clone)
     }
 
     pub fn bpm(self) -> Option<f32> {

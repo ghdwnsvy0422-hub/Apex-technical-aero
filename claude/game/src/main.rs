@@ -7,6 +7,7 @@ use apex::desktop;
 use apex::canvas::Canvas;
 use apex::game::{orbit, parade, Game, View};
 use apex::forge::Forge;
+use apex::update::{self, Begin};
 use apex::gpu::Gpu;
 use apex::hud::Status;
 use apex::light::{Effects, Time};
@@ -588,6 +589,11 @@ fn start(options: &Options) -> Result<(), String> {
 }
 
 fn main() {
+    if let Some(folder) = update::folder() {
+        if update::begin(&folder) == Begin::Again && update::again().is_ok() {
+            return;
+        }
+    }
     desktop::begin(Store::open().folder());
     let options = read(defaults(), std::env::args().skip(1));
     if let Err(error) = start(&options) {

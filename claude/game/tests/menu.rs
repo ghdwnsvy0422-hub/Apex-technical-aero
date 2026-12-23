@@ -843,3 +843,24 @@ fn the_season_shows_and_changes_the_car_it_is_driven_with() {
     menu.press(Press::Back);
     assert_eq!(menu.seat(), (0, 0));
 }
+
+#[test]
+fn a_new_version_can_be_taken_from_the_main_menu() {
+    let mut menu = Menu::new(Settings::default());
+    menu.point(Item::Quit);
+    assert!(!menu.items().contains(&Item::Renew));
+    menu.offer_renewal();
+    assert_eq!(menu.item(), Some(Item::Quit));
+    assert!(menu.said().is_some());
+    menu.point(Item::Renew);
+    assert_eq!(menu.press(Press::Accept), Some(Act::Renew));
+}
+
+#[test]
+fn a_new_version_heard_of_deep_in_the_menu_leaves_the_place_alone() {
+    let mut menu = Menu::new(Settings::default());
+    menu.open(Page::Settings);
+    menu.point(Item::Sound);
+    menu.offer_renewal();
+    assert_eq!((menu.page(), menu.item()), (Some(Page::Settings), Some(Item::Sound)));
+}

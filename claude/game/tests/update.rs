@@ -1,0 +1,128 @@
+use apex::update::{self, Begin, News, Part, Parts};
+use flate2::{write::GzEncoder, Compression};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Cursor, Read, Write};
+use std::path::{Path, PathBuf};
+
+type Feed = HashMap<String, Vec<u8>>;
+
+fn home(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("apex update {name} {}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(folder.join("assets/songs")).unwrap();
+    folder
+}
+
+fn sha(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn part(path: &str, bytes: &[u8], sent: bool) -> Part {
+    Part { path: path.into(), sha: sha(bytes), size: bytes.len() as u64, pack: sent.then(|| format!("{}.gz", &sha(bytes)[..16])) }
+}
+
+fn install(folder: &Path, number: u64, files: &[(&str, &[u8])]) {
+    files.iter().for_each(|(path, bytes)| fs::write(folder.join(path), bytes).unwrap());
+    Parts { number, refused: 0, parts: files.iter().map(|(path, bytes)| part(path, bytes, false)).collect() }.keep(folder).unwrap();
+}
+
+fn publish(number: u64, files: &[(&str, &[u8], bool)]) -> (News, Feed) {
+    let packed = |bytes: &[u8]| {
+        let mut pack = GzEncoder::new(Vec::new(), Compression::fast());
+        pack.write_all(bytes).unwrap();
+        pack.finish().unwrap()
+    };
+    let parts: Vec<Part> = files.iter().map(|(path, bytes, sent)| part(path, bytes, *sent)).collect();
+    let feed = parts.iter().zip(files).filter_map(|(part, (_, bytes, _))| Some((part.pack.clone()?, packed(bytes)))).collect();
+    (News { number, whole: "https://example.com/whole".into(), parts }, feed)
+}
+
+fn reach(feed: &Feed) -> impl Fn(&str) -> Result<Box<dyn Read>, String> + '_ {
+    |name| feed.get(name).map(|bytes| Box::new(Cursor::new(bytes.clone())) as Box<dyn Read>).ok_or(format!("{name} is not there"))
+}
+
+fn text(folder: &Path, path: &str) -> String {
+    fs::read_to_string(folder.join(path)).unwrap()
+}
+
+#[test]
+fn only_what_changed_is_fetched_and_it_takes_effect_at_the_next_start() {
+    let folder = home("changed");
+    install(&folder, 1, &[("Apex.exe", b"old game"), ("assets/sky.hdr", b"sky")]);
+    let (news, feed) = publish(2, &[("Apex.exe", b"new game", true), ("assets/sky.hdr", b"sky", false), ("assets/songs/monza.ogg", b"song", true)]);
+    let mut seen = 0.0;
+    assert_eq!(update::fetch(&folder, &news, &reach(&feed), &mut |share| seen = share), Ok(true));
+    assert_eq!(seen, 1.0);
+    assert_eq!(text(&folder, "Apex.exe"), "old game");
+    assert_eq!(update::begin(&folder), Begin::Again);
+    assert_eq!((text(&folder, "Apex.exe"), text(&folder, "assets/songs/monza.ogg")), ("new game".into(), "song".into()));
+    assert_eq!(update::begin(&folder), Begin::Go);
+    update::settle(&folder);
+    assert_eq!(update::begin(&folder), Begin::Go);
+    assert_eq!(Parts::of(&folder).unwrap().number, 2);
+    assert_eq!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()), Ok(false));
+}
+
+#[test]
+fn a_version_that_never_comes_up_is_taken_back_and_not_fetched_again() {
+    let folder = home("back");
+    install(&folder, 1, &[("Apex.exe", b"old game")]);
+    let (news, feed) = publish(2, &[("Apex.exe", b"broken game", true), ("assets/songs/monza.ogg", b"song", true)]);
+    update::fetch(&folder, &news, &reach(&feed), &mut |_| ()).unwrap();
+    assert_eq!(update::begin(&folder), Begin::Again);
+    let starts = (0..10).take_while(|_| update::begin(&folder) == Begin::Go).count();
+    assert_eq!(starts, 3);
+    assert_eq!(text(&folder, "Apex.exe"), "old game");
+    assert!(!folder.join("assets/songs/monza.ogg").exists());
+    assert_eq!(update::begin(&folder), Begin::Go);
+    assert_eq!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()), Ok(false));
+    let (later, feed) = publish(3, &[("Apex.exe", b"mended game", true)]);
+    assert_eq!(update::fetch(&folder, &later, &reach(&feed), &mut |_| ()), Ok(true));
+}
+
+#[test]
+fn a_damaged_or_cut_off_download_changes_nothing() {
+    let folder = home("damaged");
+    install(&folder, 1, &[("Apex.exe", b"old game")]);
+    let (news, mut feed) = publish(2, &[("Apex.exe", b"new game", true)]);
+    let (_, other) = publish(2, &[("Apex.exe", b"bad game", true)]);
+    let name = news.parts[0].pack.clone().unwrap();
+    feed.insert(name.clone(), other.into_values().next().unwrap());
+    assert!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()).is_err());
+    feed.remove(&name);
+    assert!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()).is_err());
+    assert_eq!(update::begin(&folder), Begin::Go);
+    assert_eq!(text(&folder, "Apex.exe"), "old game");
+}
+
+#[test]
+fn a_change_that_may_not_be_published_asks_for_the_whole_game() {
+    let folder = home("whole");
+    install(&folder, 1, &[("Apex.exe", b"old game"), ("assets/logos.png", b"logos")]);
+    let (news, feed) = publish(2, &[("Apex.exe", b"new game", true), ("assets/logos.png", b"new logos", false)]);
+    let told = update::fetch(&folder, &news, &reach(&feed), &mut |_| ()).unwrap_err();
+    assert!(told.contains("https://example.com/whole"), "{told}");
+    assert_eq!(update::begin(&folder), Begin::Go);
+    assert_eq!(text(&folder, "Apex.exe"), "old game");
+}
+
+#[test]
+fn nothing_is_written_outside_the_game_folder() {
+    for path in ["../evil.exe", "/evil.exe", "C:\\evil.exe", "assets/../../evil.exe", "assets\\..\\..\\evil.exe", ""] {
+        let folder = home("outside");
+        install(&folder, 1, &[("Apex.exe", b"old game")]);
+        let (news, feed) = publish(2, &[(path, b"evil", true)]);
+        assert!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()).is_err(), "{path}");
+    }
+}
+
+#[test]
+fn a_folder_without_a_list_of_parts_is_left_alone() {
+    let folder = home("plain");
+    let (news, feed) = publish(2, &[("Apex.exe", b"new game", true)]);
+    assert_eq!(update::begin(&folder), Begin::Go);
+    assert_eq!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()), Ok(false));
+    assert!(!folder.join("Apex.exe").exists());
+}

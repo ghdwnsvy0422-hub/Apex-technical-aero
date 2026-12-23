@@ -71,6 +71,7 @@ pub mod teams;
 pub mod track;
 pub mod troupe;
 pub mod tyres;
+pub mod update;
 pub mod wear;
 pub mod window;
 pub mod workshop;

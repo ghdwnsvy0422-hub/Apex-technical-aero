@@ -1,0 +1,75 @@
+use apex::render::scene_source;
+use std::collections::HashSet;
+use wgpu::naga::{front::wgsl, Block, Expression, Function, Handle, Module, SampleLevel, Statement};
+
+fn slopes(function: &Function) -> bool {
+    function.expressions.iter().any(|(_, expression)| {
+        matches!(expression, Expression::Derivative { .. } | Expression::ImageSample { level: SampleLevel::Auto | SampleLevel::Bias(_), .. })
+    })
+}
+
+fn visit(block: &Block, looping: bool, seen: &mut dyn FnMut(&Statement, bool)) {
+    for statement in block {
+        seen(statement, looping);
+        match statement {
+            Statement::Block(inner) => visit(inner, looping, seen),
+            Statement::If { accept, reject, .. } => [accept, reject].into_iter().for_each(|inner| visit(inner, looping, seen)),
+            Statement::Switch { cases, .. } => cases.iter().for_each(|case| visit(&case.body, looping, seen)),
+            Statement::Loop { body, continuing, .. } => [body, continuing].into_iter().for_each(|inner| visit(inner, true, seen)),
+            _ => {}
+        }
+    }
+}
+
+fn sloped(module: &Module) -> HashSet<Handle<Function>> {
+    let mut found: HashSet<_> = module.functions.iter().filter(|(_, function)| slopes(function)).map(|(handle, _)| handle).collect();
+    loop {
+        let before = found.len();
+        for (handle, function) in module.functions.iter() {
+            let mut reaches = false;
+            visit(&function.body, false, &mut |statement, _| reaches |= matches!(statement, Statement::Call { function, .. } if found.contains(function)));
+            if reaches {
+                found.insert(handle);
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
+fn faults(source: &str) -> Vec<String> {
+    let module = wgsl::parse_str(source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+    let sloped = sloped(&module);
+    let name = |function: &Function| function.name.clone().unwrap_or_default();
+    let mut faults = Vec::new();
+    for function in module.functions.iter().map(|(_, function)| function).chain(module.entry_points.iter().map(|entry| &entry.function)) {
+        visit(&function.body, false, &mut |statement, looping| {
+            let found = match statement {
+                Statement::Emit(range) => range.clone().any(|handle| {
+                    matches!(function.expressions[handle], Expression::Derivative { .. } | Expression::ImageSample { level: SampleLevel::Auto | SampleLevel::Bias(_), .. })
+                }),
+                Statement::Call { function, .. } => sloped.contains(function),
+                _ => false,
+            };
+            if looping && found {
+                let called = if let Statement::Call { function, .. } = statement { name(&module.functions[*function]) } else { "a slope".into() };
+                faults.push(format!("{} asks for {called} in a loop", name(function)));
+            }
+        });
+    }
+    faults
+}
+
+#[test]
+fn a_slope_asked_for_in_a_loop_is_noticed() {
+    let shader = "fn wide(x: f32) -> f32 { return fwidth(x); } @fragment fn f(@location(0) x: f32) -> @location(0) vec4f { var s = 0.0; for (var i = 0; i < i32(x); i++) { s += wide(x); } return vec4f(s); }";
+    assert_eq!(faults(shader).len(), 1);
+}
+
+#[test]
+fn no_shader_asks_for_a_slope_in_a_loop() {
+    for source in [scene_source().unwrap(), include_str!("../shaders/post.wgsl").into(), include_str!("../shaders/cube.wgsl").into(), include_str!("../shaders/overlay.wgsl").into()] {
+        assert_eq!(faults(&source), [""; 0]);
+    }
+}

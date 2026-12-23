@@ -24,6 +24,7 @@ use crate::pads::{Devices, Signal};
 use crate::pages::{hit, scene, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::forge::Forge;
+use crate::update::{self, Word};
 use crate::render::{Glass, Kit, Quality, Renderer, Scene};
 use crate::assist::Aids;
 use crate::rival::{Ladder, HARDEST};
@@ -70,6 +71,7 @@ const RIVALS: usize = 7;
 const RESULT_SECONDS: f32 = 6.0;
 const STEADY_FRAMES: u32 = 60;
 const MOST_FAILURES: u32 = 3;
+const FETCHING: &str = "새 버전을 받는 중";
 
 pub struct Launch {
     pub size: (u32, u32),
@@ -189,6 +191,7 @@ struct App {
     screen: Option<Screen>,
     loading: Option<Receiver<Result<Renderer, String>>>,
     again: bool,
+    news: Option<Receiver<Word>>,
     dawn: Option<Receiver<Result<(Time, Sky), String>>>,
     renderer: Option<Renderer>,
     last: Instant,
@@ -270,6 +273,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         screen: None,
         loading: None,
         again: false,
+        news: None,
         dawn: None,
         renderer: None,
         last: Instant::now(),
@@ -283,11 +287,19 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     app.menu.follow(app.profile.championship.as_ref());
     app.recall();
     app.tune();
+    app.news = update::watch();
     events.run_app(&mut app).map_err(|e| e.to_string())?;
     if app.error.is_none() {
         app.care.settle(&app.store);
+        settle_version();
     }
     app.error.map_or(Ok(()), Err)
+}
+
+fn settle_version() {
+    if let Some(folder) = update::folder() {
+        update::settle(&folder);
+    }
 }
 
 impl Rate {
@@ -498,6 +510,7 @@ impl App {
             println!("reopening the graphics device");
             self.open()?;
         }
+        self.hear_news();
         self.loaded()?;
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
@@ -548,6 +561,18 @@ impl App {
         }
         self.lifted = if self.renderer.is_none() { 0.0 } else { self.lifted + dt.min(0.05) };
         self.paint()
+    }
+
+    fn hear_news(&mut self) {
+        let words: Vec<Word> = self.news.iter().flat_map(|news| news.try_iter()).collect();
+        for word in words {
+            match word {
+                Word::Share(share) if self.menu.said().is_none_or(|said| said.starts_with(FETCHING)) => self.menu.tell(format!("{FETCHING} {:.0}%", share * 100.0)),
+                Word::Share(_) => {}
+                Word::Ready => self.menu.offer_renewal(),
+                Word::Trouble(reason) => self.menu.tell(reason),
+            }
+        }
     }
 
     fn is_showing(&self) -> bool {
@@ -698,6 +723,9 @@ impl App {
         if self.steady > STEADY_FRAMES {
             self.failures = 0;
             self.care.settle(&self.store);
+            if self.steady == STEADY_FRAMES + 1 {
+                settle_version();
+            }
         }
         if self.launch.trace {
             self.report();
@@ -803,6 +831,10 @@ impl App {
                 self.menu.follow(self.profile.championship.as_ref());
                 self.menu.show_season();
             }
+            Some(Act::Renew) => match update::again() {
+                Ok(()) => self.over = true,
+                Err(error) => self.menu.tell(error),
+            },
             Some(Act::Quit) => self.over = true,
             Some(Act::Resume) | None => {}
         }
