@@ -111,6 +111,14 @@ def pack(folder, target):
     fresh.replace(target)
 
 
+def squeeze(folder, target):
+    fresh = target.with_suffix(".new")
+    fresh.unlink(missing_ok=True)
+    run("7z", "a", "-t7z", "-m0=lzma2", "-mx=5", "-mmt=3", "-bso0", "-bsp0", str(fresh), str(folder))
+    fresh.replace(target)
+    print(f"{target}: {target.stat().st_size / 1e6:.1f} MB")
+
+
 def report(target):
     plain, packed = Counter(), Counter()
     prefix = f"{NAME}/assets/"
@@ -128,6 +136,7 @@ def main():
     parser = argparse.ArgumentParser(description="윈도우에서 압축만 풀면 실행되는 파일을 만듭니다")
     parser.add_argument("--quality", nargs="+", default=["high"], help="차체를 미리 만들어 둘 화질")
     parser.add_argument("--jobs", default="2")
+    parser.add_argument("--small", action="store_true", help="zip보다 작은 7z 파일 하나로 만든다")
     found = parser.parse_args()
     run("cargo", "build", "--release", "--target", TARGET, "--bin", "apex", "-j", found.jobs)
     run("cargo", "build", "--example", "ship", "-j", found.jobs)
@@ -137,6 +146,9 @@ def main():
     folder = GAME / "dist" / NAME
     target = GAME / "dist/apex-windows.zip"
     stage(folder, program, names)
+    if found.small:
+        squeeze(folder, target.with_suffix(".7z"))
+        return
     pack(folder, target)
     report(target)
 

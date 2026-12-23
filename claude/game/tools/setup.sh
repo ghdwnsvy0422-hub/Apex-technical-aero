@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-tools=(g++ pkg-config libasound2-dev libudev-dev libvulkan1 mesa-vulkan-drivers xvfb xdotool openbox imagemagick g++-mingw-w64-x86-64 python3-pip)
+tools=(g++ pkg-config libasound2-dev libudev-dev libvulkan1 mesa-vulkan-drivers xvfb xdotool openbox imagemagick 7zip g++-mingw-w64-x86-64 python3-pip)
 missing=()
 for tool in "${tools[@]}"; do
   dpkg-query -W -f '${Status}' "$tool" 2>/dev/null | grep -q "ok installed" || missing+=("$tool")

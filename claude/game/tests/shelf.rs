@@ -129,3 +129,58 @@ fn a_song_on_the_shelf_replaces_the_bundled_one_and_sets_the_tempo_of_the_reel()
     assert_eq!(spa.bpm(), None);
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn every_bundled_song_names_its_maker_and_lasts_as_long_as_the_reel() {
+    let sources = include_str!("../data/SOURCES.md");
+    for (id, _) in BUNDLED {
+        let song = &wanted(id).unwrap().bundled;
+        assert!(["CC BY 3.0", "CC BY-SA 3.0", "CC BY-NC-SA 3.0"].contains(&song.terms.as_str()), "{id} {}", song.terms);
+        assert!([&song.title, &song.artist, &song.page, &song.terms].into_iter().all(|part| sources.contains(part.as_str())), "{id} is not in the list of sources");
+        let game = {
+            let mut game = apex::game::Game::on(apex::track::Track::named(id).unwrap(), None);
+            game.line_up(8, 60.0, 5, 1);
+            game
+        };
+        let tune = apex::sound::Tune::opening(id).unwrap();
+        let (seconds, reel) = (tune.load().unwrap(), apex::opening::Opening::new(&game).unwrap().seconds());
+        assert!((seconds - reel - 1.0).abs() < 0.05, "{id} plays {seconds} for a reel of {reel}");
+    }
+}
+
+fn band(bpm: f32, late: f32, kicks: &[usize], claps: &[usize], hats: &[usize]) -> Vec<[f32; 2]> {
+    let step = 15.0 / bpm * RATE as f32;
+    let mut frames = vec![[0.0; 2]; (step * 16.0 * 40.0) as usize + (late * RATE as f32) as usize];
+    let mut noise = 1u32;
+    for bar in 0..40usize {
+        for (places, kind) in [(kicks, 0), (claps, 1), (hats, 2)] {
+            for place in places.iter().filter(|_| kind == 2 || bar >= 12) {
+                let from = (late * RATE as f32 + (bar * 16 + place) as f32 * step) as usize;
+                for t in 0..(RATE as usize / 6).min(frames.len() - from) {
+                    let time = t as f32 / RATE as f32;
+                    noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let hiss = (noise >> 8) as f32 / (1u32 << 24) as f32 - 0.5;
+                    let sound = match kind {
+                        0 => (time * std::f32::consts::TAU * 52.0).sin() * 0.6 * (-time * 12.0).exp(),
+                        1 => ((time * std::f32::consts::TAU * 420.0).sin() * 0.25 + hiss * 0.3) * (-time * 30.0).exp(),
+                        _ => hiss * 0.2 * (-time * 70.0).exp(),
+                    };
+                    let frame = &mut frames[from + t];
+                    *frame = [frame[0] + sound, frame[1] + sound];
+                }
+            }
+        }
+    }
+    frames
+}
+
+#[test]
+fn a_broken_beat_is_not_taken_for_another_tempo() {
+    let hats = [0, 2, 4, 6, 8, 10, 12, 14];
+    for (bpm, late, kicks) in [(100.0f32, 0.3f32, vec![0, 6, 12]), (99.0, 0.0, vec![0, 3, 6, 10]), (160.0, 0.5, vec![0, 6, 10]), (125.0, 0.2, vec![0, 7, 10]), (150.0, 0.1, vec![0, 3, 8, 11])] {
+        let rhythm = shelf::rhythm(&band(bpm, late, &kicks, &[4, 12], &hats), RATE as f32).unwrap();
+        assert!((rhythm.bpm - bpm).abs() < 0.05, "{bpm} was heard as {}", rhythm.bpm);
+        let drop = late + 48.0 * 60.0 / bpm;
+        assert!((rhythm.drop - drop).abs() < 0.02, "{bpm} dropped at {drop} but found {}", rhythm.drop);
+    }
+}

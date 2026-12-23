@@ -1,7 +1,7 @@
 use crate::course::BUNDLED;
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
@@ -15,11 +15,16 @@ use symphonia::core::probe::Hint;
 const FOLDER: &str = "music";
 const KINDS: [&str; 8] = ["mp3", "m4a", "mp4", "aac", "flac", "ogg", "wav", "oga"];
 const LONGEST: f32 = 720.0;
-const SLOWEST: f32 = 105.0;
+const SLOWEST: f32 = 89.0;
 const QUICKEST: f32 = 178.0;
-const FINE: f32 = 0.05;
-const HOP: f32 = 0.01;
-const LOW: f32 = 140.0;
+const COARSE: f32 = 0.05;
+const FINE: f32 = 0.01;
+const HOP: f32 = 0.005;
+const BANDS: [(f32, f32); 4] = [(25.0, 140.0), (250.0, 900.0), (900.0, 4000.0), (4000.0, 16_000.0)];
+const HEAVY: [f32; 4] = [1.0, 1.3, 1.3, 0.3];
+const PULSES: [f32; 3] = [1.0, 2.0, 4.0];
+const BEATS: [(f32, f32); 4] = [(0.0, 1.0), (0.25, 0.25), (0.5, 0.5), (0.75, 0.25)];
+const NEAR: f32 = 0.03;
 const LEAD: usize = 8;
 const REEL: usize = 40;
 const AFTER: usize = 16;
@@ -32,6 +37,15 @@ const PEAK: f32 = 0.78;
 pub struct Wanted {
     pub title: String,
     pub artist: String,
+    pub bundled: Bundled,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct Bundled {
+    pub title: String,
+    pub artist: String,
+    pub page: String,
+    pub terms: String,
 }
 
 #[derive(Deserialize)]
@@ -144,49 +158,93 @@ fn turning(onsets: &[f32], per_hop: f32) -> [f32; 2] {
     sum
 }
 
+#[derive(Clone, Copy)]
+struct Filter {
+    feed: [f32; 3],
+    back: [f32; 2],
+    held: [f32; 2],
+}
+
+impl Filter {
+    fn new(edge: f32, rate: f32, above: bool) -> Filter {
+        let (sin, cos) = (TAU * edge / rate).sin_cos();
+        let wide = sin * FRAC_1_SQRT_2;
+        let side = if above { 1.0 + cos } else { 1.0 - cos };
+        let whole = 1.0 + wide;
+        let middle = if above { -side } else { side };
+        Filter { feed: [side * 0.5 / whole, middle / whole, side * 0.5 / whole], back: [-2.0 * cos / whole, (1.0 - wide) / whole], held: [0.0; 2] }
+    }
+
+    fn pass(&mut self, sound: f32) -> f32 {
+        let out = sound * self.feed[0] + self.held[0];
+        self.held = [sound * self.feed[1] - out * self.back[0] + self.held[1], sound * self.feed[2] - out * self.back[1]];
+        out
+    }
+}
+
+fn split(frames: &[[f32; 2]], rate: f32, hop: usize) -> (Vec<[f32; 2]>, [Vec<f32>; BANDS.len()]) {
+    let mut filters = BANDS.map(|(from, to)| [Filter::new(from, rate, true), Filter::new(to, rate, false)]);
+    let mut energy = Vec::with_capacity(frames.len() / hop + 1);
+    let mut bands: [Vec<f32>; BANDS.len()] = Default::default();
+    for part in frames.chunks_exact(hop) {
+        let (mut sums, mut all) = ([0.0f32; BANDS.len()], 0.0);
+        for [l, r] in part {
+            let mono = (l + r) * 0.5;
+            all += mono * mono;
+            for (sum, [above, below]) in sums.iter_mut().zip(&mut filters) {
+                *sum += below.pass(above.pass(mono)).powi(2);
+            }
+        }
+        energy.push([sums[0] / hop as f32, all / hop as f32]);
+        for (band, sum) in bands.iter_mut().zip(sums) {
+            band.push((sum / hop as f32).sqrt());
+        }
+    }
+    (energy, bands)
+}
+
+fn onsets(levels: &[f32]) -> Vec<f32> {
+    let usual = levels.iter().sum::<f32>() / levels.len().max(1) as f32;
+    if usual < FAINT * 0.1 {
+        return vec![0.0; levels.len()];
+    }
+    let heard: Vec<f32> = levels.iter().map(|level| (level / usual).ln_1p()).collect();
+    let rises: Vec<f32> = (0..heard.len()).map(|k| if k < 2 || k + 1 >= heard.len() { 0.0 } else { (heard[k + 1] - heard[k - 2]).max(0.0) }).collect();
+    let whole = rises.iter().sum::<f32>().max(1e-6);
+    rises.into_iter().map(|rise| rise / whole).collect()
+}
+
+fn tempo(onsets: &[f32], real: f32) -> Option<f32> {
+    let strength = |bpm: f32| PULSES.iter().map(|pulse| turning(onsets, bpm / 60.0 * real * pulse)).map(|[x, y]| x.hypot(y)).sum::<f32>();
+    let best = |from: f32, to: f32, step: f32| (0..=((to - from) / step) as usize).map(|k| from + k as f32 * step).map(|bpm| (bpm, strength(bpm))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(bpm, _)| bpm);
+    let near = best(SLOWEST, QUICKEST, COARSE)?;
+    best(near - COARSE, near + COARSE, FINE)
+}
+
 pub fn rhythm(frames: &[[f32; 2]], rate: f32) -> Option<Rhythm> {
     let hop = (rate * HOP).round() as usize;
     let real = hop as f32 / rate;
-    let soft = 1.0 - (-TAU * LOW / rate).exp();
-    let (mut first, mut second) = (0.0f32, 0.0f32);
-    let mut energy = Vec::with_capacity(frames.len() / hop + 1);
-    for part in frames.chunks_exact(hop) {
-        let (mut low, mut all) = (0.0, 0.0);
-        for [l, r] in part {
-            let mono = (l + r) * 0.5;
-            first += (mono - first) * soft;
-            second += (first - second) * soft;
-            low += second * second;
-            all += mono * mono;
-        }
-        energy.push([low / hop as f32, all / hop as f32]);
-    }
-    let loudest = energy.iter().fold(0.0f32, |most, [_, all]| most.max(*all));
-    if loudest < FAINT * FAINT {
+    let (energy, bands) = split(frames, rate, hop);
+    if energy.iter().fold(0.0f32, |most, [_, all]| most.max(*all)) < FAINT * FAINT {
         return None;
     }
-    let root = |k: usize, band: usize| energy[k][band].sqrt();
-    let onsets: Vec<f32> = (0..energy.len()).map(|k| if k == 0 { 0.0 } else { (root(k, 0) - root(k - 1, 0)).max(0.0) * 1.6 + (root(k, 1) - root(k - 1, 1)).max(0.0) }).collect();
-    let size = |[x, y]: [f32; 2]| x.hypot(y);
-    let strength = |bpm: f32| {
-        let turn = bpm / 60.0 * real;
-        size(turning(&onsets, turn)) + size(turning(&onsets, turn * 2.0)) * 0.6 + size(turning(&onsets, turn * 0.5)) * 0.3 + size(turning(&onsets, turn * 0.25)) * 0.2
-    };
-    let steps = ((QUICKEST - SLOWEST) / FINE) as usize;
-    let shares: Vec<(f32, f32)> = (0..=steps).map(|k| SLOWEST + k as f32 * FINE).map(|bpm| (bpm, strength(bpm))).collect();
-    let (bpm, _) = shares.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let rises = bands.map(|levels| onsets(&levels));
+    let blend = |weights: [f32; BANDS.len()]| -> Vec<f32> { (0..energy.len()).map(|k| rises.iter().zip(weights).map(|(rise, weight)| rise[k] * weight).sum()).collect() };
+    let every: Vec<f32> = blend([1.0; BANDS.len()]).chunks_exact(2).map(|pair| pair[0] + pair[1]).collect();
+    let bpm = tempo(&every, real * 2.0)?;
     let beat = 60.0 / bpm;
     let count = (energy.len() as f32 * real / beat) as usize;
     if count < REEL + 1 {
         return None;
     }
+    let heavy = blend(HEAVY);
     let strike = |time: f32| {
         let middle = (time / real).round() as isize;
-        (-2..=2isize).filter_map(|k| Some(onsets.get((middle + k) as usize)? / (1 + k * k) as f32)).sum::<f32>()
+        (-2..=2isize).filter_map(|k| Some(heavy.get((middle + k) as usize)? / (1 + k * k) as f32)).sum::<f32>()
     };
-    let phases = (beat / real) as usize;
-    let at = |phase: usize| phase as f32 * real;
-    let late = (0..phases).map(|phase| (at(phase), (0..count).map(|k| strike(at(phase) + k as f32 * beat)).sum::<f32>())).max_by(|a, b| a.1.total_cmp(&b.1))?.0;
+    let grid = |phase: f32, beats: usize| (0..beats).map(|k| phase + k as f32 * beat).map(|time| BEATS.iter().map(|(place, weight)| strike(time + place * beat) * weight).sum::<f32>()).sum::<f32>();
+    let firmest = |from: f32, steps: usize, beats: usize| (0..steps).map(|k| from + k as f32 * real).map(|phase| (phase, grid(phase, beats))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(phase, _)| phase);
+    let late = firmest(0.0, (beat / real) as usize, count)?;
     let mut sums = vec![[0.0f64; 2]];
     for [low, all] in &energy {
         let last = sums[sums.len() - 1];
@@ -209,7 +267,8 @@ pub fn rhythm(frames: &[[f32; 2]], rate: f32) -> Option<Rhythm> {
     };
     let last = count - (REEL - LEAD);
     let drop = (LEAD..=last).map(|k| (k, rise(k))).max_by(|a, b| a.1.total_cmp(&b.1))?.0;
-    Some(Rhythm { bpm, drop: late + drop as f32 * beat })
+    let drop = late + drop as f32 * beat;
+    Some(Rhythm { bpm, drop: firmest((drop - NEAR).max(0.0), (NEAR * 2.0 / real) as usize + 1, REEL - LEAD)? })
 }
 
 pub fn read(path: &Path) -> Result<Cut, String> {

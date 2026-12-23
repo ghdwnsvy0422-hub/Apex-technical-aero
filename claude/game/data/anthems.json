@@ -1,30 +1,285 @@
 {
-  "bars": {"intro": 2, "drop": 4, "slow": 1, "rush": 3},
+  "bars": {
+    "intro": 2,
+    "drop": 4,
+    "slow": 1,
+    "rush": 3
+  },
   "circuits": {
-    "aurora_speedway": {"title": "Murder In My Mind", "artist": "Kordhell", "bpm": 150, "root": 41, "scale": "minor", "groove": "drift", "voice": "synth", "riff": ["0.0.3.2.0.0.5.4.", "0.0.3.2.7.5.4.2."], "bass": [0, 0, 5, 3]},
-    "melbourne": {"title": "METAMORPHOSIS", "artist": "INTERWORLD", "bpm": 146, "root": 38, "scale": "minor", "groove": "drift", "voice": "drone", "riff": ["0..0..4.0..0..3.", "0..0..4.7..5..4."], "bass": [0, 0, 3, 5]},
-    "shanghai": {"title": "NEON BLADE", "artist": "MoonDeity", "bpm": 144, "root": 40, "scale": "five", "groove": "drift", "voice": "bow", "riff": ["0.2.3.2.4...3.2.", "5.4.3.2.3...2.0."], "bass": [0, 3, 0, 4]},
-    "suzuka": {"title": "Tokyo Drift", "artist": "Teriyaki Boyz", "bpm": 156, "root": 41, "scale": "insen", "groove": "drift", "voice": "koto", "riff": ["0.1.2.1.3.2.1.0.", "5.4.3.2.3.1.0.0."], "bass": [0, 0, 1, 0]},
-    "bahrain": {"title": "Sahara", "artist": "Hensonn", "bpm": 142, "root": 38, "scale": "hijaz", "groove": "house", "voice": "oud", "riff": ["0.1.2.1.0..1.2.4", "5.4.2.1.2..1.0.0"], "bass": [0, 0, 1, 0]},
-    "jeddah": {"title": "Override", "artist": "KSLV Noh", "bpm": 154, "root": 40, "scale": "hijaz", "groove": "drift", "voice": "oud", "riff": ["4.4.5.4.2.1.0...", "2.2.4.2.1.0.1..."], "bass": [0, 1, 0, 1]},
-    "miami": {"title": "Close Eyes", "artist": "DVRST", "bpm": 140, "root": 41, "scale": "minor", "groove": "house", "voice": "synth", "riff": ["0..2..4..2..4.5.", "7..5..4..2..1.0."], "bass": [0, 5, 3, 4]},
-    "montreal": {"title": "SHADOW", "artist": "ONIMXRU", "bpm": 148, "root": 39, "scale": "minor", "groove": "drift", "voice": "reed", "riff": ["0.4.0.3.0.2.0.1.", "0.4.0.5.4.3.2.1."], "bass": [0, 0, 5, 4]},
-    "monaco": {"title": "RAVE", "artist": "Dxrk", "bpm": 138, "root": 40, "scale": "harmonic", "groove": "house", "voice": "reed", "riff": ["4.3.2.0...2.3.4.", "5.4.3.2...6.7..."], "bass": [0, 3, 4, 0]},
-    "barcelona": {"title": "Disaster", "artist": "KSLV Noh", "bpm": 144, "root": 40, "scale": "hijaz", "groove": "house", "voice": "guitar", "riff": ["0.0.1.0.2..1.0..", "3.3.2.1.2..1.0.."], "bass": [0, 1, 2, 1]},
-    "madrid": {"title": "BRODYAGA FUNK", "artist": "Eternxlkz", "bpm": 152, "root": 41, "scale": "phrygian", "groove": "drift", "voice": "guitar", "riff": ["7.6.5.4.3.4.5.4.", "3.2.1.0.1.2.1.0."], "bass": [0, 3, 2, 1]},
-    "spielberg": {"title": "GigaChad Theme", "artist": "g3ox_em", "bpm": 150, "root": 38, "scale": "minor", "groove": "drift", "voice": "horn", "riff": ["0...4...3.2.0...", "0...4...7.5.4..."], "bass": [0, 5, 3, 4]},
-    "silverstone": {"title": "Live Another Day", "artist": "Kordhell", "bpm": 152, "root": 40, "scale": "minor", "groove": "drift", "voice": "bell", "riff": ["7..4..7..4..5.4.", "3..2..3..2..1.0."], "bass": [0, 5, 2, 4]},
-    "spa": {"title": "Scopin", "artist": "Kordhell", "bpm": 146, "root": 37, "scale": "harmonic", "groove": "drift", "voice": "bell", "riff": ["0.2.4.7.6.4.2.0.", "0.3.5.7.6.4.2.1."], "bass": [0, 0, 3, 4]},
-    "budapest": {"title": "WAKE UP!", "artist": "MoonDeity", "bpm": 150, "root": 40, "scale": "hungarian", "groove": "drift", "voice": "bow", "riff": ["0.2.3.4.3.2.0.0.", "7.6.4.3.4.3.2.0."], "bass": [0, 0, 4, 3]},
-    "zandvoort": {"title": "Vendetta!", "artist": "MUPP", "bpm": 160, "root": 41, "scale": "minor", "groove": "hard", "voice": "synth", "riff": ["0.0.0.3.0.0.5.4.", "7.7.5.4.5.4.3.2."], "bass": [0, 5, 2, 6]},
-    "monza": {"title": "SLAY!", "artist": "Eternxlkz", "bpm": 156, "root": 40, "scale": "harmonic", "groove": "hard", "voice": "horn", "riff": ["4.4.4.2.3.3.3.1.", "4.5.6.7.6.4.2.0."], "bass": [0, 3, 4, 0]},
-    "baku": {"title": "Memory Reboot", "artist": "VØJ, Narvent", "bpm": 146, "root": 39, "scale": "hijaz", "groove": "drift", "voice": "bow", "riff": ["4...5.4.2...4.2.", "1...2.1.0...1.0."], "bass": [0, 0, 1, 1]},
-    "singapore": {"title": "RAPTURE", "artist": "INTERWORLD", "bpm": 142, "root": 38, "scale": "phrygian", "groove": "house", "voice": "bell", "riff": ["0.4.1.4.0.4.1.5.", "7.4.5.4.3.1.0.1."], "bass": [0, 1, 0, 3]},
-    "austin": {"title": "Why Not", "artist": "Ghostface Playa", "bpm": 144, "root": 40, "scale": "blues", "groove": "drift", "voice": "guitar", "riff": ["0..2.3.4..3.2.0.", "5..4.3.4..2.0..."], "bass": [0, 0, 2, 4]},
-    "mexico": {"title": "MONTAGEM TOMADA", "artist": "MXZI", "bpm": 150, "root": 40, "scale": "harmonic", "groove": "house", "voice": "wood", "riff": ["0.2.4.2.0.2.4.2.", "1.3.5.3.4.3.2.0."], "bass": [0, 0, 3, 4]},
-    "interlagos": {"title": "PASSO BEM SOLTO", "artist": "ATLXS", "bpm": 130, "root": 40, "scale": "phrygian", "groove": "funk", "voice": "wood", "riff": ["0..0..1.0...3.1.", "0..0..1.4..3.1.0"], "bass": [0, 0, 0, 1]},
-    "las_vegas": {"title": "MONTAGEM XONADA", "artist": "MXZI", "bpm": 148, "root": 41, "scale": "minor", "groove": "house", "voice": "synth", "riff": ["7.4.2.4.7.4.2.4.", "5.3.0.3.6.4.1.4."], "bass": [0, 5, 3, 4]},
-    "lusail": {"title": "MONTAGEM CORAL", "artist": "DJ Holanda", "bpm": 150, "root": 41, "scale": "hijaz", "groove": "hard", "voice": "oud", "riff": ["0.0.2.1.0.0.4.2.", "5.5.4.2.1.2.1.0."], "bass": [0, 0, 1, 0]},
-    "yas_marina": {"title": "IMMACULATE", "artist": "VISXGE", "bpm": 146, "root": 38, "scale": "hijaz", "groove": "drift", "voice": "synth", "riff": ["7..5.4..2..4.5..", "4..2.1..0..1.0.."], "bass": [0, 3, 1, 0]}
+    "aurora_speedway": {
+      "title": "Murder In My Mind",
+      "artist": "Kordhell",
+      "bpm": 155.0,
+      "bundled": {
+        "title": "Trap Racing",
+        "artist": "Sevennotes",
+        "page": "https://archive.org/details/jamendo-550228",
+        "terms": "CC BY 3.0"
+      }
+    },
+    "melbourne": {
+      "title": "METAMORPHOSIS",
+      "artist": "INTERWORLD",
+      "bpm": 100.0,
+      "bundled": {
+        "title": "Cyberguitar",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-429123",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "shanghai": {
+      "title": "NEON BLADE",
+      "artist": "MoonDeity",
+      "bpm": 122.0,
+      "bundled": {
+        "title": "The Way of the Warrior",
+        "artist": "MKHLSDRV",
+        "page": "https://archive.org/details/jamendo-466340",
+        "terms": "CC BY-SA 3.0"
+      }
+    },
+    "suzuka": {
+      "title": "Tokyo Drift",
+      "artist": "Teriyaki Boyz",
+      "bpm": 122.0,
+      "bundled": {
+        "title": "Japanese Drift",
+        "artist": "Kozirsky",
+        "page": "https://archive.org/details/jamendo-337670",
+        "terms": "CC BY-SA 3.0"
+      }
+    },
+    "bahrain": {
+      "title": "Sahara",
+      "artist": "Hensonn",
+      "bpm": 99.0,
+      "bundled": {
+        "title": "Arabic drift",
+        "artist": "MKHLSDRV",
+        "page": "https://archive.org/details/jamendo-467620",
+        "terms": "CC BY-SA 3.0"
+      }
+    },
+    "jeddah": {
+      "title": "Override",
+      "artist": "KSLV Noh",
+      "bpm": 150.0,
+      "bundled": {
+        "title": "Paradise Trouble",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-592913",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "miami": {
+      "title": "Close Eyes",
+      "artist": "DVRST",
+      "bpm": 110.0,
+      "bundled": {
+        "title": "Hipster Shake",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-601102",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "montreal": {
+      "title": "SHADOW",
+      "artist": "ONIMXRU",
+      "bpm": 160.0,
+      "bundled": {
+        "title": "Get It Started",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-475234",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "monaco": {
+      "title": "RAVE",
+      "artist": "Dxrk",
+      "bpm": 117.0,
+      "bundled": {
+        "title": "Head High",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-576215",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "barcelona": {
+      "title": "Disaster",
+      "artist": "KSLV Noh",
+      "bpm": 100.01,
+      "bundled": {
+        "title": "Shiny New Kicks",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-575432",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "madrid": {
+      "title": "BRODYAGA FUNK",
+      "artist": "Eternxlkz",
+      "bpm": 109.0,
+      "bundled": {
+        "title": "Cowbell",
+        "artist": "MKHLSDRV",
+        "page": "https://archive.org/details/jamendo-466417",
+        "terms": "CC BY-SA 3.0"
+      }
+    },
+    "spielberg": {
+      "title": "GigaChad Theme",
+      "artist": "g3ox_em",
+      "bpm": 142.0,
+      "bundled": {
+        "title": "Illusions",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-430496",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "silverstone": {
+      "title": "Live Another Day",
+      "artist": "Kordhell",
+      "bpm": 150.01,
+      "bundled": {
+        "title": "Pedal To The Metal",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-584226",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "spa": {
+      "title": "Scopin",
+      "artist": "Kordhell",
+      "bpm": 132.0,
+      "bundled": {
+        "title": "Phonk Trap",
+        "artist": "V-Sign Beatz",
+        "page": "https://archive.org/details/jamendo-532221",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "budapest": {
+      "title": "WAKE UP!",
+      "artist": "MoonDeity",
+      "bpm": 100.0,
+      "bundled": {
+        "title": "Black Light",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-569198",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "zandvoort": {
+      "title": "Vendetta!",
+      "artist": "MUPP",
+      "bpm": 128.0,
+      "bundled": {
+        "title": "Drift Line",
+        "artist": "Papasound",
+        "page": "https://archive.org/details/jamendo-562577",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "monza": {
+      "title": "SLAY!",
+      "artist": "Eternxlkz",
+      "bpm": 174.01,
+      "bundled": {
+        "title": "Ready For This",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-533300",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "baku": {
+      "title": "Memory Reboot",
+      "artist": "VØJ, Narvent",
+      "bpm": 124.99,
+      "bundled": {
+        "title": "This Is Phonk",
+        "artist": "MKHLSDRV",
+        "page": "https://archive.org/details/jamendo-477813",
+        "terms": "CC BY-SA 3.0"
+      }
+    },
+    "singapore": {
+      "title": "RAPTURE",
+      "artist": "INTERWORLD",
+      "bpm": 100.0,
+      "bundled": {
+        "title": "Bangkok Rain",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-558635",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "austin": {
+      "title": "Why Not",
+      "artist": "Ghostface Playa",
+      "bpm": 130.0,
+      "bundled": {
+        "title": "Grillz & Gold",
+        "artist": "Moonwalk",
+        "page": "https://archive.org/details/jamendo-525522",
+        "terms": "CC BY 3.0"
+      }
+    },
+    "mexico": {
+      "title": "MONTAGEM TOMADA",
+      "artist": "MXZI",
+      "bpm": 115.0,
+      "bundled": {
+        "title": "Invisible Reflection",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-549765",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "interlagos": {
+      "title": "PASSO BEM SOLTO",
+      "artist": "ATLXS",
+      "bpm": 140.0,
+      "bundled": {
+        "title": "Agressive Trap",
+        "artist": "V-Sign Beatz",
+        "page": "https://archive.org/details/jamendo-395441",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "las_vegas": {
+      "title": "MONTAGEM XONADA",
+      "artist": "MXZI",
+      "bpm": 176.0,
+      "bundled": {
+        "title": "Bring It On",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-599877",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "lusail": {
+      "title": "MONTAGEM CORAL",
+      "artist": "DJ Holanda",
+      "bpm": 120.0,
+      "bundled": {
+        "title": "Future Space",
+        "artist": "Papasound",
+        "page": "https://archive.org/details/jamendo-449676",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    },
+    "yas_marina": {
+      "title": "IMMACULATE",
+      "artist": "VISXGE",
+      "bpm": 120.0,
+      "bundled": {
+        "title": "Off The Wall",
+        "artist": "Infraction",
+        "page": "https://archive.org/details/jamendo-580450",
+        "terms": "CC BY-NC-SA 3.0"
+      }
+    }
   }
 }
