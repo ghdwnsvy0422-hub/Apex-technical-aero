@@ -182,7 +182,8 @@ fn creases(p: vec3f) -> f32 {
   let across = noise(vec2f(p.z * 24.0 + p.x * 17.0 * sign(p.x) + bent * 2.2, p.x * 7.0 + p.y * 9.0));
   let fine = noise(vec2f(p.z * 47.0 - p.y * 31.0 + bent * 3.0, p.x * 23.0 + 8.0));
   let ridge = 1.0 - abs(across * 2.0 - 1.0);
-  return clamp(1.0 - pow(ridge, 3.0) * 0.85 - pow(1.0 - abs(fine * 2.0 - 1.0), 4.0) * 0.30, 0.0, 1.0);
+  let hair = 1.0 - abs(fine * 2.0 - 1.0);
+  return clamp(1.0 - ridge * ridge * ridge * 0.85 - hair * hair * hair * hair * 0.30, 0.0, 1.0);
 }
 
 fn stitches(edge: f32, along: f32, pw: f32) -> f32 {
