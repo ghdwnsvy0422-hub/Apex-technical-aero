@@ -74,12 +74,20 @@ fn tree_alpha(in: TreeOut) -> vec4f {
 }
 
 @fragment fn tree_fragment(in: TreeOut) -> @location(0) vec4f {
-  let texel = tree_alpha(in);
+  var texel = tree_alpha(in);
+  let place = in.uv * TREE_SPAN[u32(in.look.x)] + in.look.zz * 97.0;
+  let close = 1.0 - smoothstep(0.035, 0.12, fwidth(place.y));
+  var leaf = Chips(0.5, 0.3, vec2f(0.0));
+  if (close > 0.0 && texel.a > 0.02) {
+    leaf = chips(place * vec2f(0.8, 1.15) + (noise(place * 1.3) - 0.5) * 0.5, 0.24, 21.0);
+    texel.a += (leaf.tone - 0.62) * 0.75 * close * (1.0 - smoothstep(0.75, 1.0, texel.a));
+    texel = vec4f(texel.rgb * mix(1.0, mix(0.55, 1.45, leaf.tone * leaf.tone) * mix(0.72, 1.0, smoothstep(0.0, 0.25, leaf.gap)), close), texel.a);
+  }
   let width = max(fwidth(texel.a), 0.08);
   let alpha = clamp((texel.a - 0.38) / width + 0.5, 0.0, 1.0) * in.fade;
   if (alpha < 0.05) { discard; }
   let relief = textureSampleLevel(tree_normal, clamped, tree_uv(in.uv, in.view.x + step(0.5, in.view.y), in.look.x), 0.5);
-  let packed = relief.xyz * 2.0 - 1.0;
+  let packed = relief.xyz * 2.0 - 1.0 + vec3f(leaf.lean * 0.9 + leaf.tone - 0.5, 0.0) * close;
   let forward = cross(in.right, vec3f(0.0, 1.0, 0.0));
   let bulge = vec3f((in.uv.x - 0.5) * 1.6, (0.55 - in.uv.y) * 1.2, 0.55);
   let mixed = normalize(packed * 0.95 + bulge * 0.55);
