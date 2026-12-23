@@ -405,7 +405,7 @@ impl Game {
                 let (code, colour) = self.names.get(team).map_or((String::new(), [1.0; 3]), |seats| seats[driver].clone());
                 let gap = match (racer.finish, first.finish) {
                     (Some(time), Some(best)) => time + racer.conduct.penalty - best - first.conduct.penalty,
-                    _ => (first.distance - racer.distance).max(0.0) / racer.car.velocity.length().max(25.0),
+                    _ => race.gap(order[0], k),
                 };
                 let pitting = self.track.lane.is_some_and(|lane| lane.encloses(racer.s, racer.d));
                 Row { nemesis: race.kind == Kind::Race && race.nemesis() == Some(k), code, team, colour, gap, lapped: if racer.finish.is_some() { racer.lapped } else { 0 }, compound: Some(racer.car.tyres.compound).filter(|_| Some(k) == race.player || race.phase() != Phase::Grid), time: racer.finish.map(|time| time + racer.conduct.penalty), penalty: racer.conduct.penalty, pitting, place: Vec2::new(racer.car.position.x, racer.car.position.z), player: Some(k) == race.player, finished: racer.finish.is_some(), out: racer.retired }

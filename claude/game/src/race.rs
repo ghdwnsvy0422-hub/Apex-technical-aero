@@ -55,6 +55,8 @@ const COOLING: f32 = 20.0;
 const HAZARD: f32 = 12.0;
 const STRAY: f32 = 0.4;
 const STRAYED: f32 = 1.0;
+const TRAIL: f32 = -600.0;
+const MARK: f32 = 25.0;
 const SPREADING: f32 = 30.0;
 const AWARE: f32 = 1.5;
 const LIFTING: f32 = 0.6;
@@ -218,6 +220,7 @@ pub struct Race {
     stops: bool,
     fate: Option<(usize, f32)>,
     slowed: Option<f32>,
+    trail: Vec<f32>,
 }
 
 pub fn slot(track: &Track, place: usize) -> (f32, f32) {
@@ -401,7 +404,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), difficulty, prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None }
+        Race { racers, player, laps, clock: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), difficulty, prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new() }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -653,12 +656,35 @@ impl Race {
         })
     }
 
+    fn follow(&mut self) {
+        let front = self.racers.iter().map(|racer| racer.distance).fold(f32::MIN, f32::max);
+        while TRAIL + self.trail.len() as f32 * MARK <= front {
+            self.trail.push(self.green().max(0.0));
+        }
+    }
+
+    fn since(&self, distance: f32) -> f32 {
+        let now = self.green().max(0.0);
+        let along = ((distance - TRAIL) / MARK).max(0.0);
+        let Some(&from) = self.trail.get(along as usize) else { return 0.0 };
+        let front = self.racers.iter().map(|racer| racer.distance).fold(f32::MIN, f32::max);
+        let last = along as usize + 1 >= self.trail.len();
+        let to = self.trail.get(along as usize + 1).copied().unwrap_or(now);
+        let share = if last { along.fract() * MARK / (front - TRAIL - (self.trail.len() - 1) as f32 * MARK).max(1e-3) } else { along.fract() };
+        now - from - (to - from) * share.min(1.0)
+    }
+
+    pub fn gap(&self, leader: usize, racer: usize) -> f32 {
+        (self.since(self.racers[racer].distance) - self.since(self.racers[leader].distance)).max(0.0)
+    }
+
     pub fn green(&self) -> f32 {
         self.clock - self.hold
     }
 
     pub fn step(&mut self, track: &Track, player: Controls) {
         self.clock += TICK;
+        self.follow();
         self.bump = 0.0;
         let qualifying = self.kind == Kind::Qualifying;
         let grid = self.phase() == Phase::Grid;

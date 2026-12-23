@@ -371,3 +371,28 @@ fn places_change_hands_after_the_first_lap() {
     });
     assert!(passes >= 12, "{passes}");
 }
+
+#[test]
+fn a_gap_is_the_time_since_the_leader_was_in_the_same_place() {
+    let mut game = racing(8);
+    let mut lead: Vec<(f32, f32)> = Vec::new();
+    let mut checked = 0;
+    for tick in 0..60 * 50 {
+        game.advance(Controls { throttle: 0.4, ..Default::default() }, 1.0 / 60.0);
+        let race = game.race.as_ref().unwrap();
+        let order = race.order();
+        lead.push((race.racers[order[0]].distance, race.clock));
+        if tick < 60 * 25 || tick % 60 != 0 {
+            continue;
+        }
+        let board = game.board().unwrap();
+        for (row, &k) in board.rows.iter().zip(&order).skip(1) {
+            let own = race.racers[k].distance;
+            let Some(pair) = lead.windows(2).find(|pair| pair[0].0 <= own && pair[1].0 > own) else { continue };
+            let since = race.clock - pair[1].1;
+            assert!((row.gap - since).abs() < 0.25, "{} shows {} but the leader was there {since} s ago", row.code, row.gap);
+            checked += 1;
+        }
+    }
+    assert!(checked > 60, "{checked}");
+}
