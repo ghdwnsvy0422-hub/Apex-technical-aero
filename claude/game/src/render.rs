@@ -1064,6 +1064,13 @@ impl Kit {
         self.car_spans.keys().filter(|part| (4..COCKPIT).contains(&(*part % SIMPLER))).count()
     }
 
+    pub fn ready(forge: &Forge, kit: Option<Kit>, quality: &Quality) -> Result<Kit, String> {
+        match kit.filter(|kit| kit.suits(quality)) {
+            Some(kit) => Ok(kit),
+            None => Kit::gather(forge, &Season::load()?, quality),
+        }
+    }
+
     fn gather(forge: &Forge, season: &Season, quality: &Quality) -> Result<Kit, String> {
         let (device, queue) = (&forge.device, &forge.queue);
         forge.enter("그림");
@@ -1096,11 +1103,7 @@ impl Renderer {
     pub fn new(forge: &Forge, kit: Option<Kit>, output: TextureFormat, world: &World, track: &Track, quality: Quality, time: &Time) -> Result<Renderer, String> {
         let (device, queue) = (forge.device.clone(), forge.queue.clone());
         let season = Season::load()?;
-        let kit = match kit.filter(|kit| kit.suits(&quality)) {
-            Some(kit) => kit,
-            None => Kit::gather(forge, &season, &quality)?,
-        };
-        let Kit { cloth, coats, car_spans, workshop, spoiled, whole, .. } = kit;
+        let Kit { cloth, coats, car_spans, workshop, spoiled, whole, .. } = Kit::ready(forge, kit, &quality)?;
         forge.enter("서킷");
         let panel_layout = Layout::load()?;
         let paintwork = Paintwork::build(&season)?;

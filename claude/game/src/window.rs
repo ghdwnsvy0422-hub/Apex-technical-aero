@@ -437,8 +437,12 @@ impl App {
         let (send, receive) = channel();
         thread::spawn(move || {
             forge.enter("풍경");
-            let world = World::build(&track);
-            let made = Renderer::new(&forge, kit, format, &world, &track, quality, &time).map(|mut renderer| {
+            let (world, kit) = thread::scope(|both| {
+                let world = both.spawn(|| World::build(&track));
+                let kit = Kit::ready(&forge, kit, &quality);
+                (world.join().unwrap_or_else(|broken| std::panic::resume_unwind(broken)), kit)
+            });
+            let made = kit.and_then(|kit| Renderer::new(&forge, Some(kit), format, &world, &track, quality, &time)).map(|mut renderer| {
                 drop(world);
                 forge.enter("출전 차");
                 renderer.load_bodies(&cars);
@@ -721,6 +725,9 @@ impl App {
         let pages = Pages { size: room, pad: self.devices.controls().is_some(), standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
         if open {
             pages.draw(&mut self.canvas, &self.menu);
+            if self.renderer.is_none() {
+                pages.awaiting(&mut self.canvas, &self.menu, self.waited, screen.forge.stage());
+            }
         } else if self.renderer.is_none() {
             pages.loading(&mut self.canvas, &self.menu, self.waited, screen.forge.stage());
         }

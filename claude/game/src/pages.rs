@@ -1438,6 +1438,30 @@ impl View<'_> {
         }
     }
 
+    pub fn awaiting(&self, canvas: &mut Canvas, menu: &Menu, seconds: f32, stage: &str) {
+        let grid = Grid::new(self.size);
+        let u = grid.unit;
+        let tint = self.tint(menu);
+        let words = format!("차고를 불러오는 중  {stage}");
+        let words = words.trim_end();
+        let wide = canvas.width(words, Face::Title, 34.0 * u).max(420.0 * u);
+        let middle = (FOOT * u + 200.0 * u + self.size.x) * 0.5;
+        let place = Area::new(middle - wide * 0.5 - 40.0 * u, grid.at(0.0, 380.0).y, wide + 80.0 * u, 120.0 * u);
+        if canvas.written.iter().any(|(area, _)| area.meets(&place)) {
+            return;
+        }
+        let y = grid.at(0.0, 460.0).y;
+        canvas.text(words, Vec2::new(middle, grid.at(0.0, 430.0).y), Face::Title, 34.0 * u, 0.5, hex(WHITE, 0.9));
+        self.sway(canvas, Area::new(middle - 210.0 * u, y, 420.0 * u, 9.0 * u), seconds, tint);
+    }
+
+    fn sway(&self, canvas: &mut Canvas, track: Area, seconds: f32, tint: Colour) {
+        let part = track.w * 0.26;
+        let share = 0.5 - 0.5 * (seconds * 2.2).cos();
+        canvas.slant(track, LEAN, [hex(WHITE, 0.16); 2]);
+        canvas.slant(Area::new(track.x + (track.w - part) * share, track.y, part, track.h), LEAN, [tint; 2]);
+    }
+
     pub fn loading(&self, canvas: &mut Canvas, menu: &Menu, seconds: f32, stage: &str) {
         let grid = Grid::new(self.size);
         let u = grid.unit;
@@ -1456,11 +1480,7 @@ impl View<'_> {
         let size = canvas.fit(&circuit.name, Face::Title, 64.0 * u, wide * 0.9);
         canvas.text(&circuit.name, line(770.0), Face::Title, size, 0.5, hex(WHITE, 1.0));
         canvas.text(&format!("{:.2}km, {}바퀴", circuit.length / 1000.0, circuit.laps), line(824.0), Face::Text, 28.0 * u, 0.5, hex(WHITE, 0.75));
-        let (track, part) = (420.0 * u, 110.0 * u);
-        let sway = 0.5 - 0.5 * (seconds * 2.2).cos();
-        let y = grid.at(0.0, 868.0).y;
-        canvas.slant(Area::new(middle - track * 0.5, y, track, 9.0 * u), LEAN, [hex(WHITE, 0.16); 2]);
-        canvas.slant(Area::new(middle - track * 0.5 + (track - part) * sway, y, part, 9.0 * u), LEAN, [tint; 2]);
+        self.sway(canvas, Area::new(middle - 210.0 * u, grid.at(0.0, 868.0).y, 420.0 * u, 9.0 * u), seconds, tint);
         canvas.text(format!("불러오는 중  {stage}").trim_end(), line(924.0), Face::Text, 26.0 * u, 0.5, hex(WHITE, 0.75));
     }
 

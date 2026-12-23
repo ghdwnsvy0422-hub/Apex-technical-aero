@@ -421,6 +421,12 @@ fn nothing_overlaps_or_leaves_the_screen() {
                     View { size, pad, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
                     assert!(canvas.written.len() > 4);
                     inspect(&canvas, size, &format!("{page:?} {item:?} {}", circuit.id));
+                    let before = canvas.vertices.len();
+                    View { size, pad, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.awaiting(&mut canvas, &menu, 1.5, "서킷");
+                    inspect(&canvas, size, &format!("{page:?} {item:?} while the garage loads"));
+                    if page == Page::Main {
+                        assert!(canvas.vertices.len() > before && canvas.written.iter().any(|(_, text)| text.contains("불러오는 중")), "an empty garage says nothing");
+                    }
                 }
             }
         }
