@@ -2,6 +2,9 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use winit::window::Icon;
 
+const TAIL: usize = 6;
+const WIDEST: usize = 160;
+
 #[cfg(windows)]
 static RECORD: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
@@ -12,6 +15,7 @@ mod system {
     pub const OUTPUTS: [u32; 2] = [-11i32 as u32, -12i32 as u32];
     pub const ERROR_ICON: u32 = 0x10;
     pub const FOREGROUND: u32 = 0x1_0000;
+    pub const BY_ADDRESS: u32 = 0x4 | 0x2;
 
     #[repr(C)]
     pub struct Exception {
@@ -46,7 +50,8 @@ mod system {
         pub fn GetStdHandle(which: u32) -> *mut c_void;
         pub fn SetStdHandle(which: u32, handle: *mut c_void) -> i32;
         pub fn GetFileType(handle: *mut c_void) -> u32;
-        pub fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        pub fn GetModuleHandleExW(flags: u32, address: *const c_void, module: *mut *mut c_void) -> i32;
+        pub fn GetModuleFileNameW(module: *mut c_void, name: *mut u16, size: u32) -> u32;
         pub fn SetUnhandledExceptionFilter(filter: extern "system" fn(*const Fault) -> i32) -> *mut c_void;
         pub fn GlobalMemoryStatusEx(memory: *mut Memory) -> i32;
     }
@@ -66,7 +71,13 @@ pub fn record(folder: &Path) -> std::io::Result<(File, PathBuf)> {
 
 pub fn message(reason: &str, record: Option<&Path>) -> String {
     let place = record.map_or(String::new(), |path| format!("\n\n기록: {}", path.display()));
-    format!("게임을 계속할 수 없습니다.\n\n{reason}{place}")
+    let tail = record.and_then(|path| fs::read(path).ok()).map_or(String::new(), |bytes| {
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+        let last = lines[lines.len().saturating_sub(TAIL)..].iter().map(|line| line.chars().take(WIDEST).collect::<String>());
+        last.fold(String::from("\n"), |all, line| all + "\n" + &line)
+    });
+    format!("게임을 계속할 수 없습니다.\n\n{reason}{place}{}", tail.trim_end())
 }
 
 #[cfg(windows)]
@@ -102,9 +113,13 @@ pub fn begin(folder: &Path) {
 
 #[cfg(windows)]
 extern "system" fn broken(fault: *const system::Fault) -> i32 {
-    let (code, address) = unsafe { ((*(*fault).exception).code, (*(*fault).exception).address as usize) };
-    let base = unsafe { system::GetModuleHandleW(std::ptr::null()) } as usize;
-    eprintln!("broken {code:#010x} at {address:#x}, {:#x} from the start of the game", address.wrapping_sub(base));
+    let (code, address) = unsafe { ((*(*fault).exception).code, (*(*fault).exception).address) };
+    let (mut module, mut name) = (std::ptr::null_mut(), [0u16; 512]);
+    let found = unsafe { system::GetModuleHandleExW(system::BY_ADDRESS, address, &mut module) } != 0;
+    let length = if found { unsafe { system::GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) } } else { 0 };
+    let path = String::from_utf16_lossy(&name[..length as usize]);
+    let file = path.rsplit('\\').next().filter(|file| !file.is_empty()).unwrap_or("?");
+    eprintln!("broken {code:#010x} in {file} at {:#x}", (address as usize).wrapping_sub(module as usize));
     show(&format!("게임이나 그래픽 드라이버가 갑자기 멈췄습니다 ({code:#010x}). 다시 켜면 더 가벼운 방법으로 엽니다."));
     1
 }

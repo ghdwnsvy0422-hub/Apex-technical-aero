@@ -17,6 +17,7 @@ pub mod driver;
 pub mod feel;
 pub mod flow;
 pub mod force;
+pub mod forge;
 pub mod game;
 pub mod gear;
 pub mod gpu;

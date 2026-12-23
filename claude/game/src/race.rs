@@ -560,9 +560,9 @@ impl Race {
         self.racers[racer].car.tune = tune;
     }
 
-    pub fn drive_itself(&mut self, track: &Track, itself: bool) {
+    pub fn drive_itself(&mut self, itself: bool, ladder: impl FnOnce(&Tune) -> Arc<Ladder>) {
         let Some(player) = self.player else { return };
-        let (length, laps) = (track.length, self.laps);
+        let (length, laps) = (self.ladder.length, self.laps);
         let racer = &mut self.racers[player];
         if self.driven == itself || racer.finish.is_some() {
             return;
@@ -570,7 +570,7 @@ impl Race {
         self.driven = itself;
         racer.plan.clear();
         racer.pitting = false;
-        racer.rival = itself.then(|| Rival::new(Arc::new(Arc::new(Ladder::tuned(track, &racer.car.tune)).pace(self.difficulty)), self.seed.wrapping_mul(977) + player as u32));
+        racer.rival = itself.then(|| Rival::new(Arc::new(ladder(&racer.car.tune).pace(self.difficulty)), self.seed.wrapping_mul(977) + player as u32));
         if itself && self.kind == Kind::Race && self.stops && racer.stops == 0 {
             let start = racer.car.tyres.compound;
             let plans = (0..PLANS).map(|k| strategy(&self.law, laps, self.toll, self.seed.wrapping_add(k * 7919))).collect::<Vec<_>>();

@@ -99,3 +99,19 @@ fn it_stops_for_tyres_in_a_long_race() {
     assert!(own.finish.is_some() && own.stops >= 1, "{} stops", own.stops);
     assert_eq!(own.conduct.penalty, 0.0);
 }
+
+#[test]
+fn switching_it_on_in_a_race_is_too_quick_to_notice() {
+    let mut game = Game::on(Track::named("spa").unwrap(), None);
+    game.line_up(10, 70.0, 3, 5);
+    let quickest = (0..5)
+        .map(|_| {
+            game.set_aids(Aids::default());
+            let clock = std::time::Instant::now();
+            game.set_aids(Aids { auto: true, ..Aids::default() });
+            clock.elapsed().as_secs_f32()
+        })
+        .fold(f32::MAX, f32::min);
+    assert!(game.is_driven());
+    assert!(quickest < 0.05, "{quickest} s");
+}

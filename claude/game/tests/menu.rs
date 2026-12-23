@@ -404,7 +404,7 @@ fn nothing_overlaps_or_leaves_the_screen() {
             }
         }
         canvas.begin();
-        View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.loading(&mut canvas, &Menu::new(settings.clone()), 1.5);
+        View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.loading(&mut canvas, &Menu::new(settings.clone()), 1.5, "서킷");
         inspect(&canvas, size, "loading");
     }
 }

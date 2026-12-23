@@ -10,12 +10,11 @@ pub struct Step {
     pub backend: Option<Backend>,
 }
 
-pub const STEPS: [Step; 5] = [
+pub const STEPS: [Step; 4] = [
     Step { light: false, backend: None },
     Step { light: true, backend: None },
     Step { light: true, backend: Some(Backend::Dx12) },
     Step { light: true, backend: Some(Backend::Vulkan) },
-    Step { light: true, backend: Some(Backend::Gl) },
 ];
 
 #[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]

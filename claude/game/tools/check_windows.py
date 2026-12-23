@@ -28,6 +28,8 @@ RECORDS = {
 
 FALLEN = {"settings.json": {"quality": "high"}, "start.json": {"step": 1, "unfinished": True}}
 
+HASTY = {"settings.json": {"quality": "low", "circuit": "spielberg", "opening": False, "qualifying": False, "cars": 4, "fitted": True}}
+
 
 class Windows(Session):
     def __init__(self, archive, options, clicked, bare, records):
@@ -121,6 +123,24 @@ def fallen(session, pictures, limit):
     print("fallen ok")
 
 
+def hasty(session, pictures, limit):
+    session.wait(lambda: "Apex - loading" in session.titles(), 60, "the window")
+    session.window = session.xdo("search", "--onlyvisible", "--name", "^Apex").split("\n")[0]
+    session.xdo("windowactivate", "--sync", session.window)
+    time.sleep(3)
+    for key in ["Right", "Up", "Up", "Return"]:
+        session.xdo("key", key)
+        time.sleep(0.5)
+    print(f"started with {session.count} frames shown")
+    session.wait(lambda: session.count > 1 and session.frame["page"] == "None" and session.frame["kind"] == "Race", limit, "the race")
+    session.picture(Path(pictures) / "hasty.png")
+    print("\n".join(line for line in session.output if line.startswith(("loading", "loaded", "stage", "broken"))))
+    shaders = [line for line in session.output if line.startswith("shader")]
+    if len(shaders) != len(set(shaders)):
+        print("made twice:", {line for line in shaders if shaders.count(line) > 1})
+    print("hasty ok in", session.frame["track"])
+
+
 def lost(session, pictures):
     session.wait(lambda: "Apex" in session.titles(), 60, "the message box")
     time.sleep(2)
@@ -148,7 +168,7 @@ def driven(session, pictures, limit):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["clicked", "driven", "lost", "upgraded", "fallen"])
+    parser.add_argument("check", choices=["clicked", "driven", "hasty", "lost", "upgraded", "fallen"])
     parser.add_argument("--archive", default=GAME / "dist/apex-windows.zip")
     parser.add_argument("--pictures", default=".")
     parser.add_argument("--limit", type=float, default=600)
@@ -156,7 +176,9 @@ def main():
     found = parser.parse_args()
     if found.check == "driven" and not found.options:
         found.options = DRIVEN
-    session = Windows(found.archive, found.options, found.check != "driven", found.check == "lost", {"upgraded": RECORDS, "fallen": FALLEN}.get(found.check))
+    if found.check == "hasty":
+        found.options = ["--menu=race", "--size=480x270", *found.options]
+    session = Windows(found.archive, found.options, found.check not in ["driven", "hasty"], found.check == "lost", {"upgraded": RECORDS, "fallen": FALLEN, "hasty": HASTY}.get(found.check))
     try:
         if found.check == "clicked":
             clicked(session, found.pictures, found.limit)
@@ -164,6 +186,8 @@ def main():
             upgraded(session, found.pictures, found.limit)
         elif found.check == "fallen":
             fallen(session, found.pictures, found.limit)
+        elif found.check == "hasty":
+            hasty(session, found.pictures, found.limit)
         elif found.check == "lost":
             lost(session, found.pictures)
         else:

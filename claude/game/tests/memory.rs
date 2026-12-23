@@ -1,3 +1,4 @@
+use apex::forge::Forge;
 use apex::game::Game;
 use apex::gpu::Gpu;
 use apex::light::Time;
@@ -15,7 +16,8 @@ struct Used {
 }
 
 fn used(quality: &str) -> Used {
-    let Gpu { device, queue, .. } = Gpu::open(&Instance::new(&InstanceDescriptor::from_env_or_default()), None).unwrap();
+    let forge = Forge::new(&Gpu::open(&Instance::new(&InstanceDescriptor::from_env_or_default()), None).unwrap());
+    let device = forge.device.clone();
     let track = Track::named("monaco").unwrap();
     let mut game = Game::on(track.clone(), None);
     game.line_up(8, 60.0, 3, 1);
@@ -33,7 +35,7 @@ fn used(quality: &str) -> Used {
             }
         });
         let world = World::build(&track);
-        let mut renderer = Renderer::new(device.clone(), queue, TextureFormat::Rgba8UnormSrgb, &world, &track, Quality::named(quality), &Time::named("day").unwrap()).unwrap();
+        let mut renderer = Renderer::new(&forge, None, TextureFormat::Rgba8UnormSrgb, &world, &track, Quality::named(quality), &Time::named("day").unwrap()).unwrap();
         renderer.load_bodies(&game.views());
         renderer.resize(1920, 1080);
         device.poll(PollType::Wait).unwrap();

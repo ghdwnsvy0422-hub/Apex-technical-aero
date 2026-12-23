@@ -4,6 +4,7 @@ use crate::people::{Person, Skinned};
 use crate::troupe::{Troupe, Watched};
 use crate::cockpit::{self, Layout};
 use crate::detail;
+use crate::forge::{Forge, Moulds, Recipe, DEPTH, HDR};
 use crate::light::{jitter, Effects, LampGrid, Time};
 use crate::livery::{dressed, Paintwork, HEADER};
 use crate::probe::{Probe, STAGES};
@@ -28,8 +29,6 @@ use wgpu::util::DeviceExt;
 use wgpu::*;
 
 pub const COATS: [(&str, u32, u32, u32); 2] = [("", 3392, 1008, 8), ("_ground", 848, 252, 6)];
-const HDR: TextureFormat = TextureFormat::Rgba16Float;
-const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 const SKY_SIZE: u32 = 256;
 const CUBE_LEVELS: u32 = 7;
 const BLOOM_LEVELS: usize = 6;
@@ -203,6 +202,7 @@ struct Draw {
     ghost: bool,
 }
 
+#[derive(Clone)]
 struct Span {
     vertices: Buffer,
     indices: Buffer,
@@ -368,6 +368,8 @@ pub struct Renderer {
     bays: Vec<CarView>,
     spoiled: Vec<usize>,
     whole: Vec<usize>,
+    cloth: Vec<TextureView>,
+    arrivals: usize,
     season: Season,
     trees: Plants,
     grass_plants: Plants,
@@ -658,60 +660,6 @@ fn vertex_layout<T>(attributes: &[VertexAttribute], step_mode: VertexStepMode) -
     VertexBufferLayout { array_stride: std::mem::size_of::<T>() as u64, step_mode, attributes }
 }
 
-struct Recipe<'a> {
-    layout: Option<&'a PipelineLayout>,
-    module: &'a ShaderModule,
-    vertex: &'a str,
-    fragment: Option<&'a str>,
-    buffers: &'a [VertexBufferLayout<'a>],
-    target: Option<TextureFormat>,
-    blend: Option<BlendState>,
-    depth: Option<(CompareFunction, bool)>,
-    samples: u32,
-    cutout: bool,
-    mirrored: bool,
-    bias: (i32, f32),
-    turn: Option<&'a std::sync::Mutex<()>>,
-}
-
-fn pipeline(device: &Device, recipe: Recipe) -> RenderPipeline {
-    let _alone = recipe.turn.map(|turn| turn.lock());
-    if cfg!(windows) {
-        println!("shader {} {} x{}", recipe.vertex, recipe.fragment.unwrap_or("-"), recipe.samples);
-    }
-    let targets = [recipe.target.map(|format| ColorTargetState { format, blend: recipe.blend, write_mask: ColorWrites::ALL })];
-    device.create_render_pipeline(&RenderPipelineDescriptor {
-        label: Some(recipe.vertex),
-        layout: recipe.layout,
-        vertex: VertexState {
-            module: recipe.module,
-            entry_point: Some(recipe.vertex),
-            compilation_options: Default::default(),
-            buffers: recipe.buffers,
-        },
-        primitive: PrimitiveState {
-            front_face: if recipe.mirrored { FrontFace::Cw } else { FrontFace::Ccw },
-            ..Default::default()
-        },
-        depth_stencil: recipe.depth.map(|(depth_compare, depth_write_enabled)| DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled,
-            depth_compare,
-            stencil: Default::default(),
-            bias: DepthBiasState { constant: recipe.bias.0, slope_scale: recipe.bias.1, clamp: 0.0 },
-        }),
-        multisample: MultisampleState { count: recipe.samples, mask: !0, alpha_to_coverage_enabled: recipe.cutout },
-        fragment: recipe.fragment.map(|entry| FragmentState {
-            module: recipe.module,
-            entry_point: Some(entry),
-            compilation_options: Default::default(),
-            targets: if recipe.target.is_some() { &targets } else { &[] },
-        }),
-        multiview: None,
-        cache: None,
-    })
-}
-
 fn shared_layout(device: &Device) -> BindGroupLayout {
     let sampled = |dimension: TextureViewDimension, sample_type: TextureSampleType| BindingType::Texture {
         sample_type,
@@ -850,10 +798,10 @@ fn draw_to(encoder: &mut CommandEncoder, target: &TextureView, pipeline: &Render
     pass.draw(0..3, 0..1);
 }
 
-fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout, time: &Time, title: &str, street: bool, skip: u32) -> Result<(Vec<TextureView>, Sky), String> {
+fn load_cloth(device: &Device, queue: &Queue, skip: u32) -> Result<Vec<TextureView>, String> {
     let mut surfaces: Result<(), String> = Ok(());
     let mut trees: Result<_, String> = Err(String::new());
-    let (mut sky, mut logos) = (Err(String::new()), Err(String::new()));
+    let mut logos = Err(String::new());
     let packed = coat_packed(device);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
@@ -880,32 +828,43 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
             let spans: Vec<f32> = serde_json::from_str(include_str!("../data/trees.json")).map_err(|error| error.to_string())?;
             Ok((crate::plates::trees(&assets::tree_shapes()?, &spans)?, assets::atlas("leaves")?))
         });
-        let sky_job = scope.spawn(|| Sky::load(time, street));
         let logo_job = scope.spawn(crate::logos::sheet);
         surfaces = jobs.into_iter().try_for_each(|job| job.join().unwrap());
         trees = tree_job.join().unwrap();
-        sky = sky_job.join().unwrap();
         logos = logo_job.join().unwrap();
     });
     surfaces?;
     let layered = |whole: &Texture| whole.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
     let ((tree_colour, tree_normal), (leaf_colour, leaf_normal)) = trees?;
-    let sky = sky?;
-    let sky_map = texture(device, sky.width, sky.height, 1, 1, 1, TextureFormat::Rgb9e5Ufloat, usage);
+    Ok(vec![
+        layered(&colours),
+        layered(&normals),
+        upload(device, queue, &halved(tree_colour, skip), TextureFormat::Rgba8UnormSrgb),
+        upload(device, queue, &halved(tree_normal, skip), TextureFormat::Rgba8Unorm),
+        upload(device, queue, &halved(leaf_colour, skip), TextureFormat::Rgba8UnormSrgb),
+        upload(device, queue, &halved(leaf_normal, skip), TextureFormat::Rgba8Unorm),
+        upload(device, queue, &halved(logos?, skip), TextureFormat::Rgba8UnormSrgb),
+    ])
+}
+
+fn load_textures(device: &Device, queue: &Queue, cloth: &[TextureView], paint_ink: &Ink, layout: &Layout, time: &Time, title: &str, street: bool) -> Result<(Vec<TextureView>, Sky), String> {
+    let [colours, normals, trees, tree_normals, leaves, leaf_normals, logos] = cloth else { return Err("그림이 모자랍니다".into()) };
+    let sky = Sky::load(time, street)?;
+    let sky_map = texture(device, sky.width, sky.height, 1, 1, 1, TextureFormat::Rgb9e5Ufloat, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
     write_level(queue, &sky_map, 0, 0, sky.width, sky.height, 4, bytemuck::cast_slice(&sky.packed));
     Ok((
         vec![
-            layered(&colours),
-            layered(&normals),
+            colours.clone(),
+            normals.clone(),
             upload_ink(device, queue, &assets::decals(title)?),
-            upload(device, queue, &halved(tree_colour, skip), TextureFormat::Rgba8UnormSrgb),
-            upload(device, queue, &halved(tree_normal, skip), TextureFormat::Rgba8Unorm),
+            trees.clone(),
+            tree_normals.clone(),
             sky_map.create_view(&Default::default()),
             upload_ink(device, queue, paint_ink),
             upload(device, queue, &layout.legend()?, TextureFormat::Rgba8UnormSrgb),
-            upload(device, queue, &halved(leaf_colour, skip), TextureFormat::Rgba8UnormSrgb),
-            upload(device, queue, &halved(leaf_normal, skip), TextureFormat::Rgba8Unorm),
-            upload(device, queue, &halved(logos?, skip), TextureFormat::Rgba8UnormSrgb),
+            leaves.clone(),
+            leaf_normals.clone(),
+            logos.clone(),
         ],
         sky,
     ))
@@ -995,12 +954,140 @@ fn joined<T>(handle: std::thread::ScopedJoinHandle<T>) -> T {
     handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
+fn moulds(device: &Device) -> Result<Moulds, String> {
+    let pair = |back: &str, ink: &str| -> Result<String, String> {
+        let show = |c: [f32; 3]| format!("vec3f({:.4}, {:.4}, {:.4})", c[0], c[1], c[2]);
+        Ok(format!("Tones({}, {})", show(crate::livery::colour(back)?), show(crate::livery::colour(ink)?)))
+    };
+    let signs = assets::signs()?.iter().map(|sign| pair(&sign.back, &sign.ink)).collect::<Result<Vec<_>, _>>()?;
+    let season = Season::load()?;
+    let teams = season.teams.iter().map(|team| {
+        let base = crate::livery::colour(&team.paint.base)?;
+        let light = base[0] * 0.3 + base[1] * 0.6 + base[2] * 0.1;
+        pair(&team.paint.base, if light > 0.30 { "#101114" } else { "#f2f2f2" })
+    });
+    let teams = teams.collect::<Result<Vec<_>, String>>()?;
+    let table = |rows: &[String]| format!("array<Tones, {}>({})", rows.len(), rows.join(", "));
+    let object_shader = include_str!("../shaders/object.wgsl").replace("SIGN_TONES", &table(&signs)).replace("TEAM_TONES", &table(&teams)).replace("GROUND_TONES", &crate::logos::table()?);
+    let spans: Vec<f32> = serde_json::from_str(include_str!("../data/trees.json")).map_err(|e| e.to_string())?;
+    let spans = spans.iter().map(|s| format!("{s:.3}")).collect::<Vec<_>>().join(", ");
+    let source = [
+        include_str!("../shaders/common.wgsl"),
+        include_str!("../shaders/road.wgsl"),
+        include_str!("../shaders/ground.wgsl"),
+        &object_shader,
+        &include_str!("../shaders/plants.wgsl").replace("SPANS", &spans),
+        include_str!("../shaders/passes.wgsl"),
+        include_str!("../shaders/trees.wgsl"),
+        include_str!("../shaders/skids.wgsl"),
+        include_str!("../shaders/particles.wgsl"),
+        include_str!("../shaders/people.wgsl"),
+    ]
+    .join("\n");
+    let compile = |label: &str, source: &str| {
+        device.create_shader_module(ShaderModuleDescriptor { label: Some(label), source: ShaderSource::Wgsl(source.into()) })
+    };
+    let scene_module = compile("scene", &source);
+    let post_module = compile("post", include_str!("../shaders/post.wgsl"));
+    let cube_module = compile("cube", include_str!("../shaders/cube.wgsl"));
+    let overlay_module = compile("overlay", include_str!("../shaders/overlay.wgsl"));
+
+    let layout = shared_layout(device);
+    let object_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("object"),
+        entries: &[BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::VERTEX_FRAGMENT,
+            ty: BindingType::Buffer {
+                ty: BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: BufferSize::new(std::mem::size_of::<ObjectData>() as u64),
+            },
+            count: None,
+        }],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[&layout, &object_layout],
+        push_constant_ranges: &[],
+    });
+    let people_layout = crate::troupe::layout(device);
+    let staged = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: Some("people"),
+        bind_group_layouts: &[&layout, &object_layout, &people_layout],
+        push_constant_ranges: &[],
+    });
+    Ok(Moulds { scene: scene_module, post: post_module, cube: cube_module, overlay: overlay_module, shared: layout, object: object_layout, people: people_layout, usual: pipeline_layout, staged })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Cut {
+    skip: u32,
+    cell: f32,
+    sparing: bool,
+}
+
+impl Cut {
+    fn of(quality: &Quality) -> Cut {
+        Cut { skip: quality.skip, cell: quality.body_cell, sparing: quality.sparing }
+    }
+}
+
+pub struct Kit {
+    cut: Cut,
+    cloth: Vec<TextureView>,
+    coats: [(Texture, TextureView); 2],
+    car_spans: HashMap<usize, Span>,
+    workshop: Workshop<Vec<(usize, Span)>>,
+    spoiled: Vec<usize>,
+    whole: Vec<usize>,
+}
+
+impl Kit {
+    fn suits(&self, quality: &Quality) -> bool {
+        self.cut == Cut::of(quality)
+    }
+
+    pub fn bodies(&self) -> usize {
+        self.car_spans.keys().filter(|part| (4..COCKPIT).contains(&(*part % SIMPLER))).count()
+    }
+
+    fn gather(forge: &Forge, season: &Season, quality: &Quality) -> Result<Kit, String> {
+        let (device, queue) = (&forge.device, &forge.queue);
+        forge.enter("그림");
+        let cloth = load_cloth(device, queue, quality.skip)?;
+        let coats = COATS.map(|(_, width, height, levels)| coat_array(device, width, height, season.teams.len() as u32 * 2, levels));
+        forge.enter("차");
+        let cache = assets::folder().join("cache");
+        let wheels = Mesh::wheels(&cache);
+        let inside = Mesh::cockpit(&cache, &Layout::load()?.fittings()?);
+        let car_spans = wheels.iter().enumerate().chain(inside.iter().enumerate().map(|(k, part)| (COCKPIT + k, part)));
+        let mut car_spans: HashMap<usize, Span> = car_spans.map(|(k, part)| (k, mesh_span(device, part))).collect();
+        for (k, wheel) in wheels.iter().enumerate() {
+            for (level, mesh) in detail::cached(&cache, &format!("simpler_wheel_{k}"), wheel).iter().enumerate() {
+                car_spans.insert(k + (level + 1) * SIMPLER, mesh_span(device, mesh));
+            }
+        }
+        let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
+        let sheets = [coats[0].0.clone(), coats[1].0.clone()];
+        let workshop = body_workshop(device.clone(), queue.clone(), sheets, season.teams.clone(), wheels, quality.body_cell, quality.sparing);
+        Ok(Kit { cut: Cut::of(quality), cloth, coats, car_spans, workshop, spoiled: Vec::new(), whole: Vec::new() })
+    }
+}
+
 impl Renderer {
-    pub fn new(device: Device, queue: Queue, output: TextureFormat, world: &World, track: &Track, quality: Quality, time: &Time) -> Result<Renderer, String> {
+    pub fn new(forge: &Forge, kit: Option<Kit>, output: TextureFormat, world: &World, track: &Track, quality: Quality, time: &Time) -> Result<Renderer, String> {
+        let (device, queue) = (forge.device.clone(), forge.queue.clone());
         let season = Season::load()?;
+        let kit = match kit.filter(|kit| kit.suits(&quality)) {
+            Some(kit) => kit,
+            None => Kit::gather(forge, &season, &quality)?,
+        };
+        let Kit { cloth, coats, car_spans, workshop, spoiled, whole, .. } = kit;
+        forge.enter("서킷");
         let panel_layout = Layout::load()?;
         let paintwork = Paintwork::build(&season)?;
-        let (textures, sky) = load_textures(&device, &queue, &paintwork.ink, &panel_layout, time, &track.name, track.street, quality.skip)?;
+        let (textures, sky) = load_textures(&device, &queue, &cloth, &paintwork.ink, &panel_layout, time, &track.name, track.street)?;
         let paint = device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("paint"),
             contents: bytemuck::cast_slice(&paintwork.data),
@@ -1078,7 +1165,7 @@ impl Renderer {
             clamped,
             textures,
             paint,
-            coats: COATS.map(|(_, width, height, levels)| coat_array(&device, width, height, season.teams.len() as u32 * 2, levels)),
+            coats,
             white: dot([255; 4]),
             open: dot([0, 0, 0, 255]),
             lamp_cells: fixed(bytemuck::cast_slice(&grid.packed())),
@@ -1087,68 +1174,8 @@ impl Renderer {
             blank_shadow: blank.create_view(&array_view),
         };
 
-        let pair = |back: &str, ink: &str| -> Result<String, String> {
-            let show = |c: [f32; 3]| format!("vec3f({:.4}, {:.4}, {:.4})", c[0], c[1], c[2]);
-            Ok(format!("Tones({}, {})", show(crate::livery::colour(back)?), show(crate::livery::colour(ink)?)))
-        };
-        let signs = assets::signs()?.iter().map(|sign| pair(&sign.back, &sign.ink)).collect::<Result<Vec<_>, _>>()?;
-        let season = crate::teams::Season::load()?;
-        let teams = season.teams.iter().map(|team| {
-            let base = crate::livery::colour(&team.paint.base)?;
-            let light = base[0] * 0.3 + base[1] * 0.6 + base[2] * 0.1;
-            pair(&team.paint.base, if light > 0.30 { "#101114" } else { "#f2f2f2" })
-        });
-        let teams = teams.collect::<Result<Vec<_>, String>>()?;
-        let table = |rows: &[String]| format!("array<Tones, {}>({})", rows.len(), rows.join(", "));
-        let object_shader = include_str!("../shaders/object.wgsl").replace("SIGN_TONES", &table(&signs)).replace("TEAM_TONES", &table(&teams)).replace("GROUND_TONES", &crate::logos::table()?);
-        let spans: Vec<f32> = serde_json::from_str(include_str!("../data/trees.json")).map_err(|e| e.to_string())?;
-        let spans = spans.iter().map(|s| format!("{s:.3}")).collect::<Vec<_>>().join(", ");
-        let source = [
-            include_str!("../shaders/common.wgsl"),
-            include_str!("../shaders/road.wgsl"),
-            include_str!("../shaders/ground.wgsl"),
-            &object_shader,
-            &include_str!("../shaders/plants.wgsl").replace("SPANS", &spans),
-            include_str!("../shaders/passes.wgsl"),
-            include_str!("../shaders/trees.wgsl"),
-            include_str!("../shaders/skids.wgsl"),
-            include_str!("../shaders/particles.wgsl"),
-            include_str!("../shaders/people.wgsl"),
-        ]
-        .join("\n");
-        let compile = |label: &str, source: &str| {
-            device.create_shader_module(ShaderModuleDescriptor { label: Some(label), source: ShaderSource::Wgsl(source.into()) })
-        };
-        let scene_module = compile("scene", &source);
-        let post_module = compile("post", include_str!("../shaders/post.wgsl"));
-        let cube_module = compile("cube", include_str!("../shaders/cube.wgsl"));
-        let overlay_module = compile("overlay", include_str!("../shaders/overlay.wgsl"));
-
-        let layout = shared_layout(&device);
-        let object_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("object"),
-            entries: &[BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::VERTEX_FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Uniform,
-                    has_dynamic_offset: true,
-                    min_binding_size: BufferSize::new(std::mem::size_of::<ObjectData>() as u64),
-                },
-                count: None,
-            }],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[&layout, &object_layout],
-            push_constant_ranges: &[],
-        });
-        let people_layout = crate::troupe::layout(&device);
-        let staged = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("people"),
-            bind_group_layouts: &[&layout, &object_layout, &people_layout],
-            push_constant_ranges: &[],
-        });
+        let Moulds { scene: scene_module, post: post_module, cube: cube_module, overlay: overlay_module, shared: layout, object: object_layout, people: people_layout, usual: pipeline_layout, staged } = forge.moulds(moulds)?;
+        forge.enter("셰이더");
         let person_buffers = [
             vertex_layout::<Skinned>(&crate::troupe::SKINNED, VertexStepMode::Vertex),
             vertex_layout::<Person>(&crate::troupe::PERSON, VertexStepMode::Instance),
@@ -1163,7 +1190,6 @@ impl Renderer {
         let puff_buffers = [vertex_layout::<Particle>(&PUFF_ATTRIBUTES, VertexStepMode::Instance)];
         let skid_buffers = [vertex_layout::<Mark>(&SKID_ATTRIBUTES, VertexStepMode::Instance)];
         let hud_buffers = [vertex_layout::<HudVertex>(&HUD_ATTRIBUTES, VertexStepMode::Vertex)];
-        let turn = std::sync::Mutex::new(());
         let base = || Recipe {
             layout: Some(&pipeline_layout),
             module: &scene_module,
@@ -1177,14 +1203,14 @@ impl Renderer {
             cutout: false,
             mirrored: false,
             bias: (0, 0.0),
-            turn: quality.sparing.then_some(&turn),
+            alone: quality.sparing,
         };
         let family = |samples: u32, mirrored: bool| {
             std::thread::scope(|scope| {
-                let ground = scope.spawn(|| pipeline(&device, Recipe { samples, mirrored, ..base() }));
-                let object = scope.spawn(|| pipeline(&device, Recipe { samples, mirrored, vertex: "object_vertex", fragment: Some("object_fragment"), buffers: &object_buffers, ..base() }));
-                let tree = scope.spawn(|| pipeline(&device, Recipe { samples, mirrored, cutout: samples > 1, vertex: "tree_vertex", fragment: Some("tree_fragment"), buffers: &plant_buffers, ..base() }));
-                let sky = pipeline(&device, Recipe { samples, vertex: "sky_vertex", fragment: Some("sky_fragment"), buffers: &[], depth: Some((CompareFunction::GreaterEqual, false)), ..base() });
+                let ground = scope.spawn(|| forge.pipeline(Recipe { samples, mirrored, ..base() }));
+                let object = scope.spawn(|| forge.pipeline(Recipe { samples, mirrored, vertex: "object_vertex", fragment: Some("object_fragment"), buffers: &object_buffers, ..base() }));
+                let tree = scope.spawn(|| forge.pipeline(Recipe { samples, mirrored, cutout: samples > 1, vertex: "tree_vertex", fragment: Some("tree_fragment"), buffers: &plant_buffers, ..base() }));
+                let sky = forge.pipeline(Recipe { samples, vertex: "sky_vertex", fragment: Some("sky_fragment"), buffers: &[], depth: Some((CompareFunction::GreaterEqual, false)), ..base() });
                 Pipelines { ground: joined(ground), object: joined(object), tree: joined(tree), sky }
             })
         };
@@ -1193,8 +1219,8 @@ impl Renderer {
         let (main, capture, near_tree, blended, grass, people, people_captured) = std::thread::scope(|scope| {
             let main = scope.spawn(|| family(4, false));
             let capture = scope.spawn(|| family(1, true));
-            let near_tree = scope.spawn(|| pipeline(&device, Recipe { cutout: true, vertex: "near_tree_vertex", fragment: Some("near_tree_fragment"), buffers: &leaf_buffers, ..base() }));
-            let blended = scope.spawn(|| pipeline(&device, Recipe {
+            let near_tree = scope.spawn(|| forge.pipeline(Recipe { cutout: true, vertex: "near_tree_vertex", fragment: Some("near_tree_fragment"), buffers: &leaf_buffers, ..base() }));
+            let blended = scope.spawn(|| forge.pipeline(Recipe {
                 vertex: "object_vertex",
                 fragment: Some("object_blended"),
                 buffers: &object_buffers,
@@ -1202,14 +1228,14 @@ impl Renderer {
                 depth: Some((CompareFunction::Greater, false)),
                 ..base()
             }));
-            let people = scope.spawn(|| pipeline(&device, person(4, false)));
-            let captured = scope.spawn(|| pipeline(&device, person(1, true)));
-            let grass = pipeline(&device, Recipe { vertex: "grass_vertex", fragment: Some("grass_fragment"), buffers: &plant_buffers, ..base() });
+            let people = scope.spawn(|| forge.pipeline(person(4, false)));
+            let captured = scope.spawn(|| forge.pipeline(person(1, true)));
+            let grass = forge.pipeline(Recipe { vertex: "grass_vertex", fragment: Some("grass_fragment"), buffers: &plant_buffers, ..base() });
             (joined(main), joined(capture), joined(near_tree), joined(blended), grass, joined(people), joined(captured))
         });
-        let thin = |vertex, fragment, buffers| pipeline(&device, Recipe { samples: 1, vertex, fragment: Some(fragment), buffers, ..base() });
+        let thin = |vertex, fragment, buffers| forge.pipeline(Recipe { samples: 1, vertex, fragment: Some(fragment), buffers, ..base() });
         let shadow_recipe = |vertex, fragment, buffers| {
-            pipeline(&device, Recipe {
+            forge.pipeline(Recipe {
                 samples: 1,
                 vertex,
                 fragment,
@@ -1221,7 +1247,7 @@ impl Renderer {
             })
         };
         let screen = |module, vertex, fragment, target| {
-            pipeline(&device, Recipe { layout: None, module, vertex, fragment: Some(fragment), buffers: &[], target: Some(target), depth: None, samples: 1, ..base() })
+            forge.pipeline(Recipe { layout: None, module, vertex, fragment: Some(fragment), buffers: &[], target: Some(target), depth: None, samples: 1, ..base() })
         };
         let post = |fragment, target| screen(&post_module, "screen_vertex", fragment, target);
         let ao_format = HDR;
@@ -1229,7 +1255,7 @@ impl Renderer {
         let shrink_cube = screen(&cube_module, "cube_vertex", "shrink_cube", HDR);
         let soften_cube = screen(&cube_module, "cube_vertex", "soften_cube", HDR);
         let overlay = |target| {
-            pipeline(&device, Recipe {
+            forge.pipeline(Recipe {
                 layout: None,
                 module: &overlay_module,
                 vertex: "overlay_vertex",
@@ -1321,19 +1347,6 @@ impl Renderer {
                 })
             })
             .collect();
-        let cache = assets::folder().join("cache");
-        let wheels = Mesh::wheels(&cache);
-        let inside = Mesh::cockpit(&cache, &panel_layout.fittings()?);
-        let car_spans = wheels.iter().enumerate().chain(inside.iter().enumerate().map(|(k, part)| (COCKPIT + k, part)));
-        let mut car_spans: HashMap<usize, Span> = car_spans.map(|(k, part)| (k, mesh_span(&device, part))).collect();
-        for (k, wheel) in wheels.iter().enumerate() {
-            for (level, mesh) in detail::cached(&cache, &format!("simpler_wheel_{k}"), wheel).iter().enumerate() {
-                car_spans.insert(k + (level + 1) * SIMPLER, mesh_span(&device, mesh));
-            }
-        }
-        let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
-        let coats = [shared.coats[0].0.clone(), shared.coats[1].0.clone()];
-        let workshop = body_workshop(device.clone(), queue.clone(), coats, season.teams.clone(), wheels, quality.body_cell, quality.sparing);
         let capture_depth = texture(&device, quality.capture_size, quality.capture_size, 1, 1, 1, DEPTH, drawn);
         settle(&device, &queue);
         let staged = std::cell::Cell::new(0);
@@ -1353,8 +1366,8 @@ impl Renderer {
             thin_object: thin("object_vertex", "object_thin", &object_buffers),
             thin_tree: thin("tree_vertex", "tree_thin", &plant_buffers),
             thin_near_tree: thin("near_tree_vertex", "near_tree_thin", &leaf_buffers),
-            thin_people: pipeline(&device, Recipe { fragment: Some("person_thin"), ..person(1, false) }),
-            shadow_people: pipeline(&device, Recipe { vertex: "person_shadow_vertex", fragment: None, target: None, depth: Some((CompareFunction::LessEqual, true)), bias: (2, 1.6), ..person(1, false) }),
+            thin_people: forge.pipeline(Recipe { fragment: Some("person_thin"), ..person(1, false) }),
+            shadow_people: forge.pipeline(Recipe { vertex: "person_shadow_vertex", fragment: None, target: None, depth: Some((CompareFunction::LessEqual, true)), bias: (2, 1.6), ..person(1, false) }),
             troupe: Troupe::new(&device, &queue, &people_layout, if quality.bare { &[] } else { &world.people }, quality.skip)?,
             people,
             people_captured,
@@ -1363,7 +1376,7 @@ impl Renderer {
             shadow_tree: shadow_recipe("tree_shadow_vertex", Some("tree_shadow_fragment"), &plant_buffers),
             blended,
             grass,
-            puff: pipeline(&device, Recipe {
+            puff: forge.pipeline(Recipe {
                 vertex: "puff_vertex",
                 fragment: Some("puff_fragment"),
                 buffers: &puff_buffers,
@@ -1371,7 +1384,7 @@ impl Renderer {
                 depth: Some((CompareFunction::Greater, false)),
                 ..base()
             }),
-            skid: pipeline(&device, Recipe {
+            skid: forge.pipeline(Recipe {
                 vertex: "skid_vertex",
                 fragment: Some("skid_fragment"),
                 buffers: &skid_buffers,
@@ -1403,7 +1416,7 @@ impl Renderer {
             focus_pipeline: post("focus_fragment", HDR),
             adapt_pipeline: post("adapt_fragment", HDR),
             shrink_pipeline,
-            grow_pipeline: pipeline(&device, Recipe {
+            grow_pipeline: forge.pipeline(Recipe {
                 layout: None,
                 module: &post_module,
                 vertex: "screen_vertex",
@@ -1427,8 +1440,10 @@ impl Renderer {
             car_spans,
             bays: world.bays.clone(),
             workshop,
-            spoiled: Vec::new(),
-            whole: Vec::new(),
+            spoiled,
+            whole,
+            cloth,
+            arrivals: 0,
             season,
             trees: plants(&device, &world.trees),
             near_trees: near_trees(&device, &world.trees)?,
@@ -1486,6 +1501,14 @@ impl Renderer {
         renderer.pour_sky();
         settle(&renderer.device, &renderer.queue);
         Ok(renderer)
+    }
+
+    pub fn into_kit(self) -> Kit {
+        Kit { cut: Cut::of(&self.quality), cloth: self.cloth, coats: self.shared.coats, car_spans: self.car_spans, workshop: self.workshop, spoiled: self.spoiled, whole: self.whole }
+    }
+
+    pub fn arrivals(&self) -> usize {
+        self.arrivals
     }
 
     pub fn time(&self) -> &Time {
@@ -1667,6 +1690,7 @@ impl Renderer {
     fn load_missing(&mut self, cars: &[CarView]) {
         for car in cars {
             if !self.has_bodies(&[*car]) {
+                self.arrivals += 1;
                 self.car_spans.extend(self.workshop.make(car.team));
             }
         }

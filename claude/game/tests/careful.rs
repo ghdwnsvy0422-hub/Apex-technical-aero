@@ -39,7 +39,7 @@ fn a_start_that_never_ended_makes_the_next_one_lighter() {
     assert!(third.step().light);
     assert_eq!(third.step().backend, Some(Backend::Dx12));
     let backends: Vec<_> = (0..6).map(|_| Start::begin(&store).step().backend).collect();
-    assert!(backends.contains(&Some(Backend::Gl)) && backends.contains(&Some(Backend::Vulkan)) && backends.contains(&Some(Backend::Dx12)));
+    assert!(!backends.contains(&Some(Backend::Gl)) && backends.contains(&Some(Backend::Vulkan)) && backends.contains(&Some(Backend::Dx12)));
 }
 
 #[test]
@@ -97,4 +97,14 @@ fn the_light_picture_loads_smaller_sheets_and_fewer_full_cars() {
     for name in ["medium", "high", "ultra"] {
         assert!(Quality::named(name).skip == 0 && !Quality::named(name).sparing);
     }
+}
+
+#[test]
+fn the_message_shows_where_it_broke() {
+    let folder = store("tail").folder().to_path_buf();
+    let (mut file, path) = desktop::record(&folder).unwrap();
+    let text: String = (0..40).map(|k| format!("line {k}\n")).collect();
+    std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+    let shown = desktop::message("멈췄습니다", Some(&path));
+    assert!(shown.contains("line 39") && shown.contains("line 36") && !shown.contains("line 20"), "{shown}");
 }

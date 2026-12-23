@@ -23,7 +23,8 @@ use crate::overlay::Overlay;
 use crate::pads::{Devices, Signal};
 use crate::pages::{hit, scene, Standing, View as Pages};
 use crate::plugs::Plugs;
-use crate::render::{Glass, Quality, Renderer, Scene};
+use crate::forge::Forge;
+use crate::render::{Glass, Kit, Quality, Renderer, Scene};
 use crate::assist::Aids;
 use crate::rival::{Ladder, HARDEST};
 use crate::race::{ranked_laps, Kind, Phase};
@@ -129,11 +130,11 @@ fn renderer_time(renderer: &Option<Renderer>) -> &str {
 }
 
 struct Screen {
+    forge: Arc<Forge>,
     surface: Surface<'static>,
     config: SurfaceConfiguration,
     limit: u32,
     device: Device,
-    queue: Queue,
     lost: Arc<AtomicBool>,
     kind: DeviceType,
     overlay: Overlay,
@@ -187,6 +188,7 @@ struct App {
     window: Option<Arc<Window>>,
     screen: Option<Screen>,
     loading: Option<Receiver<Result<Renderer, String>>>,
+    again: bool,
     dawn: Option<Receiver<Result<(Time, Sky), String>>>,
     renderer: Option<Renderer>,
     last: Instant,
@@ -267,6 +269,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         window: None,
         screen: None,
         loading: None,
+        again: false,
         dawn: None,
         renderer: None,
         last: Instant::now(),
@@ -326,7 +329,8 @@ impl Screen {
         };
         surface.configure(&gpu.device, &config);
         let overlay = Overlay::new(&gpu.device, &gpu.queue, format)?;
-        Ok(Screen { surface, config, limit, device: gpu.device, queue: gpu.queue, lost: gpu.lost, kind: gpu.kind, overlay })
+        let forge = Arc::new(Forge::new(&gpu));
+        Ok(Screen { surface, config, limit, device: gpu.device, lost: gpu.lost, kind: gpu.kind, overlay, forge })
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -356,6 +360,7 @@ impl App {
         let window = self.window.as_ref().expect("window");
         self.renderer = None;
         self.screen = None;
+        (self.loading, self.again) = (None, false);
         let screen = Screen::open(window, self.care.step().backend)?;
         self.fit(screen.kind);
         self.screen = Some(screen);
@@ -398,18 +403,30 @@ impl App {
 
     fn load(&mut self) {
         self.care.risk(&self.store);
+        if self.loading.is_some() {
+            self.again = true;
+            return;
+        }
+        let kit = self.renderer.take().map(Renderer::into_kit);
+        self.load_with(kit);
+    }
+
+    fn load_with(&mut self, kit: Option<Kit>) {
         let Some(screen) = &self.screen else { return };
-        self.renderer = None;
+        self.again = false;
         self.dawn = None;
         self.quality = self.menu.settings.quality.clone();
-        let (device, queue, format) = (screen.device.clone(), screen.queue.clone(), screen.config.format);
+        let (forge, format) = (screen.forge.clone(), screen.config.format);
         let (quality, track, time) = (Quality::named(&self.quality), self.game.track.clone(), self.time.clone());
+        println!("loading {} {}", track.id, self.quality);
         let cars = parade(&self.game, self.launch.grid);
         let (send, receive) = channel();
         thread::spawn(move || {
+            forge.enter("풍경");
             let world = World::build(&track);
-            let made = Renderer::new(device, queue, format, &world, &track, quality, &time).map(|mut renderer| {
+            let made = Renderer::new(&forge, kit, format, &world, &track, quality, &time).map(|mut renderer| {
                 drop(world);
+                forge.enter("출전 차");
                 renderer.load_bodies(&cars);
                 renderer
             });
@@ -447,6 +464,10 @@ impl App {
             Err(TryRecvError::Disconnected) => Err("트랙과 차를 불러오다가 멈췄습니다".into()),
         };
         self.loading = None;
+        if self.again {
+            self.load_with(made.ok().map(Renderer::into_kit));
+            return Ok(());
+        }
         let mut renderer = match made {
             Ok(renderer) => renderer,
             Err(reason) => return self.lighten(reason),
@@ -643,7 +664,7 @@ impl App {
         if open {
             pages.draw(&mut self.canvas, &self.menu);
         } else if self.renderer.is_none() {
-            pages.loading(&mut self.canvas, &self.menu, self.waited);
+            pages.loading(&mut self.canvas, &self.menu, self.waited, screen.forge.stage());
         }
         if let (Some(still), Some(opening)) = (&still, &self.opening) {
             pages.reel(&mut self.canvas, opening.caption(), still);
@@ -955,7 +976,9 @@ impl App {
         let part = |value: u32| value as f32 / 100.0;
         self.sound.set_mix(Mix { master: part(chosen.volume), engine: part(chosen.engine), others: part(chosen.others), effects: part(chosen.effects), crowd: part(chosen.crowd), music: part(chosen.music) });
         let aids = self.agreed(self.menu.mode()).aids;
-        self.game.set_aids(Aids { auto: aids.auto || self.launch.autopilot, ..aids });
+        if self.menu.is_paused() || !self.menu.is_open() {
+            self.game.set_aids(Aids { auto: aids.auto || self.launch.autopilot, ..aids });
+        }
         self.game.shake = self.menu.settings.shake;
         self.devices.reach = self.menu.settings.wheel as f32 / 100.0;
         self.game.field = self.menu.settings.field as f32;

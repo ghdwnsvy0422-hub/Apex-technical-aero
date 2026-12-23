@@ -6,6 +6,7 @@ use apex::assets::{self, Sky};
 use apex::desktop;
 use apex::canvas::Canvas;
 use apex::game::{orbit, parade, Game, View};
+use apex::forge::Forge;
 use apex::gpu::Gpu;
 use apex::hud::Status;
 use apex::light::{Effects, Time};
@@ -224,12 +225,12 @@ fn tour(base: &Options, path: &str) -> Result<Vec<Options>, String> {
 fn shoot(shots: &[Options]) -> Result<(), String> {
     let clock = Instant::now();
     let first = shots.first().ok_or("nothing to shoot")?;
-    let Gpu { device, queue, .. } = Gpu::open(&Instance::new(&InstanceDescriptor::from_env_or_default()), None)?;
+    let forge = Forge::new(&Gpu::open(&Instance::new(&InstanceDescriptor::from_env_or_default()), None)?);
     let track = Track::named(&first.track)?;
     let world = World::build(&track);
     println!("world {:?}", clock.elapsed());
     let quality = Quality::named(&first.quality);
-    let mut renderer = Renderer::new(device, queue, FORMAT, &world, &track, quality, &Time::named(&first.time)?)?;
+    let mut renderer = Renderer::new(&forge, None, FORMAT, &world, &track, quality, &Time::named(&first.time)?)?;
     println!("renderer {:?} {}", clock.elapsed(), renderer.describe_light());
     for options in shots {
         if options.opening.is_some() {

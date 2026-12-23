@@ -7,7 +7,7 @@ use crate::mesh::{update_particles, Particle};
 use crate::profile::Outcome;
 use crate::phantom::{Phantom, Reference};
 use crate::race::{Kind, Phase, Race};
-use crate::setup::Setup;
+use crate::setup::{Setup, Tune};
 use crate::rival::{Ladder, Rival};
 use crate::skids::{Mark, Skids};
 use crate::teams::Season;
@@ -70,6 +70,7 @@ pub struct Game {
     pub particles: Vec<Particle>,
     pub autopilot: bool,
     chauffeur: Option<Rival>,
+    planned: Option<Arc<Ladder>>,
     carried: bool,
     pub team: usize,
     pub driver: usize,
@@ -113,6 +114,12 @@ pub struct Game {
     ranks: Vec<[f32; 2]>,
 }
 
+fn plan(planned: &mut Option<Arc<Ladder>>, track: &Track, tune: &Tune) -> Arc<Ladder> {
+    let ladder = planned.take().filter(|ladder| ladder.tune == *tune).unwrap_or_else(|| Arc::new(Ladder::tuned(track, tune)));
+    *planned = Some(ladder.clone());
+    ladder
+}
+
 impl Game {
     pub fn new(start: Option<f32>) -> Game {
         Game::on(Track::aurora(), start)
@@ -149,6 +156,7 @@ impl Game {
             particles: Vec::new(),
             autopilot: false,
             chauffeur: None,
+            planned: None,
             carried: false,
             team: 0,
             driver: 0,
@@ -305,13 +313,14 @@ impl Game {
     fn hand_over(&mut self) {
         let auto = self.aids.auto;
         if auto != self.chauffeur.is_some() {
-            self.chauffeur = auto.then(|| Rival::new(Arc::new(Arc::new(Ladder::tuned(&self.track, &self.setup.tune())).pace(self.level)), 1));
+            let tune = self.setup.tune();
+            self.chauffeur = auto.then(|| Rival::new(Arc::new(plan(&mut self.planned, &self.track, &tune).pace(self.level)), 1));
             self.smoother = Smoother::default();
             self.back = false;
         }
         self.carried |= auto;
         if let Some(race) = &mut self.race {
-            race.drive_itself(&self.track, auto);
+            race.drive_itself(auto, |tune| plan(&mut self.planned, &self.track, tune));
             if auto {
                 race.racers[race.player.unwrap_or(0)].car.manual = false;
             }

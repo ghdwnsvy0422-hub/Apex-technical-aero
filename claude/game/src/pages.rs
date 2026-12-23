@@ -1263,7 +1263,7 @@ impl View<'_> {
         }
     }
 
-    pub fn loading(&self, canvas: &mut Canvas, menu: &Menu, seconds: f32) {
+    pub fn loading(&self, canvas: &mut Canvas, menu: &Menu, seconds: f32, stage: &str) {
         let grid = Grid::new(self.size);
         let u = grid.unit;
         let circuit = menu.circuit();
@@ -1286,7 +1286,7 @@ impl View<'_> {
         let y = grid.at(0.0, 868.0).y;
         canvas.slant(Area::new(middle - track * 0.5, y, track, 9.0 * u), LEAN, [hex(WHITE, 0.16); 2]);
         canvas.slant(Area::new(middle - track * 0.5 + (track - part) * sway, y, part, 9.0 * u), LEAN, [tint; 2]);
-        canvas.text("불러오는 중", line(924.0), Face::Text, 26.0 * u, 0.5, hex(WHITE, 0.75));
+        canvas.text(format!("불러오는 중  {stage}").trim_end(), line(924.0), Face::Text, 26.0 * u, 0.5, hex(WHITE, 0.75));
     }
 
     pub fn wipe(&self, canvas: &mut Canvas, menu: &Menu, phase: f32, side: f32) {
