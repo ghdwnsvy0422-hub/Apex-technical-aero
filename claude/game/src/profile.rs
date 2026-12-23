@@ -63,6 +63,7 @@ pub struct Outcome {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Line {
+    pub team: usize,
     pub code: String,
     pub colour: [f32; 3],
     pub time: String,
@@ -94,6 +95,7 @@ impl Summary {
         let order = race.order();
         let ahead = report.against.and_then(|k| order.iter().position(|at| *at == k)).map(|at| board.rows[at].code.clone());
         let shown = |(k, row): (usize, &crate::hud::Row)| Line {
+            team: row.team,
             code: row.code.clone(),
             colour: row.colour,
             time: match row.time.filter(|_| k == 0) {

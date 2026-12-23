@@ -277,13 +277,19 @@ impl Car {
     pub fn on_grid(track: &Track, s: f32, d: f32) -> Car {
         let sample = track.at(s);
         let (index, _) = track.sample_at(s);
-        let (height, _) = track.profile(&sample, d);
         let ground = sample.pos + sample.right * d;
-        let back = -sample.tangent;
-        let rotation = Quat::from_mat3(&Mat3::from_cols(sample.right, Vec3::Y, back));
-        let origin = Vec3::new(ground.x, height + CONTACT_DEPTH - STATIC_COMPRESSION, ground.z);
+        let level = Quat::from_mat3(&Mat3::from_cols(sample.right, Vec3::Y, -sample.tangent));
+        let floor: [Vec3; 4] = std::array::from_fn(|wheel| {
+            let under = ground + level * wheel_mount(wheel).with_y(0.0);
+            under.with_y(track.ground(under.x, under.z, Some(index)).0)
+        });
+        let back = (floor[2] + floor[3] - floor[0] - floor[1]).normalize();
+        let up = back.cross(floor[1] + floor[3] - floor[0] - floor[2]).normalize();
+        let height = floor.iter().map(|spot| spot.y).sum::<f32>() * 0.25;
+        let rotation = Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back));
+        let origin = ground.with_y(height) + up * (CONTACT_DEPTH - STATIC_COMPRESSION);
         Car {
-            position: origin + Vec3::Y * COM_OFFSET,
+            position: origin + up * COM_OFFSET,
             rotation,
             velocity: Vec3::ZERO,
             spin: Vec3::ZERO,

@@ -1021,14 +1021,20 @@ impl View<'_> {
             }
             canvas.text(&(k + 1).to_string(), grid.at(x + 60.0, y), Face::Number, 28.0 * u, 1.0, white);
             let [r, g, b] = row.colour;
-            canvas.fill(grid.area(x + 76.0, y - 21.0, 6.0, 23.0), [r, g, b, 1.0]);
-            canvas.text(&row.code, grid.at(x + 98.0, y), Face::Number, 28.0 * u, 0.0, white);
+            let code = if full {
+                canvas.picture(grid.area(x + 70.0, y - 20.0, 44.0, 22.0), logos::dark(row.team), 1.0);
+                122.0
+            } else {
+                canvas.fill(grid.area(x + 76.0, y - 21.0, 6.0, 23.0), [r, g, b, 1.0]);
+                98.0
+            };
+            canvas.text(&row.code, grid.at(x + code, y), Face::Number, 28.0 * u, 0.0, white);
             canvas.text(&row.time, grid.at(x + table - 24.0, y), Face::Number, 28.0 * u, 1.0, if row.player { white } else { soft });
             if !full {
                 continue;
             }
             for (at, compound) in row.tyres.iter().rev().take(3).rev().enumerate() {
-                canvas.disc(grid.at(x + 186.0 + at as f32 * 24.0, y - 9.5), 8.0 * u, 3.6 * u, rubber(*compound));
+                canvas.disc(grid.at(x + 196.0 + at as f32 * 20.0, y - 9.5), 8.0 * u, 3.6 * u, rubber(*compound));
             }
             let best = row.best.map_or("-".into(), clock);
             let colour = if row.quickest { hex(FASTEST, 1.0) } else { soft };

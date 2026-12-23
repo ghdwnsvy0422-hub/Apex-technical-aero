@@ -60,7 +60,7 @@ fn raced() -> Profile {
 }
 
 fn summary() -> Summary {
-    let line = |k: usize| Line { code: "HUL".into(), colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
+    let line = |k: usize| Line { code: "HUL".into(), team: k % 11, colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
     Summary {
         report: Report { place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { turn: 18, seconds: 0.88, tip: Tip::BrakeEarlier }) },
         rows: (0..22).map(line).collect(),

@@ -124,6 +124,7 @@ pub struct Status<'a> {
 #[derive(Clone, Debug)]
 pub struct Row {
     pub code: String,
+    pub team: usize,
     pub colour: [f32; 3],
     pub gap: f32,
     pub place: Vec2,
