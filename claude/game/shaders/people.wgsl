@@ -80,7 +80,7 @@ fn posed_person(in: PersonIn, part: i32) -> Stance {
     let held = select(turned_by(turn_at(in.act, 30u), vec4f(0.03, 0.0, 0.045, 1.0)), mix(right, left, 0.5), two);
     let back = normalize(face - held);
     let line = select(vec3f(0.0, 1.0, 0.0), across, two);
-    let long = normalize(line - back * dot(line, back));
+    let long = heading(line - back * dot(line, back), across(back));
     let short = cross(back, long);
     let facing = mat3x3f(long, short, back);
     out.pos = held + facing * in.pos;
@@ -172,7 +172,7 @@ fn wardrobe(look: vec4f) -> Cloth {
 }
 
 fn person_surface(in: PersonOut, front: bool) -> Surface {
-  let base = normalize(in.normal);
+  let base = heading(in.normal, vec3f(0.0, 1.0, 0.0));
   let cloth = wardrobe(in.look);
   let crew = in.look.z >= 0.0;
   let rest = in.rest.xyz;

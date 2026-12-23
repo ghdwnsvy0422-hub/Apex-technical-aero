@@ -18,6 +18,7 @@ const GRAIN: u32 = 32u;
 const FOCUS: u32 = 64u;
 const ADAPT: u32 = 128u;
 const GREY: f32 = 0.42;
+const BRIGHTEST: f32 = 60000.0;
 
 @group(0) @binding(0) var<uniform> post: Post;
 @group(0) @binding(1) var smooth_sampler: sampler;
@@ -140,7 +141,7 @@ fn sky_motion(uv: vec2f) -> vec2f {
 }
 
 fn squeeze(c: vec3f) -> vec3f {
-  let e = c * post.look.y;
+  let e = min(c, vec3f(BRIGHTEST)) * post.look.y;
   let s = e / (1.0 + luminance(e));
   return vec3f(dot(s, vec3f(0.25, 0.5, 0.25)), dot(s, vec3f(0.5, 0.0, -0.5)), dot(s, vec3f(-0.25, 0.5, -0.25)));
 }
@@ -175,7 +176,7 @@ fn crisp(source: texture_2d<f32>, uv: vec2f) -> vec3f {
 @fragment fn steady_fragment(in: Screen) -> @location(0) vec4f {
   let pixel = vec2i(in.clip.xy);
   let limit = vec2i(textureDimensions(first)) - 1;
-  let own = textureLoad(first, pixel, 0).rgb;
+  let own = min(textureLoad(first, pixel, 0).rgb, vec3f(BRIGHTEST));
   if (!has(SMOOTH) || post.extra.y >= 1.0) { return vec4f(own, 1.0); }
   var mean = vec3f(0.0);
   var square = vec3f(0.0);

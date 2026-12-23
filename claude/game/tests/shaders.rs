@@ -97,3 +97,10 @@ fn no_shader_raises_a_number_that_rounding_can_make_negative() {
         }
     }
 }
+
+#[test]
+fn no_shader_straightens_a_direction_that_may_vanish() {
+    let source = scene_source().unwrap();
+    let risky: Vec<&str> = source.lines().filter(|line| line.contains("normalize(") && line.split("normalize(").skip(1).any(|rest| rest.contains(" * dot(") && rest.contains(" - "))).collect();
+    assert!(risky.is_empty(), "{risky:#?}");
+}

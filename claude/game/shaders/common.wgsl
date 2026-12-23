@@ -423,8 +423,18 @@ fn haze(colour: vec3f, world: vec3f) -> vec3f {
   return mix(colour, air * vec3f(0.93, 0.98, 1.05) + frame.sun_colour.rgb * 0.012 * glow, amount);
 }
 
+fn heading(v: vec3f, otherwise: vec3f) -> vec3f {
+  let square = dot(v, v);
+  return select(otherwise, v * inverseSqrt(max(square, 1e-12)), square > 1e-10);
+}
+
+fn across(normal: vec3f) -> vec3f {
+  let least = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(normal.x) > 0.7);
+  return normalize(cross(normal, least));
+}
+
 fn perturb(normal: vec3f, tangent: vec3f, detail: vec3f, strength: f32) -> vec3f {
-  let t = normalize(tangent - normal * dot(normal, tangent));
+  let t = heading(tangent - normal * dot(normal, tangent), across(normal));
   let b = cross(normal, t);
   return normalize(t * detail.x * strength + b * detail.y * strength + normal * max(detail.z, 0.2));
 }
