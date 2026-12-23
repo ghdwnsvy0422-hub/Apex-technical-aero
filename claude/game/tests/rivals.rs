@@ -1,3 +1,4 @@
+use glam::{Quat, Vec3};
 use apex::driver::{autopilot, LapTimer};
 use apex::rival::{Near, Pace, Rival, HARDEST};
 use apex::sim::{Car, Controls, TICK};
@@ -197,4 +198,20 @@ fn starting_first_does_not_settle_the_race() {
     let held = results.iter().filter(|(_, winner)| *winner == 0).count();
     println!("{results:?}");
     assert!((3..=8).contains(&held), "{results:?}");
+}
+
+#[test]
+fn a_car_sliding_exactly_sideways_still_gets_usable_controls() {
+    let track = Track::aurora();
+    let car = Car::on_grid(&track, 200.0, 0.0);
+    for k in 0..20_000 {
+        let mut car = car.clone();
+        car.rotation = Quat::from_rotation_y(k as f32 * 0.000_7) * car.rotation;
+        let right = car.forward().cross(Vec3::Y).normalize();
+        for side in [30.0, -30.0] {
+            car.velocity = right * side;
+            let given = autopilot(&car, &track);
+            assert!([given.steer, given.throttle, given.brake].iter().all(|value| value.is_finite()), "turn {k}: {} {} {}", given.steer, given.throttle, given.brake);
+        }
+    }
 }

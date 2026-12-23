@@ -67,7 +67,7 @@ pub fn steer_towards(car: &Car, track: &Track, place: &Located, close: f32, path
 
     let mut throttle = 1.0;
     if speed > 5.0 {
-        let drift = car.velocity.normalize().dot(right).asin().abs();
+        let drift = car.velocity.normalize().dot(right).clamp(-1.0, 1.0).asin().abs();
         throttle *= 1.0 - smoothstep(0.052, 0.079, drift) * smoothstep(TURNING_IN_PLACE.0, TURNING_IN_PLACE.1, speed);
         throttle *= 1.0 - 0.75 * tight * smoothstep(0.25, 0.75, pursuit.abs());
     }

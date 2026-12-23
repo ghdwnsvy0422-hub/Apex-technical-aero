@@ -409,3 +409,45 @@ fn the_race_clock_keeps_time_in_a_long_race() {
         assert!((race.clock - start - 20.0).abs() < 0.005, "{} after {start}", race.clock - start);
     }
 }
+
+#[test]
+fn a_car_that_slid_off_the_road_comes_back_without_spinning() {
+    std::thread::scope(|scope| {
+        for id in ["aurora_speedway", "monza", "silverstone", "bahrain"] {
+            scope.spawn(move || {
+                let track = Track::named(id).unwrap();
+                let (mut cases, mut spun, mut hard) = (0, 0, 0);
+                for s in (360..(track.length - 340.0) as usize).step_by(60).map(|s| s as f32) {
+                    let sample = track.at(s);
+                    let side = sample.line.signum();
+                    if sample.line.abs() < 4.0 || sample.barrier[(side > 0.0) as usize] < track.half_width + 9.0 {
+                        continue;
+                    }
+                    let mut race = Race::new(&track, 2, None, 70.0, 9, 1);
+                    while race.phase() == Phase::Grid {
+                        race.step(&track, Controls::default());
+                    }
+                    let speed = sample.speed.min(60.0) * 0.9;
+                    race.racers[0].put(&track, s, sample.line);
+                    race.racers[1].put(&track, s + 7.0, (track.half_width + 2.0) * side);
+                    race.racers[1].car.rotation = Quat::from_rotation_y(-0.1 * side) * race.racers[1].car.rotation;
+                    for racer in &mut race.racers {
+                        racer.car.velocity = racer.car.forward() * speed;
+                    }
+                    let (mut sideways, mut hardest) = (false, 0.0f32);
+                    for _ in 0..(4.0 / TICK) as usize {
+                        race.step(&track, Controls::default());
+                        hardest = hardest.max(race.bump);
+                        let racer = &race.racers[1];
+                        sideways |= racer.car.forward().dot(track.at(racer.s).right).abs() > 0.7;
+                    }
+                    cases += 1;
+                    spun += sideways as usize;
+                    hard += (hardest > 5.0) as usize;
+                }
+                println!("{id} cases {cases} spun {spun} hard {hard}");
+                assert!(cases >= 5 && spun * 3 <= cases && hard * 4 <= cases, "{id} cases {cases} spun {spun} hard {hard}");
+            });
+        }
+    });
+}
