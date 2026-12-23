@@ -1,9 +1,11 @@
 use apex::game::Game;
 use apex::hud::clock;
 use apex::race::{Flag, Phase, Race};
+use apex::rival::Rival;
 use apex::rules::{Verdict, PENALTY};
 use apex::sim::{Controls, TICK};
 use apex::track::Track;
+use std::sync::Arc;
 
 const CIRCUITS: [&str; 4] = ["monza", "monaco", "spa", "bahrain"];
 
@@ -195,4 +197,39 @@ fn the_board_shows_the_slow_speed_and_the_car_that_is_out() {
     }
     assert!(seen, "no neutral race by {}", clock(game.time));
     assert_eq!(cars, 5);
+}
+
+#[test]
+fn passing_a_car_that_turns_into_the_pits_is_allowed_in_a_neutral_race() {
+    let track = Track::named("zandvoort").unwrap();
+    let mut race = broken_down(&track, 4, Some(0), 5, 3, 1.02);
+    while race.neutral().is_none_or(|left| left > 30.0) {
+        race.step(&track, Controls::default());
+        assert!(race.phase() != Phase::Over);
+    }
+    let lane = track.lane.unwrap();
+    let at = lane.at(-90.0);
+    let side = lane.path(0.0, 0.0, track.half_width, None).signum() * 3.0;
+    let limit = race.allowed(at).unwrap();
+    for (k, (s, d)) in [(0, (at, -side)), (1, (at + 7.0, side)), (3, (at - 900.0, 0.0))] {
+        let racer = &mut race.racers[k];
+        racer.put(&track, s, d);
+        racer.car.roll(limit);
+        (racer.s, racer.d, racer.distance) = (s, d, track.length * 2.0 + s);
+        racer.conduct.penalty = 0.0;
+    }
+    race.racers[1].pitting = true;
+    let mut driver = Rival::new(Arc::new(race.ladder.pace(60.0)), 9);
+    let start = race.clock;
+    while race.racers[0].distance < race.racers[1].distance + 6.0 {
+        let own = limit.min(race.allowed(race.racers[0].s).unwrap()) * 0.99;
+        race.racers[0].car.roll(own);
+        race.racers[1].car.roll(own * 0.88);
+        let steer = driver.alone(&race.racers[0].car, &track).steer;
+        race.step(&track, Controls { steer, ..Default::default() });
+        let (own, other) = (&race.racers[0], &race.racers[1]);
+        assert!(race.clock < start + 6.0 && other.pitting, "{:?} {} {} {} {} {}", own.conduct.last, own.car.velocity.length(), own.d, other.pitting, other.distance - own.distance, lane.along(other.s));
+    }
+    let told = race.racers[0].conduct.last.map(|(verdict, _)| verdict);
+    assert_ne!(told, Some(Verdict::PassedUnderYellow));
 }

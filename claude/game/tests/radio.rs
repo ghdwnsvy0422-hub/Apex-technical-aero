@@ -1,6 +1,7 @@
 use apex::game::Game;
 use apex::radio::Radio;
 use apex::track::Track;
+use apex::tyres::Compound;
 
 const FRAME: f32 = 1.0 / 60.0;
 
@@ -174,4 +175,38 @@ fn the_engineer_announces_a_neutral_race_and_its_end() {
     }
     let at = |part: &str| words.iter().position(|word| word.contains(part)).unwrap_or_else(|| panic!("no {part} in {words:?}"));
     assert!(at("세이프티카") < at("재개"));
+}
+
+#[test]
+fn the_engineer_leaves_the_fight_alone_during_a_pit_stop_and_sums_it_up_afterwards() {
+    let (mut game, player) = racing_on(Track::named("monza").unwrap());
+    let lane = game.track.lane.unwrap();
+    let mut radio = Radio::default();
+    let place = |game: &mut Game, along: f32, others: &[f32]| {
+        let (s, d) = (lane.at(along), lane.path(along, 0.0, game.track.half_width, None));
+        let length = game.track.length;
+        let race = game.race.as_mut().unwrap();
+        let own = length * 2.0 + s;
+        let racer = &mut race.racers[player];
+        (racer.s, racer.d, racer.distance) = (s, d, own);
+        racer.car.charge = 0.8;
+        racer.used = vec![Compound::Medium, Compound::Hard];
+        let mut gaps = others.iter();
+        for (k, racer) in race.racers.iter_mut().enumerate().filter(|(k, _)| *k != player) {
+            racer.distance = own + gaps.next().unwrap();
+            assert!(k != player);
+        }
+    };
+    let clear = [900.0, 600.0, -300.0, -600.0, -900.0];
+    place(&mut game, -900.0, &clear);
+    heard(&mut radio, &game, 12.0);
+    let inside = (lane.limited.0 + lane.limited.1) * 0.5;
+    place(&mut game, inside, &[900.0, 600.0, 12.0, -12.0, -600.0]);
+    let words = heard(&mut radio, &game, 15.0);
+    assert!(words.is_empty(), "{words:?}");
+    place(&mut game, lane.end + 250.0, &[900.0, 600.0, 400.0, -300.0, -600.0]);
+    let words = heard(&mut radio, &game, 3.0);
+    assert!(words.is_empty(), "{words:?}");
+    let words = heard(&mut radio, &game, 15.0);
+    assert!(words.len() == 1 && words[0].contains("P4") && words[0].contains("복귀"), "{words:?}");
 }

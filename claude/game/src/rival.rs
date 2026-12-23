@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 pub const HARDEST: f32 = 100.0;
 const SLOWEST: f32 = 1.22;
+const EVENNESS: f32 = 0.014;
 pub const LIMIT: f32 = 0.965;
 const LOWEST: f32 = 0.24;
 const RUNGS: usize = 24;
@@ -24,10 +25,21 @@ const STRAIGHT: f32 = 0.0022;
 const FRESH_MOTOR: f32 = 0.84;
 const TIRED_MOTOR: f32 = 0.10;
 const FORESIGHT: f32 = 0.45;
-const OFF_LINE: f32 = 0.05;
+const OFF_LINE: f32 = 0.07;
+const STRAYING: f32 = 2.5;
+const ATTACKING_WIDE: f32 = 0.05;
+const RAID: (f32, f32) = (30.0, 260.0);
+const HEAVY: f32 = 9.0;
+const REACHING: f32 = 24.0;
+const DIVE: f32 = 7.0;
+const TOWED: f32 = 0.1;
+const DIVING: f32 = 1.045;
+const SPENT: f32 = 0.08;
+const THRIFT: (f32, f32) = (0.45, 0.35);
 const EASY_BRAKING: f32 = 9.0;
 const WASH: (f32, f32) = (0.03, 0.08);
 const SWELL: f32 = 15.0;
+const CREST: f32 = 1.6;
 const NOSE: f32 = 1.0;
 const ATTACKING: f32 = 14.0;
 const ALONGSIDE: (f32, f32) = (1.8, 4.5);
@@ -45,13 +57,13 @@ const PLOUGHING: f32 = 0.8;
 const PACKED: f32 = 24.0;
 const CROWDED: f32 = 0.018;
 const PRESSING: f32 = 0.7;
-const SPOILT: f32 = 0.88;
-const RUN_WIDE: f32 = 3.2;
+const SPOILT: f32 = 0.74;
+const RUN_WIDE: f32 = 4.2;
 const REJOINING: f32 = 18.0;
 const GAP_TO_REJOIN: f32 = 3.5;
 const TIGHT: f32 = 42.0;
-const CLUMSY: (f32, f32) = (0.05, 0.004);
-const SLIP_SECONDS: f32 = 1.6;
+const CLUMSY: (f32, f32) = (0.030, 0.003);
+const SLIP_SECONDS: f32 = 2.4;
 const COMMIT: f32 = 1.2;
 pub const LAPPED: f32 = 0.6;
 const BEND_REACH: usize = 6;
@@ -66,7 +78,13 @@ pub struct Pace {
 pub struct Ladder {
     pub length: f32,
     step: f32,
-    rungs: Vec<(Vec<f32>, f32)>,
+    rungs: Vec<Rung>,
+}
+
+struct Rung {
+    speed: Vec<f32>,
+    most: Vec<f32>,
+    lap: f32,
 }
 
 pub struct Course {
@@ -97,7 +115,7 @@ impl Course {
     }
 
     pub fn lap(&self, tune: &Tune) -> f32 {
-        self.plan(LIMIT, tune, TIRED_MOTOR).1
+        self.plan(LIMIT, tune, TIRED_MOTOR).lap
     }
 
     pub fn straights(&self, longest: f32) -> usize {
@@ -115,10 +133,10 @@ impl Course {
         found
     }
 
-    fn plan(&self, grip: f32, tune: &Tune, motor: f32) -> (Vec<f32>, f32) {
+    fn plan(&self, grip: f32, tune: &Tune, motor: f32) -> Rung {
         let (bend, climb, step) = (&self.bend, &self.climb, self.step);
         let n = bend.len();
-        let hold = |v: f32, i: usize| cornering_over(v, tune, v * v * self.swell[i]) * grip;
+        let hold = |v: f32, i: usize| cornering_over(v, tune, v * v * self.swell[i] * if self.swell[i] < 0.0 { CREST } else { 1.0 }) * grip;
         let mut speed: Vec<f32> = bend
             .iter()
             .enumerate()
@@ -136,21 +154,26 @@ impl Course {
             })
             .collect();
         let spare = |v: f32, i: usize| (1.0 - (v * v * bend[i] / hold(v, i)).min(1.0).powi(2)).sqrt();
-        for _ in 0..2 {
-            for i in 0..n {
-                let (v, next) = (speed[i], (i + 1) % n);
-                let gain = pull_with(v, tune, motor).min(hold(v, i) * 0.5 * spare(v, i)) - climb[i];
-                speed[next] = speed[next].min((v * v + 2.0 * gain * step).max(1.0).sqrt());
-            }
+        let slow = |speed: &mut Vec<f32>| {
             for i in (0..n).rev() {
                 let next = (i + 1) % n;
                 let v = speed[next];
                 let loss = stopping(v, tune) * grip * spare(v, next).max(0.12) + climb[i];
                 speed[i] = speed[i].min((v * v + 2.0 * loss.max(0.5) * step).sqrt());
             }
+        };
+        let mut most = speed.clone();
+        (0..2).for_each(|_| slow(&mut most));
+        for _ in 0..2 {
+            for i in 0..n {
+                let (v, next) = (speed[i], (i + 1) % n);
+                let gain = pull_with(v, tune, motor).min(hold(v, i) * 0.5 * spare(v, i)) - climb[i];
+                speed[next] = speed[next].min((v * v + 2.0 * gain * step).max(1.0).sqrt());
+            }
+            slow(&mut speed);
         }
         let lap = (0..n).map(|i| 2.0 * step / (speed[i] + speed[(i + 1) % n])).sum();
-        (speed, lap)
+        Rung { speed, most, lap }
     }
 }
 
@@ -163,7 +186,7 @@ impl Ladder {
         Course::new(track).ladder(tune)
     }
 
-    fn between(&self, grip: f32) -> (&(Vec<f32>, f32), &(Vec<f32>, f32), f32) {
+    fn between(&self, grip: f32) -> (&Rung, &Rung, f32) {
         let place = ((grip - LOWEST) / (LIMIT - LOWEST) * (RUNGS - 1) as f32).clamp(0.0, (RUNGS - 1) as f32);
         let k = (place as usize).min(RUNGS - 2);
         (&self.rungs[k], &self.rungs[k + 1], place - k as f32)
@@ -171,17 +194,26 @@ impl Ladder {
 
     pub fn lap(&self, share: f32) -> f32 {
         let (low, high, t) = self.between(LIMIT * share);
-        mix(low.1, high.1, t)
+        mix(low.lap, high.lap, t)
     }
 
     pub fn speed(&self, s: f32, grip: f32) -> f32 {
+        self.read(s, grip, |rung| &rung.speed)
+    }
+
+    pub fn most(&self, s: f32, grip: f32) -> f32 {
+        self.read(s, grip, |rung| &rung.most)
+    }
+
+    fn read(&self, s: f32, grip: f32, of: impl Fn(&Rung) -> &Vec<f32>) -> f32 {
         let (low, high, t) = self.between(grip);
-        let n = low.0.len();
+        let (low, high) = (of(low), of(high));
+        let n = low.len();
         let place = s.rem_euclid(n as f32 * self.step) / self.step;
         let i = place as usize % n;
         let j = (i + 1) % n;
         let f = place.fract();
-        mix(mix(low.0[i], low.0[j], f), mix(high.0[i], high.0[j], f), t)
+        mix(mix(low[i], low[j], f), mix(high[i], high[j], f), t)
     }
 
     pub fn fastest(&self, s: f32) -> f32 {
@@ -190,9 +222,10 @@ impl Ladder {
 
     pub fn pace(self: &Arc<Self>, difficulty: f32) -> Pace {
         let difficulty = difficulty.clamp(0.0, HARDEST);
-        let wanted = self.lap(1.0) * mix(SLOWEST, 1.0, difficulty / HARDEST);
-        let k = (1..RUNGS - 1).find(|k| self.rungs[*k].1 <= wanted).unwrap_or(RUNGS - 1);
-        let (slow, fast) = (self.rungs[k - 1].1, self.rungs[k].1);
+        let share = difficulty / HARDEST;
+        let wanted = self.lap(1.0) * (mix(SLOWEST, 1.0, share) + EVENNESS * share * (1.0 - share));
+        let k = (1..RUNGS - 1).find(|k| self.rungs[*k].lap <= wanted).unwrap_or(RUNGS - 1);
+        let (slow, fast) = (self.rungs[k - 1].lap, self.rungs[k].lap);
         let place = (k - 1) as f32 + ((slow - wanted) / (slow - fast).max(1e-4)).clamp(0.0, 1.0);
         Pace { difficulty, grip: mix(LOWEST, LIMIT, place / (RUNGS - 1) as f32), lap: wanted, ladder: self.clone() }
     }
@@ -209,6 +242,10 @@ impl Pace {
 
     pub fn with(&self, s: f32, share: f32) -> f32 {
         self.ladder.speed(s, self.grip * share)
+    }
+
+    pub fn most(&self, s: f32, share: f32) -> f32 {
+        self.ladder.most(s, self.grip * share)
     }
 }
 
@@ -256,12 +293,16 @@ impl Duel {
 
 pub struct Rival {
     pub pace: Arc<Pace>,
+    pub form: f32,
     seed: u32,
     corner: u32,
     nerve: f32,
     shift: f32,
     aim: f32,
     wait: f32,
+    raid: Option<(f32, f32)>,
+    burning: bool,
+    thrift: f32,
     settled: bool,
     lessons: Vec<f32>,
     wide: bool,
@@ -271,7 +312,7 @@ pub struct Rival {
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, turning: false }
+        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, burning: false, thrift: THRIFT.0 + THRIFT.1 * (seed.wrapping_mul(2_654_435_761) >> 24) as f32 / 256.0, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, turning: false }
     }
 
     pub fn alone(&mut self, car: &Car, track: &Track) -> Controls {
@@ -288,22 +329,26 @@ impl Rival {
         let speed = car.velocity.length();
         let pressed = near.iter().any(|other| (1.0..speed * PRESSING).contains(&(done(near, me) - other.distance)));
         self.slip(track, &located, speed, pressed);
-        let limit = self.look(track, near, me, &located, speed, car.pace());
+        let limit = self.look(track, near, me, &located, speed, car.pace() * self.form);
         let drift = (0.4 + speed * 0.10).min(DRIFT) * TICK;
         self.shift += (self.aim - self.shift).clamp(-drift, drift);
         let duel = self.duel(near, me, &located, track.length);
-        let off = if duel == Duel::Attacking { 0.0 } else { OFF_LINE };
-        let care = (1.0 - off * (self.shift.abs() / 4.0).min(1.0)) * (1.0 - mix(WASH.0, WASH.1, smoothstep(35.0, 65.0, speed)) * car.tow) * duel.share();
+        let off = if duel == Duel::Attacking { ATTACKING_WIDE } else { OFF_LINE };
+        let astray = self.shift.abs().max((located.d - track.at(located.s).line).abs() - STRAYING);
+        let care = (1.0 - off * (astray / 4.0).min(1.2)) * (1.0 - mix(WASH.0, WASH.1, smoothstep(35.0, 65.0, speed)) * car.tow) * if self.raid.is_some() && duel != Duel::Yielding { DIVING } else { duel.share() };
         let mine = done(near, me);
         let crowd = near.iter().enumerate().filter(|(k, other)| *k != me && (other.distance - mine).abs() < PACKED).count();
         let care = care * (1.0 - CROWDED * crowd.saturating_sub(1).min(4) as f32);
         let limit = limit.min(self.remember(&located, track, speed));
         let off_pace = if self.slipped > 0.0 { SPOILT } else { 1.0 };
         let pace = &self.pace;
-        let tyres = car.pace();
-        let target = (pace.with(located.s + speed * 0.12, tyres) * self.nerve * care * off_pace).min(limit);
-        let soon = (pace.with(located.s + speed * 0.30, tyres) * self.nerve * care * off_pace).min(limit);
+        let tyres = car.pace() * self.form;
+        let free = car.tow > TOWED || self.raid.is_some();
+        let plan = |s: f32| if free { pace.most(s, tyres) } else { pace.with(s, tyres) };
+        let target = (plan(located.s + speed * 0.12) * self.nerve * care * off_pace).min(limit);
+        let soon = (plan(located.s + speed * 0.30) * self.nerve * care * off_pace).min(limit);
         let mut controls = steer_along(car, track, &located, self.shift);
+        self.burning = if self.burning { car.charge > SPENT } else { car.charge > self.thrift };
         let slip = (car.wheels[0].slip_angle + car.wheels[1].slip_angle).abs() * 0.5;
         if speed - target > 0.4 {
             controls.brake = ((speed - target.min(soon + 1.0)) * 0.35).clamp(0.0, 1.0);
@@ -312,7 +357,7 @@ impl Rival {
             let demand = (soon.max(target) - speed) * 0.5 + (soon - target).max(0.0) * 2.0;
             controls.throttle *= demand.clamp(0.0, (0.30 + speed / 16.0).min(1.0));
             controls.throttle *= 1.0 - PLOUGHING * smoothstep(SLIPPING.0, SLIPPING.1, slip) * smoothstep(FLOWING.0, FLOWING.1, speed);
-            controls.boost = speed > BOOSTING && slip < SLIPPING.0 && (duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (-THREAT..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
+            controls.boost = self.burning && speed > BOOSTING && slip < SLIPPING.0 && (duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (-THREAT..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
         }
         controls
     }
@@ -405,6 +450,17 @@ impl Rival {
             let closing = speed - other.speed;
             let free = self.pace.with(s + speed * 0.3, tyres) * self.nerve;
             let quicker = free > other.speed + 1.5 || other.speed < 8.0;
+            if self.raid.is_none() && self.wait <= 0.0 && other.speed > CREEPING {
+                if let Some((zone, apex, inside)) = self.braking(track, s) {
+                    let seconds = zone / speed.max(1.0);
+                    let left = g - LENGTH - closing.max(0.0) * seconds;
+                    let lane = other.d + inside * BESIDE;
+                    let taken = others().any(|(h, o)| h > -LENGTH - 2.0 && h < g + LENGTH && (o.d - lane).abs() < BESIDE - 0.3);
+                    if g < REACHING && left < DIVE && closing > -0.5 && lane.abs() <= room && !taken {
+                        self.raid = Some((apex, inside));
+                    }
+                }
+            }
             if quicker && self.wait <= 0.0 && g < 8.0 + speed * 0.20 + closing.max(0.0) * 2.2 {
                 let side = |sign: f32| {
                     let lane = other.d + sign * BESIDE;
@@ -419,6 +475,14 @@ impl Rival {
                     wanted = other.d + sign * BESIDE;
                     self.wait = COMMIT;
                 }
+            }
+        }
+        if let Some((apex, inside)) = self.raid {
+            let to = (apex - s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5;
+            let target = others().filter(|(g, _)| *g > -LENGTH * 1.5 && *g < REACHING + LENGTH).min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
+            match target {
+                Some((_, other)) if to > 0.0 => wanted = other.d + inside * BESIDE,
+                _ => self.raid = None,
             }
         }
         let mut lane = wanted.clamp(-room.max(line.abs()), room.max(line.abs()));
@@ -455,6 +519,21 @@ impl Rival {
             .max(0.0)
     }
 
+    fn braking(&self, track: &Track, s: f32) -> Option<(f32, f32, f32)> {
+        let step = 10.0;
+        let pace = |k: usize| self.pace.at(s + k as f32 * step);
+        let last = (RAID.1 / step) as usize;
+        let start = (0..last).find(|k| pace(k + 1) < pace(*k) - 1.0)?;
+        let apex = (start + 1..start + 30).find(|k| pace(k + 1) >= pace(*k))?;
+        let zone = start as f32 * step;
+        let inside = track.at(s + apex as f32 * step).line;
+        (zone > RAID.0 && pace(start) - pace(apex) > HEAVY && inside.abs() > 1.0).then_some((zone, s + apex as f32 * step, inside.signum()))
+    }
+
+    pub fn is_raiding(&self) -> bool {
+        self.raid.is_some()
+    }
+
     pub fn has_slipped(&self) -> bool {
         self.slipped > 0.0
     }
@@ -464,7 +543,7 @@ impl Rival {
         let corner = track.at(place.s + speed * 0.3).speed;
         let turning = corner < TIGHT && speed < TIGHT * 1.1;
         if !std::mem::replace(&mut self.turning, turning) && turning {
-            let chance = mix(CLUMSY.0, CLUMSY.1, self.pace.difficulty / HARDEST) * if pressed { 2.5 } else { 1.0 };
+            let chance = mix(CLUMSY.0, CLUMSY.1, self.pace.difficulty / HARDEST) * if pressed { 4.0 } else { 1.0 };
             if self.luck() < chance {
                 self.slipped = SLIP_SECONDS;
             }

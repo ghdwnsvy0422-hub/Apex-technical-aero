@@ -116,7 +116,7 @@ fn weaker_rivals_make_more_mistakes() {
 
 #[test]
 fn the_best_rivals_race_without_penalties_for_running_wide() {
-    let jobs = ["spa", "suzuka", "interlagos", "madrid"].map(|id| {
+    let jobs = ["spa", "suzuka", "interlagos", "madrid", "spielberg", "silverstone"].map(|id| {
         Box::new(move || {
             let track = Track::named(id).unwrap();
             let mut race = apex::race::Race::new(&track, 6, None, 100.0, 5, 22);
@@ -126,7 +126,7 @@ fn the_best_rivals_race_without_penalties_for_running_wide() {
             let warnings: Vec<u32> = race.racers.iter().map(|racer| racer.conduct.warnings).collect();
             println!("{id} {warnings:?}");
             assert!(warnings.iter().all(|count| *count <= apex::rules::WARNINGS), "{id} {warnings:?}");
-            assert!(warnings.iter().sum::<u32>() <= 10, "{id} {warnings:?}");
+            assert!(warnings.iter().sum::<u32>() <= 3, "{id} {warnings:?}");
         }) as Box<dyn Fn() + Send + Sync>
     });
     together(jobs.into());

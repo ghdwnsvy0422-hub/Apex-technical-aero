@@ -140,3 +140,12 @@ fn the_advice_names_the_difference() {
     assert_eq!(tip(&Passage { slowest: 35.0, ..rival }, &rival), Tip::MoreSpeed);
     assert_eq!(tip(&Passage { power: Some(215.0), ..rival }, &rival), Tip::PowerEarlier);
 }
+
+#[test]
+fn rivals_in_qualifying_are_not_held_up_by_each_other() {
+    let track = Track::named("bahrain").unwrap();
+    let mut session = Race::qualifying(&track, 8, None, 100.0, 3);
+    finish(&mut session, &track, 200.0);
+    let times: Vec<f32> = session.order().iter().map(|k| session.racers[*k].finish.unwrap()).collect();
+    assert!(times[7] < times[0] * 1.012, "{times:?}");
+}

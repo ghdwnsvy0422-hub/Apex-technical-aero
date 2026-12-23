@@ -339,3 +339,35 @@ fn a_car_that_touches_another_backs_off_instead_of_turning_it_round() {
         }
     });
 }
+
+#[test]
+fn places_change_hands_after_the_first_lap() {
+    let circuits = ["monza", "spa", "shanghai", "bahrain", "silverstone", "lusail"];
+    let passes: usize = std::thread::scope(|scope| {
+        let races: Vec<_> = circuits
+            .map(|id| {
+                scope.spawn(move || {
+                    let track = Track::named(id).unwrap();
+                    let mut race = Race::new(&track, 8, None, 70.0, 5, 2);
+                    let mut ahead = [[0i8; 8]; 8];
+                    let mut passes = 0;
+                    while race.phase() != Phase::Over {
+                        race.step(&track, Controls::default());
+                        let away = |k: usize| race.racers[k].finish.is_some() || race.racers[k].distance < track.length || race.racers[k].pitting || track.lane.is_some_and(|lane| lane.holds(race.racers[k].s, race.racers[k].d));
+                        for (a, b) in (0..8).flat_map(|a| (0..a).map(move |b| (a, b))) {
+                            let gap = race.racers[a].distance - race.racers[b].distance;
+                            let side = if away(a) || away(b) { 0 } else if gap.abs() > 4.0 { gap.signum() as i8 } else { continue };
+                            passes += (side * ahead[a][b] < 0) as usize;
+                            ahead[a][b] = side;
+                        }
+                    }
+                    println!("{id} {passes}");
+                    passes
+                })
+            })
+            .into_iter()
+            .collect();
+        races.into_iter().map(|race| race.join().unwrap()).sum()
+    });
+    assert!(passes >= 12, "{passes}");
+}

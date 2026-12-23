@@ -293,3 +293,20 @@ fn no_ground_rises_through_a_garage_floor() {
     }
     assert!(faults.is_empty(), "{faults:#?}");
 }
+
+#[test]
+fn a_car_waiting_for_its_box_does_not_trap_the_car_in_front_of_it() {
+    let track = Track::named("zandvoort").unwrap();
+    let mut race = Race::new(&track, 8, None, 100.0, 4, 11);
+    let mut held = [0.0f32; 8];
+    let mut worst = 0.0f32;
+    while race.phase() != Phase::Over {
+        race.step(&track, Controls::default());
+        for (racer, held) in race.racers.iter().zip(&mut held) {
+            *held = if racer.service.is_some_and(|left| left <= 0.0) { *held + TICK } else { 0.0 };
+            worst = worst.max(*held);
+        }
+    }
+    assert!(race.racers.iter().any(|racer| racer.stops > 0));
+    assert!(worst < 6.0, "{worst}");
+}

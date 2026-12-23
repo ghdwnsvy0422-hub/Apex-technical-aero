@@ -10,6 +10,7 @@ const APART: f32 = 2.0;
 const HURRY: f32 = 25.0;
 const STILL: f32 = 2.0;
 const LOST: f32 = 3.0;
+const REJOINING: f32 = 5.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Call {
@@ -25,6 +26,7 @@ pub enum Call {
     Defend,
     Gained,
     Lost,
+    Rejoined,
     Fastest,
     Flag,
 }
@@ -47,6 +49,7 @@ pub struct Radio {
     place: Option<usize>,
     best: Option<f32>,
     settled: f32,
+    rejoined: Option<f32>,
     drained: Option<u32>,
     urgent: bool,
 }
@@ -94,7 +97,18 @@ impl Radio {
         let place = order.iter().position(|k| *k == player).unwrap_or(0);
         let name = |at: usize| game.code(order[at]);
         let lap = own.lap(game.track.length);
-        let working = own.service.is_none() && !own.pitting;
+        let inside = game.track.lane.is_some_and(|lane| lane.holds(own.s, own.d));
+        let working = own.service.is_none() && !own.pitting && !inside;
+        self.rejoined = if inside { Some(0.0) } else { self.rejoined.map(|seconds| seconds + dt) };
+        if self.rejoined.is_some_and(|seconds| seconds < REJOINING) {
+            [Call::Attack, Call::Defend, Call::Gained, Call::Lost].into_iter().for_each(|call| self.forget(call));
+            self.settled = 0.0;
+        } else if self.rejoined.take().is_some() {
+            self.place = Some(place);
+            self.armed[Call::Rejoined as usize] = true;
+            self.call(Call::Rejoined, true, || format!("P{}로 복귀했습니다", place + 1));
+        }
+        let fighting = working && self.rejoined.is_none();
 
         self.still = if working && own.car.velocity.length() < STILL { self.still + dt } else { 0.0 };
         self.call(Call::Stuck, self.still > LOST, || format!("차가 멈춰 있습니다. {} 키를 누르면 트랙으로 돌아갑니다", game.reset_key));
@@ -118,7 +132,7 @@ impl Radio {
         self.call(Call::LastLap, lap == race.laps && race.laps > 1, || "마지막 바퀴입니다. 전부 쓰세요".into());
         let ahead = place.checked_sub(1).map(|at| (at, gap(&race.racers[order[at]], own)));
         let behind = Some(place + 1).filter(|at| *at < order.len()).map(|at| (at, gap(own, &race.racers[order[at]])));
-        if lap > 1 && working {
+        if lap > 1 && fighting {
             for (call, near) in [(Call::Attack, ahead), (Call::Defend, behind)] {
                 match near {
                     Some((at, seconds)) if seconds < CLOSE => self.call(call, true, || match call {
@@ -133,7 +147,7 @@ impl Radio {
         self.settled = if self.place == Some(place) { 0.0 } else { self.settled + dt };
         if self.place.is_none() {
             self.place = Some(place);
-        } else if self.settled > 2.0 {
+        } else if self.settled > 2.0 && fighting {
             let better = self.place.is_some_and(|old| place < old);
             let call = if better { Call::Gained } else { Call::Lost };
             self.armed[call as usize] = true;
