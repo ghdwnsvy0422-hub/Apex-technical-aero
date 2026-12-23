@@ -15,7 +15,7 @@ use crate::shop::Dress;
 use crate::spray::Spray;
 use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
-use crate::track::Track;
+use crate::track::{mix, Track};
 use crate::tyres::Compound;
 use glam::{Mat4, Vec2, Vec3};
 use std::cell::Cell;
@@ -285,6 +285,10 @@ impl Game {
         }
     }
 
+    pub fn is_carried(&self) -> bool {
+        self.carried
+    }
+
     pub fn set_level(&mut self, level: f32) {
         self.level = level;
         self.easiest = self.easiest.min(level);
@@ -296,6 +300,7 @@ impl Game {
     pub fn set_setup(&mut self, setup: Setup) {
         self.setup = setup;
         self.car.tune = setup.tune();
+        self.shown.tune = self.car.tune;
         if let Some(race) = &mut self.race {
             race.tune(race.player.unwrap_or(0), setup.tune());
         }
@@ -733,7 +738,7 @@ pub(crate) fn portrait(car: &Car, seat: (usize, usize), tyre: usize) -> CarView 
         turn: cockpit::turn(car.wheels[0].steer),
         lights: cockpit::lights(car.rpm),
         soil: car.soil,
-        wing: car.wing,
+        wing: mix(car.tune.flaps(), 1.0, car.wing),
         broken: car.damage.wing as f32 * if car.damage.corner < 0.0 { -1.0 } else { 1.0 },
         lean: car.lean(),
         speed: car.velocity.length(),

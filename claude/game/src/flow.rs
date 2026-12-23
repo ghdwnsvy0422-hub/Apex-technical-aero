@@ -1,4 +1,5 @@
 use crate::canvas::Area;
+use crate::hall::Look;
 use crate::menu::{Item, Menu, Page, Press};
 use crate::pages::{rim, slots};
 use glam::Vec2;
@@ -10,6 +11,7 @@ const STAGGER: f32 = 0.022;
 const FOCUS_RATE: f32 = 22.0;
 const RIM_RATE: f32 = 13.0;
 const VALUE_RATE: f32 = 11.0;
+const LOOK_RATE: f32 = 3.6;
 const TRACE: f32 = 1.3;
 const LAP: f32 = 7.0;
 const HOLD: f32 = 0.17;
@@ -37,6 +39,7 @@ pub struct Flow {
     sweep: Option<(f32, f32)>,
     item: Option<Item>,
     jolt: f32,
+    look: Look,
 }
 
 pub fn ease(t: f32) -> f32 {
@@ -131,6 +134,7 @@ impl Flow {
             self.drawn = 0.0;
         }
         self.drawn += dt;
+        self.look = self.look.towards(Look::at(menu.item()), 1.0 - (-dt * LOOK_RATE).exp());
         self.share = 1.0 - (-dt * VALUE_RATE).exp();
         let goal = slots(size, menu).into_iter().find(|slot| Some(slot.item) == menu.item()).map(|slot| Vec2::new(slot.area.y, slot.area.h));
         if let Some(goal) = page.map(rim) {
@@ -142,6 +146,10 @@ impl Flow {
             (_, goal) => goal,
         };
         due
+    }
+
+    pub fn look(&self) -> Look {
+        self.look
     }
 
     pub fn enter(&self, order: usize) -> (f32, f32) {

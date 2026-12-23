@@ -24,6 +24,8 @@ const BOOSTING: f32 = 50.0;
 const STRAIGHT: f32 = 0.0022;
 const FRESH_MOTOR: f32 = 0.84;
 const TIRED_MOTOR: f32 = 0.10;
+const NOVICE: f32 = 1.161;
+const EXPERT: f32 = 1.031;
 const FORESIGHT: f32 = 0.45;
 const MISSED: f32 = 1.2;
 const MISSING: f32 = 0.08;
@@ -91,6 +93,14 @@ struct Rung {
     lap: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Forecast {
+    pub lap: f32,
+    pub top: f32,
+    pub bends: f32,
+    pub straights: f32,
+}
+
 pub struct Course {
     pub length: f32,
     step: f32,
@@ -126,6 +136,22 @@ impl Course {
 
     pub fn lap(&self, tune: &Tune) -> f32 {
         self.plan(LIMIT, tune, TIRED_MOTOR).lap
+    }
+
+    pub fn forecast(&self, tune: &Tune, level: f32) -> Forecast {
+        let plan = self.plan(LIMIT, tune, TIRED_MOTOR);
+        let slower = mix(NOVICE, EXPERT, level.clamp(0.0, HARDEST) / HARDEST);
+        let n = plan.speed.len();
+        let (mut bends, mut straights) = (0.0, 0.0);
+        for i in 0..n {
+            let spent = 2.0 * self.step / (plan.speed[i] + plan.speed[(i + 1) % n]) * slower;
+            *if self.bend[i] > STRAIGHT { &mut bends } else { &mut straights } += spent;
+        }
+        Forecast { lap: bends + straights, top: plan.speed.iter().copied().fold(0.0, f32::max), bends, straights }
+    }
+
+    pub fn bent(&self) -> Vec<bool> {
+        self.bend.iter().map(|k| *k > STRAIGHT).collect()
     }
 
     pub fn straights(&self, longest: f32) -> usize {

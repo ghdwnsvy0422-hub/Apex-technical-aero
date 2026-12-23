@@ -4,7 +4,8 @@ use crate::game::Game;
 use crate::hud::clock;
 use crate::rating::{artificial, Rating};
 use crate::report::{report, Report};
-use crate::rival::HARDEST;
+use crate::rival::{Course, HARDEST};
+use crate::setup::{improve, Change};
 use crate::shop::Wallet;
 use crate::store::Store;
 use crate::tyres::Compound;
@@ -91,6 +92,8 @@ pub struct Summary {
     pub credits: u32,
     pub beaten: Option<bool>,
     pub record: bool,
+    pub carried: bool,
+    pub change: Option<(Change, f32)>,
 }
 
 impl Summary {
@@ -118,7 +121,7 @@ impl Summary {
             tyres: race.racers[order[k]].used.clone(),
             penalty: race.racers[order[k]].conduct.penalty,
         };
-        Some(Summary { report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record })
+        Some(Summary { report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), change: improve(&Course::new(&game.track), &game.setup, game.level) })
     }
 }
 

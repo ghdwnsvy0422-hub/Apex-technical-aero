@@ -644,7 +644,7 @@ impl App {
         let size = (screen.config.width, screen.config.height);
         let room = Vec2::new(size.0 as f32, size.1 as f32);
         let game = &self.game;
-        let (open, staged) = (self.menu.is_open(), self.menu.is_open() && !self.menu.is_paused());
+        let (open, staged) = (self.menu.is_open(), self.menu.is_staged());
         if let Some(renderer) = &mut self.renderer {
             let wanted = share(&self.menu.settings, &self.governor);
             if renderer.share != wanted {
@@ -677,7 +677,7 @@ impl App {
                 renderer.hud.tint = self.season.teams[game.team].tint();
                 renderer.hud.build(room, &status);
             }
-            let (camera, mut cars) = if let Some(still) = &still { (still.camera, still.cars.clone()) } else if staged { scene(game, &self.menu, room, self.waited, self.launch.grid) } else { (game.camera(), parade(game, self.launch.grid)) };
+            let (camera, mut cars) = if let Some(still) = &still { (still.camera, still.cars.clone()) } else if staged { scene(game, &self.menu, room, self.waited, self.launch.grid, self.flow.look()) } else { (game.camera(), parade(game, self.launch.grid)) };
             if staged {
                 renderer.fetch_bodies(&cars);
                 if let (Some((team, driver)), false) = (self.parked, renderer.has_bodies(&cars[..1])) {
@@ -912,6 +912,9 @@ impl App {
         if self.menu.settings != *before {
             self.kept = self.menu.settings.clone();
             self.changed = Instant::now();
+            if matches!(self.menu.page(), Some(Page::Garage | Page::Prepare)) {
+                self.game.set_setup(*self.menu.settings.setup());
+            }
             self.tune();
             self.keep();
         }

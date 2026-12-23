@@ -53,6 +53,14 @@ pub struct Loss {
     pub turn: usize,
     pub seconds: f32,
     pub tip: Tip,
+    pub slower: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Measured {
+    pub top: f32,
+    pub bends: f32,
+    pub straights: f32,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -62,6 +70,8 @@ pub struct Report {
     pub best: Option<f32>,
     pub against: Option<usize>,
     pub worst: Option<Loss>,
+    pub own: Option<Measured>,
+    pub other: Option<Measured>,
 }
 
 pub fn corners(track: &Track) -> Vec<Corner> {
@@ -99,10 +109,13 @@ pub struct Trace {
     now: Passage,
     whole: bool,
     passages: Vec<(f32, Passage)>,
+    top: f32,
+    spent: [f32; 2],
+    run: [f32; 2],
 }
 
 impl Trace {
-    pub fn record(&mut self, corners: &[Corner], length: f32, s: f32, car: &Car, counts: bool) {
+    pub fn record(&mut self, corners: &[Corner], length: f32, s: f32, car: &Car, bent: bool, counts: bool) {
         let inside = |corner: &Corner| (s - corner.from).rem_euclid(length) < (corner.to - corner.from).rem_euclid(length);
         let here = self.current.filter(|k| corners.len() > 1 && inside(&corners[*k])).or_else(|| corners.iter().position(inside));
         let Some(here) = here else { return };
@@ -135,6 +148,11 @@ impl Trace {
         let speed = car.velocity.length();
         self.whole &= counts;
         self.now.time += TICK;
+        if self.whole {
+            self.top = self.top.max(speed);
+            self.spent[bent as usize] += TICK;
+            self.run[bent as usize] += speed * TICK;
+        }
         if speed < self.now.slowest {
             self.now.slowest = speed;
             self.now.power = None;
@@ -145,6 +163,13 @@ impl Trace {
         if car.controls.throttle > 0.9 && self.now.power.is_none() {
             self.now.power = Some(into);
         }
+    }
+
+    pub fn measured(&self, bent: &[bool], step: f32) -> Option<Measured> {
+        let turning = bent.iter().filter(|bent| **bent).count();
+        let long = [(bent.len() - turning) as f32 * step, turning as f32 * step];
+        let time = |k: usize| self.spent[k] / self.run[k].max(1.0) * long[k];
+        (self.run[0] + self.run[1] > (long[0] + long[1]) * 0.8).then(|| Measured { top: self.top, bends: time(1), straights: time(0) })
     }
 
     fn passage(&self, corner: usize) -> Option<Passage> {
@@ -180,7 +205,8 @@ pub fn report(race: &Race) -> Option<Report> {
             .filter_map(|(k, corner)| Some((corner, own.trace.passage(k)?, other.trace.passage(k)?)))
             .max_by(|a, b| (a.1.time - a.2.time).total_cmp(&(b.1.time - b.2.time)))
             .filter(|(_, own, other)| own.time > other.time + 0.02)
-            .map(|(corner, own, other)| Loss { turn: corner.number, seconds: own.time - other.time, tip: tip(&own, &other) })
+            .map(|(corner, own, other)| Loss { turn: corner.number, seconds: own.time - other.time, tip: tip(&own, &other), slower: other.slowest - own.slowest })
     });
-    Some(Report { place: place + 1, of: order.len(), best: own.best, against, worst })
+    let measured = |k: usize| race.racers[k].trace.measured(&race.bent, race.step);
+    Some(Report { place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured) })
 }

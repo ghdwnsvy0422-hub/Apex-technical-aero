@@ -2,7 +2,8 @@ mod bodies;
 
 use bodies::stood;
 use apex::game::Game;
-use apex::hall;
+use apex::hall::{self, Look};
+use apex::menu::Item;
 use apex::light::LampGrid;
 use apex::menu::{circuits, Page};
 use apex::track::Track;
@@ -26,7 +27,7 @@ fn the_camera_stays_in_the_garage_and_looks_at_the_car() {
     let frame = hall::frame(&track);
     for size in [Vec2::new(1280.0, 720.0), Vec2::new(3440.0, 1440.0), Vec2::new(1024.0, 768.0)] {
         for k in 0..200 {
-            let camera = hall::camera(&track, size, k as f32);
+            let camera = hall::camera(&track, size, k as f32, Look::default());
             let out = camera.eye - frame.origin;
             let place = Vec3::new(out.dot(frame.right), out.y, out.dot(frame.back));
             assert!(place.cmpgt(hall::LOW + 0.3).all() && place.cmplt(hall::HIGH - 0.3).all(), "{size} {k} {place}");
@@ -98,7 +99,7 @@ fn the_crew_works_around_the_car_without_hiding_it() {
     assert!(people.iter().any(|p| p.x.abs() < 2.4 && p.z.abs() < 3.0), "nobody works on the car");
     let near: Vec<Vec3> = chunk.vertices.iter().filter(|v| !matches!(v.material, m::FLOOR | m::TUBE)).map(|v| place(v.pos)).chain(people).filter(|p| p.y > 0.1).collect();
     for k in 0..20 {
-        let eye = place(hall::camera(&track, Vec2::new(1920.0, 1080.0), k as f32 * 4.0).eye.into());
+        let eye = place(hall::camera(&track, Vec2::new(1920.0, 1080.0), k as f32 * 4.0, Look::default()).eye.into());
         for goal in [Vec3::new(0.9, 0.4, -1.8), Vec3::new(0.9, 0.4, 1.6), Vec3::new(0.0, 0.8, 0.0), Vec3::new(0.0, 0.3, -2.9), Vec3::new(0.0, 0.8, 2.3)] {
             let way = goal - eye;
             let hidden = near.iter().any(|p| {
@@ -106,6 +107,18 @@ fn the_crew_works_around_the_car_without_hiding_it() {
                 (0.05..0.94).contains(&t) && (eye + way * t).distance(*p) < 0.15
             });
             assert!(!hidden, "{k} {goal}");
+        }
+    }
+    for item in [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy] {
+        for k in 0..20 {
+            let camera = hall::camera(&track, Vec2::new(1920.0, 1080.0), k as f32 * 4.0, Look::at(Some(item)));
+            let (eye, goal) = (place(camera.eye.into()), place(camera.target.into()));
+            let ahead = (goal - eye).normalize();
+            let close = near.iter().find(|p| {
+                let way = **p - eye;
+                way.length() < 1.7 && way.normalize().dot(ahead) > 0.82
+            });
+            assert!(close.is_none(), "{item:?} {k} sees {close:?} from {eye}");
         }
     }
 }

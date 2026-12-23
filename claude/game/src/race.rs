@@ -215,6 +215,8 @@ pub struct Race {
     toll: f32,
     pub kind: Kind,
     pub corners: Vec<Corner>,
+    pub bent: Vec<bool>,
+    pub step: f32,
     difficulty: f32,
     prepared: f32,
     pub ladder: Arc<Ladder>,
@@ -408,7 +410,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), difficulty, prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), driven: false, usher: None }
+        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), driven: false, usher: None }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -871,7 +873,7 @@ impl Race {
             let crossing = reached > laps && reached > racer.crossed;
             racer.crossed = racer.crossed.max(reached);
             let free = racer.ghost <= 0.0 || qualifying;
-            racer.trace.record(&self.corners, length, place.s, &racer.car, free && !grid && racer.service.is_none() && racer.finish.is_none());
+            racer.trace.record(&self.corners, length, place.s, &racer.car, self.bent[(place.s.rem_euclid(length) / self.step) as usize % self.bent.len()], free && !grid && racer.service.is_none() && racer.finish.is_none());
             let now = self.clock - (racer.distance.rem_euclid(length) / racer.car.velocity.length().max(1.0)).min(TICK);
             if qualifying {
                 if let Some(began) = racer.began {

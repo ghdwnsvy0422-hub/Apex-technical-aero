@@ -7,6 +7,7 @@ use apex::desktop;
 use apex::canvas::Canvas;
 use apex::game::{orbit, parade, Game, View};
 use apex::forge::Forge;
+use apex::hall::Look as Seat;
 use apex::update::{self, Begin};
 use apex::gpu::Gpu;
 use apex::hud::Status;
@@ -78,6 +79,8 @@ struct Options {
     drive: bool,
     circuit: Option<String>,
     menu: Option<String>,
+    row: usize,
+    turn: i32,
     age: Option<f32>,
     struck: Option<f32>,
     pad: bool,
@@ -124,6 +127,8 @@ fn defaults() -> Options {
         drive: false,
         circuit: None,
         menu: None,
+        row: 0,
+        turn: 0,
         age: None,
         struck: None,
         pad: false,
@@ -199,6 +204,8 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--age" => options.age = value.parse().ok(),
             "--struck" => options.struck = value.parse().ok(),
             "--menu" => options.menu = Some(value.into()),
+            "--turn" => options.turn = value.parse().unwrap_or(0),
+            "--row" => options.row = value.parse().unwrap_or(0),
             "--opening" => options.opening = Some(value.into()),
             "--film" => options.film = value.parse().ok(),
             "--pad-hints" => options.pad = true,
@@ -272,6 +279,8 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
     let mut menu = Menu::driving(settings, if options.cars.is_some_and(|cars| cars < 2) { Mode::Free } else { Mode::Race });
     menu.open(Page::Main);
     menu.open(Page::named(name)?);
+    (0..options.row).for_each(|_| _ = menu.press(Press::Down));
+    (0..options.turn.abs()).for_each(|_| _ = menu.press(if options.turn > 0 { Press::Right } else { Press::Left }));
     if menu.page() == Some(Page::Season) {
         menu.follow(Some(&sample(options)));
         menu.show_season();
@@ -424,7 +433,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     renderer.effects = Effects::without(&options.without)?;
     let mut game = Game::on(track.clone(), options.start);
     game.view = options.view;
-    game.autopilot = true;
+    game.autopilot = !options.autopilot;
     game.driver = options.driver;
     game.tyre = options.tyre;
     if let Some(cars) = options.cars.filter(|cars| *cars > 1) {
@@ -444,15 +453,18 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         game.alter(|car| car.soil = Soil { dust: *dust, mud: *mud });
     }
     options.wear.iter().filter_map(|id| catalogue().find(id)).for_each(|goods| game.dress.put(goods));
-    game.set_aids(Aids { line: options.line, ..game.aids });
+    game.set_aids(Aids { line: options.line, auto: options.autopilot, ..game.aids });
     let (width, height) = options.size;
     renderer.resize(width, height);
     renderer.forget();
     let mut shown = shown(options, track, renderer)?;
     if let Some(shown) = &shown {
         game.dress = shown.menu.trying(&game.dress);
+        if shown.menu.page() == Some(Page::Garage) {
+            game.set_setup(*shown.menu.settings.setup());
+        }
     }
-    let staged = shown.as_ref().is_some_and(|shown| !shown.menu.is_paused());
+    let staged = shown.as_ref().is_some_and(|shown| shown.menu.is_staged());
     let mut radio = Radio::default();
     let frame = 1.0 / 60.0;
     let steps = if staged { 0 } else { (options.run / frame) as usize };
@@ -462,7 +474,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     }
     let mut held = Controls::default();
     for (controls, seconds) in &options.inputs {
-        game.autopilot = controls.is_none();
+        game.autopilot = controls.is_none() && !options.autopilot;
         held = controls.unwrap_or_default();
         for _ in 0..(seconds / frame) as usize {
             game.advance(held, frame);
@@ -483,7 +495,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 game.advance(held, frame);
             }
             let room = Vec2::new(width as f32, height as f32);
-            let inside = shown.as_ref().filter(|_| staged).map(|shown| scene(&game, &shown.menu, room, options.run, options.grid));
+            let inside = shown.as_ref().filter(|_| staged).map(|shown| scene(&game, &shown.menu, room, options.run, options.grid, Seat::at(shown.menu.item())));
             let (camera, cars) = inside.unwrap_or_else(|| (game.camera(), parade(&game, options.grid)));
             let camera = match &options.orbit {
                 Some(v) if v.len() >= 3 => {

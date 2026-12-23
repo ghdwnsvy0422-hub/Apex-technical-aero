@@ -6,8 +6,8 @@ use crate::cockpit::FIELD;
 use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{CIRCUIT, LESSONS};
 use crate::light::times;
-use crate::rival::{Course as Road, HARDEST};
-use crate::setup::{advise, Advice, Kit, Setup};
+use crate::rival::{Course as Road, Forecast, HARDEST};
+use crate::setup::{advise, outlook, Advice, Kit, Setup};
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
 use crate::track::Track;
@@ -387,7 +387,7 @@ impl Page {
             Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
             Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Typed, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
             Page::Records => &[Item::Back],
-            Page::Result => &[Item::Again, Item::Change, Item::Leave],
+            Page::Result => &[Item::Again, Item::Garage, Item::Change, Item::Leave],
         }
     }
 }
@@ -539,12 +539,14 @@ pub struct Menu {
     mode: Mode,
     pages: Vec<(Page, usize)>,
     advice: Option<Advice>,
+    outlook: Option<(Forecast, Forecast)>,
     matched: Option<Match>,
     kind: usize,
     shelves: [usize; Kind::ALL.len()],
     pack: usize,
     asking: Option<Action>,
     said: Option<String>,
+    terms: Option<f32>,
     season: Option<String>,
     seat: Option<(usize, usize)>,
     stood: Option<(usize, usize)>,
@@ -583,7 +585,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, season: None, seat: None, stood: None, renewed: false }
+        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, seat: None, stood: None, renewed: false }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -608,6 +610,10 @@ impl Menu {
 
     pub fn is_open(&self) -> bool {
         !self.pages.is_empty()
+    }
+
+    pub fn is_staged(&self) -> bool {
+        self.is_open() && (!self.is_paused() || self.page() == Some(Page::Garage))
     }
 
     pub fn is_paused(&self) -> bool {
@@ -675,6 +681,7 @@ impl Menu {
     pub fn follow(&mut self, season: Option<&Championship>) {
         self.season = season.and_then(Championship::next).map(String::from);
         self.seat = season.map(|season| (season.team, season.driver));
+        self.terms = season.map(|season| season.terms.level);
     }
 
     pub fn found(&self) -> Championship {
@@ -720,8 +727,33 @@ impl Menu {
         self.advice.as_ref()
     }
 
+    pub fn outlook(&self) -> Option<(Forecast, Forecast)> {
+        self.outlook
+    }
+
     fn consult(&mut self) {
         self.advice = survey(&self.circuit().id).map(|course| advise(&course, &self.settings.kit));
+        self.weigh();
+    }
+
+    fn weigh(&mut self) {
+        let course = survey(&self.circuit().id);
+        let level = self.terms.filter(|_| self.is_in_season()).unwrap_or(self.settings.level);
+        self.outlook = course.zip(self.advice.as_ref()).map(|(course, advice)| outlook(&course, self.settings.setup(), &advice.setup, level));
+    }
+
+    fn compare(&mut self, before: Option<Forecast>) {
+        let Some((before, (after, _))) = before.zip(self.outlook) else { return };
+        let (lap, top) = (((after.lap - before.lap) * 100.0).round() / 100.0, ((after.top - before.top) * 3.6).round());
+        let words = |value: f32| if value > 0.0 { "느려집니다" } else { "빨라집니다" };
+        let faster = match top {
+            0.0 => String::new(),
+            top => format!(" 최고 속도는 {:.0}km/h {}.", top.abs(), words(-top)),
+        };
+        self.tell(match lap {
+            0.0 => format!("한 바퀴 기록은 그대로입니다.{faster}"),
+            lap => format!("한 바퀴가 {:.2}초 {}.{faster}", lap.abs(), words(lap)),
+        });
     }
 
     pub fn pause(&mut self) {
@@ -851,6 +883,9 @@ impl Menu {
                 if let Some(advice) = &self.advice {
                     self.settings.slot = advice.pick;
                     self.settings.kit.setups[advice.pick] = advice.setup;
+                    let before = self.outlook.map(|(own, _)| own);
+                    self.weigh();
+                    self.compare(before);
                 }
             }
             Item::Ranked => return Some(Act::Match),
@@ -984,8 +1019,14 @@ impl Menu {
             Item::Scale => chosen.scale = SCALES[turned(SCALES.iter().position(|known| *known == chosen.scale).unwrap_or(0), SCALES.len(), by)],
             _ => {}
         }
-        if matches!(item, Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy) {
-            self.consult();
+        let before = self.outlook.map(|(own, _)| own);
+        match item {
+            Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy => self.consult(),
+            Item::Slot | Item::Wing | Item::Ratio => self.weigh(),
+            _ => return,
+        }
+        if item != Item::Energy {
+            self.compare(before);
         }
     }
 }

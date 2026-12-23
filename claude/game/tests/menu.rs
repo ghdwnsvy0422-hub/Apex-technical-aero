@@ -9,7 +9,8 @@ use apex::menu::{circuits, Act, Item, Menu, Mode, Page, Press, Repeat, Settings}
 use apex::pads::{Devices, Part, Signal};
 use apex::pages::{hit, slots, stage, Standing, View};
 use apex::profile::{Line, Outcome, Profile, Summary};
-use apex::report::{Loss, Report, Tip};
+use apex::setup::Change;
+use apex::report::{Measured, Loss, Report, Tip};
 use apex::setup::Setup;
 use apex::input::{Action, Keys};
 use apex::shop::{catalogue, Kind, Wallet};
@@ -68,13 +69,15 @@ fn raced() -> Profile {
 fn summary() -> Summary {
     let line = |k: usize| Line { code: "HUL".into(), team: k % 11, colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
     Summary {
-        report: Report { place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { turn: 18, seconds: 0.88, tip: Tip::BrakeEarlier }) },
+        report: Report { place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { turn: 18, seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
         rows: (0..22).map(line).collect(),
         ahead: Some("HUL".into()),
         gained: Some(-28.4),
         credits: 180,
         beaten: Some(false),
         record: true,
+        carried: true,
+        change: Some((Change::Part(2, 0), 0.38)),
     }
 }
 
@@ -535,7 +538,7 @@ fn a_preset_sets_every_aid_and_single_aids_make_it_custom() {
 
 #[test]
 fn a_finished_race_shows_its_result_and_can_be_run_again() {
-    for (item, act, after) in [(Item::Again, Some(Act::Restart), None), (Item::Leave, Some(Act::Leave), Some(Page::Main)), (Item::Change, None, Some(Page::Race))] {
+    for (item, act, after) in [(Item::Again, Some(Act::Restart), None), (Item::Leave, Some(Act::Leave), Some(Page::Main)), (Item::Change, None, Some(Page::Race)), (Item::Garage, None, Some(Page::Garage))] {
         let mut menu = Menu::driving(Settings::default(), Mode::Race);
         menu.open(Page::Result);
         assert!(menu.is_paused());

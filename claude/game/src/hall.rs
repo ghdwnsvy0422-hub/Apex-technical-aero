@@ -2,6 +2,7 @@ use crate::game::orbit;
 use crate::gear::Kit;
 use crate::light::Lamp;
 use crate::logos::Ground;
+use crate::menu::Item;
 use crate::mesh::{material as m, Frame, Mesh};
 use crate::pages::framing;
 use crate::people::{Head, Person, Pose};
@@ -52,11 +53,45 @@ pub fn place(at: Mat4, car: &CarView) -> CarView {
     parked
 }
 
-pub fn camera(track: &Track, size: Vec2, seconds: f32) -> Camera {
-    let yaw = MIDDLE + SWING * (seconds * TAU / SWING_SECONDS).sin();
-    let (distance, fov) = (8.9, 40.0f32);
-    let focus = framing(size, yaw, distance, fov) + Vec3::Y * 0.95;
-    let mut camera = orbit(pose(track), yaw, 7.0, distance, focus, fov);
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Look {
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    height: f32,
+    along: f32,
+    swing: f32,
+}
+
+impl Default for Look {
+    fn default() -> Look {
+        Look { yaw: MIDDLE, pitch: 7.0, distance: 8.9, height: 0.95, along: 0.0, swing: SWING }
+    }
+}
+
+impl Look {
+    pub fn at(item: Option<Item>) -> Look {
+        let near = |yaw, pitch, distance, height, along| Look { yaw, pitch, distance, height, along, swing: 7.0 };
+        match item {
+            Some(Item::Aero | Item::Wing) => near(72.0, 14.0, 4.6, 1.20, 1.7),
+            Some(Item::Gearbox | Item::Ratio) => near(72.0, 6.0, 3.9, 0.80, 1.7),
+            Some(Item::Suspension | Item::Balance) => near(132.0, 10.0, 4.6, 0.66, -1.6),
+            Some(Item::Energy) => near(84.0, 13.0, 5.2, 0.95, 0.4),
+            _ => Look::default(),
+        }
+    }
+
+    pub fn towards(self, goal: Look, share: f32) -> Look {
+        let go = |from: f32, to: f32| from + (to - from) * share;
+        Look { yaw: go(self.yaw, goal.yaw), pitch: go(self.pitch, goal.pitch), distance: go(self.distance, goal.distance), height: go(self.height, goal.height), along: go(self.along, goal.along), swing: go(self.swing, goal.swing) }
+    }
+}
+
+pub fn camera(track: &Track, size: Vec2, seconds: f32, look: Look) -> Camera {
+    let yaw = look.yaw + look.swing * (seconds * TAU / SWING_SECONDS).sin();
+    let fov = 40.0f32;
+    let focus = framing(size, yaw, look.distance, fov) + Vec3::new(0.0, look.height, look.along);
+    let mut camera = orbit(pose(track), yaw, look.pitch, look.distance, focus, fov);
     let Frame { origin, right, back } = frame(track);
     let away = camera.eye - origin;
     let place = Vec3::new(away.dot(right), away.y, away.dot(back)).clamp(LOW + NEAREST_WALL, HIGH - NEAREST_WALL);

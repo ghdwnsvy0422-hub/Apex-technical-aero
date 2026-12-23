@@ -3,7 +3,7 @@ use crate::championship::Championship;
 use crate::canvas::{hex, Area, Canvas, Colour, Face};
 use crate::flow::{ease, Flow};
 use crate::game::{parade, Game};
-use crate::hall;
+use crate::hall::{self, Look};
 use crate::hud::{clock, rubber};
 use crate::input::Action;
 use crate::logos;
@@ -14,6 +14,9 @@ use crate::track::smoothstep;
 use crate::shop::Kind;
 use crate::rating::{artificial, PLACEMENTS};
 use crate::render::{Camera, CarView};
+use crate::report::Loss;
+use crate::rival::Forecast;
+use crate::setup::Change;
 use crate::teams::Season;
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -31,8 +34,9 @@ const PARTS: [[&str; 3]; 4] = [
     ["민첩함", "균형", "안정감"],
     ["출력", "균형", "회수"],
 ];
-const STATS: [&str; 5] = ["최고 속도", "가속", "코너", "안정감", "타이어 절약"];
-const BARS: [Item; 5] = [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Line];
+const FITTED: [&str; 3] = ["공력을", "변속기를", "서스펜션을"];
+const INTO: [[&str; 3]; 3] = [["저항 줄임으로", "균형으로", "다운포스로"], ["가속으로", "균형으로", "최고 속도로"], ["민첩함으로", "균형으로", "안정감으로"]];
+const FEELS: [(&str, usize, Item); 2] = [("안정감", 3, Item::Suspension), ("타이어 절약", 4, Item::Energy)];
 const RANKS: [&str; 7] = ["브론즈", "실버", "골드", "플래티넘", "다이아몬드", "마스터", "그랜드 챔피언"];
 const KINDS: [&str; 7] = ["차체 도색", "헬멧", "레이싱 슈트", "휠", "불꽃", "타이어 연기", "피트 크루"];
 const SWITCH: [&str; 2] = ["끔", "켬"];
@@ -436,15 +440,53 @@ pub fn hit(size: Vec2, menu: &Menu, at: Vec2) -> Option<(Item, Option<Press>)> {
     Some((slot.item, press))
 }
 
+fn speed(top: f32) -> String {
+    format!("{:.0}km/h", top * 3.6)
+}
+
+fn spent(seconds: f32) -> String {
+    format!("{seconds:.2}s")
+}
+
+fn compared(own: &Forecast, right: &Forecast) -> [(&'static str, [String; 2], Option<bool>); 4] {
+    let row = |name, texts: [String; 2], gain: f32| {
+        let better = (texts[0] != texts[1]).then_some(gain > 0.0);
+        (name, texts, better)
+    };
+    [
+        row("한 바퀴", [own.lap, right.lap].map(|lap| clock(lap)[..7].to_string()), right.lap - own.lap),
+        row("최고 속도", [own.top, right.top].map(|top| format!("{:.0}", top * 3.6)), own.top - right.top),
+        row("코너에서", [own.bends, right.bends].map(spent), right.bends - own.bends),
+        row("직선에서", [own.straights, right.straights].map(spent), right.straights - own.straights),
+    ]
+}
+
+fn remedy(change: Change) -> String {
+    let trim = |name: &str, value: f32| {
+        let steps = (value * 4.0).round() as i32;
+        format!("{name} {}로 맞추면", if steps > 0 { format!("+{steps}") } else if steps == 0 { "가운데".into() } else { steps.to_string() })
+    };
+    match change {
+        Change::Part(part, choice) => format!("{} {} 바꾸면", FITTED[part], INTO[part][choice]),
+        Change::Wing(wing) => trim("날개 각도를", wing),
+        Change::Ratio(ratio) => trim("기어비를", ratio),
+    }
+}
+
+fn slower(loss: &Loss) -> String {
+    let late = loss.slower * 3.6;
+    if late >= 1.0 { format!("코너 속도가 {late:.0}km/h 낮았습니다.") } else { "코너를 나올 때 속도가 늦게 붙었습니다.".into() }
+}
+
 pub fn framing(size: Vec2, yaw: f32, distance: f32, fov: f32) -> Vec3 {
     let clear = CLEAR * Grid::new(size).unit / size.x;
     let (sin, cos) = yaw.to_radians().sin_cos();
     Vec3::new(-cos, 0.0, sin) * clear * distance * (fov.to_radians() * 0.5).tan() * size.x / size.y
 }
 
-pub fn scene(game: &Game, menu: &Menu, size: Vec2, seconds: f32, grid: usize) -> (Camera, Vec<CarView>) {
+pub fn scene(game: &Game, menu: &Menu, size: Vec2, seconds: f32, grid: usize, look: Look) -> (Camera, Vec<CarView>) {
     if menu.page().is_some_and(Page::is_indoors) {
-        return (hall::camera(&game.track, size, seconds), vec![hall::park(&game.track, &game.car_view())]);
+        return (hall::camera(&game.track, size, seconds, look), vec![hall::park(&game.track, &game.car_view())]);
     }
     (stage(game, size, seconds), parade(game, grid))
 }
@@ -546,7 +588,7 @@ impl View<'_> {
         let u = grid.unit;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
         let tint = self.tint(menu);
-        if menu.is_paused() {
+        if menu.is_paused() && !menu.is_staged() {
             let (_, seen) = self.flow.enter(0);
             canvas.fill(Area::new(0.0, 0.0, self.size.x, self.size.y), hex(NIGHT, 0.6 * seen));
         }
@@ -611,6 +653,8 @@ impl View<'_> {
             Page::Result => {
                 if let Some(summary) = self.summary {
                     self.result(canvas, summary, grid, tint);
+                    self.arrive(canvas, 4);
+                    self.verdict(canvas, summary, grid);
                 }
             }
             Page::Race | Page::Free => self.circuit(canvas, menu.circuit(), grid, tint),
@@ -997,12 +1041,30 @@ impl View<'_> {
         let x = grid.from_right(MARGIN + w * 2.0 + 20.0);
         let inset = x + 28.0;
         self.card(canvas, grid.area(x, 72.0, w, h));
-        for (k, (name, value)) in STATS.iter().zip(menu.settings.setup().stats()).enumerate() {
-            let y = 128.0 + k as f32 * 58.0;
-            canvas.text(name, grid.at(inset, y), Face::Text, 25.0 * u, 0.0, soft);
+        let outlook = menu.outlook();
+        if let Some((own, right)) = outlook {
+            let (mine, theirs) = (x + w - 156.0, x + w - 28.0);
+            canvas.text("지금", grid.at(mine, 112.0), Face::Text, 22.0 * u, 1.0, soft);
+            canvas.text("추천", grid.at(theirs, 112.0), Face::Text, 22.0 * u, 1.0, soft);
+            for (k, (name, [own, right], better)) in compared(&own, &right).into_iter().enumerate() {
+                let y = 158.0 + k as f32 * 44.0;
+                canvas.text(name, grid.at(inset, y - 1.0), Face::Text, 24.0 * u, 0.0, soft);
+                let colour = match better {
+                    Some(true) => hex(GOOD, 1.0),
+                    Some(false) => hex(BAD, 1.0),
+                    None => white,
+                };
+                canvas.text(&own, grid.at(mine, y), Face::Number, 30.0 * u, 1.0, colour);
+                canvas.text(&right, grid.at(theirs, y), Face::Number, 30.0 * u, 1.0, soft);
+            }
+        }
+        let stats = menu.settings.setup().stats();
+        for (k, (name, stat, item)) in FEELS.into_iter().enumerate() {
+            let y = 334.0 + k as f32 * 42.0;
+            canvas.text(name, grid.at(inset, y), Face::Text, 24.0 * u, 0.0, soft);
             let bar = grid.area(x + 180.0, y - 16.0, w - 208.0, 14.0);
             canvas.fill(bar, hex(WHITE, 0.16));
-            let value = self.flow.glide(BARS[k], value.clamp(0.02, 1.0));
+            let value = self.flow.glide(item, stats[stat].clamp(0.02, 1.0));
             canvas.fill(Area { w: bar.w * value, ..bar }, tint);
             canvas.fill(Area::new(bar.middle().x - 1.0, bar.y - 5.0 * u, 2.0, bar.h + 10.0 * u), white);
         }
@@ -1019,7 +1081,9 @@ impl View<'_> {
             w if w > 0.0 => "날개를 세우면 코너에서 더 벌 수 있습니다.",
             _ => "날개는 가운데가 가장 빠릅니다.",
         };
-        let lines = [menu.circuit().name.clone(), format!("{straights}. 평균 시속 {:.0}km입니다.", advice.mean), wing.to_string(), format!("예상 기록 {}", clock(advice.lap))];
+        let gain = outlook.map_or(0.0, |(own, right)| own.lap - right.lap);
+        let gain = if gain > 0.005 { format!("추천을 쓰면 한 바퀴 {gain:.2}초 빨라집니다.") } else { "지금 세팅이 추천만큼 빠릅니다.".to_string() };
+        let lines = [menu.circuit().place.to_string(), format!("{straights}."), wing.to_string(), gain];
         for (k, line) in lines.iter().enumerate() {
             let size = canvas.fit(line, Face::Text, 24.0 * u, (w - 56.0) * u);
             canvas.text(line, grid.at(inset, 192.0 + k as f32 * 55.0), Face::Text, size, 0.0, if k == 0 { soft } else { white });
@@ -1121,8 +1185,8 @@ impl View<'_> {
             self.arrive(canvas, 2 + k / 2);
             let record = self.profile.circuits.get(&circuit.id).copied().unwrap_or_default();
             let colour = if record.lap.is_some() || record.place.is_some() { white } else { hex(SOFT, 0.55) };
-            let size = canvas.fit(&circuit.name, Face::Text, 21.0 * u, 470.0 * u);
-            canvas.text(&circuit.name, grid.at(x + 28.0, y), Face::Text, size, 0.0, colour);
+            let size = canvas.fit(circuit.place, Face::Text, 21.0 * u, 470.0 * u);
+            canvas.text(circuit.place, grid.at(x + 28.0, y), Face::Text, size, 0.0, colour);
             canvas.text(&record.lap.map_or("-:--.---".into(), clock), grid.at(x + 690.0, y), Face::Number, 27.0 * u, 1.0, colour);
             canvas.text(&record.place.map_or("-".into(), |place| format!("{place}위")), grid.at(x + w - 28.0, y), Face::Title, 21.0 * u, 1.0, colour);
         }
@@ -1204,16 +1268,46 @@ impl View<'_> {
         let ahead = summary.ahead.as_deref().unwrap_or("-");
         let lines = match &report.worst {
             Some(loss) => {
-                [format!("가장 손해 본 곳: {}번 코너", loss.turn), format!("{ahead}보다 바퀴마다 {:.2}초 느렸습니다.", loss.seconds), loss.tip.text().to_string()]
+                [format!("가장 손해 본 곳: {}번 코너", loss.turn), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), if summary.carried { slower(loss) } else { loss.tip.text().to_string() }]
             }
             None if report.best.is_none() => ["코너 비교".to_string(), "끝까지 달린 바퀴가 없어".to_string(), "비교할 기록이 없습니다.".to_string()],
-            None => ["손해 본 코너가 없습니다".to_string(), format!("{ahead}보다 느린 곳이 없었습니다."), "이대로 달리세요.".to_string()],
+            None => ["손해 본 코너가 없습니다".to_string(), format!("{ahead}보다 느린 곳이 없었습니다."), if summary.carried { "세팅이 잘 맞았습니다." } else { "이대로 달리세요." }.to_string()],
         };
         for (k, line) in lines.iter().enumerate() {
             let (face, size) = if k == 0 { (Face::Title, 29.0) } else { (Face::Text, 24.0) };
             let size = canvas.fit(line, face, size * u, room);
             canvas.text(line, grid.at(inset, y + 56.0 + k as f32 * 50.0), face, size, 0.0, white);
         }
+    }
+
+    fn verdict(&self, canvas: &mut Canvas, summary: &Summary, grid: Grid) {
+        let u = grid.unit;
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        let (mine, theirs) = (MARGIN + 360.0, MARGIN + 540.0);
+        if let Some(own) = &summary.report.own {
+            let other = summary.report.other.as_ref();
+            canvas.text("내 차", grid.at(mine, 724.0), Face::Text, 22.0 * u, 1.0, soft);
+            if let (Some(_), Some(ahead)) = (other, &summary.ahead) {
+                canvas.text(ahead, grid.at(theirs, 725.0), Face::Number, 27.0 * u, 1.0, soft);
+            }
+            let against = other.unwrap_or(own);
+            let rows = [("최고 속도", [own.top, against.top].map(speed), own.top - against.top), ("코너에서", [own.bends, against.bends].map(spent), against.bends - own.bends), ("직선에서", [own.straights, against.straights].map(spent), against.straights - own.straights)];
+            for (k, (name, [own, right], better)) in rows.into_iter().enumerate() {
+                let y = 768.0 + k as f32 * 42.0;
+                canvas.text(name, grid.at(MARGIN, y - 1.0), Face::Text, 24.0 * u, 0.0, soft);
+                let colour = if own == right { white } else { hex(if better > 0.0 { GOOD } else { BAD }, 1.0) };
+                canvas.text(&own, grid.at(mine, y), Face::Number, 32.0 * u, 1.0, colour);
+                if other.is_some() {
+                    canvas.text(&right, grid.at(theirs, y), Face::Number, 32.0 * u, 1.0, soft);
+                }
+            }
+        }
+        let words = match summary.change {
+            Some((change, gain)) => format!("{} 한 바퀴 {gain:.2}초 빨라집니다.", remedy(change)),
+            None => "이 서킷에 가장 빠른 세팅으로 달렸습니다.".to_string(),
+        };
+        let size = canvas.fit(&words, Face::Title, 27.0 * u, 640.0 * u);
+        canvas.text(&words, grid.at(MARGIN, 902.0), Face::Title, size, 0.0, white);
     }
 
     pub fn teach(&self, canvas: &mut Canvas, words: &str) {
@@ -1241,7 +1335,7 @@ impl View<'_> {
         if still.title > 0.0 {
             let (middle, shown) = (wide * 0.5, still.title);
             let size = canvas.fit(&caption.title, Face::Title, 190.0 * u, wide * 0.86) * (1.0 + 0.10 * (-still.since * 5.0).exp() + 0.015 * still.since);
-            let line = tall * 0.5 + size * 0.30;
+            let line = tall * (1.0 - REEL_BAR) - 130.0 * u;
             canvas.text(&caption.title, Vec2::new(middle, line), Face::Title, size, 0.5, hex(WHITE, shown));
             let below = smoothstep(0.45, 0.75, still.since) * shown;
             canvas.text(&caption.line, Vec2::new(middle, line + 78.0 * u), Face::Title, 42.0 * u, 0.5, hex(WHITE, below));
@@ -1253,7 +1347,7 @@ impl View<'_> {
             let (left, foot) = (70.0 * u, tall - tall * REEL_BAR - 40.0 * u);
             canvas.slant(Area::new(left, foot - 78.0 * u, 12.0 * u, 78.0 * u), LEAN, [tint; 2]);
             canvas.slant(Area::new(left + 18.0 * u, foot - 78.0 * u, room * slide, 78.0 * u), LEAN, [wall(0.82); 2]);
-            canvas.text(name, Vec2::new(left + 58.0 * u, foot - 20.0 * u), Face::Title, size, 0.0, hex(WHITE, slide));
+            canvas.text(name, Vec2::new(left + 58.0 * u, foot - 20.0 * u), Face::Title, size, 0.0, hex(WHITE, smoothstep(0.90, 1.0, slide)));
         }
     }
 

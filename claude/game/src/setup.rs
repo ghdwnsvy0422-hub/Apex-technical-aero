@@ -1,4 +1,4 @@
-use crate::rival::Course;
+use crate::rival::{Course, Forecast};
 use crate::sim::{cornering, pull};
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +8,8 @@ const DRIVING: f32 = 61.0;
 const TURNING: f32 = 42.0;
 const TRIMS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
 const LONG_STRAIGHT: f32 = 500.0;
+const WORTH: f32 = 0.03;
+const FLAPS: f32 = 6.5;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -55,6 +57,10 @@ fn slow_side(speed: f32, even: f32) -> f32 {
 impl Tune {
     pub fn push(&self, speed: f32) -> f32 {
         1.0 + self.thrust * slow_side(speed, DRIVING)
+    }
+
+    pub fn flaps(&self) -> f32 {
+        (1.0 - self.downforce) * FLAPS
     }
 
     pub fn hold(&self, speed: f32) -> f32 {
@@ -136,6 +142,40 @@ impl Default for Kit {
         let planted = Setup { aero: 2, suspension: 2, energy: 2, ..Setup::default() };
         Kit { setups: [fast, agile, planted] }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Change {
+    Part(usize, usize),
+    Wing(f32),
+    Ratio(f32),
+}
+
+impl Change {
+    pub fn on(self, mut setup: Setup) -> Setup {
+        match self {
+            Change::Part(part, choice) => setup.set(part, choice),
+            Change::Wing(wing) => setup.wing = wing,
+            Change::Ratio(ratio) => setup.ratio = ratio,
+        }
+        setup
+    }
+}
+
+pub fn improve(course: &Course, setup: &Setup, level: f32) -> Option<(Change, f32)> {
+    let now = course.forecast(&setup.tune(), level).lap;
+    let parts = (0..3).flat_map(|part| (0..3).map(move |choice| Change::Part(part, choice)));
+    let trims = TRIMS.into_iter().flat_map(|trim| [Change::Wing(trim), Change::Ratio(trim)]);
+    parts
+        .chain(trims)
+        .filter(|change| change.on(*setup) != *setup)
+        .map(|change| (change, now - course.forecast(&change.on(*setup).tune(), level).lap))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .filter(|(_, gain)| *gain > WORTH)
+}
+
+pub fn outlook(course: &Course, own: &Setup, right: &Setup, level: f32) -> (Forecast, Forecast) {
+    (course.forecast(&own.tune(), level), course.forecast(&right.tune(), level))
 }
 
 #[derive(Clone, PartialEq, Debug)]
