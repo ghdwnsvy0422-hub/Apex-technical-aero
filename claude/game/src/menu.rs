@@ -1,7 +1,7 @@
 use crate::course::{Course, BUNDLED, SPACING};
 use crate::assist::Aids;
 use crate::scale::BLURS;
-use crate::championship::{Championship, LENGTHS, SHARES};
+use crate::championship::{Championship, Terms, LENGTHS, SHARES};
 use crate::cockpit::FIELD;
 use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{CIRCUIT, LESSONS};
@@ -261,11 +261,18 @@ pub enum Press {
 #[derive(Default)]
 pub struct Repeat {
     held: Option<Press>,
+    stale: Option<Press>,
     wait: f32,
 }
 
 impl Repeat {
+    pub fn rest(&mut self, held: Option<Press>) {
+        (self.held, self.stale) = (None, held);
+    }
+
     pub fn advance(&mut self, held: Option<Press>, dt: f32) -> Option<Press> {
+        self.stale = self.stale.filter(|_| held == self.stale);
+        let held = held.filter(|_| held != self.stale);
         let held = held.filter(|press| !matches!(press, Press::Accept | Press::Back));
         if held != self.held {
             self.held = held;
@@ -540,6 +547,7 @@ pub struct Menu {
     said: Option<String>,
     season: Option<String>,
     seat: Option<(usize, usize)>,
+    stood: Option<(usize, usize)>,
     renewed: bool,
 }
 
@@ -575,7 +583,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, season: None, seat: None, renewed: false }
+        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, season: None, seat: None, stood: None, renewed: false }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -667,6 +675,12 @@ impl Menu {
     pub fn follow(&mut self, season: Option<&Championship>) {
         self.season = season.and_then(Championship::next).map(String::from);
         self.seat = season.map(|season| (season.team, season.driver));
+    }
+
+    pub fn found(&self) -> Championship {
+        let (team, driver) = self.seat();
+        let chosen = &self.settings;
+        Championship::new(team, driver, chosen.cars, chosen.rounds, Terms { level: chosen.level, share: chosen.distance })
     }
 
     pub fn show_season(&mut self) {
@@ -792,6 +806,9 @@ impl Menu {
                 if matches!(page, Page::Prepare | Page::Season) {
                     self.matched = None;
                 }
+                if page == Page::Founding && self.is_in_season() {
+                    self.seat = self.stood;
+                }
                 self.pages.pop();
                 if self.pages.is_empty() {
                     self.open(Page::Main);
@@ -815,7 +832,10 @@ impl Menu {
                 self.show_season();
                 return over.then_some(Act::Leave);
             }
-            Item::Fresh => self.open(Page::Founding),
+            Item::Fresh => {
+                self.stood = self.seat;
+                self.open(Page::Founding);
+            }
             Item::Settings => self.open(Page::Settings),
             Item::Change => self.open(if self.mode == Mode::Free { Page::Free } else { Page::Race }),
             Item::Back => return self.back(),

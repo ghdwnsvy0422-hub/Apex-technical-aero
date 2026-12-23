@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 const UNDER: f32 = 0.98;
 const AIDED: f32 = 12.0;
-const SPARE: (f32, f32) = (0.92, 1.06);
+const SPARE: (f32, f32) = (0.912, 1.06);
 const MARKED: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
 const EASING: f32 = 0.35;
@@ -77,7 +77,8 @@ pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Cont
     if aids.steer && speed > 3.0 {
         let line = track.at(place.s).line;
         let shift = (place.d - line).clamp(-3.0, 3.0) * 0.8;
-        given.steer = mix(wanted.steer, steer_along(car, track, &place, shift).steer, GUIDANCE).clamp(-1.0, 1.0);
+        let guidance = mix(1.0, GUIDANCE, wanted.steer.abs().min(1.0));
+        given.steer = mix(wanted.steer, steer_along(car, track, &place, shift).steer, guidance).clamp(-1.0, 1.0);
     }
     if aids.brake {
         let grip = car.pace() * ladder.grip(AIDED) * mix(SPARE.0, SPARE.1, smoothstep(15.0, 60.0, speed));

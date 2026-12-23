@@ -58,7 +58,7 @@ fn only_what_changed_is_fetched_and_it_takes_effect_at_the_next_start() {
     assert_eq!(text(&folder, "Apex.exe"), "old game");
     assert_eq!(update::begin(&folder), Begin::Again);
     assert_eq!((text(&folder, "Apex.exe"), text(&folder, "assets/songs/monza.ogg")), ("new game".into(), "song".into()));
-    assert_eq!(update::begin(&folder), Begin::Go);
+    assert_eq!(update::begin(&folder), Begin::Prove);
     update::settle(&folder);
     assert_eq!(update::begin(&folder), Begin::Go);
     assert_eq!(Parts::of(&folder).unwrap().number, 2);
@@ -72,7 +72,7 @@ fn a_version_that_never_comes_up_is_taken_back_and_not_fetched_again() {
     let (news, feed) = publish(2, &[("Apex.exe", b"broken game", true), ("assets/songs/monza.ogg", b"song", true)]);
     update::fetch(&folder, &news, &reach(&feed), &mut |_| ()).unwrap();
     assert_eq!(update::begin(&folder), Begin::Again);
-    let starts = (0..10).take_while(|_| update::begin(&folder) == Begin::Go).count();
+    let starts = (0..10).take_while(|_| update::begin(&folder) == Begin::Prove).count();
     assert_eq!(starts, 3);
     assert_eq!(text(&folder, "Apex.exe"), "old game");
     assert!(!folder.join("assets/songs/monza.ogg").exists());
@@ -125,4 +125,19 @@ fn a_folder_without_a_list_of_parts_is_left_alone() {
     assert_eq!(update::begin(&folder), Begin::Go);
     assert_eq!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()), Ok(false));
     assert!(!folder.join("Apex.exe").exists());
+}
+
+#[test]
+fn a_file_that_is_held_for_a_moment_does_not_rule_a_version_out() {
+    let folder = home("held");
+    install(&folder, 1, &[("Apex.exe", b"old game")]);
+    let (news, feed) = publish(2, &[("Apex.exe", b"new game", true), ("assets/more/dusk.hdr", b"dusk", true)]);
+    assert_eq!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()), Ok(true));
+    fs::write(folder.join("assets/more"), "in the way").unwrap();
+    assert_eq!(update::begin(&folder), Begin::Go);
+    assert_eq!(text(&folder, "Apex.exe"), "old game");
+    fs::remove_file(folder.join("assets/more")).unwrap();
+    assert_eq!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()), Ok(true), "it is offered again");
+    assert_eq!(update::begin(&folder), Begin::Again);
+    assert_eq!((text(&folder, "Apex.exe"), text(&folder, "assets/more/dusk.hdr")), ("new game".into(), "dusk".into()));
 }

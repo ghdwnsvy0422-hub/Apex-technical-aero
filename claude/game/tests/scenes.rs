@@ -48,8 +48,9 @@ fn buildings_and_trees_keep_off_the_road_and_the_water() {
         for block in &scene.town.blocks {
             for p in &block.ring {
                 let near = track.samples.iter().map(|s| Vec2::new(s.pos.x, s.pos.z).distance(*p)).fold(f32::MAX, f32::min);
-                assert!(near > 40.0, "{} has a building {near} m from the road", track.id);
-                assert!(!scene.wet(*p, 0.0), "{} has a building in the water", track.id);
+                let surveyed = scene.town.landmarks.iter().any(|mark| mark.covers(*p, 1.0));
+                assert!(near > if surveyed { 18.0 } else { 40.0 }, "{} has a building {near} m from the road", track.id);
+                assert!(surveyed || !scene.wet(*p, 0.0), "{} has a building in the water", track.id);
             }
         }
     }

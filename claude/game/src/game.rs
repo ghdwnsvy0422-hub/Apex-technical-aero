@@ -111,6 +111,8 @@ pub struct Game {
     pub free: bool,
     eventful: bool,
     pub formed: bool,
+    pub cast: Vec<usize>,
+    kept: Option<(Option<f32>, Vec<f32>)>,
     ranks: Vec<[f32; 2]>,
 }
 
@@ -178,6 +180,8 @@ impl Game {
             free: true,
             eventful: false,
             formed: false,
+            cast: Vec::new(),
+            kept: None,
             ranks: Vec::new(),
         }
     }
@@ -228,7 +232,7 @@ impl Game {
         }
         let player = race.player?;
         let place = race.order().iter().position(|k| *k == player)? + 1;
-        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best.filter(|_| !self.carried), laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured().filter(|_| !self.carried) })
+        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best.filter(|_| !self.carried), laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured().filter(|_| !self.carried), carried: self.carried })
     }
 
     pub fn settle(&mut self) -> bool {
@@ -243,7 +247,7 @@ impl Game {
             race.racers[player].finish?;
             race.order().iter().position(|k| *k == player)
         });
-        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best, laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten), pace: None }
+        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best.filter(|_| !self.carried), laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten), pace: None, carried: self.carried && place.is_some() }
     }
 
     pub fn fresh_best(&mut self) -> Option<f32> {
@@ -317,6 +321,13 @@ impl Game {
             self.chauffeur = auto.then(|| Rival::new(Arc::new(plan(&mut self.planned, &self.track, &tune).pace(self.level)), 1));
             self.smoother = Smoother::default();
             self.back = false;
+            (self.timer.valid, self.fresh) = (false, false);
+            if auto {
+                self.kept = Some((self.timer.best, self.timer.marks().to_vec()));
+            } else if let Some((best, marks)) = self.kept.take() {
+                self.timer.best = best;
+                self.timer.recall(marks);
+            }
         }
         self.carried |= auto;
         if let Some(race) = &mut self.race {
@@ -324,6 +335,7 @@ impl Game {
             if auto {
                 race.racers[race.player.unwrap_or(0)].car.manual = false;
             }
+            race.lead_to_the_pits(self.aids.steer && self.aids.brake && !auto);
         }
         self.car.manual &= !auto;
     }
@@ -394,6 +406,7 @@ impl Game {
         let marks = self.timer.marks().to_vec();
         self.timer = LapTimer::new(racer.s);
         self.timer.recall(marks);
+        self.kept = self.kept.take().map(|(_, marks)| (None, marks));
         self.phantom.finish(false);
         self.skids = Skids::default();
         self.smoother = Smoother::default();
@@ -417,6 +430,10 @@ impl Game {
     fn seat_from(&self, racer: usize, player: usize) -> (usize, usize) {
         if self.formed {
             let place = (player + 22 - racer) % 22;
+            let own = self.team * 2 + self.driver;
+            if let Some(seat) = place.checked_sub(1).and_then(|k| self.cast.iter().filter(|seat| **seat != own).nth(k)) {
+                return (seat / 2, seat % 2);
+            }
             return ((self.team + place / 2 * 4) % 11, (self.driver + place) % 2);
         }
         let mine = self.team * 2 + self.driver;
@@ -460,8 +477,8 @@ impl Game {
         let pit = race.player.map(|k| &race.racers[k]).zip(self.track.lane).map_or(PitCall::default(), |(racer, lane)| {
             let inside = lane.encloses(racer.s, racer.d);
             PitCall {
-                call: racer.call,
-                away: (racer.call.is_some() || inside).then(|| lane.stall(racer.stall).0 - lane.along(racer.s)).filter(|away| *away > -6.0 && *away < 1500.0),
+                call: racer.call.or(racer.plan.first().map(|(_, compound)| *compound).filter(|_| racer.pitting && !racer.served)),
+                away: (racer.call.is_some() || racer.pitting || inside).then(|| lane.stall(racer.stall).0 - lane.along(racer.s)).filter(|away| *away > -6.0 && *away < 1500.0),
                 service: racer.service,
                 inside,
                 limited: lane.is_limited(racer.s, racer.d),
@@ -681,7 +698,7 @@ impl Game {
             View::Cockpit => Glass { flare: 0.3, ..Default::default() },
             View::Trackside => {
                 let camera = self.camera();
-                Glass { flare: 1.0, distance: camera.eye.distance(camera.target), blur: 7.0 }
+                Glass { flare: 1.0, distance: camera.eye.distance(camera.target), blur: 4.5 }
             }
         }
     }

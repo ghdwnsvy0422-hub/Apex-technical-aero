@@ -1,8 +1,24 @@
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const PATIENCE: u32 = 5;
+const PAUSE: Duration = Duration::from_millis(60);
+
+fn read(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut tries = 0;
+    loop {
+        match fs::read(path) {
+            Err(error) if error.kind() != ErrorKind::NotFound && tries < PATIENCE => tries += 1,
+            found => return found,
+        }
+        thread::sleep(PAUSE);
+    }
+}
 
 pub struct Store {
     folder: PathBuf,
@@ -23,13 +39,29 @@ impl Store {
         Store::at(folder)
     }
 
+    pub fn claim(&self, patience: Duration) -> Result<Option<File>, String> {
+        let path = self.folder.join("running.lock");
+        let told = |error: std::io::Error| format!("{}: {error}", path.display());
+        fs::create_dir_all(&self.folder).map_err(told)?;
+        let file = File::options().create(true).truncate(false).write(true).open(&path).map_err(told)?;
+        let since = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(file)),
+                Err(TryLockError::Error(error)) => return Err(told(error)),
+                Err(TryLockError::WouldBlock) if since.elapsed() >= patience => return Ok(None),
+                Err(TryLockError::WouldBlock) => thread::sleep(PAUSE),
+            }
+        }
+    }
+
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
     pub fn load<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, String> {
         let path = self.folder.join(name);
-        let text = match fs::read(&path) {
+        let text = match read(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("{}: {error}", path.display())),

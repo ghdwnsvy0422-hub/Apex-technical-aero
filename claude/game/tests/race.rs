@@ -396,3 +396,16 @@ fn a_gap_is_the_time_since_the_leader_was_in_the_same_place() {
     }
     assert!(checked > 60, "{checked}");
 }
+
+#[test]
+fn the_race_clock_keeps_time_in_a_long_race() {
+    let track = Track::aurora();
+    let mut race = Race::new(&track, 1, Some(0), 60.0, 3, 1);
+    for start in [600.0, 5000.0] {
+        race.clock = start;
+        for _ in 0..240 * 20 {
+            race.step(&track, Controls::default());
+        }
+        assert!((race.clock - start - 20.0).abs() < 0.005, "{} after {start}", race.clock - start);
+    }
+}

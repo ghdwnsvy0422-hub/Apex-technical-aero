@@ -301,3 +301,24 @@ fn closing_the_game_in_the_middle_of_a_round_uses_up_a_try() {
     season.score(&circuit, &field, 20);
     assert_eq!(season.resume(), None);
 }
+
+#[test]
+fn the_rivals_stay_the_same_when_the_player_changes_seats() {
+    let mut season = Championship::new(2, 1, 6, 5, Terms::default());
+    assert_eq!(season.field(), None);
+    let circuit = season.next().unwrap().to_string();
+    let line_up = |season: &Championship| {
+        let mut game = Game::on(Track::aurora(), None);
+        (game.team, game.driver, game.formed) = (season.team, season.driver, true);
+        game.cast = season.field().unwrap_or_default();
+        game.line_up(season.cars, 60.0, 3, 1);
+        let mut seats = game.seats().0;
+        seats.sort();
+        seats
+    };
+    let first = line_up(&season);
+    assert!(season.score(&circuit, &first, 6));
+    season.sit(5, 0);
+    let rivals = |season: &Championship| line_up(season).into_iter().filter(|seat| *seat != season.own()).collect::<Vec<_>>();
+    assert_eq!(rivals(&season), first.iter().copied().filter(|seat| *seat != 5).map(|seat| if seat == 10 { 5 } else { seat }).collect::<Vec<_>>());
+}

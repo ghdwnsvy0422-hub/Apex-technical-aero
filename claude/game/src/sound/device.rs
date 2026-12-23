@@ -10,6 +10,7 @@ use std::time::Duration;
 const BLOCK: usize = 256;
 const CHECK: Duration = Duration::from_millis(250);
 const REOPEN: Duration = Duration::from_secs(2);
+const RARELY: Duration = Duration::from_secs(15);
 const MOST_REOPENS: u32 = 5;
 
 pub fn start(shared: Arc<Shared>, ended: Receiver<()>) {
@@ -35,13 +36,12 @@ fn keep(shared: &Arc<Shared>, ended: &Receiver<()>) {
             }
             Err(error) => {
                 failures += 1;
-                if !heard || failures > MOST_REOPENS {
+                if !heard && failures == 1 || failures == MOST_REOPENS {
                     eprintln!("소리 장치를 열 수 없어 소리 없이 진행합니다: {error}");
-                    return;
                 }
             }
         }
-        if ended.recv_timeout(REOPEN) == Err(RecvTimeoutError::Disconnected) {
+        if ended.recv_timeout(if !heard || failures > MOST_REOPENS { RARELY } else { REOPEN }) == Err(RecvTimeoutError::Disconnected) {
             return;
         }
     }

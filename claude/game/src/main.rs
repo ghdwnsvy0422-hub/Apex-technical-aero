@@ -33,9 +33,10 @@ use apex::track::Track;
 use apex::window::{run, Launch};
 use apex::world::World;
 use glam::{Vec2, Vec3};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wgpu::*;
 
+const HANDOVER: Duration = Duration::from_secs(8);
 const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Clone)]
@@ -559,7 +560,7 @@ fn check(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn start(options: &Options) -> Result<(), String> {
+fn start(options: &Options, proving: bool) -> Result<(), String> {
     if let Some(name) = &options.check {
         return check(name);
     }
@@ -576,6 +577,8 @@ fn start(options: &Options) -> Result<(), String> {
             autopilot: options.autopilot,
             trace: options.trace,
             drop_device: options.drop_device,
+            proving,
+            cast: Vec::new(),
             pads: options.pads.clone(),
             effects: Effects::without(&options.without)?,
             track: options.circuit.as_deref().map(Track::named).transpose()?,
@@ -589,14 +592,23 @@ fn start(options: &Options) -> Result<(), String> {
 }
 
 fn main() {
-    if let Some(folder) = update::folder() {
-        if update::begin(&folder) == Begin::Again && update::again().is_ok() {
-            return;
-        }
+    let store = Store::open();
+    let quiet = std::env::args().any(|asked| asked.starts_with("--shot=") || asked.starts_with("--tour="));
+    let running = if quiet { Ok(None) } else { store.claim(HANDOVER) };
+    if !quiet && matches!(running, Ok(None)) {
+        desktop::alarm("게임이 이미 켜져 있습니다. 켜진 창을 닫은 뒤에 다시 켜 주세요.");
+        return;
     }
-    desktop::begin(Store::open().folder());
+    let begun = update::folder().map_or(Begin::Go, |folder| update::begin(&folder));
+    if begun == Begin::Again && update::again().is_ok() {
+        return;
+    }
+    desktop::begin(store.folder());
+    if let Err(error) = &running {
+        eprintln!("{error}");
+    }
     let options = read(defaults(), std::env::args().skip(1));
-    if let Err(error) = start(&options) {
+    if let Err(error) = start(&options, begun == Begin::Prove) {
         desktop::alarm(&error);
         std::process::exit(1);
     }

@@ -64,6 +64,10 @@ impl Flow {
         true
     }
 
+    pub fn is_held(&self) -> bool {
+        self.held.is_some()
+    }
+
     pub fn hurry(&mut self) -> Option<Press> {
         let held = self.held.take()?;
         self.struck = None;

@@ -269,3 +269,18 @@ fn a_changed_value_and_a_new_focus_give_a_short_jolt() {
     flow.advance(&menu, SIZE, FRAME);
     assert!(flow.jolt() > 0.6);
 }
+
+#[test]
+fn a_press_on_its_way_is_known_until_it_lands() {
+    let mut menu = menu(Page::Main);
+    menu.point(Item::Settings);
+    let mut flow = Flow::default();
+    run(&mut flow, &menu, 1.0);
+    assert!(!flow.is_held());
+    assert!(flow.hold(&menu, SIZE, Press::Accept));
+    assert!(flow.is_held());
+    while flow.advance(&menu, SIZE, FRAME).is_none() {
+        assert!(flow.is_held());
+    }
+    assert!(!flow.is_held());
+}

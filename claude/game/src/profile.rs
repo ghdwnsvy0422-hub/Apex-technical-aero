@@ -43,6 +43,8 @@ pub struct Profile {
     pub staked: Option<Stake>,
     pub drawn: Option<String>,
     pub championship: Option<Championship>,
+    #[serde(skip)]
+    pub unread: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -62,6 +64,7 @@ pub struct Outcome {
     pub laps: u32,
     pub beaten: Option<bool>,
     pub pace: Option<f32>,
+    pub carried: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -121,13 +124,19 @@ impl Summary {
 
 impl Profile {
     pub fn load(store: &Store) -> Profile {
-        store.mended(FILE).unwrap_or_else(|error| {
-            eprintln!("기록을 읽을 수 없어 새로 시작합니다: {error}");
-            None
-        }).unwrap_or_default()
+        match store.mended(FILE) {
+            Ok(known) => known.unwrap_or_default(),
+            Err(error) => {
+                eprintln!("기록을 읽을 수 없어 새로 시작합니다: {error}");
+                Profile { unread: store.folder().join(FILE).exists(), ..Default::default() }
+            }
+        }
     }
 
     pub fn save(&self, store: &Store) -> Result<(), String> {
+        if self.unread {
+            return Err("기록 파일을 읽지 못해 덮어쓰지 않습니다".into());
+        }
         store.save(FILE, self)
     }
 
@@ -180,7 +189,7 @@ impl Profile {
 
     pub fn settle(&mut self) -> Option<f32> {
         let Stake { circuit, level, of } = self.staked.take()?;
-        self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None, pace: None }, true)
+        self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None, pace: None, carried: false }, true)
     }
 
     pub fn reward(outcome: &Outcome, ranked: bool) -> u32 {
@@ -219,10 +228,13 @@ impl Profile {
         if ranked {
             (self.staked, self.drawn) = (None, None);
         }
-        self.wins += (outcome.place == 1) as u32;
-        self.podiums += (outcome.place <= 3) as u32;
         let record = self.circuits.entry(outcome.circuit.clone()).or_default();
         record.races += 1;
+        if outcome.carried {
+            return ranked.then_some(0.0);
+        }
+        self.wins += (outcome.place == 1) as u32;
+        self.podiums += (outcome.place <= 3) as u32;
         record.place = Some(record.place.map_or(outcome.place, |best| best.min(outcome.place)));
         if let Some(best) = outcome.best {
             self.lap(&outcome.circuit, best);

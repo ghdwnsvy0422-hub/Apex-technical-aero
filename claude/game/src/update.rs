@@ -17,6 +17,7 @@ const TRIES: u32 = 3;
 const NEWS: &str = "news.json";
 const NEWS_SIZE: u64 = 1 << 20;
 const EVERY: Duration = Duration::from_secs(600);
+const LONGEST: Duration = Duration::from_secs(1800);
 const PATIENCE: Duration = Duration::from_secs(15);
 const PLACES: [&str; 2] = [
     "https://raw.githubusercontent.com/ghdwnsvy0422-hub/Apex-technical-aero/claude/brave-ritchie-ll94f8/claude/update/",
@@ -59,6 +60,7 @@ struct Trial {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Begin {
     Go,
+    Prove,
     Again,
 }
 
@@ -172,10 +174,10 @@ fn apply(folder: &Path, news: &News, own: Parts) -> Result<(), String> {
         shift(&folder.join(FRESH).join(&part.path), &place)
     });
     let list = Parts { number: news.number, refused: 0, parts: news.parts.iter().map(|part| Part { pack: None, ..part.clone() }).collect() };
-    moved.and_then(|_| list.keep(folder)).inspect_err(|_| restore(folder, &trial))
+    moved.and_then(|_| list.keep(folder)).inspect_err(|_| restore(folder, &trial, trial.before.refused))
 }
 
-fn restore(folder: &Path, trial: &Trial) {
+fn restore(folder: &Path, trial: &Trial, refused: u64) {
     let aside = folder.join(FRESH);
     let _ = fs::remove_dir_all(&aside);
     for path in trial.changed.iter().filter(|path| inside(path)) {
@@ -188,7 +190,7 @@ fn restore(folder: &Path, trial: &Trial) {
             let _ = shift(&old, &place).inspect_err(|error| eprintln!("{error}"));
         }
     }
-    let _ = Parts { refused: trial.number, ..trial.before.clone() }.keep(folder).inspect_err(|error| eprintln!("{error}"));
+    let _ = Parts { refused, ..trial.before.clone() }.keep(folder).inspect_err(|error| eprintln!("{error}"));
     let _ = fs::remove_file(folder.join(TRIAL));
 }
 
@@ -208,11 +210,11 @@ pub fn begin(folder: &Path) -> Begin {
     trial.starts += 1;
     if trial.starts > TRIES {
         eprintln!("version {} never came up, going back to {}", trial.number, trial.before.number);
-        restore(folder, &trial);
+        restore(folder, &trial, trial.number);
         return Begin::Again;
     }
     let _ = write(&folder.join(TRIAL), &trial).inspect_err(|error| eprintln!("{error}"));
-    Begin::Go
+    Begin::Prove
 }
 
 pub fn settle(folder: &Path) {
@@ -239,7 +241,7 @@ fn ask(agent: &ureq::Agent, place: &str, name: &str) -> Result<Box<dyn Read>, St
 
 fn look(folder: &Path, told: &mut dyn FnMut(f32)) -> Result<bool, String> {
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-    let agent = ureq::Agent::new_with_config(ureq::Agent::config_builder().tls_config(tls).timeout_connect(Some(PATIENCE)).timeout_recv_response(Some(PATIENCE)).build());
+    let agent = ureq::Agent::new_with_config(ureq::Agent::config_builder().tls_config(tls).timeout_connect(Some(PATIENCE)).timeout_recv_response(Some(PATIENCE)).timeout_recv_body(Some(LONGEST)).build());
     let own = std::env::var("APEX_UPDATES").ok();
     let places = own.as_deref().map_or(PLACES.to_vec(), |place| vec![place]);
     let mut last = String::new();

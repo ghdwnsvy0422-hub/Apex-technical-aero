@@ -144,3 +144,58 @@ fn the_dashes_stay_where_they_are_on_the_road() {
     let next = guide(&track, &ladder, 101.0, 40.0);
     assert!(next.iter().filter(|m| first.iter().any(|old| old.from == m.from)).count() > next.len() - 3);
 }
+
+#[test]
+fn full_aids_keep_a_driver_who_only_holds_the_throttle_inside_the_track_limits() {
+    std::thread::scope(|scope| {
+        for name in ["monaco", "singapore", "spielberg"] {
+            scope.spawn(move || {
+                let mut game = apex::game::Game::on(Track::named(name).unwrap(), None);
+                game.set_aids(Aids::all());
+                game.line_up(1, 60.0, 3, 5);
+                let mut told = String::new();
+                for _ in 0..60 * 420 {
+                    game.advance(Controls { throttle: 1.0, device: Device::Keys, ..Default::default() }, 1.0 / 60.0);
+                    let race = game.race.as_ref().unwrap();
+                    let own = &race.racers[0];
+                    let note = format!("{} {} {:.0?}", own.conduct.warnings, own.rescues, own.conduct.penalty);
+                    if note != told {
+                        println!("{name} lap {} s {:.0} d {:.1} speed {:.0}: {note}", game.timer.lap, own.s, own.d, own.car.velocity.length());
+                        told = note;
+                    }
+                    if race.phase() == apex::race::Phase::Over {
+                        break;
+                    }
+                }
+                let own = &game.race.as_ref().unwrap().racers[0];
+                assert!(own.finish.is_some(), "{name} never finished");
+                assert_eq!((own.conduct.warnings, own.rescues, own.conduct.penalty), (0, 0, 0.0), "{name}");
+            });
+        }
+    });
+}
+
+#[test]
+fn full_aids_take_the_car_through_the_pit_stop_the_rules_ask_for() {
+    std::thread::scope(|scope| {
+        for name in ["monaco", "spielberg"] {
+            scope.spawn(move || {
+                let mut game = apex::game::Game::on(Track::named(name).unwrap(), None);
+                game.set_aids(Aids::all());
+                game.line_up(6, 60.0, 5, 5);
+                for _ in 0..60 * 700 {
+                    game.advance(Controls { throttle: 1.0, device: Device::Keys, ..Default::default() }, 1.0 / 60.0);
+                    if game.race.as_ref().unwrap().phase() == apex::race::Phase::Over {
+                        break;
+                    }
+                }
+                let race = game.race.as_ref().unwrap();
+                let own = &race.racers[race.player.unwrap()];
+                println!("{name} stops {} used {:?} finish {:?} {:?} rescues {}", own.stops, own.used, own.finish, own.conduct, own.rescues);
+                assert!(own.finish.is_some(), "{name} never finished");
+                assert_eq!((own.stops, own.conduct.penalty), (1, 0.0), "{name}");
+                assert_ne!(own.used[0], own.used[1], "{name}");
+            });
+        }
+    });
+}

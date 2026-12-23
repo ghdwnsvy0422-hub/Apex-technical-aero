@@ -53,7 +53,7 @@ fn raced() -> Profile {
     let mut profile = Profile::default();
     for (id, _) in BUNDLED {
         for place in [21, 22] {
-            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true), pace: None }, true);
+            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true), pace: None, carried: false }, true);
         }
     }
     profile.rating.value = 2088.0;
@@ -292,6 +292,15 @@ fn a_held_direction_repeats_after_a_pause() {
     assert_eq!(fired(Some(Press::Left), 0.35), 0);
     assert_eq!(fired(None, 2.0), 0);
     assert_eq!(fired(Some(Press::Accept), 2.0), 0);
+}
+
+#[test]
+fn a_pedal_that_is_still_down_when_the_menu_opens_does_not_move_it() {
+    let mut repeat = Repeat::default();
+    repeat.rest(Some(Press::Up));
+    assert!((0..300).all(|_| repeat.advance(Some(Press::Up), 0.01).is_none()));
+    assert!(repeat.advance(None, 0.01).is_none());
+    assert!((0..100).any(|_| repeat.advance(Some(Press::Up), 0.01).is_some()));
 }
 
 #[test]
@@ -863,4 +872,23 @@ fn a_new_version_heard_of_deep_in_the_menu_leaves_the_place_alone() {
     menu.point(Item::Sound);
     menu.offer_renewal();
     assert_eq!((menu.page(), menu.item()), (Some(Page::Settings), Some(Item::Sound)));
+}
+
+#[test]
+fn a_new_season_is_founded_with_the_seat_on_the_screen() {
+    let mut menu = Menu::new(Settings { team: 0, driver: 0, ..Settings::default() });
+    let running = Championship::new(3, 1, 8, 5, Default::default());
+    menu.follow(Some(&running));
+    menu.show_season();
+    menu.point(Item::Fresh);
+    menu.press(Press::Accept);
+    assert_eq!((menu.page(), menu.seat()), (Some(Page::Founding), (3, 1)));
+    menu.point(Item::Team);
+    menu.press(Press::Right);
+    menu.press(Press::Right);
+    assert_eq!(menu.seat(), (5, 1));
+    let founded = menu.found();
+    assert_eq!((founded.team, founded.driver), (5, 1));
+    menu.press(Press::Back);
+    assert_eq!((menu.page(), menu.seat()), (Some(Page::Season), (3, 1)), "going back leaves the running season as it was");
 }

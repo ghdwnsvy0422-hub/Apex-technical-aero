@@ -115,3 +115,41 @@ fn switching_it_on_in_a_race_is_too_quick_to_notice() {
     assert!(game.is_driven());
     assert!(quickest < 0.05, "{quickest} s");
 }
+
+#[test]
+fn a_lap_it_drove_is_never_the_players_even_when_handed_back_before_the_line() {
+    let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+    game.level = 70.0;
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    let step = |game: &mut Game| game.advance(Controls::default(), 1.0 / 60.0);
+    while game.timer.lap < 2 {
+        step(&mut game);
+    }
+    while game.track.locate(game.car.position.x, game.car.position.z, None).s < game.track.length * 0.97 {
+        step(&mut game);
+    }
+    game.set_aids(Aids { auto: false, ..Aids::default() });
+    assert_eq!(game.fresh_best(), None);
+    let lap = game.timer.lap;
+    for _ in 0..60 * 20 {
+        step(&mut game);
+        assert_eq!(game.fresh_best(), None);
+        assert!(game.fresh_reference().is_none());
+    }
+    assert!(game.timer.lap > lap, "it rolled over the line");
+}
+
+#[test]
+fn it_plans_again_when_the_tyre_is_changed_on_the_grid() {
+    for turns in 1..4 {
+        let mut game = driven("spielberg", Setup::default(), 6, 5);
+        game.proceed();
+        assert_eq!(game.race.as_ref().unwrap().phase(), Phase::Grid);
+        for _ in 0..turns {
+            game.call_pit();
+        }
+        let race = game.race.as_ref().unwrap();
+        let own = &race.racers[race.player.unwrap()];
+        assert!(own.plan.iter().any(|(_, next)| *next != own.car.tyres.compound), "{:?} then {:?}", own.car.tyres.compound, own.plan);
+    }
+}

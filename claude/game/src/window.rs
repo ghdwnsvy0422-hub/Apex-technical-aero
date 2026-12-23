@@ -1,6 +1,6 @@
 use crate::canvas::Canvas;
 use crate::care::{fitting, Start};
-use crate::championship::{Left, Championship, Terms};
+use crate::championship::{Left, Championship};
 use crate::course::Course;
 use crate::desktop;
 use crate::driver::autopilot;
@@ -68,6 +68,7 @@ const CALM_SECONDS: f32 = 0.35;
 const HELP_SECONDS: f32 = 6.0;
 const DRIVEN: &str = "자동 운전으로 달립니다. Esc를 누르면 끌 수 있습니다.";
 const RIVALS: usize = 7;
+const LONGEST_HUSH: f32 = 12.0;
 const RESULT_SECONDS: f32 = 6.0;
 const STEADY_FRAMES: u32 = 60;
 const MOST_FAILURES: u32 = 3;
@@ -87,6 +88,8 @@ pub struct Launch {
     pub track: Option<Track>,
     pub asked: Asked,
     pub menu: Option<Page>,
+    pub proving: bool,
+    pub cast: Vec<usize>,
 }
 
 impl Launch {
@@ -103,6 +106,7 @@ impl Launch {
         game.field = chosen.field as f32;
         game.free = mode == Mode::Race;
         game.formed = mode == Mode::Season;
+        game.cast = if game.formed { self.cast.clone() } else { Vec::new() };
         (game.pit_key, game.reset_key) = (chosen.keys.name(Action::Pit), chosen.keys.name(Action::Reset));
         if !mode.is_alone() && self.start.is_none() {
             let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
@@ -193,6 +197,8 @@ struct App {
     again: bool,
     news: Option<Receiver<Word>>,
     dawn: Option<Receiver<Result<(Time, Sky), String>>>,
+    called: Option<String>,
+    hushed: f32,
     renderer: Option<Renderer>,
     last: Instant,
     rate: Rate,
@@ -275,6 +281,8 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         again: false,
         news: None,
         dawn: None,
+        called: None,
+        hushed: 0.0,
         renderer: None,
         last: Instant::now(),
         rate: Rate { since: Instant::now(), frames: 0, shown: None },
@@ -291,15 +299,9 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     events.run_app(&mut app).map_err(|e| e.to_string())?;
     if app.error.is_none() {
         app.care.settle(&app.store);
-        settle_version();
+        app.settle_version();
     }
     app.error.map_or(Ok(()), Err)
-}
-
-fn settle_version() {
-    if let Some(folder) = update::folder() {
-        update::settle(&folder);
-    }
 }
 
 impl Rate {
@@ -521,11 +523,17 @@ impl App {
             self.go_to(mode);
             self.show_cursor();
         }
+        self.call_tune();
+        if self.renderer.is_some() && self.is_tuning_up() {
+            self.hushed += dt;
+        }
         self.introduce();
         self.sound.score(score(self.menu.page(), self.game.race.as_ref().map(|race| race.phase()), self.opening.as_ref().filter(|opening| !opening.is_skipped()).map(Opening::tune)));
         let mut push = Push::default();
-        let held = self.clicked.or_else(|| self.keyboard.direction()).or_else(|| self.devices.direction()).filter(|_| self.menu.is_open());
-        if let Some(press) = self.repeat.advance(held, dt) {
+        let held = self.clicked.or_else(|| self.keyboard.direction()).or_else(|| self.devices.direction());
+        if !self.menu.is_open() {
+            self.repeat.rest(held);
+        } else if let Some(press) = self.repeat.advance(held, dt) {
             self.press(press);
         }
         if self.menu.is_open() {
@@ -563,6 +571,29 @@ impl App {
         self.paint()
     }
 
+    fn settle_version(&self) {
+        if let Some(folder) = update::folder().filter(|_| self.launch.proving) {
+            update::settle(&folder);
+        }
+    }
+
+    fn wrap_up(&mut self) {
+        if self.game.settle() {
+            self.tally();
+        }
+    }
+
+    fn call_tune(&mut self) {
+        let id = &self.game.track.id;
+        if !self.due || !self.menu.settings.opening || self.called.as_ref() == Some(id) {
+            return;
+        }
+        (self.called, self.hushed) = (Some(id.clone()), 0.0);
+        if let Some(tune) = Tune::opening(id).filter(|tune| !tune.is_ready()) {
+            thread::spawn(move || tune.load().inspect_err(|error| eprintln!("{error}")));
+        }
+    }
+
     fn hear_news(&mut self) {
         let words: Vec<Word> = self.news.iter().flat_map(|news| news.try_iter()).collect();
         for word in words {
@@ -581,7 +612,7 @@ impl App {
 
     fn is_tuning_up(&self) -> bool {
         let lined = self.game.race.as_ref().is_some_and(|race| race.kind == Kind::Race && race.phase() == Phase::Grid);
-        self.due && lined && self.menu.settings.opening && Tune::opening(&self.game.track.id).is_some_and(|tune| !tune.is_ready())
+        self.hushed < LONGEST_HUSH && self.due && lined && self.menu.settings.opening && Tune::opening(&self.game.track.id).is_some_and(|tune| !tune.is_ready())
     }
 
     fn introduce(&mut self) {
@@ -590,7 +621,7 @@ impl App {
         }
         if let Some(opening) = Opening::new(&self.game) {
             self.due = false;
-            self.opening = Some(opening).filter(|_| self.menu.settings.opening);
+            self.opening = Some(opening).filter(|opening| self.menu.settings.opening && opening.tune().is_ready());
         }
     }
 
@@ -601,10 +632,12 @@ impl App {
         if self.renderer.is_none() {
             thread::sleep(Duration::from_millis(15));
         }
-        if let (Some(renderer), Some(made)) = (&mut self.renderer, self.dawn.as_ref().and_then(|made| made.try_recv().ok())) {
-            let (time, sky) = made?;
-            renderer.set_sky(&time, sky);
-            self.dawn = None;
+        if let Some(renderer) = &mut self.renderer {
+            if let Some(made) = self.dawn.as_ref().and_then(|made| made.try_recv().ok()) {
+                let (time, sky) = made?;
+                renderer.set_sky(&time, sky);
+                self.dawn = None;
+            }
         }
         let Some(frame) = screen.frame()? else { return Ok(()) };
         let target = frame.texture.create_view(&Default::default());
@@ -724,7 +757,7 @@ impl App {
             self.failures = 0;
             self.care.settle(&self.store);
             if self.steady == STEADY_FRAMES + 1 {
-                settle_version();
+                self.settle_version();
             }
         }
         if self.launch.trace {
@@ -825,8 +858,7 @@ impl App {
             }
             Some(Act::Match) => self.find_match(),
             Some(Act::Found) => {
-                let chosen = &self.menu.settings;
-                self.profile.championship = Some(Championship::new(chosen.team, chosen.driver, chosen.cars, chosen.rounds, Terms { level: chosen.level, share: chosen.distance }));
+                self.profile.championship = Some(self.menu.found());
                 self.keep_profile();
                 self.menu.follow(self.profile.championship.as_ref());
                 self.menu.show_season();
@@ -886,6 +918,9 @@ impl App {
     }
 
     fn collect(&mut self) {
+        if self.profile.unread {
+            self.menu.tell("기록 파일을 읽지 못해 이번에는 기록을 저장하지 않습니다. 게임을 껐다가 다시 켜 주세요.".into());
+        }
         match self.profile.championship.as_mut().and_then(Championship::resume) {
             Some(Left::Tries(left)) => {
                 self.settle_season();
@@ -915,7 +950,7 @@ impl App {
     }
 
     fn raced(&self) -> Settings {
-        Settings { team: self.game.team, driver: self.game.driver, tyre: self.game.tyre, ..self.menu.settings.clone() }
+        Settings { team: self.game.team, driver: self.game.driver, tyre: self.game.tyre, laps: self.menu.settings.laps.min(self.menu.circuit().laps), ..self.menu.settings.clone() }
     }
 
     fn forget(&mut self) {
@@ -963,6 +998,7 @@ impl App {
             self.menu.tell(WITHHELD.into());
             return;
         }
+        self.wrap_up();
         self.forget();
         self.lifted = 0.0;
         let mut agreed = self.agreed(mode);
@@ -975,6 +1011,7 @@ impl App {
                 }
                 self.launch.view = self.game.view;
                 self.launch.start = None;
+                self.launch.cast = self.profile.championship.as_ref().and_then(Championship::field).unwrap_or_default();
                 self.game = self.launch.game(track, &agreed, mode);
                 self.recall();
                 if mode == Mode::Ranked {
@@ -986,9 +1023,8 @@ impl App {
                     self.keep_profile();
                 }
                 self.due = !matches!(mode, Mode::School(_));
-                if let Some(tune) = Tune::opening(&self.game.track.id).filter(|_| self.due && self.menu.settings.opening) {
-                    thread::spawn(move || tune.load().inspect_err(|error| eprintln!("{error}")));
-                }
+                self.called = None;
+                self.call_tune();
                 self.lesson = if let Mode::School(number) = mode { Some(Lesson::new(number)) } else { None };
                 self.light();
                 if !same {
@@ -1219,9 +1255,9 @@ impl App {
         }
         let ranked = self.menu.mode() == Mode::Ranked;
         match command {
-            Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if ranked => self.say("경쟁전에서는 쓸 수 없습니다"),
-            Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if self.menu.mode() == Mode::Season && self.game.race.is_some() => self.say("시즌에서는 쓸 수 없습니다"),
-            Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if self.lesson.is_some() => self.say("연습 중에는 쓸 수 없습니다"),
+            Command::NextTrack | Command::NewRace | Command::NextTime | Command::Easier | Command::Harder if ranked => self.say("경쟁전에서는 쓸 수 없습니다"),
+            Command::NextTrack | Command::NewRace | Command::NextTime | Command::Easier | Command::Harder if self.menu.mode() == Mode::Season && self.game.race.is_some() => self.say("시즌에서는 쓸 수 없습니다"),
+            Command::NextTrack | Command::NewRace | Command::NextTime | Command::Easier | Command::Harder if self.lesson.is_some() => self.say("연습 중에는 쓸 수 없습니다"),
             Command::NextTrack | Command::NewRace if self.is_racing() && !self.confirm.agrees(command, self.waited) => {
                 self.say(if command == Command::NewRace { "한 번 더 누르면 이 레이스를 버리고 새로 시작합니다" } else { "한 번 더 누르면 이 레이스를 버리고 서킷을 바꿉니다" });
             }
@@ -1240,6 +1276,7 @@ impl App {
                 Ok(track) => {
                     self.launch.view = self.game.view;
                     self.launch.start = None;
+                    self.wrap_up();
                     self.menu.settings.circuit = track.id.clone();
                     self.game = self.launch.game(track, &self.raced(), self.menu.mode());
                     self.recall();
@@ -1250,6 +1287,7 @@ impl App {
                 Err(reason) => eprintln!("{reason}"),
             },
             Command::NewRace => {
+                self.wrap_up();
                 self.game.restart();
                 self.forget();
             }
@@ -1367,6 +1405,7 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
+                self.wrap_up();
                 self.withdraw();
                 events.exit();
             }
@@ -1420,13 +1459,16 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Vec2::new(position.x as f32, position.y as f32);
-                if let Some((item, _)) = self.under_cursor().filter(|_| self.clicked.is_none()) {
+                if let Some((item, _)) = self.under_cursor().filter(|_| self.clicked.is_none() && !self.flow.is_held()) {
                     self.menu.point(item);
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.clicked = None,
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 self.pass_over();
+                if let Some(held) = self.flow.hurry() {
+                    self.carry(held);
+                }
                 if let Some((item, press)) = self.under_cursor() {
                     self.menu.point(item);
                     if let Some(press) = press {

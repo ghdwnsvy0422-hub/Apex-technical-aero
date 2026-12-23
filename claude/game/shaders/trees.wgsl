@@ -63,7 +63,7 @@ fn leaf_surface(colour: vec3f, normal: vec3f, open: f32) -> Surface {
   s.albedo = colour;
   s.roughness = 0.62;
   s.translucency = 0.60;
-  s.emission = colour * vec3f(1.0, 0.82, 0.60) * frame.lens.w * 0.14;
+  s.emission = colour * vec3f(1.0, 0.82, 0.60) * frame.lens.w * 0.045;
   s.occlusion = open;
   s.coat_normal = normal;
   return s;

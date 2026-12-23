@@ -11,7 +11,7 @@ fn rich(credits: u32) -> Profile {
 }
 
 fn outcome(place: usize) -> Outcome {
-    Outcome { circuit: "monza".into(), place, of: 8, best: None, level: 60.0, laps: 5, beaten: None, pace: None }
+    Outcome { circuit: "monza".into(), place, of: 8, best: None, level: 60.0, laps: 5, beaten: None, pace: None, carried: false }
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn a_test_payment_fills_the_wallet_once_a_day() {
 
 #[test]
 fn a_good_result_never_costs_rating() {
-    let level = |pace| Outcome { circuit: "monza".into(), place: 1, of: 20, best: None, laps: 10, level: 45.0, beaten: None, pace: Some(pace) };
+    let level = |pace| Outcome { circuit: "monza".into(), place: 1, of: 20, best: None, laps: 10, level: 45.0, beaten: None, pace: Some(pace), carried: false };
     for races in 0..4 {
         let mut profile = Profile::default();
         profile.rating.races = races;
@@ -188,4 +188,33 @@ fn a_good_result_never_costs_rating() {
     }
     let mut last = Profile::default();
     assert!(last.finish(&Outcome { place: 20, ..level(5.0) }, true).unwrap() < -150.0);
+}
+
+#[test]
+fn a_race_driven_by_the_autopilot_pays_but_proves_nothing() {
+    let mut profile = Profile::default();
+    let (credits, rating) = (profile.wallet.credits, profile.rating.value);
+    assert_eq!(profile.finish(&Outcome { carried: true, ..outcome(1) }, true), Some(0.0));
+    assert_eq!((profile.wins, profile.podiums, profile.rating.value), (0, 0, rating));
+    assert!(profile.wallet.credits > credits);
+    profile.finish(&outcome(1), true);
+    assert_eq!((profile.wins, profile.podiums), (1, 1));
+    assert!(profile.rating.value > rating);
+}
+
+#[test]
+fn records_that_could_not_be_read_are_not_written_over() {
+    let folder = std::env::temp_dir().join(format!("apex unread {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let store = Store::at(folder.clone());
+    std::fs::create_dir_all(folder.join("profile.json")).unwrap();
+    let profile = Profile::load(&store);
+    assert!(profile.unread);
+    std::fs::remove_dir(folder.join("profile.json")).unwrap();
+    store.save("profile.json", &serde_json::json!({ "wins": 7 })).unwrap();
+    assert!(profile.save(&store).is_err());
+    assert_eq!(Profile::load(&store).wins, 7);
+    std::fs::write(folder.join("profile.json"), "{ broken").unwrap();
+    let fresh = Profile::load(&store);
+    assert!(!fresh.unread && fresh.save(&store).is_ok());
 }

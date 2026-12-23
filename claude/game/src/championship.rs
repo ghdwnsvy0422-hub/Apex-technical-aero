@@ -77,6 +77,12 @@ impl Championship {
         }
     }
 
+    pub fn field(&self) -> Option<Vec<usize>> {
+        let mut field = self.rounds.last()?.order.clone();
+        field.sort();
+        Some(field).filter(|field| field.len() == self.cars && field.contains(&self.own()))
+    }
+
     pub fn done(&self) -> usize {
         self.rounds.len()
     }

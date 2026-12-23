@@ -108,3 +108,18 @@ fn the_message_shows_where_it_broke() {
     let shown = desktop::message("멈췄습니다", Some(&path));
     assert!(shown.contains("line 39") && shown.contains("line 36") && !shown.contains("line 20"), "{shown}");
 }
+
+#[test]
+fn only_one_copy_of_the_game_runs_at_a_time() {
+    let store = store("single");
+    let first = store.claim(std::time::Duration::ZERO).unwrap();
+    assert!(first.is_some());
+    assert!(store.claim(std::time::Duration::from_millis(50)).unwrap().is_none());
+    let waited = std::thread::scope(|scope| {
+        let second = scope.spawn(|| store.claim(std::time::Duration::from_secs(5)).unwrap().is_some());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(first);
+        second.join().unwrap()
+    });
+    assert!(waited, "a copy that takes over from another waits for it to close");
+}

@@ -81,7 +81,7 @@ fn sectors_are_compared_with_the_others() {
 }
 
 fn outcome(place: usize) -> Outcome {
-    Outcome { circuit: "monza".into(), place, of: 8, best: Some(84.0 + place as f32), level: 60.0, laps: 5, beaten: None, pace: None }
+    Outcome { circuit: "monza".into(), place, of: 8, best: Some(84.0 + place as f32), level: 60.0, laps: 5, beaten: None, pace: None, carried: false }
 }
 
 #[test]
