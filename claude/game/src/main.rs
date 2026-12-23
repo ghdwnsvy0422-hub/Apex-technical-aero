@@ -515,6 +515,9 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             if !staged {
                 cars.extend(renderer.parked(&cars, camera.eye));
             }
+            if pass == 0 {
+                renderer.load_bodies(&cars);
+            }
             let guide = game.guide();
             renderer.hud.display(&game.car, &game.timer);
             renderer.hud.clear();
