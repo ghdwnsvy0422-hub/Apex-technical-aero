@@ -150,8 +150,8 @@ fn release(c: vec3f) -> vec3f {
   return s / max(1.0 - luminance(s), 0.002) / post.look.y;
 }
 
-fn sharp_earlier(uv: vec2f) -> vec3f {
-  let size = vec2f(textureDimensions(earlier));
+fn crisp(source: texture_2d<f32>, uv: vec2f) -> vec3f {
+  let size = vec2f(textureDimensions(source));
   let place = uv * size;
   let centre = floor(place - 0.5) + 0.5;
   let f = place - centre;
@@ -163,11 +163,11 @@ fn sharp_earlier(uv: vec2f) -> vec3f {
   let p0 = (centre - 1.0) / size;
   let p12 = (centre + w2 / w12) / size;
   let p3 = (centre + 2.0) / size;
-  var total = textureSampleLevel(earlier, smooth_sampler, p12, 0.0).rgb * w12.x * w12.y;
-  total += textureSampleLevel(earlier, smooth_sampler, vec2f(p0.x, p12.y), 0.0).rgb * w0.x * w12.y;
-  total += textureSampleLevel(earlier, smooth_sampler, vec2f(p3.x, p12.y), 0.0).rgb * w3.x * w12.y;
-  total += textureSampleLevel(earlier, smooth_sampler, vec2f(p12.x, p0.y), 0.0).rgb * w12.x * w0.y;
-  total += textureSampleLevel(earlier, smooth_sampler, vec2f(p12.x, p3.y), 0.0).rgb * w12.x * w3.y;
+  var total = textureSampleLevel(source, smooth_sampler, p12, 0.0).rgb * w12.x * w12.y;
+  total += textureSampleLevel(source, smooth_sampler, vec2f(p0.x, p12.y), 0.0).rgb * w0.x * w12.y;
+  total += textureSampleLevel(source, smooth_sampler, vec2f(p3.x, p12.y), 0.0).rgb * w3.x * w12.y;
+  total += textureSampleLevel(source, smooth_sampler, vec2f(p12.x, p0.y), 0.0).rgb * w12.x * w0.y;
+  total += textureSampleLevel(source, smooth_sampler, vec2f(p12.x, p3.y), 0.0).rgb * w12.x * w3.y;
   let weight = w12.x * w12.y + (w0.x + w3.x) * w12.y + w12.x * (w0.y + w3.y);
   return max(total / weight, vec3f(0.0));
 }
@@ -196,7 +196,7 @@ fn sharp_earlier(uv: vec2f) -> vec3f {
   let uv = in.uv - velocity;
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(own, 1.0); }
   let spread = sqrt(max(square - mean * mean, vec3f(0.0))) * 1.25 + vec3f(0.0015);
-  let before = squeeze(sharp_earlier(uv));
+  let before = squeeze(crisp(earlier, uv));
   let offset = before - mean;
   let over = max(max(abs(offset.x) / spread.x, abs(offset.y) / spread.y), abs(offset.z) / spread.z);
   let kept = mean + offset / max(over, 1.0);
@@ -384,10 +384,16 @@ fn ghosts(uv: vec2f) -> vec3f {
 @fragment fn compose_fragment(in: Screen) -> @location(0) vec4f {
   let t = 1.0 / vec2f(textureDimensions(first));
   let centred = in.uv - 0.5;
+  let stretched = fwidth(in.uv.x) * f32(textureDimensions(first).x) < 0.97;
+  let sides = array(exposed(in.uv + vec2f(t.x, 0.0)), exposed(in.uv - vec2f(t.x, 0.0)), exposed(in.uv + vec2f(0.0, t.y)), exposed(in.uv - vec2f(0.0, t.y)));
+  let around = (sides[0] + sides[1] + sides[2] + sides[3]) * 0.25;
   var colour = exposed(in.uv);
-  let around = (exposed(in.uv + vec2f(t.x, 0.0)) + exposed(in.uv - vec2f(t.x, 0.0)) + exposed(in.uv + vec2f(0.0, t.y)) + exposed(in.uv - vec2f(0.0, t.y))) * 0.25;
-  if (has(LENS)) {
-    let shift = centred * dot(centred, centred) * 0.0016;
+  let shift = select(vec2f(0.0), centred * dot(centred, centred) * 0.0016, has(LENS));
+  if (stretched) {
+    let low = min(colour, min(min(sides[0], sides[1]), min(sides[2], sides[3])));
+    let high = max(colour, max(max(sides[0], sides[1]), max(sides[2], sides[3])));
+    colour = clamp(vec3f(crisp(first, in.uv - shift).r, crisp(first, in.uv).g, crisp(first, in.uv + shift).b), low, high);
+  } else if (has(LENS)) {
     colour = vec3f(exposed(in.uv - shift).r, colour.g, exposed(in.uv + shift).b);
   }
   if (post.cut.y > 0.0) {
@@ -395,7 +401,7 @@ fn ghosts(uv: vec2f) -> vec3f {
     colour = vec3f(exposed(in.uv - push).r, colour.g, exposed(in.uv + push).b);
   }
   let limit = colour * 0.35 + 0.02;
-  colour = max(colour + clamp((colour - around) * select(0.28, 0.42, has(SMOOTH)), -limit, limit), vec3f(0.0));
+  colour = max(colour + clamp((colour - around) * select(select(0.28, 0.42, has(SMOOTH)), 0.75, stretched), -limit, limit), vec3f(0.0));
   if (has(BLOOM)) {
     let bloom = textureSampleLevel(second, smooth_sampler, in.uv, 0.0).rgb;
     colour = mix(colour, bloom / 6.0, 0.075);

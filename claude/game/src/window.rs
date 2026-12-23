@@ -13,7 +13,7 @@ use crate::feel::{Feel, Push};
 use crate::force::Force;
 use crate::lesson::Lesson;
 use crate::radio::Radio;
-use crate::scale::Governor;
+use crate::scale::{shutter, Governor};
 use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::opening::{Look, Opening, Still};
@@ -622,7 +622,7 @@ impl App {
                 guide: &guide,
                 dress: &game.dress,
                 time: game.time + self.opening.as_ref().map_or(0.0, |opening| opening.clock().min(opening.seconds())),
-                shutter: if staged { 0.0 } else if still.is_some() { 0.7 } else { 0.5 },
+                shutter: if staged { 0.0 } else if still.is_some() { 0.7 } else { shutter(self.menu.settings.blur, self.rate.shown.map_or(0.0, |rate| 1.0 / rate.max(1.0))) },
                 start_lights: game.race.as_ref().map_or(0.0, |race| (race.lights() > 0.0) as u8 as f32),
                 own: game.view == View::Cockpit && !staged && still.is_none(),
                 mirrors: matches!(game.view, View::Cockpit | View::Overhead) && !staged && still.is_none(),

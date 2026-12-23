@@ -34,6 +34,10 @@ pub fn autopilot(car: &Car, track: &Track) -> Controls {
     controls
 }
 
+pub fn steer_for(bend: f32, speed: f32) -> f32 {
+    (WHEELBASE * bend).atan() * (1.0 + speed * speed * UNDERSTEER) / steer_lock(speed)
+}
+
 pub fn steer_along(car: &Car, track: &Track, place: &Located, shift: f32) -> Controls {
     steer_towards(car, track, place, 0.0, |s| {
         let line = track.at(s).line;
@@ -55,7 +59,7 @@ pub fn steer_towards(car: &Car, track: &Track, place: &Located, close: f32, path
     let forward = car.forward();
     let right = forward.cross(Vec3::Y).normalize();
     let across = to_aim.normalize_or_zero().dot(right);
-    let pursuit = (2.0 * WHEELBASE * across / to_aim.length().max(1.0)).atan() * (1.0 + speed * speed * UNDERSTEER) / steer_lock(speed);
+    let pursuit = steer_for(2.0 * across / to_aim.length().max(1.0), speed);
     let wanted = 2.0 * across / to_aim.length().max(1.0) * speed;
     let slide = -car.spin.y - wanted;
     let astray = (place.d - path(s)).clamp(-3.0, 3.0);

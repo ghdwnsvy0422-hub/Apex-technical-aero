@@ -810,6 +810,15 @@ pub fn collide(a: &mut Car, b: &mut Car) -> f32 {
     closing
 }
 
+pub fn useful_steer(car: &Car) -> (f32, f32) {
+    let (forward, right) = (car.forward(), car.rotation * Vec3::X);
+    let along = car.velocity.dot(forward).max(1.0);
+    let across = car.velocity.dot(right) - car.spin.y * FRONT_AXLE_Z.abs();
+    let straight = (across / along).atan();
+    let lock = steer_lock(car.velocity.length());
+    ((straight - *PEAK_ANGLE) / lock, (straight + *PEAK_ANGLE) / lock)
+}
+
 pub fn steer_lock(speed: f32) -> f32 {
     MAX_STEER * (1.0 + (HIGH_SPEED_STEER - 1.0) * (speed / STEER_REFERENCE).min(1.0))
 }

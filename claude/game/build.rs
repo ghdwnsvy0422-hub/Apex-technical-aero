@@ -4,7 +4,7 @@ fn main() {
     let mut names: Vec<_> = std::fs::read_dir("cpp").unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_file()).collect();
     names.sort();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    names.push("src/mesh.rs".into());
+    names.extend(["src/mesh.rs", "src/detail.rs"].map(Into::into));
     names.iter().for_each(|name| std::fs::read(name).unwrap().hash(&mut hasher));
     println!("cargo:rustc-env=SHAPE_KEY={:016x}", hasher.finish());
     println!("cargo:rerun-if-changed=cpp");

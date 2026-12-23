@@ -288,7 +288,7 @@ impl Game {
     pub fn set_aids(&mut self, aids: Aids) {
         self.aids = aids;
         (self.car.aided, self.car.manual) = (aids.grip, !aids.gears);
-        if (aids.brake || aids.steer || aids.line) && self.ladder.is_none() {
+        if (aids.brake || aids.steer || aids.line || aids.keys) && self.ladder.is_none() {
             self.ladder = Some(self.race.as_ref().map_or_else(|| Arc::new(Ladder::new(&self.track)), |race| race.ladder.clone()));
         }
         if let Some(race) = &mut self.race {

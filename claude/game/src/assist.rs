@@ -1,6 +1,6 @@
-use crate::driver::steer_along;
+use crate::driver::{steer_along, steer_for, steer_towards};
 use crate::rival::Ladder;
-use crate::sim::{Car, Controls};
+use crate::sim::{useful_steer, Car, Controls, Device};
 use crate::skids::{Mark, Print};
 use crate::track::{mix, smoothstep, Track};
 use glam::Vec3;
@@ -12,6 +12,12 @@ const SPARE: (f32, f32) = (0.92, 1.06);
 const MARKED: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
 const EASING: f32 = 0.35;
+const FOLLOWING: f32 = 0.8;
+const SETTLED: (f32, f32) = (6.0, 14.0);
+const TYPED_TURN: f32 = 0.6;
+const TYPED_PULL: f32 = 8.0;
+const CALMING: f32 = 0.35;
+const SLIPPING: (f32, f32) = (0.05, 0.16);
 pub const GUIDES: usize = 96;
 const DASH: f32 = 2.6;
 const SPACING: f32 = 4.0;
@@ -28,31 +34,45 @@ pub struct Aids {
     pub grip: bool,
     pub line: bool,
     pub gears: bool,
+    pub keys: bool,
 }
 
 impl Default for Aids {
     fn default() -> Aids {
-        Aids { brake: false, steer: false, grip: true, line: false, gears: true }
+        Aids { brake: false, steer: false, grip: true, line: false, gears: true, keys: true }
     }
 }
 
 impl Aids {
     pub fn all() -> Aids {
-        Aids { brake: true, steer: true, grip: true, line: true, gears: true }
+        Aids { brake: true, steer: true, grip: true, line: true, gears: true, keys: true }
     }
 
     pub fn none() -> Aids {
-        Aids { brake: false, steer: false, grip: false, line: false, gears: false }
+        Aids { brake: false, steer: false, grip: false, line: false, gears: false, keys: false }
     }
 }
 
 pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Controls, limit: Option<f32>) -> Controls {
     let mut given = wanted;
-    if !aids.brake && !aids.steer {
+    let typed = aids.keys && wanted.device == Device::Keys;
+    if !aids.brake && !aids.steer && !typed {
         return given;
     }
     let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
     let speed = car.velocity.length();
+    if typed && speed > SETTLED.0 {
+        let along = steer_towards(car, track, &place, 0.0, |_| place.d.clamp(-track.half_width, track.half_width)).steer;
+        let (left, right) = useful_steer(car);
+        let bend = (TYPED_TURN / speed).min(TYPED_PULL / (speed * speed));
+        let sample = track.at(place.s + speed * 0.1);
+        let turning = -car.spin.y - (sample.curvature + wanted.steer * bend) * speed;
+        let eased = (along * FOLLOWING + wanted.steer * steer_for(bend, speed) - turning * CALMING).clamp(left.min(0.0), right.max(0.0)).clamp(-1.0, 1.0);
+        let facing = car.forward().dot(track.at(place.s).right.cross(Vec3::NEG_Y));
+        let sliding = car.wheels[2].slip_angle.abs().max(car.wheels[3].slip_angle.abs());
+        given.brake *= 1.0 - 0.8 * smoothstep(SLIPPING.0, SLIPPING.1, sliding);
+        given.steer = mix(wanted.steer, eased, smoothstep(SETTLED.0, SETTLED.1, speed) * smoothstep(0.35, 0.7, facing));
+    }
     if aids.steer && speed > 3.0 {
         let line = track.at(place.s).line;
         let shift = (place.d - line).clamp(-3.0, 3.0) * 0.8;

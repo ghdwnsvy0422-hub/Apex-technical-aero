@@ -1,5 +1,6 @@
 use crate::course::{Course, BUNDLED, SPACING};
 use crate::assist::Aids;
+use crate::scale::BLURS;
 use crate::championship::{Championship, LENGTHS, SHARES};
 use crate::cockpit::FIELD;
 use crate::input::{key_name, Action, Bound, Keys};
@@ -131,6 +132,7 @@ pub struct Settings {
     pub miles: bool,
     pub frames: bool,
     pub shake: bool,
+    pub blur: u32,
     pub opening: bool,
     pub detail: bool,
     pub full: bool,
@@ -171,6 +173,7 @@ impl Default for Settings {
             miles: false,
             frames: true,
             shake: true,
+            blur: 1,
             opening: true,
             detail: false,
             full: false,
@@ -231,6 +234,7 @@ impl Settings {
         for part in [&mut self.volume, &mut self.engine, &mut self.others, &mut self.effects, &mut self.crowd, &mut self.music] {
             *part = (*part).min(LOUDEST);
         }
+        self.blur = self.blur.min(BLURS.len() as u32 - 1);
         self.scale = if SCALES.contains(&self.scale) { self.scale } else { usual.scale };
         self.force = self.force.min(100);
         self.field = stepped(self.field as usize, 0, FIELDS) as u32;
@@ -364,14 +368,14 @@ impl Page {
                 Item::Garage, Item::Go, Item::Back,
             ],
             Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Garage, Item::Go, Item::Back],
-            Page::Settings => &[Item::Full, Item::Quality, Item::Scale, Item::Field, Item::Units, Item::Frames, Item::Detail, Item::Shake, Item::Opening, Item::Sound, Item::Aids, Item::Keys, Item::Back],
+            Page::Settings => &[Item::Full, Item::Quality, Item::Scale, Item::Field, Item::Units, Item::Frames, Item::Detail, Item::Shake, Item::Blur, Item::Opening, Item::Sound, Item::Aids, Item::Keys, Item::Back],
             Page::Keys => &KEY_ROWS,
             Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Settings, Item::Leave],
             Page::Garage => &[
                 Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Back,
             ],
             Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
-            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
+            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Typed, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
             Page::Records => &[Item::Back],
             Page::Result => &[Item::Again, Item::Change, Item::Leave],
         }
@@ -440,6 +444,8 @@ pub enum Item {
     Pack,
     Order,
     Shake,
+    Blur,
+    Typed,
     Opening,
     Keys,
     Key(Action),
@@ -490,7 +496,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Opening | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Opening | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
         )
     }
 
@@ -905,6 +911,8 @@ impl Menu {
             Item::Units => chosen.miles = !chosen.miles,
             Item::Frames => chosen.frames = !chosen.frames,
             Item::Shake => chosen.shake = !chosen.shake,
+            Item::Blur => chosen.blur = turned(chosen.blur as usize, BLURS.len(), by) as u32,
+            Item::Typed => chosen.aids.keys = !chosen.aids.keys,
             Item::Opening => chosen.opening = !chosen.opening,
             Item::Full => chosen.full = !chosen.full,
             Item::Field => chosen.field = stepped(chosen.field as usize, by * FIELD_STEP, FIELDS) as u32,

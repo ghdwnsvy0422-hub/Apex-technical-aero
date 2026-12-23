@@ -22,6 +22,7 @@ use apex::shelf;
 use apex::shop::catalogue;
 use apex::sound::Tune;
 use apex::pages::{scene, Standing, View as Pages};
+use apex::scale::shutter;
 use apex::render::{Glass, Quality, Renderer, Scene};
 use apex::sim::Controls;
 use apex::store::Store;
@@ -510,7 +511,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 guide: &guide,
                 dress: &game.dress,
                 time: game.time,
-                shutter: 0.5,
+                shutter: shutter(1, 0.0),
                 start_lights: if moving { 0.0 } else { 1.0 },
                 own: game.view == View::Cockpit && !staged && options.orbit.is_none(),
                 mirrors: options.orbit.is_none() && !staged && matches!(game.view, View::Cockpit | View::Overhead),

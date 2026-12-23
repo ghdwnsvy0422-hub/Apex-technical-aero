@@ -156,3 +156,21 @@ fn the_bodywork_flows_on_without_a_step_behind_the_halo() {
     }
     assert_eq!(steps, 0);
 }
+
+#[test]
+fn moving_wings_stay_apart_from_the_body_in_simpler_cars() {
+    let tag = |v: &Vertex| ((9.5..11.5).contains(&v.uv[0])) as usize * (1 + (v.uv[0] > 10.5) as usize);
+    let full = &built().body[0];
+    for (level, mesh) in built().body.iter().enumerate().skip(1) {
+        let cell = LEVELS[level - 1].cell;
+        for wing in [1, 2] {
+            let room = Bounds::around(full.vertices.iter().filter(|v| tag(v) == wing).map(|v| &v.pos));
+            let moving: Vec<_> = mesh.vertices.iter().filter(|v| tag(v) == wing).collect();
+            assert!(!moving.is_empty(), "level {level} lost wing {wing}");
+            for v in moving {
+                let away = glam::Vec3::from(v.pos).clamp(room.low, room.high).distance(v.pos.into());
+                assert!(away < cell * 0.1, "level {level}: a point at {:?} turns with wing {wing}", v.pos);
+            }
+        }
+    }
+}

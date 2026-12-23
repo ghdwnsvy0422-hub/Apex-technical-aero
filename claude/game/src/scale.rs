@@ -1,9 +1,16 @@
-pub const LEAST: f32 = 0.5;
+pub const LEAST: f32 = 0.6;
 const STEP: f32 = 0.1;
-const TARGET: f32 = 1.0 / 54.0;
+const TARGET: f32 = 1.0 / 45.0;
 const WINDOW: u32 = 90;
 const MOSTLY: f32 = 0.6;
 const HITCH: f32 = 0.25;
+
+pub const BLURS: [f32; 3] = [0.0, 0.18, 0.5];
+const USUAL_FRAME: f32 = 1.0 / 60.0;
+
+pub fn shutter(strength: u32, seconds: f32) -> f32 {
+    BLURS[(strength as usize).min(BLURS.len() - 1)] * (USUAL_FRAME / seconds.max(USUAL_FRAME))
+}
 
 pub struct Governor {
     pub share: f32,

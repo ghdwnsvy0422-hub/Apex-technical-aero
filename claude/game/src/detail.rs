@@ -55,6 +55,10 @@ struct Cluster {
     material: u32,
 }
 
+fn hinge(uv: [f32; 2]) -> u32 {
+    if (9.5..11.5).contains(&uv[0]) { uv[0].round() as u32 } else { 0 }
+}
+
 fn facing(normal: [f32; 3]) -> u32 {
     let sizes = normal.map(f32::abs);
     let axis = if sizes[0] >= sizes[1] && sizes[0] >= sizes[2] { 0 } else if sizes[1] >= sizes[2] { 1 } else { 2 };
@@ -73,7 +77,7 @@ pub fn thinned(full: &Mesh, cell: f32) -> Mesh {
         .iter()
         .map(|vertex| {
             let cell = cells[(vertex.material & 255) as usize];
-            let key = (vertex.pos.map(|x| (x / cell).floor() as i32), vertex.material & 255, facing(vertex.normal));
+            let key = (vertex.pos.map(|x| (x / cell).floor() as i32), vertex.material & 255, facing(vertex.normal), hinge(vertex.uv));
             let index = *names.entry(key).or_insert_with(|| {
                 clusters.push(Cluster { material: vertex.material & 255, ..Default::default() });
                 clusters.len() as u32 - 1
