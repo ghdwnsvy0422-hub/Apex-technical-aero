@@ -168,7 +168,7 @@ float halo_distance(V3 p) {
   V3 off{std::fmax(q.x - 0.340f, 0.0f), std::fmax(std::fmax(0.58f - q.y, q.y - 0.96f), 0.0f),
          std::fmax(std::fmax(-1.27f - q.z, q.z - 0.10f), 0.0f)};
   float away = length(off);
-  if (away > 0.06f) return away;
+  if (away > 0.13f) return away;
   float hoop = rail_distance(halo_hoop(), q, 0.0320f, 0.0290f);
   V3 s{q.x * 1.9f, q.y, q.z};
   float pillar = capsule_distance(s, {0, 0.640f, -1.165f}, {0, 0.872f, -0.925f}, 0.050f, 0.040f) * 0.62f;

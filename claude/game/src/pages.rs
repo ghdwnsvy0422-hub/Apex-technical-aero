@@ -827,22 +827,22 @@ impl View<'_> {
 
     fn circuit(&self, canvas: &mut Canvas, circuit: &Circuit, grid: Grid, tint: Colour) {
         let u = grid.unit;
-        let (w, h) = (600.0, 560.0);
+        let (w, h) = (600.0, 500.0);
         let x = grid.from_right(MARGIN + w);
-        self.card(canvas, grid.area(x, 72.0, w, h));
-        self.outline(canvas, circuit, grid.area(x + 60.0, 108.0, w - 120.0, 326.0), u, tint);
+        self.card(canvas, grid.area(x, 44.0, w, h));
+        self.outline(canvas, circuit, grid.area(x + 60.0, 78.0, w - 120.0, 272.0), u, tint);
         let inset = x + 36.0;
         let size = canvas.fit(&circuit.name, Face::Title, 34.0 * u, (w - 72.0) * u);
-        canvas.text(&circuit.name, grid.at(inset, 506.0), Face::Title, size, 0.0, hex(WHITE, 1.0));
-        canvas.text(circuit.place, grid.at(inset, 542.0), Face::Text, 23.0 * u, 0.0, hex(SOFT, 1.0));
+        canvas.text(&circuit.name, grid.at(inset, 418.0), Face::Title, size, 0.0, hex(WHITE, 1.0));
+        canvas.text(circuit.place, grid.at(inset, 454.0), Face::Text, 23.0 * u, 0.0, hex(SOFT, 1.0));
         let facts = [(format!("{:.2}", circuit.length / 1000.0), "km"), (circuit.laps.to_string(), "바퀴")];
-        let mut pen = grid.at(inset, 604.0);
+        let mut pen = grid.at(inset, 516.0);
         for (value, meaning) in facts {
             pen.x += canvas.text(&value, pen, Face::Number, 46.0 * u, 0.0, hex(WHITE, 1.0)) + 9.0 * u;
             pen.x += canvas.text(meaning, pen, Face::Text, 23.0 * u, 0.0, hex(SOFT, 1.0)) + 40.0 * u;
         }
         let at = circuits().iter().position(|c| c.id == circuit.id).unwrap_or(0) + 1;
-        let end = grid.at(x + w - 36.0, 604.0);
+        let end = grid.at(x + w - 36.0, 516.0);
         canvas.text(&format!("{at} / {}", circuits().len()), end, Face::Number, 28.0 * u, 1.0, hex(SOFT, 1.0));
     }
 

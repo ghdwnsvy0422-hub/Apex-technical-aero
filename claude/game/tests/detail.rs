@@ -139,3 +139,20 @@ fn a_long_lens_brings_the_far_crowd_near() {
     assert!(apparent(100.0, 15f32.to_radians()) < 20.0);
     assert_eq!(apparent(100.0, 100f32.to_radians()), 100.0);
 }
+
+#[test]
+fn the_bodywork_flows_on_without_a_step_behind_the_halo() {
+    let shape = apex::teams::Season::load().unwrap().teams[0].shape;
+    let mesh = apex::mesh::Mesh::car_body(&shape, 0.0075);
+    let mut steps = 0;
+    for t in mesh.indices.chunks(3) {
+        let corner = [0, 1, 2].map(|k| &mesh.vertices[t[k] as usize]);
+        let points = corner.map(|v| glam::Vec3::from(v.pos));
+        let side = points[0].x > 0.05 && (0.56..0.98).contains(&points[0].y) && (0.13..0.19).contains(&points[0].z);
+        let normal = (points[1] - points[0]).cross(points[2] - points[0]).normalize_or_zero();
+        if side && corner[0].material & 255 == 0 && normal != glam::Vec3::ZERO {
+            steps += corner.iter().any(|v| normal.dot(glam::Vec3::from(v.normal)) < 0.8) as usize;
+        }
+    }
+    assert_eq!(steps, 0);
+}
