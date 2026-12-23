@@ -121,6 +121,7 @@ pub struct Settings {
     pub others: u32,
     pub effects: u32,
     pub crowd: u32,
+    pub music: u32,
     pub muted: bool,
     pub miles: bool,
     pub frames: bool,
@@ -158,6 +159,7 @@ impl Default for Settings {
             others: LOUDEST,
             effects: LOUDEST,
             crowd: LOUDEST,
+            music: 70,
             muted: false,
             miles: false,
             frames: true,
@@ -207,7 +209,7 @@ impl Settings {
         &self.kit.setups[self.slot]
     }
 
-    fn sane(mut self) -> Settings {
+    pub fn sane(mut self) -> Settings {
         let usual = Settings::default();
         self.level = if self.level.is_finite() { ((self.level / STEP).round() * STEP).clamp(0.0, HARDEST) } else { usual.level };
         self.circuit = self.circuit().id.clone();
@@ -218,7 +220,7 @@ impl Settings {
         self.laps = self.laps.clamp(1, self.circuit().laps);
         self.time = if times().iter().any(|t| t.name == self.time) { self.time } else { usual.time };
         self.quality = if QUALITIES.contains(&self.quality.as_str()) { self.quality } else { usual.quality };
-        for part in [&mut self.volume, &mut self.engine, &mut self.others, &mut self.effects, &mut self.crowd] {
+        for part in [&mut self.volume, &mut self.engine, &mut self.others, &mut self.effects, &mut self.crowd, &mut self.music] {
             *part = (*part).min(LOUDEST);
         }
         self.scale = if SCALES.contains(&self.scale) { self.scale } else { usual.scale };
@@ -360,7 +362,7 @@ impl Page {
             Page::Garage => &[
                 Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Back,
             ],
-            Page::Sound => &[Item::Volume, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
+            Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
             Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
             Page::Records => &[Item::Back],
             Page::Result => &[Item::Again, Item::Change, Item::Leave],
@@ -386,6 +388,7 @@ pub enum Item {
     Back,
     Quality,
     Volume,
+    Music,
     Mute,
     Units,
     Frames,
@@ -478,7 +481,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
         )
     }
 
@@ -861,6 +864,7 @@ impl Menu {
             Item::Others => louder(&mut chosen.others),
             Item::Effects => louder(&mut chosen.effects),
             Item::Crowd => louder(&mut chosen.crowd),
+            Item::Music => louder(&mut chosen.music),
             Item::Rounds => chosen.rounds = LENGTHS[turned(LENGTHS.iter().position(|known| *known == chosen.rounds).unwrap_or(0), LENGTHS.len(), by)],
             Item::Distance => chosen.distance = SHARES[turned(SHARES.iter().position(|known| *known == chosen.distance).unwrap_or(0), SHARES.len(), by)],
             Item::Qualifying => chosen.qualifying = !chosen.qualifying,

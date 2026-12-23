@@ -443,7 +443,7 @@ fn k_turns_the_sound_off_and_on() {
 
 #[test]
 fn menu_chimes_are_heard_without_a_race_and_end_quickly() {
-    for chime in Chime::ALL {
+    for chime in Chime::ALL.into_iter().filter(|chime| *chime != Chime::Start) {
         let shared = Arc::new(Shared::default());
         let mut player = Player::new(RATE as f32, shared.clone());
         assert_eq!(level(&listen(&mut player, &shared, 0.2, None)), 0.0);

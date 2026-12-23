@@ -213,6 +213,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Back => "뒤로",
         Item::Quality => "그래픽 품질",
         Item::Volume => "전체",
+        Item::Music => "음악",
         Item::Mute => "소리 켜기",
         Item::Units => "속도 단위",
         Item::Frames => "FPS 표시",
@@ -302,6 +303,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Back => "이전 화면으로 돌아갑니다.",
         Item::Quality => "높을수록 선명하고 느립니다. 이 화면을 나갈 때 바뀝니다.",
         Item::Volume => "모든 소리를 함께 조절합니다.",
+        Item::Music => "메뉴와 출발 직전에 흐르는 배경음악입니다.",
         Item::Mute => "달리는 중에는 K 키로도 바꿀 수 있습니다.",
         Item::Units => "계기판의 속도를 표시하는 단위입니다.",
         Item::Frames => "오른쪽 위에 초당 화면 수를 보여 줍니다.",
@@ -769,10 +771,11 @@ impl View<'_> {
                 let shown = if steps > 0 { format!("+{steps}") } else { steps.to_string() };
                 canvas.text(&shown, Vec2::new(room.x + room.w - size * 0.3, baseline), Face::Number, size * 1.2, 1.0, white);
             }
-            Item::Level | Item::Volume | Item::Engine | Item::Others | Item::Effects | Item::Crowd => {
+            Item::Level | Item::Volume | Item::Music | Item::Engine | Item::Others | Item::Effects | Item::Crowd => {
                 let value = match item {
                     Item::Level => chosen.level,
                     Item::Volume => chosen.volume as f32,
+                    Item::Music => chosen.music as f32,
                     Item::Engine => chosen.engine as f32,
                     Item::Others => chosen.others as f32,
                     Item::Effects => chosen.effects as f32,

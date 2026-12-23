@@ -112,6 +112,7 @@ pub struct Mix {
     pub others: f32,
     pub effects: f32,
     pub crowd: f32,
+    pub music: f32,
 }
 
 impl Default for Mix {
@@ -121,20 +122,20 @@ impl Default for Mix {
 }
 
 impl Mix {
-    pub const FULL: Mix = Mix { master: 1.0, engine: 1.0, others: 1.0, effects: 1.0, crowd: 1.0 };
+    pub const FULL: Mix = Mix { master: 1.0, engine: 1.0, others: 1.0, effects: 1.0, crowd: 1.0, music: 1.0 };
 
     pub fn sane(&self) -> Mix {
         Mix::from(self.parts().map(|part| within(part, 1.0)))
     }
 
-    pub fn parts(&self) -> [f32; 5] {
-        [self.master, self.engine, self.others, self.effects, self.crowd]
+    pub fn parts(&self) -> [f32; 6] {
+        [self.master, self.engine, self.others, self.effects, self.crowd, self.music]
     }
 }
 
-impl From<[f32; 5]> for Mix {
-    fn from([master, engine, others, effects, crowd]: [f32; 5]) -> Mix {
-        Mix { master, engine, others, effects, crowd }
+impl From<[f32; 6]> for Mix {
+    fn from([master, engine, others, effects, crowd, music]: [f32; 6]) -> Mix {
+        Mix { master, engine, others, effects, crowd, music }
     }
 }
 

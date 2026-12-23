@@ -12,9 +12,15 @@
 | 관중 웅성거림 | `sound/crowd_calm.pcm` | [Crowd and field noise before and during homerun hit at MLB baseball stadium](https://freesound.org/people/bmadore/sounds/691975/) (bmadore, Freesound) | CC0. 앞쪽 0.8~13초만 쓴다 |
 | 관중 함성 | `sound/crowd_cheer.pcm` | [MLB Crowd Cheer - 09032022.wav](https://freesound.org/people/tylermyers1992/sounds/649156/) (tylermyers1992, Freesound) | CC0. 8~22초만 쓴다 |
 | 휠 건 | `sound/wheel_gun.pcm` | [Air Impact Wrench](https://freesound.org/people/sevenbsb/sounds/349398/) (sevenbsb, Freesound) | CC0. 3.19~3.84초만 쓴다 |
+| 배경음악(메뉴, 출발 직전) | `sound/theme.ogg` | [Determined Pursuit](https://opengameart.org/content/determined-pursuit-epic-orchestra-loop) (Emma_MA, OpenGameArt) | CC0. 크기만 맞췄다 |
+| 배경음악(결과) | `sound/finish.ogg` | [QaziJamJam](https://opengameart.org/content/qazijamjam-orchestral-battle-theme) (OpenGameArt) | CC0. 끝의 여운을 처음에 겹쳐 이어지게 했다 |
+| 버튼 이동음 | `sound/menu_move.pcm` | [UI Keyboard Key Click](https://freesound.org/people/Qvantor/sounds/878241/) (Qvantor, Freesound) | CC0 |
+| 값 바꿈음 | `sound/menu_change.pcm` | [the sound of a small switch](https://freesound.org/s/884046/) (KINITØ.dev, Freesound) | CC0 |
+| 결정음, 뒤로음 | `sound/menu_accept.pcm`, `sound/menu_back.pcm` | [Column Gear Select Up](https://freesound.org/people/E-Audio/sounds/118243/) (E-Audio), [Button](https://freesound.org/people/willswats/sounds/879509/) (willswats), [Cinematic Woosh SFX-010](https://freesound.org/people/AudioPapkin/sounds/648729/) (AudioPapkin), [Clean fast Swoosh](https://freesound.org/people/Danjocross/sounds/507466/) (Danjocross), 모두 Freesound | CC0. 변속 레버 소리를 바탕으로 겹쳤다 |
+| 출발음 | `sound/menu_start.pcm` | 위 엔진 녹음의 17.15~19.25초(차가 지나가는 순간)와 Cinematic Woosh SFX-010 | CC0 |
 | 팀 로고 | `assets/logos.png` (저장소에 넣지 않음) | [formula1.com](https://www.formula1.com/en/teams) 팀 소개의 SVG, 주소는 `garages.json` | 각 팀의 상표다. 혼자 쓰는 용도로만 받아 쓰고 나눠 주지 않는다 |
 
-엔진 소리는 `python3 tools/engine_sound.py assets_raw/sound/410894.mp3`로 다시 만든다(녹음 파일은 따로 받아야 한다). 관중과 휠 건은 `assets_raw/sound/번호/번호.mp3`에 받아 두고 `python3 tools/scene_sound.py`로 다시 만든다. 출발 신호음, 잭과 공기 소리, 차가 가르는 바람 소리는 녹음 없이 프로그램이 만든다.
+엔진 소리는 `python3 tools/engine_sound.py assets_raw/sound/410894.mp3`로 다시 만든다(녹음 파일은 따로 받아야 한다). 관중과 휠 건은 `assets_raw/sound/번호/번호.mp3`에 받아 두고 `python3 tools/scene_sound.py`로 다시 만든다. 음악과 버튼음은 `assets_raw/music/`, `assets_raw/menu/`에 받아 두고 `python3 tools/menu_sound.py`로 다시 만든다. 출발 신호음, 무전음, 잭과 공기 소리, 차가 가르는 바람 소리는 녹음 없이 프로그램이 만든다.
 
 메뉴 글꼴은 `python3 tools/fonts.py`로 다시 만든다.
 

@@ -24,7 +24,7 @@ use crate::plugs::Plugs;
 use crate::render::{Glass, Quality, Renderer, Scene};
 use crate::rival::{Ladder, HARDEST};
 use crate::race::{ranked_laps, Kind, Phase};
-use crate::sound::{Chime, Mix, Sound};
+use crate::sound::{score, Chime, Mix, Sound};
 use crate::shop::{catalogue, TestTill, Till};
 use crate::store::Store;
 use crate::teams::Season;
@@ -420,9 +420,11 @@ impl App {
         self.poll(dt);
         self.waited += dt;
         if let Some(Act::Start(mode)) = self.menu.advance(dt) {
+            self.sound.ring(Chime::Start);
             self.go_to(mode);
             self.show_cursor();
         }
+        self.sound.score(score(self.menu.page(), self.game.race.as_ref().map(|race| race.phase())));
         let mut push = Push::default();
         let held = self.clicked.or_else(|| self.keyboard.direction()).or_else(|| self.devices.direction()).filter(|_| self.menu.is_open());
         if let Some(press) = self.repeat.advance(held, dt) {
@@ -804,7 +806,7 @@ impl App {
     fn tune(&mut self) {
         let chosen = &self.menu.settings;
         let part = |value: u32| value as f32 / 100.0;
-        self.sound.set_mix(Mix { master: part(chosen.volume), engine: part(chosen.engine), others: part(chosen.others), effects: part(chosen.effects), crowd: part(chosen.crowd) });
+        self.sound.set_mix(Mix { master: part(chosen.volume), engine: part(chosen.engine), others: part(chosen.others), effects: part(chosen.effects), crowd: part(chosen.crowd), music: part(chosen.music) });
         self.game.set_aids(self.agreed(self.menu.mode()).aids);
         self.game.shake = self.menu.settings.shake;
         self.devices.reach = self.menu.settings.wheel as f32 / 100.0;

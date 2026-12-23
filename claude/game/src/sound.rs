@@ -3,6 +3,7 @@ mod contact;
 #[cfg(feature = "sound")]
 mod device;
 mod engine;
+mod music;
 mod recording;
 mod scene;
 mod signal;
@@ -12,6 +13,7 @@ mod tone;
 mod voice;
 
 pub use chime::Chime;
+pub use music::{score, Tune};
 pub use scene::{Crowd, Cues, Ear, Mix, Scene, Seat, Source, State, Tyre, Walls, MOST_OTHERS, OWN};
 pub use stage::Stage;
 pub use synth::Synth;
@@ -19,6 +21,7 @@ pub use synth::Synth;
 use crate::game::Game;
 use crate::sim::Car;
 use chime::Bell;
+use music::Band;
 use scene::FIELDS;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::{AcqRel, Relaxed}};
 use std::sync::mpsc::{channel, Sender};
@@ -67,10 +70,11 @@ impl Post {
 
 pub struct Shared {
     post: Post,
-    mix: [AtomicU32; 5],
+    mix: [AtomicU32; 6],
     muted: AtomicBool,
     away: AtomicBool,
     rung: AtomicUsize,
+    tune: AtomicUsize,
 }
 
 impl Default for Shared {
@@ -81,6 +85,7 @@ impl Default for Shared {
             muted: AtomicBool::new(false),
             away: AtomicBool::new(false),
             rung: AtomicUsize::new(0),
+            tune: AtomicUsize::new(0),
         }
     }
 }
@@ -97,6 +102,10 @@ impl Shared {
     pub fn ring(&self, chime: Chime) {
         let count = self.rung.load(Relaxed) / Chime::ALL.len() + 1;
         self.rung.store(count * Chime::ALL.len() + chime as usize, Relaxed);
+    }
+
+    pub fn score(&self, tune: Option<Tune>) {
+        self.tune.store(tune.map_or(0, |tune| tune as usize + 1), Relaxed);
     }
 
     pub fn mix(&self) -> Mix {
@@ -138,20 +147,24 @@ pub struct Player {
     fresh: usize,
     bell: Bell,
     rung: usize,
+    band: Band,
 }
 
 impl Player {
     pub fn new(rate: f32, shared: Arc<Shared>) -> Player {
         shared.post.take();
         let rung = shared.rung.load(Relaxed);
-        Player { bell: Bell::new(rate), rung, synth: Synth::new(rate), shared, gain: Ease::new(rate, 0.030), left: 0, fresh: (rate * STALE_SECONDS) as usize }
+        Player { bell: Bell::new(rate), band: Band::new(rate), rung, synth: Synth::new(rate), shared, gain: Ease::new(rate, 0.030), left: 0, fresh: (rate * STALE_SECONDS) as usize }
     }
 
     pub fn fill(&mut self, frames: &mut [[f32; 2]]) {
         self.world(frames);
         let rung = self.shared.rung.load(Relaxed);
         let mix = self.shared.mix();
-        let loud = if self.shared.is_muted() || self.shared.away.load(Relaxed) { 0.0 } else { mix.master * mix.effects };
+        let open = if self.shared.is_muted() || self.shared.away.load(Relaxed) { 0.0 } else { mix.master };
+        let tune = self.shared.tune.load(Relaxed).checked_sub(1).and_then(|k| Tune::ALL.get(k).copied());
+        self.band.add(tune, open * mix.music, frames);
+        let loud = open * mix.effects;
         if std::mem::replace(&mut self.rung, rung) != rung {
             self.bell.ring(Chime::ALL[rung % Chime::ALL.len()]);
         }
@@ -160,7 +173,7 @@ impl Player {
                 break;
             }
             let sound = self.bell.next() * loud;
-            *frame = frame.map(|sample| (sample + sound).clamp(-1.0, 1.0));
+            *frame = frame.map(|sample| over(sample, sound));
         }
     }
 
@@ -190,6 +203,10 @@ impl Player {
     }
 }
 
+fn over(world: f32, added: f32) -> f32 {
+    (world + added * (1.0 - world.abs())).clamp(-1.0, 1.0)
+}
+
 pub struct Sound {
     shared: Arc<Shared>,
     stage: Stage,
@@ -200,6 +217,7 @@ impl Sound {
     pub fn open() -> Sound {
         let shared = Arc::new(Shared::default());
         let (playing, ended) = channel();
+        std::thread::spawn(|| Tune::ALL.map(|tune| tune.load().inspect_err(|error| eprintln!("{error}"))));
         #[cfg(feature = "sound")]
         device::start(shared.clone(), ended);
         #[cfg(not(feature = "sound"))]
@@ -213,6 +231,10 @@ impl Sound {
 
     pub fn ring(&self, chime: Chime) {
         self.shared.ring(chime);
+    }
+
+    pub fn score(&self, tune: Option<Tune>) {
+        self.shared.score(tune);
     }
 
     pub fn mix(&self) -> Mix {
