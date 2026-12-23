@@ -258,6 +258,8 @@ fn pack(c: Vec3) -> u32 {
     q(c.x) | q(c.y) << 9 | q(c.z) << 18 | (exponent as u32) << 27
 }
 
+const GLOWING: f32 = 0.26;
+
 fn sky_direction(u: f32, v: f32, turn: f32) -> Vec3 {
     let angle = (u - 0.5) * std::f32::consts::TAU - turn;
     let (sy, cy) = (v * std::f32::consts::PI).sin_cos();
@@ -272,9 +274,8 @@ impl Sky {
     pub fn load(time: &Time, street: bool) -> Result<Sky, String> {
         let image = open(&time.sky)?.into_rgb32f();
         let (width, height) = image.dimensions();
-        let texels: Vec<Vec3> = image.pixels().map(|p| Vec3::from(p.0) * time.scale).collect();
+        let mut texels: Vec<Vec3> = image.pixels().map(|p| Vec3::from(p.0) * time.scale).collect();
         let glare = 45.0 * time.scale;
-        let at = |x: u32, y: u32| texels[(y * width + x % width) as usize];
         let brightest = (0..texels.len())
             .max_by(|a, b| luma(texels[*a]).total_cmp(&luma(texels[*b])))
             .unwrap() as u32;
@@ -282,6 +283,17 @@ impl Sky {
         let u = (bx as f32 + 0.5) / width as f32;
         let turn = (u - 0.5) * std::f32::consts::TAU - SKY_TURN_TARGET;
         let sun_direction = sky_direction(u, (by as f32 + 0.5) / height as f32, turn);
+
+        if let Some(glow) = time.glow {
+            let level = Vec3::new(sun_direction.x, 0.0, sun_direction.z).normalize_or(Vec3::X);
+            for (k, texel) in texels.iter_mut().enumerate() {
+                let (x, y) = (k as u32 % width, k as u32 / width);
+                let d = sky_direction((x as f32 + 0.5) / width as f32, (y as f32 + 0.5) / height as f32, turn);
+                let near = 0.5 + 0.5 * d.dot(level);
+                *texel *= Vec3::ONE.lerp(Vec3::from(glow), (-d.y.max(0.0) / GLOWING).exp() * (0.55 + 0.45 * near));
+            }
+        }
+        let at = |x: u32, y: u32| texels[(y * width + x % width) as usize];
 
         let step = std::f32::consts::PI / height as f32;
         let mut sun = Vec3::ZERO;

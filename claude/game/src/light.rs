@@ -23,6 +23,8 @@ pub struct Time {
     pub haze: f32,
     pub contrast: f32,
     pub saturation: f32,
+    #[serde(default)]
+    pub glow: Option<[f32; 3]>,
 }
 
 pub fn times() -> Vec<Time> {

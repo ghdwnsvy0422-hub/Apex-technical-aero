@@ -1,3 +1,4 @@
+use apex::assets::Sky;
 use apex::light::{jitter, times, Effects, Lamp, LampGrid, Time};
 use apex::track::Track;
 use apex::world::World;
@@ -137,4 +138,32 @@ fn a_roofed_stand_is_lit_at_night() {
         let light: f32 = world.lamps.iter().map(|lamp| lamp.light(spot, Vec3::Y).x).sum();
         assert!(light > 0.12, "stand at {}: {light}", stand.at_m);
     }
+}
+
+#[test]
+fn the_whole_horizon_glows_at_sunset_only() {
+    let warmth = |name: &str| {
+        let sky = Sky::load(&Time::named(name).unwrap(), false).unwrap();
+        let toward = |height: f32| {
+            let d = Vec3::new(sky.sun_direction.x, 0.0, sky.sun_direction.z).normalize() * (1.0 - height * height).sqrt() + Vec3::Y * height;
+            let row = (d.y.acos() / std::f32::consts::PI * sky.height as f32) as u32;
+            let texels = (0..sky.width).filter(|x| {
+                let angle = ((*x as f32 + 0.5) / sky.width as f32 - 0.5) * std::f32::consts::TAU - sky.turn;
+                Vec3::new(angle.sin(), 0.0, -angle.cos()).dot(Vec3::new(d.x, 0.0, d.z).normalize()).abs() < 0.3
+            });
+            let (mut red, mut blue) = (0.0, 0.0);
+            for x in texels {
+                let c = sky.packed[(row * sky.width + x) as usize];
+                let scale = 2f32.powi((c >> 27) as i32 - 24);
+                red += (c & 511) as f32 * scale;
+                blue += (c >> 18 & 511) as f32 * scale;
+            }
+            red / blue
+        };
+        [toward(0.06), toward(0.7)]
+    };
+    let ([low, high], day) = (warmth("sunset"), warmth("day"));
+    println!("sunset {low} {high} day {day:?}");
+    assert!(low > 2.4 && low > high * 2.0, "{low} {high}");
+    assert!(day[0] < 1.4, "{day:?}");
 }
