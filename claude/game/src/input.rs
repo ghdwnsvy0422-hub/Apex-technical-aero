@@ -4,12 +4,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use winit::keyboard::KeyCode;
 
+pub const CONFIRMING: f32 = 3.0;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
     NextView,
     Reset,
     Quit,
     Setup,
+    Full,
     Skip,
     NextTime,
     NextTrack,
@@ -164,6 +167,19 @@ impl Keys {
 }
 
 #[derive(Default)]
+pub struct Confirm {
+    asked: Option<(Command, f32)>,
+}
+
+impl Confirm {
+    pub fn agrees(&mut self, command: Command, now: f32) -> bool {
+        let agreed = self.asked.is_some_and(|(before, since)| before == command && (0.0..CONFIRMING).contains(&(now - since)));
+        self.asked = (!agreed).then_some((command, now));
+        agreed
+    }
+}
+
+#[derive(Default)]
 pub struct Keyboard {
     pub keys: Keys,
     held: HashSet<KeyCode>,
@@ -176,6 +192,7 @@ impl Keyboard {
         }
         match code {
             KeyCode::Escape => Some(Command::Quit),
+            KeyCode::F11 => Some(Command::Full),
             KeyCode::F2 => Some(Command::Setup),
             KeyCode::KeyM => Some(Command::NextTrack),
             KeyCode::KeyT => Some(Command::NextTime),

@@ -2,7 +2,7 @@ use crate::canvas::{hex, Area, Canvas, Colour, Face};
 use crate::flow::{ease, Flow};
 use crate::game::{parade, Game};
 use crate::hall;
-use crate::hud::clock;
+use crate::hud::{clock, rubber};
 use crate::input::Action;
 use crate::logos;
 use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press, PRESETS};
@@ -51,6 +51,8 @@ const LEAN: f32 = 0.21;
 const BEVEL: f32 = 26.0;
 const NUDGE: f32 = 14.0;
 const MARGIN: f32 = 72.0;
+const FULL_TABLE: f32 = 1800.0;
+const FASTEST: u32 = 0xB45CFF;
 const ROW: f32 = 672.0;
 const LABEL: f32 = 190.0;
 const ARROW: f32 = 52.0;
@@ -244,6 +246,8 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Credits => "크레딧 충전",
         Item::Pack => "묶음",
         Item::Order => "시험 결제하기",
+        Item::Full => "화면",
+        Item::Field => "시야각",
         Item::Shake => "화면 움직임",
         Item::Scale => "그리는 크기",
         Item::Detail => "자세한 성능",
@@ -317,6 +321,8 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Detail => "그래픽 카드가 단계마다 쓰는 시간을 보여 줍니다.",
         Item::Force => "패드 진동과 레이싱 휠 힘의 세기입니다.",
         Item::Flipped => "휠이 가운데가 아니라 바깥으로 돌면 바꾸세요.",
+        Item::Full => "전체 화면이나 창으로 바꿉니다. 달리는 중에는 F11을 누르세요.",
+        Item::Field => "운전석 시점의 시야각입니다. 다른 시점도 같은 비율로 넓어집니다.",
         Item::Shake => "끄면 카메라 떨림과 화면 전환 효과가 사라집니다.",
         Item::Keys => "키보드로 달릴 때 쓰는 키를 고릅니다.",
         Item::Key(Action::Throttle | Action::Brake | Action::Left | Action::Right) => "화살표 키는 언제나 함께 쓸 수 있습니다.",
@@ -347,7 +353,7 @@ fn row(item: Item, page: Page) -> (f32, f32) {
         Page::Main => (66.0, 37.0),
         Page::Pause | Page::Result => (84.0, 40.0),
         Page::Race if item == Item::Go => (70.0, 32.0),
-        Page::Race | Page::Keys => (56.0, 25.0),
+        Page::Race | Page::Keys | Page::Settings => (56.0, 25.0),
         _ if matches!(item, Item::Go | Item::Ready) => (78.0, 34.0),
         _ => (66.0, 27.0),
     }
@@ -671,6 +677,8 @@ impl View<'_> {
             Item::Force => plain(&if chosen.force == 0 { "끔".into() } else { format!("{}%", chosen.force) }),
             Item::Flipped => plain(["기본", "반대"][chosen.flipped as usize]),
             Item::Scale => plain(&if chosen.scale == 0 { "자동".into() } else { format!("{}%", chosen.scale) }),
+            Item::Full => plain(["창", "전체 화면"][chosen.full as usize]),
+            Item::Field => plain(&format!("{}도", chosen.field)),
             Item::Shake => plain(SWITCH[chosen.shake as usize]),
             Item::Mute => plain(SWITCH[!chosen.muted as usize]),
             Item::Qualifying => plain(SWITCH[chosen.qualifying as usize]),
@@ -1000,7 +1008,8 @@ impl View<'_> {
         let u = grid.unit;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
         let report = &summary.report;
-        let (w, table) = (500.0, 420.0);
+        let full = grid.from_right(0.0) > FULL_TABLE;
+        let (w, table) = if full { (420.0, 576.0) } else { (500.0, 420.0) };
         let x = grid.from_right(MARGIN + table);
         let high = 38.0;
         self.card(canvas, grid.area(x, 72.0, table, 36.0 + summary.rows.len() as f32 * high));
@@ -1015,6 +1024,18 @@ impl View<'_> {
             canvas.fill(grid.area(x + 76.0, y - 21.0, 6.0, 23.0), [r, g, b, 1.0]);
             canvas.text(&row.code, grid.at(x + 98.0, y), Face::Number, 28.0 * u, 0.0, white);
             canvas.text(&row.time, grid.at(x + table - 24.0, y), Face::Number, 28.0 * u, 1.0, if row.player { white } else { soft });
+            if !full {
+                continue;
+            }
+            for (at, compound) in row.tyres.iter().rev().take(3).rev().enumerate() {
+                canvas.disc(grid.at(x + 186.0 + at as f32 * 24.0, y - 9.5), 8.0 * u, 3.6 * u, rubber(*compound));
+            }
+            let best = row.best.map_or("-".into(), clock);
+            let colour = if row.quickest { hex(FASTEST, 1.0) } else { soft };
+            canvas.text(&best, grid.at(x + 360.0, y), Face::Number, 25.0 * u, 1.0, colour);
+            if row.penalty > 0.0 {
+                canvas.text(&format!("+{:.0}s", row.penalty), grid.at(x + 416.0, y), Face::Number, 24.0 * u, 1.0, hex(BAD, 1.0));
+            }
         }
         self.arrive(canvas, 3);
         let x = x - 20.0 - w;

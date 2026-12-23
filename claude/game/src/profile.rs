@@ -6,6 +6,7 @@ use crate::report::{report, Report};
 use crate::rival::HARDEST;
 use crate::shop::Wallet;
 use crate::store::Store;
+use crate::tyres::Compound;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +17,8 @@ const SHOWING_UP: u32 = 60;
 const PER_RIVAL: u32 = 12;
 const WINNING: u32 = 36;
 const NEMESIS: u32 = 30;
+const USUAL_LAPS: f32 = 5.0;
+const LONGEST: f32 = 4.0;
 
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -36,6 +39,15 @@ pub struct Profile {
     pub recent: Vec<String>,
     pub wallet: Wallet,
     pub lessons: BTreeSet<usize>,
+    pub staked: Option<Stake>,
+    pub drawn: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Stake {
+    pub circuit: String,
+    pub level: f32,
+    pub of: usize,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -45,6 +57,7 @@ pub struct Outcome {
     pub of: usize,
     pub best: Option<f32>,
     pub level: f32,
+    pub laps: u32,
     pub beaten: Option<bool>,
 }
 
@@ -55,6 +68,11 @@ pub struct Line {
     pub time: String,
     pub player: bool,
     pub nemesis: bool,
+    pub best: Option<f32>,
+    pub quickest: bool,
+    pub stops: u32,
+    pub tyres: Vec<Compound>,
+    pub penalty: f32,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -84,6 +102,11 @@ impl Summary {
             },
             player: row.player,
             nemesis: row.nemesis,
+            best: race.racers[order[k]].best,
+            quickest: race.racers[order[k]].best.is_some_and(|best| race.racers.iter().filter_map(|racer| racer.best).all(|other| best <= other)),
+            stops: race.racers[order[k]].stops,
+            tyres: race.racers[order[k]].used.clone(),
+            penalty: race.racers[order[k]].conduct.penalty,
         };
         Some(Summary { report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record })
     }
@@ -126,10 +149,32 @@ impl Profile {
         circuit
     }
 
+    pub fn matched(&mut self, chance: f32) -> String {
+        if let Some(drawn) = self.drawn.as_ref().filter(|drawn| BUNDLED.iter().any(|(id, _)| id == drawn)) {
+            return drawn.clone();
+        }
+        let circuit = self.draw(chance);
+        self.drawn = Some(circuit.clone());
+        circuit
+    }
+
+    pub fn stake(&mut self, circuit: &str, level: f32, of: usize) {
+        self.staked = Some(Stake { circuit: circuit.into(), level, of });
+    }
+
+    pub fn settle(&mut self) -> Option<f32> {
+        let Stake { circuit, level, of } = self.staked.take()?;
+        self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None }, true)
+    }
+
     pub fn reward(outcome: &Outcome, ranked: bool) -> u32 {
         let beaten = outcome.of.saturating_sub(outcome.place) as u32;
         let usual = SHOWING_UP + beaten * PER_RIVAL + if outcome.place == 1 { WINNING } else { 0 } + if outcome.beaten == Some(true) { NEMESIS } else { 0 };
-        if ranked { usual } else { usual / 2 }
+        if ranked {
+            return usual;
+        }
+        let share = (outcome.laps as f32 / USUAL_LAPS).min(LONGEST) * (0.6 + 0.8 * outcome.level / HARDEST);
+        (usual as f32 * 0.5 * share).round() as u32
     }
 
     pub fn finish(&mut self, outcome: &Outcome, ranked: bool) -> Option<f32> {
@@ -143,6 +188,9 @@ impl Profile {
 
     fn count(&mut self, outcome: &Outcome, ranked: bool) -> Option<f32> {
         self.races += 1;
+        if ranked {
+            (self.staked, self.drawn) = (None, None);
+        }
         self.wins += (outcome.place == 1) as u32;
         self.podiums += (outcome.place <= 3) as u32;
         let record = self.circuits.entry(outcome.circuit.clone()).or_default();

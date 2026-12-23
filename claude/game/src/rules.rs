@@ -17,6 +17,7 @@ pub enum Verdict {
     Penalised(u32),
     WrongWay,
     CausedCollision,
+    JumpStart,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -69,6 +70,11 @@ impl Conduct {
             self.against = 0.0;
         }
         turned
+    }
+
+    pub fn jumped(&mut self) {
+        self.penalty += PENALTY;
+        self.tell(Verdict::JumpStart);
     }
 
     pub fn rammed(&mut self, closing: f32, brake: f32, other: f32) {

@@ -8,6 +8,8 @@ const SLIDE_CATCH: f32 = 0.22;
 const STRAY: f32 = 0.16;
 const LINE_ROOM: f32 = 1.3;
 const RETREAT: f32 = 3.0;
+const MARK: f32 = 10.0;
+pub const SECTORS: usize = 3;
 
 pub fn autopilot(car: &Car, track: &Track) -> Controls {
     let speed = car.velocity.length();
@@ -95,6 +97,12 @@ impl Smoother {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Split {
+    pub seconds: f32,
+    pub quickest: bool,
+}
+
 pub struct LapTimer {
     pub lap: u32,
     pub current: f32,
@@ -104,6 +112,11 @@ pub struct LapTimer {
     progress: f32,
     previous: f32,
     retreat: f32,
+    pub sectors: [Option<Split>; SECTORS],
+    quickest: [Option<f32>; SECTORS],
+    marks: Vec<f32>,
+    record: Vec<f32>,
+    entered: f32,
 }
 
 impl LapTimer {
@@ -117,7 +130,32 @@ impl LapTimer {
             progress: 0.0,
             previous: s,
             retreat: 0.0,
+            sectors: [None; SECTORS],
+            quickest: [None; SECTORS],
+            marks: Vec::new(),
+            record: Vec::new(),
+            entered: 0.0,
         }
+    }
+
+    pub fn delta(&self) -> Option<f32> {
+        let place = (self.progress / MARK).max(0.0);
+        let k = place as usize;
+        let (before, after) = (self.record.get(k)?, self.record.get(k + 1)?);
+        Some(self.current - mix(*before, *after, place.fract()))
+    }
+
+    fn split(&mut self, k: usize) {
+        let seconds = self.current - self.entered;
+        let quickest = self.valid && self.quickest[k].is_some_and(|best| seconds < best);
+        if self.valid {
+            self.quickest[k] = Some(self.quickest[k].map_or(seconds, |best| best.min(seconds)));
+        }
+        if k == 0 {
+            self.sectors = [None; SECTORS];
+        }
+        self.sectors[k] = Some(Split { seconds, quickest });
+        self.entered = self.current;
     }
 
     pub fn advance(&mut self, s: f32, length: f32, dt: f32) {
@@ -135,7 +173,27 @@ impl LapTimer {
         if self.retreat > RETREAT {
             self.valid = false;
         }
+        if self.lap > 0 && !crossed {
+            while self.marks.len() as f32 * MARK <= self.progress {
+                self.marks.push(self.current);
+            }
+            for k in 1..SECTORS {
+                let line = length * k as f32 / SECTORS as f32;
+                if self.progress >= line && self.progress - delta < line && self.current > self.entered {
+                    self.split(k - 1);
+                }
+            }
+        }
         if crossed {
+            if self.lap > 0 && self.sectors[SECTORS - 2].is_some() {
+                self.split(SECTORS - 1);
+            }
+            self.entered = 0.0;
+            if self.valid && self.best.is_none_or(|best| self.current < best) && self.progress > length * 0.95 {
+                self.marks.push(self.current);
+                self.record = std::mem::take(&mut self.marks);
+            }
+            self.marks.clear();
             if self.valid && self.progress > length * 0.95 {
                 self.last = Some(self.current);
                 self.best = Some(self.best.map_or(self.current, |best| best.min(self.current)));

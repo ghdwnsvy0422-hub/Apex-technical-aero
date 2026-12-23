@@ -1,5 +1,6 @@
 use crate::course::{Course, BUNDLED, SPACING};
 use crate::assist::Aids;
+use crate::cockpit::FIELD;
 use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{CIRCUIT, LESSONS};
 use crate::light::times;
@@ -22,6 +23,8 @@ pub const TYRES: usize = 3;
 pub const CARS: (usize, usize) = (2, 22);
 pub const SCALES: [u32; 7] = [0, 50, 60, 70, 80, 90, 100];
 const STEP: f32 = 5.0;
+const FIELD_STEP: i32 = 5;
+const FIELDS: (usize, usize) = (FIELD as usize - 10, FIELD as usize + 20);
 const TRIM: f32 = 0.25;
 const PREPARING: f32 = 55.0;
 const LOUDEST: u32 = 100;
@@ -119,6 +122,8 @@ pub struct Settings {
     pub frames: bool,
     pub shake: bool,
     pub detail: bool,
+    pub full: bool,
+    pub field: u32,
     pub scale: u32,
     pub keys: Keys,
 }
@@ -151,6 +156,8 @@ impl Default for Settings {
             frames: true,
             shake: true,
             detail: false,
+            full: false,
+            field: FIELD as u32,
             scale: 0,
             keys: Keys::default(),
         }
@@ -209,6 +216,7 @@ impl Settings {
         }
         self.scale = if SCALES.contains(&self.scale) { self.scale } else { usual.scale };
         self.force = self.force.min(100);
+        self.field = stepped(self.field as usize, 0, FIELDS) as u32;
         self.slot = if self.slot < self.kit.setups.len() { self.slot } else { usual.slot };
         self.kit.setups = self.kit.setups.map(|setup| setup.sane());
         self
@@ -330,7 +338,7 @@ impl Page {
                 Item::Garage, Item::Go, Item::Back,
             ],
             Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Garage, Item::Go, Item::Back],
-            Page::Settings => &[Item::Quality, Item::Scale, Item::Units, Item::Frames, Item::Detail, Item::Shake, Item::Sound, Item::Aids, Item::Keys, Item::Back],
+            Page::Settings => &[Item::Full, Item::Quality, Item::Scale, Item::Field, Item::Units, Item::Frames, Item::Detail, Item::Shake, Item::Sound, Item::Aids, Item::Keys, Item::Back],
             Page::Keys => &KEY_ROWS,
             Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Settings, Item::Leave],
             Page::Garage => &[
@@ -412,6 +420,8 @@ pub enum Item {
     Lesson(usize),
     Scale,
     Detail,
+    Full,
+    Field,
     Force,
     Flipped,
 }
@@ -447,7 +457,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Force | Flipped
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Full | Field | Force | Flipped
         )
     }
 
@@ -627,6 +637,10 @@ impl Menu {
 
     pub fn asking(&self) -> Option<Action> {
         self.asking
+    }
+
+    pub fn tell(&mut self, words: String) {
+        self.said = Some(words);
     }
 
     pub fn said(&self) -> Option<&str> {
@@ -825,6 +839,8 @@ impl Menu {
             Item::Units => chosen.miles = !chosen.miles,
             Item::Frames => chosen.frames = !chosen.frames,
             Item::Shake => chosen.shake = !chosen.shake,
+            Item::Full => chosen.full = !chosen.full,
+            Item::Field => chosen.field = stepped(chosen.field as usize, by * FIELD_STEP, FIELDS) as u32,
             Item::Detail => chosen.detail = !chosen.detail,
             Item::Force => chosen.force = (chosen.force as i32 + by * 20).clamp(0, 100) as u32,
             Item::Flipped => chosen.flipped = !chosen.flipped,

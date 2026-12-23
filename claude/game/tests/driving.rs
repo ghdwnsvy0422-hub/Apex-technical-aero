@@ -96,3 +96,28 @@ fn autopilot_completes_a_flying_lap_on_the_road() {
     assert!(widest < 8.2, "{widest}");
     assert!(fastest > 270.0, "{fastest}");
 }
+
+#[test]
+fn the_clock_compares_every_metre_with_the_best_lap() {
+    let mut timer = LapTimer::new(990.0);
+    let mut s = 990.0f32;
+    let mut drive = |timer: &mut LapTimer, metres: f32, speed: f32| {
+        for _ in 0..(metres / speed / TICK).round() as usize {
+            s = (s + speed * TICK) % 1000.0;
+            timer.advance(s, 1000.0, TICK);
+        }
+    };
+    drive(&mut timer, 20.0, 50.0);
+    assert_eq!(timer.delta(), None);
+    drive(&mut timer, 1000.0, 50.0);
+    assert!(timer.last.is_some());
+    drive(&mut timer, 200.0, 40.0);
+    let slower = timer.delta().unwrap();
+    assert!((slower - 1.0).abs() < 0.1, "{slower}");
+    drive(&mut timer, 400.0, 100.0);
+    let faster = timer.delta().unwrap();
+    assert!((faster + 3.0).abs() < 0.15, "{faster}");
+    let [first, second, third] = timer.sectors;
+    assert!(first.unwrap().quickest && (6.2..6.6).contains(&first.unwrap().seconds), "{first:?}");
+    assert!(third.is_none() && second.is_none());
+}

@@ -79,7 +79,7 @@ fn source(car: &Car, name: usize, eye: Vec3) -> Source {
     Source {
         car: Some(name),
         rpm: car.rpm,
-        throttle: car.controls.throttle,
+        throttle: car.controls.throttle.max(car.clutch),
         gear: car.gear,
         limited: false,
         place: car.position - eye,

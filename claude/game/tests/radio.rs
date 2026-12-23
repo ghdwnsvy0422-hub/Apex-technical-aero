@@ -76,3 +76,14 @@ fn nobody_speaks_without_a_race() {
     let mut radio = Radio::default();
     assert!(heard(&mut radio, &game, 10.0).is_empty());
 }
+
+#[test]
+fn the_engineer_gives_the_result_at_the_flag() {
+    let (mut game, player) = racing();
+    spread(&mut game);
+    let mut radio = Radio::default();
+    heard(&mut radio, &game, 1.0);
+    game.race.as_mut().unwrap().racers[player].finish = Some(300.0);
+    let words = heard(&mut radio, &game, 20.0);
+    assert_eq!(words, ["THAT IS THE FLAG   P1   WELL DONE"]);
+}

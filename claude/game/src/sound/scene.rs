@@ -150,7 +150,7 @@ impl State {
     pub fn of(car: &Car) -> State {
         State {
             rpm: car.rpm,
-            throttle: car.controls.throttle,
+            throttle: car.controls.throttle.max(car.clutch),
             gear: car.gear,
             speed: car.velocity.length(),
             impact: car.impact,

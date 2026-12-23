@@ -81,7 +81,7 @@ fn sectors_are_compared_with_the_others() {
 }
 
 fn outcome(place: usize) -> Outcome {
-    Outcome { circuit: "monza".into(), place, of: 8, best: Some(84.0 + place as f32), level: 60.0, beaten: None }
+    Outcome { circuit: "monza".into(), place, of: 8, best: Some(84.0 + place as f32), level: 60.0, laps: 5, beaten: None }
 }
 
 #[test]
@@ -247,4 +247,94 @@ fn a_four_lap_race_still_leaves_a_choice_about_stopping() {
     let never = plans.iter().filter(|p| **p).count();
     println!("{never} of {}", plans.len());
     assert!(never * 5 > plans.len() && never * 5 < plans.len() * 4);
+}
+
+#[test]
+fn walking_away_from_a_ranked_race_is_a_last_place_at_the_next_start() {
+    let folder = std::env::temp_dir().join(format!("apex_stake_{}", std::process::id()));
+    let store = apex::store::Store::at(folder.clone());
+    let mut profile = Profile::default();
+    profile.stake("monza", 60.0, 22);
+    profile.save(&store).unwrap();
+    let mut next = Profile::load(&store);
+    let lost = next.settle().unwrap();
+    assert!(lost < 0.0 && next.rating.value < 1000.0);
+    assert_eq!((next.races, next.circuits["monza"].place, next.wallet.credits), (1, Some(22), profile.wallet.credits));
+    assert_eq!(next.settle(), None);
+    std::fs::remove_dir_all(folder).unwrap();
+
+    profile.finish(&outcome(3), true);
+    assert_eq!(profile.settle(), None);
+    profile.stake("monza", 60.0, 22);
+    profile.forfeit(&outcome(8));
+    assert_eq!(profile.settle(), None);
+}
+
+#[test]
+fn the_drawn_circuit_stays_until_it_is_raced() {
+    let mut profile = Profile::default();
+    let first = profile.matched(0.1);
+    assert_eq!(profile.matched(0.9), first);
+    profile.finish(&outcome(3), false);
+    assert_eq!(profile.matched(0.5), first);
+    profile.finish(&outcome(3), true);
+    assert_ne!(profile.matched(0.9), first);
+}
+
+#[test]
+fn longer_and_harder_races_pay_more() {
+    let paid = |laps, level| Profile::reward(&Outcome { laps, level, ..outcome(1) }, false);
+    assert!(paid(1, 60.0) * 3 < paid(5, 60.0), "{} {}", paid(1, 60.0), paid(5, 60.0));
+    assert!(paid(10, 60.0) > paid(5, 60.0) && paid(5, 100.0) > paid(5, 60.0) && paid(5, 60.0) > paid(5, 0.0));
+    let ranked = |laps| Profile::reward(&Outcome { laps, ..outcome(1) }, true);
+    assert_eq!(ranked(4), ranked(5));
+}
+
+#[test]
+fn crossing_the_line_ends_the_race_for_the_player() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.begin(4, 0.0, 1, 5, false);
+    game.proceed();
+    run(&mut game, 9.0);
+    let race = game.race.as_mut().unwrap();
+    let player = race.player.unwrap();
+    let length = game.track.length;
+    race.racers[player].put(&game.track, length - 20.0, 0.0);
+    race.racers[player].distance = length - 20.0;
+    race.racers[player].s = length - 20.0;
+    race.racers[player].car.roll(50.0);
+    game.car = race.racers[player].car.clone();
+    assert!(!game.board().unwrap().done);
+    run(&mut game, 1.0);
+    let board = game.board().unwrap();
+    assert!(board.done && !board.over);
+    let place = board.rows.iter().position(|row| row.player).unwrap();
+    assert_eq!(place, 0);
+    run(&mut game, 12.0);
+    assert!(game.car.velocity.length() > 15.0, "{}", game.car.velocity.length());
+    assert!(game.race.as_ref().unwrap().racers[player].d.abs() < game.track.half_width + 1.0);
+    game.proceed();
+    assert_eq!(game.race.as_ref().unwrap().phase(), Phase::Over);
+    assert!(game.outcome().is_some());
+}
+
+#[test]
+fn the_result_lists_laps_stops_tyres_and_penalties() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.begin(4, 60.0, 2, 5, false);
+    game.proceed();
+    run(&mut game, 9.0);
+    let race = game.race.as_mut().unwrap();
+    for (k, racer) in race.racers.iter_mut().enumerate() {
+        racer.finish = Some(100.0 + k as f32);
+        racer.best = Some(48.0 + k as f32);
+    }
+    race.racers[2].stops = 1;
+    race.racers[2].used = vec![Compound::Soft, Compound::Hard];
+    race.racers[2].conduct.penalty = 5.0;
+    let summary = Summary::of(&game, None, 0, false).unwrap();
+    let last = &summary.rows[3];
+    assert_eq!((last.stops, last.penalty, last.best, last.tyres.as_slice()), (1, 5.0, Some(50.0), &[Compound::Soft, Compound::Hard][..]));
+    assert!(summary.rows[0].quickest && !last.quickest);
+    assert_eq!(summary.rows[0].tyres.len(), 1);
 }

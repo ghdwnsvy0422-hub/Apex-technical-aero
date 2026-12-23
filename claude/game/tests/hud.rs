@@ -1,6 +1,7 @@
 use apex::assets;
 use apex::game::Game;
 use apex::hud::{Board, Hud, Row, Status};
+use apex::race::Flag;
 use apex::radio::Message;
 use apex::rules::Verdict;
 use apex::track::Track;
@@ -38,6 +39,7 @@ fn nothing_on_the_hud_overlaps_or_leaves_the_screen() {
             }
             for verdict in [None, Some(Verdict::Warned(2)), Some(Verdict::CausedCollision)] {
                 board.verdict = verdict;
+                board.flag = verdict.map(|_| Flag::Yellow);
                 board.lights = 0.0;
                 let mut hud = hud();
                 draw(&mut hud, Vec2::new(w, h), &game, Some(&board), 0.0, None);
@@ -103,4 +105,54 @@ fn the_hud_fits_its_buffer_with_a_full_field() {
         assert!(hud.vertices.len() < apex::render::MAX_HUD as usize, "{track} {}", hud.vertices.len());
         assert!(hud.vertices.iter().all(|v| v.pos.iter().chain(&v.colour).all(|p| p.is_finite())));
     }
+}
+
+fn says(hud: &Hud, wanted: &str) -> bool {
+    hud.written.iter().any(|(_, text)| text.contains(wanted))
+}
+
+#[test]
+fn the_flag_is_shown_as_soon_as_the_player_crosses_the_line() {
+    let game = Game::on(Track::aurora(), None);
+    let mut board = board(8);
+    let size = Vec2::new(1920.0, 1080.0);
+    let mut hud = hud();
+    draw(&mut hud, size, &game, Some(&board), 1.0, None);
+    assert!(!says(&hud, "FINISHED"));
+    board.done = true;
+    draw(&mut hud, size, &game, Some(&board), 1.1, None);
+    assert!(says(&hud, "FINISHED") && says(&hud, "SKIP") && !says(&hud, "NEW RACE"));
+    (board.over, board.free) = (true, true);
+    draw(&mut hud, size, &game, Some(&board), 1.2, None);
+    assert!(says(&hud, "RESULTS") && says(&hud, "NEW RACE"));
+    board.free = false;
+    draw(&mut hud, size, &game, Some(&board), 1.3, None);
+    assert!(says(&hud, "RESULTS") && !says(&hud, "NEW RACE"));
+}
+
+#[test]
+fn the_wheel_shows_the_battery_the_boost_and_the_wings() {
+    let mut game = Game::on(Track::aurora(), None);
+    (game.car.charge, game.car.boost) = (0.84, 0.31);
+    let mut hud = hud();
+    hud.display(&game.car, &game.timer);
+    for wanted in ["84%", "31%", "WING", "OVERTAKE"] {
+        assert!(says(&hud, wanted), "{wanted}");
+    }
+}
+
+#[test]
+fn the_gap_to_the_best_lap_is_shown_once_there_is_one() {
+    let mut game = Game::on(Track::aurora(), None);
+    let size = Vec2::new(1920.0, 1080.0);
+    let mut hud = hud();
+    draw(&mut hud, size, &game, None, 1.0, None);
+    assert!(!hud.written.iter().any(|(_, text)| text.starts_with('+') || text.starts_with('-') && !text.contains(':')));
+    let length = game.track.length;
+    for k in 0..(2.5 * length / 10.0) as usize {
+        game.timer.advance((length - 10.0 + k as f32 * 10.0) % length, length, if k as f32 * 10.0 > length { 0.21 } else { 0.2 });
+    }
+    draw(&mut hud, size, &game, None, 1.1, None);
+    assert!(hud.written.iter().any(|(_, text)| text.starts_with("+")), "{:?}", hud.written);
+    assert!(says(&hud, "S1"));
 }

@@ -20,9 +20,10 @@ pub enum Call {
     Gained,
     Lost,
     Fastest,
+    Flag,
 }
 
-const CALLS: usize = Call::Fastest as usize + 1;
+const CALLS: usize = Call::Flag as usize + 1;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Message {
@@ -67,8 +68,12 @@ impl Radio {
         self.current.take_if(|message| message.age > SHOWN);
         let race = game.race.as_ref().filter(|race| race.kind == Kind::Race && race.phase() == Phase::Green);
         let Some((race, player)) = race.and_then(|race| Some((race, race.player?))).filter(|(race, player)| race.racers[*player].finish.is_none()) else {
-            *self = Radio { current: self.current.take(), armed: [true; CALLS], ..Default::default() };
-            return false;
+            let done = game.race.as_ref().filter(|race| race.kind == Kind::Race && race.is_done());
+            let place = done.and_then(|race| race.order().iter().position(|k| Some(*k) == race.player));
+            let news = place.filter(|_| self.place.is_some()).map(|at| Message { text: format!("THAT IS THE FLAG   P{}   WELL DONE", at + 1), age: 0.0 });
+            let rung = news.is_some();
+            *self = Radio { current: news.or(self.current.take()), armed: [true; CALLS], ..Default::default() };
+            return rung;
         };
         let own = &race.racers[player];
         let order = race.order();

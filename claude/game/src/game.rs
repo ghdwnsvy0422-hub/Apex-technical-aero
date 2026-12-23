@@ -91,7 +91,9 @@ pub struct Game {
     pub skids: Skids,
     pub dress: Dress,
     pub shake: bool,
+    pub field: f32,
     pub pit_key: &'static str,
+    pub free: bool,
 }
 
 impl Game {
@@ -137,7 +139,9 @@ impl Game {
             skids: Skids::default(),
             dress: Dress::default(),
             shake: true,
+            field: cockpit::FIELD,
             pit_key: "P",
+            free: true,
         }
     }
 
@@ -163,6 +167,7 @@ impl Game {
         let Some(race) = &mut self.race else { return };
         if race.kind == Kind::Race {
             race.skip();
+            race.conclude(&self.track);
         } else if race.phase() == Phase::Over {
             if let Some(laps) = self.after.take() {
                 let mut next = race.grid(&self.track, laps);
@@ -179,7 +184,7 @@ impl Game {
         }
         let player = race.player?;
         let place = race.order().iter().position(|k| *k == player)? + 1;
-        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best, level: self.level, beaten: race.beaten() })
+        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best, laps: race.laps, level: self.level, beaten: race.beaten() })
     }
 
     pub fn abandoned(&self, of: usize) -> Outcome {
@@ -188,7 +193,7 @@ impl Game {
             race.racers[player].finish?;
             race.order().iter().position(|k| *k == player)
         });
-        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best, level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten) }
+        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best, laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten) }
     }
 
     pub fn fresh_best(&mut self) -> Option<f32> {
@@ -355,18 +360,19 @@ impl Game {
             }
         });
         let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
-        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, level: self.level, pit_key: self.pit_key })
+        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), level: self.level, pit_key: self.pit_key })
     }
 
     pub fn reset(&mut self) {
-        let d = self.track.at(self.safe).line * 0.5;
-        self.car = if self.race.is_some() { self.car.placed(&self.track, self.safe, d) } else { Car::on_grid(&self.track, self.safe, d) };
+        if let Some(race) = &mut self.race {
+            race.recover(&self.track);
+            self.car = race.racers[race.player.unwrap_or(0)].car.clone();
+        } else {
+            self.car = Car::on_grid(&self.track, self.safe, self.track.at(self.safe).line * 0.5);
+        }
         self.car.tune = self.setup.tune();
         (self.car.aided, self.car.manual) = (self.aids.grip, !self.aids.gears);
         if let Some(race) = &mut self.race {
-            if race.phase() == Phase::Grid {
-                self.car = race.racers[race.player.unwrap_or(0)].car.clone();
-            }
             race.racers[race.player.unwrap_or(0)].car = self.car.clone();
         }
         self.timer.valid = false;
@@ -487,6 +493,7 @@ impl Game {
             up: self.shown.up(),
             fov: fov.to_radians(),
         };
+        let wide = self.field / cockpit::FIELD;
         match self.view {
             View::Chase => {
                 let flat = Vec3::new(self.heading.x, self.heading.y * 0.6, self.heading.z).normalize();
@@ -495,18 +502,18 @@ impl Game {
                     eye: origin - flat * (5.35 + speed * 0.006) + Vec3::Y * 1.62 - self.lag + shake,
                     target: origin + flat * 4.0 + Vec3::Y * 0.62,
                     up: Vec3::Y,
-                    fov: (50.0 + speed * 0.13).to_radians(),
+                    fov: ((50.0 + speed * 0.13) * wide).to_radians(),
                 }
             }
             View::Overhead => {
                 let buzz = Vec3::new((self.time * 97.0).sin(), (self.time * 121.0).sin(), 0.0) * harsh * 0.0022;
-                let mut camera = attached(Vec3::new(0.0, 1.04, -0.02), Vec3::new(0.0, 0.50, -4.0), 58.0);
+                let mut camera = attached(Vec3::new(0.0, 1.04, -0.02), Vec3::new(0.0, 0.50, -4.0), 58.0 * wide);
                 camera.eye += buzz;
                 camera
             }
             View::Cockpit => {
                 let buzz = Vec3::new((self.time * 83.0).sin(), (self.time * 107.0).sin(), 0.0) * harsh * 0.0008;
-                let mut camera = attached(cockpit::EYE, cockpit::LOOK, cockpit::FIELD);
+                let mut camera = attached(cockpit::EYE, cockpit::LOOK, self.field);
                 camera.eye += buzz - (self.lag * HEAD_LEAN).clamp_length_max(LONGEST_LEAN);
                 camera
             }

@@ -6,7 +6,7 @@ use crate::flow::ease;
 use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
 use crate::pads::Prompt;
-use crate::race::Sector;
+use crate::race::{Flag, Sector};
 use crate::rules::{Verdict, WARNINGS};
 use crate::sim::{Car, BRAKE_BALANCE, MAX_RPM};
 use crate::track::Track;
@@ -80,7 +80,14 @@ const SIGNAL: [f32; 4] = [0.85, 0.07, 0.02, 1.0];
 const GREEN: [f32; 4] = [0.05, 0.62, 0.20, 1.0];
 const AMBER: [f32; 4] = [0.85, 0.42, 0.02, 1.0];
 const PURPLE: [f32; 4] = [0.55, 0.16, 0.95, 1.0];
+const YELLOW: [f32; 4] = [0.95, 0.75, 0.02, 1.0];
+const GRANTED: f32 = 0.55;
+const SLOWER: f32 = 1.5;
 const BLUE: [f32; 4] = [0.08, 0.20, 0.90, 1.0];
+
+fn signs(car: &Car) -> [(&'static str, bool); 2] {
+    [("WING", car.wing > 0.5), ("OVERTAKE", car.boost > GRANTED * car.tune.recovery)]
+}
 
 pub fn clock(seconds: f32) -> String {
     let millis = (seconds * 1000.0) as u32;
@@ -150,6 +157,9 @@ pub struct Board {
     pub laps: u32,
     pub lights: f32,
     pub over: bool,
+    pub done: bool,
+    pub free: bool,
+    pub flag: Option<Flag>,
     pub level: f32,
     pub pit_key: &'static str,
 }
@@ -300,6 +310,9 @@ impl Hud {
         }
         self.step = gone.clamp(0.0, 0.1);
         self.timing(status);
+        if status.board.is_none_or(|board| board.lights <= 0.0 && !board.over && !board.done) {
+            self.delta(status.timer);
+        }
         if !status.inside {
             self.dash(status.car);
         }
@@ -309,6 +322,7 @@ impl Hud {
             self.start(board);
             let below = self.session(board);
             let below = self.pit_call(&board.pit, below);
+            let below = self.flag(board.flag, below);
             self.verdict(board, below);
             self.tyres(status.car);
         }
@@ -353,8 +367,19 @@ impl Hud {
         let (speed, unit) = self.speed(car);
         self.text(&speed, 272.0, 184.0, 2, 118.0, 1.0, WHITE);
         self.text(unit, 272.0, 228.0, 1, 34.0, 1.0, MUTED);
-        self.text(&read.rpm, 560.0, 178.0, 2, 98.0, 0.0, WHITE);
-        self.text("RPM", 560.0, 228.0, 1, 34.0, 0.0, MUTED);
+        for (k, (label, share, colour)) in [("BAT", car.charge, BLUE), ("BST", car.boost, PURPLE)].into_iter().enumerate() {
+            let (y, share) = (92.0 + k as f32 * 82.0, share.clamp(0.0, 1.0));
+            let hot = k == 1 && car.controls.boost && share > 0.0;
+            self.text(label, 560.0, y + 34.0, 1, 34.0, 0.0, if hot { WHITE } else { MUTED });
+            self.text(&format!("{:.0}%", share * 100.0), 808.0, y + 34.0, 2, 46.0, 1.0, WHITE);
+            self.rect(560.0, y + 44.0, 248.0, 20.0, line);
+            self.rect(560.0, y + 44.0, 248.0 * share, 20.0, if hot { WHITE } else { colour });
+        }
+        for (k, (label, lit)) in signs(car).into_iter().enumerate() {
+            let x = 262.0 + k as f32 * 116.0;
+            self.rect(x, 18.0, if k == 0 { 104.0 } else { 178.0 }, 40.0, if lit { GREEN } else { line });
+            self.text(label, x + if k == 0 { 52.0 } else { 89.0 }, 47.0, 1, 30.0, 0.5, if lit { WHITE } else { MUTED });
+        }
         for (k, (value, colour)) in [(car.controls.throttle, GREEN), (car.controls.brake, SIGNAL)].into_iter().enumerate() {
             let x = 24.0 + k as f32 * 536.0;
             self.rect(x, 262.0, 248.0, 34.0, line);
@@ -494,9 +519,9 @@ impl Hud {
             }
             if let Some(compound) = entry.compound.filter(|_| !board.qualifying) {
                 let middle = Vec2::new(x + 132.0 * u, top + row * 0.5);
-                self.disc(middle, 11.0 * u, DARK);
-                self.arc(middle, 9.0 * u, 2.6 * u, 0.0, TAU, rubber(compound));
-                self.text(compound.letter(), middle.x, middle.y + 5.0 * u, 1, 14.0 * u, 0.5, WHITE);
+                self.disc(middle, 13.0 * u, DARK);
+                self.arc(middle, 11.5 * u, 2.4 * u, 0.0, TAU, rubber(compound));
+                self.text(compound.letter(), middle.x, middle.y + 6.2 * u, 1, 18.0 * u, 0.5, WHITE);
             }
             if entry.penalty > 0.0 {
                 self.text(&format!("+{:.0}S", entry.penalty), x + 194.0 * u, base, 0, 17.0 * u, 1.0, if entry.player { soft } else { AMBER });
@@ -525,7 +550,7 @@ impl Hud {
                 }
             }
         }
-        if board.over && !board.qualifying {
+        if (board.over || board.done) && !board.qualifying {
             let place = board.rows.iter().position(|r| r.player).map_or(0, |k| k + 1);
             let share = self.arrive("over");
             let (own, ink) = (self.own(), self.ink());
@@ -538,7 +563,12 @@ impl Hud {
             self.text(&format!("P{place}"), x + 122.0 * u, y + 101.0 * u, 2, 104.0 * u, 0.5, ink);
             self.text("FINISHED", x + 280.0 * u, y + 72.0 * u, 1, 60.0 * u, 0.0, WHITE);
             self.lean = 0.0;
-            self.text("ENTER  RESULTS     N  NEW RACE", x + 272.0 * u, y + 108.0 * u, 0, 24.0 * u, 0.0, MUTED);
+            let next = match (board.over, board.free) {
+                (false, _) => "ENTER  SKIP TO THE RESULTS",
+                (true, true) => "ENTER  RESULTS     N  NEW RACE",
+                (true, false) => "ENTER  RESULTS",
+            };
+            self.text(next, x + 272.0 * u, y + 108.0 * u, 0, 24.0 * u, 0.0, MUTED);
             self.seen = 1.0;
         }
     }
@@ -579,11 +609,48 @@ impl Hud {
         self.banner("session", top, colour, &title, Some(&note))
     }
 
+    fn flag(&mut self, flag: Option<Flag>, top: f32) -> f32 {
+        match flag {
+            Some(Flag::Yellow) => self.banner("yellow", top, YELLOW, "YELLOW FLAG", Some("SLOW CAR AHEAD")),
+            Some(Flag::Blue) => self.banner("blue", top, BLUE, "BLUE FLAG", Some("LET THE FASTER CAR BY")),
+            None => top,
+        }
+    }
+
+    fn delta(&mut self, timer: &LapTimer) {
+        let u = self.unit;
+        let (w, tall) = (330.0 * u, 34.0 * u);
+        let middle = self.size.x * 0.5;
+        let y = 34.0 * u;
+        if let Some(delta) = timer.delta() {
+            let share = self.arrive("delta");
+            self.seen = share;
+            self.slant(middle - w * 0.5, y, w, tall, PANEL);
+            let (colour, reach) = (if delta > 0.0 { SIGNAL } else { GREEN }, (delta.abs() / SLOWER).min(1.0) * w * 0.5);
+            self.slant(if delta > 0.0 { middle } else { middle - reach }, y, reach, tall, colour);
+            self.text(&format!("{delta:+.2}"), middle, y + 26.0 * u, 1, 28.0 * u, 0.5, WHITE);
+            self.seen = 1.0;
+        }
+        if timer.sectors.iter().any(Option::is_some) {
+            let part = w / timer.sectors.len() as f32;
+            for (k, split) in timer.sectors.into_iter().enumerate() {
+                let x = middle - w * 0.5 + part * k as f32;
+                let top = y + tall + 5.0 * u;
+                self.slant(x, top, part - 5.0 * u, 26.0 * u, PANEL);
+                let Some(split) = split else { continue };
+                self.slant(x, top + 23.0 * u, part - 5.0 * u, 4.0 * u, if split.quickest { PURPLE } else { AMBER });
+                self.text(&format!("S{}", k + 1), x + 12.0 * u, top + 18.0 * u, 0, 16.0 * u, 0.0, MUTED);
+                self.text(&format!("{:.2}", split.seconds), x + part - 14.0 * u, top + 18.0 * u, 0, 18.0 * u, 1.0, WHITE);
+            }
+        }
+    }
+
     fn verdict(&mut self, board: &Board, top: f32) {
         let text = match board.verdict {
             Some(Verdict::Warned(count)) => format!("TRACK LIMITS  {count} / {WARNINGS}"),
             Some(Verdict::Penalised(seconds)) => format!("TRACK LIMITS  +{seconds} SECONDS"),
             Some(Verdict::WrongWay) => "WRONG WAY".to_string(),
+            Some(Verdict::JumpStart) => "JUMP START  +5 SECONDS".to_string(),
             Some(Verdict::CausedCollision) => "CAUSING A COLLISION  +5 SECONDS".to_string(),
             None => return,
         };
@@ -718,6 +785,7 @@ impl Hud {
         self.slant(centre - half, y, half * 2.0, 6.0 * u, TRACK);
         self.slant(centre + steer * (half - 5.0 * u) - 4.0 * u, y - 4.0 * u, 8.0 * u, 14.0 * u, WHITE);
         let right = middle.x + radius + 24.0 * u;
+        self.signs(car, right, top - 32.0 * u);
         for (k, (label, share, colour)) in [("BATTERY", car.charge, BLUE), ("BOOST", car.boost, PURPLE)].into_iter().enumerate() {
             let y = top + (26.0 + k as f32 * 38.0) * u;
             let hot = k == 1 && car.controls.boost && car.boost > 0.0;
@@ -728,6 +796,17 @@ impl Hud {
                 let colour = if !lit { TRACK } else if hot { WHITE } else { colour };
                 self.slant(right + cell as f32 * bar * 0.0975, y, bar * 0.080, 13.0 * u, colour);
             }
+        }
+    }
+
+    fn signs(&mut self, car: &Car, x: f32, top: f32) {
+        let u = self.unit;
+        let mut x = x;
+        for (label, lit) in signs(car) {
+            let w = self.width(label, 0, 18.0 * u) + 30.0 * u;
+            self.slant(x, top, w, 26.0 * u, if lit { GREEN } else { PANEL });
+            self.text(label, x + w * 0.5, top + 19.0 * u, 0, 18.0 * u, 0.5, if lit { WHITE } else { MUTED });
+            x += w + 6.0 * u;
         }
     }
 

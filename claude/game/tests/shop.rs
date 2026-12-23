@@ -11,7 +11,7 @@ fn rich(credits: u32) -> Profile {
 }
 
 fn outcome(place: usize) -> Outcome {
-    Outcome { circuit: "monza".into(), place, of: 8, best: None, level: 60.0, beaten: None }
+    Outcome { circuit: "monza".into(), place, of: 8, best: None, level: 60.0, laps: 5, beaten: None }
 }
 
 #[test]

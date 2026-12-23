@@ -267,3 +267,156 @@ fn a_rescue_repairs_nothing() {
     let car = &race.racers[0].car;
     assert_eq!((car.damage, car.boost, car.charge), (bent, 0.1, 0.4));
 }
+
+#[test]
+fn nothing_after_the_flag_changes_the_result() {
+    let track = Track::named("spielberg").unwrap();
+    let mut race = green(&track, 2, Some(0), 1);
+    race.racers[0].finish = Some(90.0);
+    race.racers[0].conduct.warnings = WARNINGS;
+    for k in 0..3 {
+        race.racers[0].put(&track, 900.0 + k as f32 * 40.0, track.half_width + 3.2);
+        race.racers[0].car.velocity = race.racers[0].car.forward() * 40.0;
+        for _ in 0..120 {
+            race.step(&track, Controls::default());
+        }
+    }
+    assert_eq!(race.racers[0].conduct.penalty, 0.0);
+    race.racers[0].put(&track, 1500.0, 0.0);
+    race.racers[1].put(&track, 1506.5, 0.0);
+    race.racers[0].ghost = 0.0;
+    race.racers[1].ghost = 0.0;
+    race.racers[0].distance = 1500.0;
+    race.racers[1].distance = 1506.5;
+    race.racers[0].car.velocity = race.racers[0].car.forward() * 70.0;
+    race.racers[1].car.velocity = race.racers[1].car.forward() * 20.0;
+    for _ in 0..60 {
+        race.step(&track, Controls { throttle: 1.0, ..Default::default() });
+    }
+    assert_eq!(race.racers[0].conduct.penalty, 0.0);
+}
+
+#[test]
+fn a_lap_that_leaves_the_track_is_not_a_best_lap() {
+    let track = Track::aurora();
+    let run = |wide: bool| {
+        let mut race = green(&track, 1, Some(0), 5);
+        race.racers[0].put(&track, 5.0, 0.0);
+        (race.racers[0].s, race.racers[0].distance) = (track.length - 5.0, track.length - 5.0);
+        for step in 0.. {
+            let racer = &mut race.racers[0];
+            if wide && step == 2000 {
+                racer.car = rolling(&track, racer.s, track.half_width + 3.5, 30.0);
+            }
+            if racer.distance > track.length * 2.0 + 10.0 {
+                break;
+            }
+            let controls = apex::driver::autopilot(&race.racers[0].car, &track);
+            race.step(&track, controls);
+        }
+        race.racers[0].best
+    };
+    assert!(run(false).is_some());
+    assert_eq!(run(true), None);
+}
+
+#[test]
+fn coming_back_to_the_track_costs_the_lap_and_makes_a_ghost_of_the_car() {
+    let track = Track::named("monza").unwrap();
+    let mut race = green(&track, 2, Some(0), 5);
+    race.racers[0].put(&track, 1500.0, 8.0);
+    (race.racers[0].s, race.racers[0].d) = (1500.0, 8.0);
+    race.racers[0].car.velocity = race.racers[0].car.forward() * 40.0;
+    race.recover(&track);
+    let racer = &race.racers[0];
+    assert!(racer.ghost > 3.0 && racer.car.velocity.length() < 0.1);
+    assert!((track.locate(racer.car.position.x, racer.car.position.z, None).s - 1500.0).abs() < 1.0);
+}
+
+#[test]
+fn coming_back_in_the_pit_lane_stays_in_the_pit_lane() {
+    let track = Track::named("monza").unwrap();
+    let lane = track.lane.unwrap();
+    let mut race = green(&track, 2, Some(0), 5);
+    let (along, d) = lane.stall(race.racers[0].stall);
+    let s = lane.at(along + 40.0);
+    race.racers[0].put(&track, s, d);
+    (race.racers[0].s, race.racers[0].d) = (s, d);
+    race.recover(&track);
+    let place = track.locate(race.racers[0].car.position.x, race.racers[0].car.position.z, None);
+    assert!(lane.encloses(place.s, place.d), "{place:?}");
+    assert!((lane.along(place.s) - along - 40.0).abs() < 1.5);
+
+    race.racers[0].service = Some(1.0);
+    let before = race.racers[0].car.position;
+    race.recover(&track);
+    assert_eq!(race.racers[0].car.position, before);
+}
+
+#[test]
+fn the_boost_also_helps_out_of_a_slow_corner() {
+    let track = Track::named("monza").unwrap();
+    let run = |boost: bool| {
+        let mut car = rolling(&track, 60.0, 0.0, 45.0);
+        car.boost = 0.5;
+        for _ in 0..(2.0 / TICK) as usize {
+            car.controls = Controls { throttle: 1.0, boost, ..apex::driver::steer_along(&car, &track, &track.locate(car.position.x, car.position.z, Some(car.track_index())), 0.0) };
+            car.step(&track);
+        }
+        (car.speed_kph(), car.boost)
+    };
+    let (plain, boosted) = (run(false), run(true));
+    println!("{plain:?} {boosted:?}");
+    assert!(boosted.0 > plain.0 + 2.5 && boosted.0 < plain.0 + 20.0);
+    assert!(boosted.1 < plain.1);
+}
+
+#[test]
+fn a_stopped_car_ahead_brings_out_a_yellow_flag_and_a_lapping_car_a_blue_one() {
+    use apex::race::Flag;
+    let track = Track::named("monza").unwrap();
+    let place = |race: &mut Race, k: usize, distance: f32, speed: f32| {
+        let s = distance.rem_euclid(track.length);
+        race.racers[k].put(&track, s, 0.0);
+        (race.racers[k].s, race.racers[k].distance) = (s, distance);
+        race.racers[k].car.roll(speed);
+    };
+    let mut race = green(&track, 3, Some(0), 5);
+    race.clock += 30.0;
+    place(&mut race, 0, 1000.0, 60.0);
+    place(&mut race, 1, 1600.0, 60.0);
+    place(&mut race, 2, 800.0, 60.0);
+    assert_eq!(race.flag(&track), None);
+    place(&mut race, 1, 1200.0, 2.0);
+    assert_eq!(race.flag(&track), Some(Flag::Yellow));
+    place(&mut race, 1, 1600.0, 60.0);
+    place(&mut race, 2, track.length + 950.0, 65.0);
+    assert_eq!(race.flag(&track), Some(Flag::Blue));
+    race.racers[0].finish = Some(400.0);
+    assert_eq!(race.flag(&track), None);
+}
+
+#[test]
+fn an_expert_who_moves_before_the_lights_go_out_is_penalised() {
+    let track = Track::aurora();
+    let run = |expert: bool, throttle: f32| {
+        let mut race = Race::new(&track, 2, Some(1), 60.0, 3, 3);
+        (race.racers[1].car.aided, race.racers[1].car.manual) = (!expert, expert);
+        let place = race.racers[1].car.position;
+        while race.lights() < 1.0 {
+            race.step(&track, Controls { throttle, ..Default::default() });
+        }
+        assert!(race.racers[1].car.position.distance(place) < 0.3);
+        for _ in 0..(2.0 / TICK) as usize {
+            race.step(&track, Controls { throttle, ..Default::default() });
+        }
+        assert_eq!(race.phase(), Phase::Grid);
+        (race.racers[1].conduct.penalty, race.racers[1].conduct.last.map(|(verdict, _)| verdict), race.racers[1].car.rpm)
+    };
+    assert_eq!(run(true, 1.0).0, PENALTY);
+    assert_eq!(run(true, 1.0).1, Some(Verdict::JumpStart));
+    assert_eq!(run(true, 0.0).0, 0.0);
+    let held = run(false, 1.0);
+    assert_eq!(held.0, 0.0);
+    assert!(held.2 > 9000.0 && run(false, 0.0).2 < 4500.0, "{held:?}");
+}

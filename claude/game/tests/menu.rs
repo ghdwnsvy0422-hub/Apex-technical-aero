@@ -16,6 +16,7 @@ use winit::keyboard::KeyCode;
 use apex::store::Store;
 use apex::teams::Season;
 use apex::track::Track;
+use apex::tyres::Compound;
 use glam::{Mat4, Vec2, Vec3};
 use serde_json::json;
 
@@ -51,7 +52,7 @@ fn raced() -> Profile {
     let mut profile = Profile::default();
     for (id, _) in BUNDLED {
         for place in [21, 22] {
-            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, beaten: Some(true) }, true);
+            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true) }, true);
         }
     }
     profile.rating.value = 2088.0;
@@ -59,7 +60,7 @@ fn raced() -> Profile {
 }
 
 fn summary() -> Summary {
-    let line = |k: usize| Line { code: "HUL".into(), colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21, nemesis: k == 3 };
+    let line = |k: usize| Line { code: "HUL".into(), colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
     Summary {
         report: Report { place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { turn: 18, seconds: 0.88, tip: Tip::BrakeEarlier }) },
         rows: (0..22).map(line).collect(),
@@ -782,4 +783,20 @@ fn a_team_is_shown_by_its_logo() {
     let logo: Vec<_> = canvas.vertices.iter().filter(|v| v.uv[0] >= 2.0).collect();
     assert!(!logo.is_empty());
     assert!(logo.iter().all(|v| (3.0 / 11.0 - 1e-4..=4.0 / 11.0 + 1e-4).contains(&v.uv[1]) && v.uv[0] <= 3.0));
+}
+
+#[test]
+fn the_window_and_the_field_can_be_changed_and_stay_in_range() {
+    let mut menu = Menu::new(Settings::default());
+    menu.open(Page::Settings);
+    to(&mut menu, Item::Full);
+    menu.press(Press::Right);
+    assert!(menu.settings.full);
+    to(&mut menu, Item::Field);
+    assert_eq!(menu.settings.field, 74);
+    (0..20).for_each(|_| { menu.press(Press::Right); });
+    assert_eq!(menu.settings.field, 94);
+    assert_eq!(Settings::read(&json!({"field": 900, "full": true})).field, 94);
+    let mut keyboard = Keyboard::default();
+    assert_eq!(keyboard.press(KeyCode::F11), Some(Command::Full));
 }

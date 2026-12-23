@@ -36,12 +36,14 @@ const LOAD_SENSITIVITY: f32 = 0.88;
 const REFERENCE_LOAD: f32 = 2000.0;
 const ROLLING_RESISTANCE: f32 = 0.014;
 const IDLE_RPM: f32 = 3500.0;
+const REV_LIMIT: f32 = 11_800.0;
 const TO_RADIANS: f32 = std::f32::consts::TAU / 60.0;
-const CRUISE_SHARE: f32 = 0.6;
+const CRUISE_SHARE: f32 = 0.84;
 pub const MAX_RPM: f32 = 13_000.0;
 const FULL_POWER_RPM: f32 = 10_500.0;
 const ENGINE_POWER: f32 = 400_000.0;
 const MOTOR_POWER: f32 = 350_000.0;
+const MOTOR_USUAL: f32 = 250_000.0;
 const MOTOR_RPM: f32 = 7000.0;
 const BATTERY: f32 = 4_000_000.0;
 const BOOST: f32 = 1_000_000.0;
@@ -184,6 +186,7 @@ pub struct Car {
     pub tune: Tune,
     pub aided: bool,
     pub manual: bool,
+    pub clutch: f32,
     asked: i32,
     shift_timer: f32,
     cooldown: f32,
@@ -221,7 +224,8 @@ fn engine_torque(rpm: f32) -> f32 {
 fn motor_torque(rpm: f32, speed: f32, boosted: bool) -> f32 {
     let kph = speed * 3.6;
     let taper = if boosted { 7100.0 - 20.0 * kph } else { (1800.0 - 5.0 * kph).min(6900.0 - 20.0 * kph) } * 1000.0;
-    if rpm > MAX_RPM { 0.0 } else { taper.clamp(0.0, MOTOR_POWER) / (rpm.max(MOTOR_RPM) * TO_RADIANS) }
+    let most = if boosted { MOTOR_POWER } else { MOTOR_USUAL };
+    if rpm > MAX_RPM { 0.0 } else { taper.clamp(0.0, most) / (rpm.max(MOTOR_RPM) * TO_RADIANS) }
 }
 
 pub fn cornering(speed: f32, tune: &Tune) -> f32 {
@@ -301,6 +305,7 @@ impl Car {
             tune: Tune::default(),
             aided: false,
             manual: false,
+            clutch: 0.0,
             asked: 0,
             shift_timer: 0.0,
             cooldown: 0.0,
@@ -480,7 +485,8 @@ impl Car {
         let to_rpm = 60.0 / std::f32::consts::TAU;
         let ratio = RATIOS[self.gear] * FINAL_DRIVE * self.tune.gearing;
         let driven = (self.wheels[2].spin + self.wheels[3].spin) * 0.5;
-        self.rpm = (driven.abs() * ratio * to_rpm).max(IDLE_RPM);
+        let revving = IDLE_RPM + (REV_LIMIT - IDLE_RPM) * self.clutch.clamp(0.0, 1.0);
+        self.rpm = (driven.abs() * ratio * to_rpm).max(revving);
         let road = self.velocity.dot(self.forward()).abs() / WHEEL_RADIUS * ratio * to_rpm;
         if self.manual {
             self.obey(road / ratio);

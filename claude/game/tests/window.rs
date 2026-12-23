@@ -1,6 +1,6 @@
 use apex::driver::autopilot;
 use apex::game::{Game, View};
-use apex::input::{Action, Bound, Command, Keyboard, Keys};
+use apex::input::{Action, Bound, Command, Confirm, Keyboard, Keys};
 use apex::sim::{Controls, TICK};
 use glam::Vec3;
 use winit::keyboard::KeyCode;
@@ -232,5 +232,28 @@ fn the_camera_holds_still_when_shaking_is_off() {
         };
         assert!(wander(true) > 1e-5, "{view:?}");
         assert_eq!(wander(false), 0.0, "{view:?}");
+    }
+}
+
+#[test]
+fn a_running_race_is_only_thrown_away_after_a_second_press() {
+    let mut confirm = Confirm::default();
+    assert!(!confirm.agrees(Command::NewRace, 10.0));
+    assert!(confirm.agrees(Command::NewRace, 12.0));
+    assert!(!confirm.agrees(Command::NewRace, 12.5));
+    assert!(!confirm.agrees(Command::NextTrack, 13.0));
+    assert!(!confirm.agrees(Command::NextTrack, 17.0));
+    assert!(confirm.agrees(Command::NextTrack, 18.0));
+}
+
+#[test]
+fn a_wider_field_shows_more_from_every_driving_view() {
+    let mut game = Game::new(Some(100.0));
+    for view in [View::Chase, View::Overhead, View::Cockpit] {
+        game.view = view;
+        game.field = 74.0;
+        let usual = game.camera().fov;
+        game.field = 94.0;
+        assert!((game.camera().fov / usual - 94.0 / 74.0).abs() < 0.01, "{view:?}");
     }
 }

@@ -12,7 +12,7 @@ use crate::force::Force;
 use crate::lesson::Lesson;
 use crate::radio::Radio;
 use crate::scale::Governor;
-use crate::input::{choose, Action, menu_key, Command, Keyboard, Keys};
+use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
 use crate::profile::{Profile, Summary};
@@ -42,7 +42,7 @@ use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   A  BOOST   X  PIT STOP   LB RB  GEARS   Y  VIEW   BACK  RESET   START  MENU";
 const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
@@ -90,6 +90,8 @@ impl Launch {
         game.set_setup(*chosen.setup());
         game.set_aids(chosen.aids);
         game.shake = chosen.shake;
+        game.field = chosen.field as f32;
+        game.free = mode == Mode::Race;
         game.pit_key = chosen.keys.name(Action::Pit);
         if !mode.is_alone() && self.start.is_none() {
             let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
@@ -165,6 +167,7 @@ struct App {
     ended: Option<f32>,
     record: bool,
     notice: Option<(String, Instant)>,
+    confirm: Confirm,
     window: Option<Arc<Window>>,
     screen: Option<Screen>,
     loading: Option<Receiver<Result<Renderer, String>>>,
@@ -218,6 +221,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         store,
         focused: true,
         notice: None,
+        confirm: Confirm::default(),
         launch,
         quality: menu.settings.quality.clone(),
         menu,
@@ -248,6 +252,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         failures: 0,
         error: None,
     };
+    app.collect();
     app.tune();
     events.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)
@@ -580,10 +585,8 @@ impl App {
         let before = self.menu.settings.clone();
         let act = self.menu.press(press);
         self.settle(&before);
-        if act == Some(Act::Leave) && self.menu.mode() == Mode::Ranked && self.summary.is_none() {
-            let lost = self.game.abandoned(RIVALS + 1);
-            self.profile.forfeit(&lost);
-            self.keep_profile();
+        if act == Some(Act::Leave) {
+            self.withdraw();
         }
         if matches!(act, Some(Act::Restart | Act::Leave)) {
             self.forget();
@@ -640,6 +643,24 @@ impl App {
         }
     }
 
+    fn collect(&mut self) {
+        let Some(lost) = self.profile.settle() else { return };
+        self.keep_profile();
+        self.menu.tell(format!("지난 경쟁전을 끝내지 않고 나가서 꼴찌로 처리했습니다. 점수 {lost:+.0}"));
+    }
+
+    fn withdraw(&mut self) {
+        if self.profile.staked.is_some() {
+            let lost = self.game.abandoned(RIVALS + 1);
+            self.profile.forfeit(&lost);
+            self.keep_profile();
+        }
+    }
+
+    fn is_racing(&self) -> bool {
+        self.game.race.as_ref().is_some_and(|race| race.phase() != Phase::Over)
+    }
+
     fn raced(&self) -> Settings {
         Settings { team: self.game.team, driver: self.game.driver, tyre: self.game.tyre, ..self.menu.settings.clone() }
     }
@@ -650,7 +671,7 @@ impl App {
 
     fn find_match(&mut self) {
         let chance = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |t| t.subsec_nanos() as f32 / 1e9);
-        let circuit = self.profile.draw(chance);
+        let circuit = self.profile.matched(chance);
         self.keep_profile();
         self.menu.reveal(&circuit);
         self.go_to(Mode::Free);
@@ -682,6 +703,10 @@ impl App {
                 self.launch.view = self.game.view;
                 self.launch.start = None;
                 self.game = self.launch.game(track, &agreed, mode);
+                if mode == Mode::Ranked {
+                    self.profile.stake(&agreed.circuit, agreed.level, agreed.cars);
+                    self.keep_profile();
+                }
                 self.lesson = if let Mode::School(number) = mode { Some(Lesson::new(number)) } else { None };
                 self.light();
                 if !same {
@@ -726,10 +751,19 @@ impl App {
         self.sound.set_mix(Mix { master: part(chosen.volume), engine: part(chosen.engine), others: part(chosen.others), effects: part(chosen.effects), crowd: part(chosen.crowd) });
         self.game.set_aids(self.agreed(self.menu.mode()).aids);
         self.game.shake = self.menu.settings.shake;
+        self.game.field = self.menu.settings.field as f32;
+        self.stretch();
         self.game.pit_key = self.menu.settings.keys.name(Action::Pit);
         self.keyboard.keys = self.menu.settings.keys.clone();
         if self.sound.is_muted() != self.menu.settings.muted {
             self.sound.toggle_mute();
+        }
+    }
+
+    fn stretch(&self) {
+        let Some(window) = &self.window else { return };
+        if window.fullscreen().is_some() != self.menu.settings.full {
+            window.set_fullscreen(self.menu.settings.full.then_some(Fullscreen::Borderless(None)));
         }
     }
 
@@ -844,6 +878,11 @@ impl App {
     }
 
     fn obey(&mut self, command: Command) {
+        if command == Command::Full {
+            let before = self.menu.settings.clone();
+            self.menu.settings.full = !before.full;
+            return self.settle(&before);
+        }
         if self.menu.is_open() {
             match command {
                 Command::Press(press) => self.press(press),
@@ -859,6 +898,9 @@ impl App {
         match command {
             Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if ranked => self.say("NOT IN A RANKED RACE"),
             Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if self.lesson.is_some() => self.say("NOT DURING A LESSON"),
+            Command::NextTrack | Command::NewRace if self.is_racing() && !self.confirm.agrees(command, self.waited) => {
+                self.say(if command == Command::NewRace { "PRESS AGAIN TO DROP THIS RACE AND START OVER" } else { "PRESS AGAIN TO DROP THIS RACE AND CHANGE TRACK" });
+            }
             Command::Press(Press::Accept) if self.devices.prompt().is_none() => self.go_on(),
             Command::Press(_) => {}
             Command::Pause => {
@@ -890,6 +932,7 @@ impl App {
             Command::Harder => self.change_level(LEVEL_STEP),
             Command::NextView => self.game.view = self.game.view.next(),
             Command::Reset => self.game.reset(),
+            Command::Full => {}
             Command::Setup => {
                 self.devices.begin_setup();
                 if self.devices.is_empty() {
@@ -957,8 +1000,16 @@ impl App {
         }
     }
 
+    fn rest(&mut self) {
+        if !self.menu.is_open() && self.renderer.is_some() && self.devices.prompt().is_none() && self.game.race.is_some() {
+            self.pause();
+        }
+    }
+
     fn stop(&mut self, events: &ActiveEventLoop, result: Result<(), String>) {
         if let Err(error) = result {
+            self.profile.staked = None;
+            self.keep_profile();
             self.error = Some(error);
             events.exit();
         }
@@ -973,6 +1024,7 @@ impl ApplicationHandler for App {
         let attributes = Window::default_attributes()
             .with_title("Apex")
             .with_window_icon(desktop::icon())
+            .with_fullscreen(self.menu.settings.full.then_some(Fullscreen::Borderless(None)))
             .with_inner_size(PhysicalSize::new(self.launch.size.0, self.launch.size.1))
             .with_min_inner_size(PhysicalSize::new(320, 180));
         let result = events.create_window(attributes).map_err(|e| e.to_string()).and_then(|window| {
@@ -984,12 +1036,18 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => events.exit(),
+            WindowEvent::CloseRequested => {
+                self.withdraw();
+                events.exit();
+            }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
                 self.sound.focus(focused);
                 self.keyboard.release_all();
                 self.clicked = None;
+                if !focused {
+                    self.rest();
+                }
             }
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 if let Some(screen) = &mut self.screen {
@@ -1020,6 +1078,8 @@ impl ApplicationHandler for App {
                 if self.menu.is_open() {
                     if let Some(press) = menu_key(code) {
                         self.press(press);
+                    } else if command == Some(Command::Full) {
+                        self.obey(Command::Full);
                     }
                 } else if let Some(command) = command {
                     self.obey(command);

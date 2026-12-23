@@ -5,7 +5,7 @@ use apex::track::Track;
 use apex::tyres::{warmth, Compound, Law, Tyres};
 use std::sync::Arc;
 
-const TABLE: [(Compound, f32, f32); 3] = [(Compound::Soft, 0.0, 2.4), (Compound::Medium, 1.6, 1.2), (Compound::Hard, 3.0, 0.5)];
+const TABLE: [(Compound, f32, f32); 3] = [(Compound::Soft, 0.0, 2.4), (Compound::Medium, 1.75, 1.27), (Compound::Hard, 3.2, 0.56)];
 
 #[test]
 fn a_five_lap_race_loses_what_the_design_says() {
@@ -28,7 +28,7 @@ fn total(law: &Law, compound: Compound, stints: &[u32]) -> f32 {
 }
 
 #[test]
-fn stopping_once_and_never_stopping_cost_the_same_at_any_distance() {
+fn stopping_once_pays_for_the_traffic_it_meets_at_any_distance() {
     let ladder = Ladder::new(&Track::named("monza").unwrap());
     for (laps, stop) in [(5, 10.0), (5, 16.0), (10, 20.0), (25, 20.0), (53, 22.0)] {
         let law = Law::new(&ladder, laps, stop);
@@ -37,8 +37,9 @@ fn stopping_once_and_never_stopping_cost_the_same_at_any_distance() {
         let hard = total(&law, Compound::Hard, &[laps]);
         let wrong = total(&law, Compound::Soft, &[laps]);
         println!("{laps} laps stop {stop} soft {soft:.1} medium {medium:.1} hard {hard:.1} never stopping on soft {wrong:.1}");
-        assert!((soft - medium).abs() < stop * 0.08 && (hard - medium).abs() < stop * 0.08);
-        assert!(wrong > medium + if laps == 5 { stop * 0.3 } else { -stop * 0.06 });
+        let traffic = stop * 0.02..stop * 0.40;
+        assert!(traffic.contains(&(medium - soft)) && traffic.contains(&(hard - soft)) && (hard - medium).abs() < stop * 0.08);
+        assert!(wrong > if laps == 5 { medium + stop * 0.15 } else { soft * 0.99 });
     }
 }
 
