@@ -167,3 +167,22 @@ fn the_whole_horizon_glows_at_sunset_only() {
     assert!(low > 2.4 && low > high * 2.0, "{low} {high}");
     assert!(day[0] < 1.4, "{day:?}");
 }
+
+#[test]
+fn neon_signs_colour_the_road_only_where_the_town_has_them() {
+    let coloured = |name: &str| {
+        let track = Track::named(name).unwrap();
+        let world = World::build(&track);
+        let grid = LampGrid::new(&world.lamps);
+        let spots: Vec<Vec3> = (0..(track.length / 10.0) as usize).flat_map(|k| [-5.0, 5.0].map(|d| on_road(&track, k as f32 * 10.0, d))).collect();
+        let light = |p: &Vec3| grid.near(*p).iter().map(|k| world.lamps[*k as usize].light(*p, Vec3::Y)).sum::<Vec3>();
+        let tinted = spots.iter().map(light).filter(|c| c.min_element() < c.max_element() * 0.75).count();
+        let darkest = spots.iter().map(light).map(|c| c.max_element()).fold(f32::MAX, f32::min);
+        (tinted as f32 / spots.len() as f32, darkest)
+    };
+    let (vegas, darkest) = coloured("las_vegas");
+    println!("vegas {vegas} darkest {darkest} jeddah {:?}", coloured("jeddah"));
+    assert!((0.25..0.85).contains(&vegas), "{vegas}");
+    assert!(darkest > 0.25, "{darkest}");
+    assert_eq!(coloured("jeddah").0, 0.0);
+}

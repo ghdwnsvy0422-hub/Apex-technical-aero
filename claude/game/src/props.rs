@@ -22,6 +22,8 @@ const PALMS: usize = 240;
 const BOARD_COUNT: u32 = 16;
 const POST_GAP: f32 = 34.0;
 const MAST: f32 = 17.0;
+const SIGN_GAP: f32 = 40.0;
+const SIGN_HUES: [[f32; 3]; 6] = [[1.0, 0.10, 0.46], [0.08, 0.52, 1.0], [1.0, 0.46, 0.08], [0.50, 0.14, 1.0], [1.0, 0.13, 0.08], [0.10, 0.95, 0.60]];
 
 struct Props<'a> {
     track: &'a Track,
@@ -810,11 +812,25 @@ impl Props<'_> {
         lamps
     }
 
+    fn sign_lamps(&self) -> Vec<Lamp> {
+        let track = self.track;
+        let count = if track.surroundings.neon { (track.length / SIGN_GAP) as usize } else { 0 };
+        (0..count).map(|k| {
+            let s = (k as f32 + 0.5) * track.length / count as f32;
+            let side = k % 2;
+            let (foot, sample) = self.wall_point(s, side, 3.0);
+            let toward = sample.right * if side == 0 { 1.0 } else { -1.0 };
+            let hue = SIGN_HUES[(value_noise(k as f32 * 0.41, 3.0) * 11.99) as usize % SIGN_HUES.len()];
+            Lamp::new(foot + Vec3::Y * 6.5, foot + toward * 8.0, 40.0, Vec3::from(hue), 0.50)
+        }).collect()
+    }
+
     fn floodlights(&mut self) -> Vec<Lamp> {
         let track = self.track;
         let count = (track.length / POST_GAP).round() as usize;
         let gap = track.length / count as f32;
         let mut lamps = self.stand_lamps();
+        lamps.extend(self.sign_lamps());
         for i in 0..count {
             let s = self.lamp_place((i as f32 + 0.5) * gap);
             let sample = track.at(s);
