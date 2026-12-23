@@ -1,63 +1,230 @@
 {
   "edits": {
     "drive": [
-      ["sight", 4, 0, "none"], ["sight", 2, 1, "none"], ["grid", 2, 0, "black"],
-      ["pass", 2, 0, "flash"], ["wheel", 1, 1, "none"], ["lead", 1, 1, "none"], ["chase", 2, 2, "ramp"], ["crowd", 1, 0, "none"], ["helmet", 1, 2, "none"],
-      ["pass", 2, 3, "whip"], ["roll", 1, 4, "whip"], ["tail", 1, 4, "none"], ["sight", 2, 2, "ramp"], ["top", 1, 5, "none"], ["garage", 1, 0, "none"],
-      ["roll", 4, 6, "slow"],
-      ["pass", 1, 1, "flash"], ["chase", 1, 6, "none"], ["crowd", 1, 1, "none"], ["lead", 1, 3, "none"],
-      ["wheel", 0.5, 0, "none"], ["tail", 0.5, 0, "none"], ["helmet", 0.5, 1, "none"], ["top", 0.5, 2, "none"],
+      ["sight", 4, 0, "none"], ["sight", 2, 1, "none"], ["grid", 2, 0, "black"], ["pass", 2, 0, "flash"], ["wheel", 1, 1, "none"], ["lead", 1, 1, "none"],
+      ["chase", 2, 2, "ramp"], ["crowd", 1, 0, "none"], ["helmet", 1, 2, "none"], ["pass", 2, 3, "whip"], ["roll", 1, 4, "whip"], ["tail", 1, 4, "none"],
+      ["sight", 2, 2, "ramp"], ["top", 1, 5, "none"], ["garage", 1, 0, "none"], ["roll", 4, 6, "slow"], ["pass", 1, 1, "flash"], ["chase", 1, 6, "none"],
+      ["crowd", 1, 1, "none"], ["lead", 1, 3, "none"], ["wheel", 0.5, 0, "none"], ["tail", 0.5, 0, "none"], ["helmet", 0.5, 1, "none"], ["top", 0.5, 2, "none"],
       ["pass", 1, 4, "whip"], ["chase", 1, 5, "whip"], ["home", 4, 0, "ramp"]
     ],
     "street": [
-      ["sight", 4, 0, "none"], ["garage", 2, 0, "none"], ["sight", 2, 1, "black"],
-      ["lead", 2, 0, "flash"], ["pass", 2, 1, "whip"], ["roll", 1, 1, "whip"], ["wheel", 1, 2, "none"], ["sight", 2, 2, "ramp"],
-      ["chase", 2, 3, "none"], ["helmet", 1, 3, "none"], ["crowd", 1, 0, "none"], ["pass", 2, 4, "ramp"], ["tail", 1, 4, "none"], ["top", 1, 5, "none"],
-      ["wheel", 4, 6, "slow"],
-      ["chase", 1, 6, "flash"], ["pass", 1, 0, "whip"], ["lead", 1, 5, "whip"], ["grid", 1, 0, "none"],
-      ["tail", 0.5, 1, "none"], ["wheel", 0.5, 2, "none"], ["top", 0.5, 3, "none"], ["helmet", 0.5, 4, "none"],
-      ["pass", 1, 2, "none"], ["chase", 1, 0, "whip"], ["home", 4, 0, "ramp"]
+      ["sight", 4, 0, "none"], ["garage", 2, 0, "none"], ["sight", 2, 1, "black"], ["lead", 2, 0, "flash"], ["pass", 2, 1, "whip"], ["roll", 1, 1, "whip"],
+      ["wheel", 1, 2, "none"], ["sight", 2, 2, "ramp"], ["chase", 2, 3, "none"], ["helmet", 1, 3, "none"], ["crowd", 1, 0, "none"], ["pass", 2, 4, "ramp"],
+      ["tail", 1, 4, "none"], ["top", 1, 5, "none"], ["wheel", 4, 6, "slow"], ["chase", 1, 6, "flash"], ["pass", 1, 0, "whip"], ["lead", 1, 5, "whip"],
+      ["grid", 1, 0, "none"], ["tail", 0.5, 1, "none"], ["wheel", 0.5, 2, "none"], ["top", 0.5, 3, "none"], ["helmet", 0.5, 4, "none"], ["pass", 1, 2, "none"],
+      ["chase", 1, 0, "whip"], ["home", 4, 0, "ramp"]
     ],
     "speed": [
-      ["sight", 4, 0, "none"], ["grid", 2, 0, "none"], ["sight", 2, 1, "black"],
-      ["chase", 2, 0, "flash"], ["pass", 1, 1, "none"], ["pass", 1, 2, "none"], ["roll", 2, 2, "ramp"], ["wheel", 1, 3, "none"], ["tail", 1, 3, "none"],
-      ["pass", 2, 4, "whip"], ["lead", 2, 4, "whip"], ["crowd", 1, 0, "none"], ["garage", 1, 0, "none"], ["sight", 2, 2, "ramp"],
-      ["helmet", 4, 5, "slow"],
-      ["pass", 1, 5, "flash"], ["pass", 1, 6, "none"], ["chase", 1, 6, "none"], ["crowd", 1, 1, "none"],
-      ["lead", 0.5, 1, "none"], ["wheel", 0.5, 0, "none"], ["roll", 0.5, 3, "none"], ["top", 0.5, 4, "none"],
-      ["pass", 1, 0, "whip"], ["roll", 1, 5, "whip"], ["home", 4, 0, "ramp"]
+      ["sight", 4, 0, "none"], ["grid", 2, 0, "none"], ["sight", 2, 1, "black"], ["chase", 2, 0, "flash"], ["pass", 1, 1, "none"], ["pass", 1, 2, "none"],
+      ["roll", 2, 2, "ramp"], ["wheel", 1, 3, "none"], ["tail", 1, 3, "none"], ["pass", 2, 4, "whip"], ["lead", 2, 4, "whip"], ["crowd", 1, 0, "none"],
+      ["garage", 1, 0, "none"], ["sight", 2, 2, "ramp"], ["helmet", 4, 5, "slow"], ["pass", 1, 5, "flash"], ["pass", 1, 6, "none"], ["chase", 1, 6, "none"],
+      ["crowd", 1, 1, "none"], ["lead", 0.5, 1, "none"], ["wheel", 0.5, 0, "none"], ["roll", 0.5, 3, "none"], ["top", 0.5, 4, "none"], ["pass", 1, 0, "whip"],
+      ["roll", 1, 5, "whip"], ["home", 4, 0, "ramp"]
+    ],
+    "climb": [
+      ["sight", 4, 0, "none"], ["top", 2, 5, "none"], ["sight", 2, 1, "black"], ["chase", 2, 0, "flash"], ["roll", 1, 1, "whip"], ["pass", 1, 1, "none"],
+      ["sight", 2, 2, "ramp"], ["tail", 1, 2, "none"], ["helmet", 1, 2, "none"], ["pass", 2, 3, "whip"], ["lead", 2, 4, "ramp"], ["crowd", 1, 0, "none"],
+      ["garage", 1, 0, "none"], ["wheel", 1, 5, "none"], ["top", 1, 5, "none"], ["tail", 4, 6, "slow"], ["pass", 1, 6, "flash"], ["roll", 1, 0, "whip"],
+      ["chase", 1, 1, "none"], ["grid", 1, 0, "none"], ["helmet", 0.5, 2, "none"], ["wheel", 0.5, 3, "none"], ["lead", 0.5, 4, "none"], ["tail", 0.5, 5, "none"],
+      ["pass", 1, 2, "whip"], ["chase", 1, 3, "whip"], ["home", 4, 0, "ramp"]
+    ],
+    "desert": [
+      ["sight", 4, 0, "none"], ["grid", 2, 0, "none"], ["garage", 2, 0, "black"], ["pass", 1, 0, "flash"], ["lead", 1, 0, "none"], ["sight", 2, 1, "ramp"],
+      ["roll", 2, 1, "whip"], ["helmet", 1, 2, "none"], ["chase", 2, 2, "ramp"], ["crowd", 1, 0, "none"], ["top", 1, 3, "none"], ["pass", 2, 4, "whip"],
+      ["wheel", 1, 4, "none"], ["tail", 1, 5, "none"], ["roll", 1, 5, "whip"], ["lead", 4, 6, "slow"], ["sight", 1, 2, "flash"], ["pass", 1, 3, "whip"],
+      ["chase", 1, 3, "none"], ["roll", 0.5, 1, "none"], ["tail", 0.5, 1, "none"], ["wheel", 0.5, 2, "none"], ["helmet", 0.5, 2, "none"], ["pass", 1, 5, "whip"],
+      ["top", 1, 6, "none"], ["lead", 1, 0, "whip"], ["home", 4, 0, "ramp"]
+    ],
+    "classic": [
+      ["sight", 4, 0, "none"], ["crowd", 2, 0, "none"], ["sight", 2, 1, "black"], ["pass", 2, 0, "flash"], ["pass", 1, 1, "none"], ["chase", 1, 1, "whip"],
+      ["wheel", 1, 2, "none"], ["tail", 1, 2, "none"], ["sight", 2, 2, "ramp"], ["roll", 2, 3, "ramp"], ["helmet", 1, 4, "none"], ["lead", 1, 4, "none"],
+      ["garage", 1, 0, "none"], ["pass", 2, 5, "whip"], ["top", 1, 6, "none"], ["chase", 4, 6, "slow"], ["lead", 1, 5, "flash"], ["roll", 1, 1, "whip"],
+      ["pass", 1, 3, "none"], ["crowd", 1, 1, "none"], ["wheel", 0.5, 3, "none"], ["tail", 0.5, 3, "none"], ["helmet", 0.5, 4, "none"], ["top", 0.5, 4, "none"],
+      ["chase", 1, 2, "whip"], ["pass", 1, 6, "whip"], ["home", 4, 0, "ramp"]
+    ],
+    "arena": [
+      ["sight", 4, 0, "none"], ["garage", 1, 0, "none"], ["crowd", 1, 0, "none"], ["sight", 2, 1, "black"], ["roll", 2, 0, "flash"], ["crowd", 1, 1, "none"],
+      ["pass", 1, 1, "none"], ["lead", 2, 2, "ramp"], ["top", 1, 2, "none"], ["pass", 2, 3, "whip"], ["tail", 1, 4, "none"], ["wheel", 1, 4, "none"],
+      ["sight", 2, 2, "ramp"], ["chase", 2, 5, "none"], ["helmet", 1, 5, "none"], ["roll", 4, 6, "slow"], ["chase", 1, 6, "flash"], ["pass", 0.5, 0, "none"],
+      ["pass", 0.5, 1, "none"], ["lead", 1, 2, "whip"], ["crowd", 1, 0, "none"], ["wheel", 0.5, 3, "none"], ["top", 0.5, 3, "none"], ["tail", 0.5, 4, "none"],
+      ["helmet", 0.5, 4, "none"], ["roll", 1, 5, "whip"], ["pass", 1, 6, "whip"], ["home", 4, 0, "ramp"]
     ]
   },
   "circuits": {
-    "aurora_speedway": {"title": "AURORA", "edit": "speed", "spots": [[975, "TURN 2"], [1415, "TURN 3"], [1805, "TURN 4"], [2260, "TURN 5"], [2625, "TURN 6"], [3100, "BACK STRAIGHT"], [3525, "FINAL CORNER"]]},
-    "melbourne": {"title": "MELBOURNE", "edit": "drive", "spots": [[370, "TURN 1"], [1100, "TURN 3"], [1450, "TURN 5"], [1880, "TURN 6"], [3430, "TURN 10"], [4130, "TURN 11"], [4630, "TURN 13"]]},
-    "shanghai": {"title": "SHANGHAI", "edit": "drive", "spots": [[630, "THE SNAIL"], [1410, "TURN 6"], [1810, "TURN 7"], [2360, "TURN 9"], [3035, "TURN 13"], [4610, "HAIRPIN"], [4980, "FINAL CORNER"]]},
-    "suzuka": {"title": "SUZUKA", "edit": "drive", "spots": [[535, "FIRST CURVE"], [955, "S CURVES"], [1505, "DUNLOP"], [2015, "DEGNER"], [2625, "HAIRPIN"], [3665, "SPOON"], [4680, "130R"]]},
-    "bahrain": {"title": "BAHRAIN", "edit": "drive", "spots": [[490, "TURN 1"], [1280, "TURN 4"], [2020, "TURN 8"], [2490, "TURN 10"], [3210, "TURN 11"], [3880, "TURN 13"], [4675, "FINAL CORNER"]]},
-    "jeddah": {"title": "JEDDAH", "edit": "street", "spots": [[470, "TURN 1"], [1075, "THE ESSES"], [1615, "TURN 8"], [2350, "THE BANKING"], [3055, "TURN 16"], [4355, "TURN 22"], [5565, "FINAL CORNER"]]},
-    "miami": {"title": "MIAMI", "edit": "street", "spots": [[330, "TURN 1"], [1260, "TURN 6"], [1600, "TURN 7"], [3070, "TURN 11"], [3395, "TURN 14"], [4200, "BACK STRAIGHT"], [4830, "TURN 17"]],
-      "sights": [{"name": "HARD ROCK STADIUM", "eye": [760, -30, 60], "drift": [70, 10, -14], "look": [939, 163, 14], "fov": 46}]},
-    "montreal": {"title": "MONTREAL", "edit": "speed", "spots": [[330, "VIRAGE SENNA"], [785, "TURN 4"], [1315, "TURN 7"], [2010, "TURN 8"], [2685, "L'EPINGLE"], [3300, "CASINO STRAIGHT"], [3890, "WALL OF CHAMPIONS"]]},
-    "monaco": {"title": "MONACO", "edit": "street", "spots": [[215, "SAINTE DEVOTE"], [830, "MASSENET"], [890, "CASINO"], [1250, "HAIRPIN"], [1420, "PORTIER"], [2350, "TABAC"], [2890, "LA RASCASSE"]],
-      "sights": [{"name": "PORT HERCULE", "eye": [2430, -230, 58], "drift": [60, 40, -16], "look": [2480, 90, 14], "fov": 48}, {"name": "CASINO SQUARE", "eye": [800, 6, 16], "drift": [40, -4, -5], "look": [890, 0, 4], "fov": 52}, {"name": "SWIMMING POOL", "eye": [2500, -60, 26], "drift": [60, 0, -6], "look": [2640, 0, 2], "fov": 46}]},
-    "barcelona": {"title": "BARCELONA", "edit": "drive", "spots": [[710, "ELF"], [1025, "RENAULT"], [1565, "REPSOL"], [2015, "SEAT"], [2780, "CAMPSA"], [3355, "LA CAIXA"], [4175, "FINAL CORNER"]]},
-    "spielberg": {"title": "SPIELBERG", "edit": "speed", "spots": [[360, "NIKI LAUDA"], [1290, "REMUS"], [2090, "SCHLOSSGOLD"], [2650, "RAUCH"], [3060, "TURN 7"], [3640, "JOCHEN RINDT"], [3875, "FINAL CORNER"]]},
-    "silverstone": {"title": "SILVERSTONE", "edit": "speed", "spots": [[805, "VILLAGE"], [1915, "BROOKLANDS"], [2070, "LUFFIELD"], [2945, "COPSE"], [3600, "MAGGOTTS"], [3870, "BECKETTS"], [4895, "STOWE"]]},
-    "spa": {"title": "SPA", "edit": "speed", "spots": [[275, "LA SOURCE"], [1020, "EAU ROUGE"], [2310, "LES COMBES"], [2985, "RIVAGE"], [3745, "POUHON"], [4835, "STAVELOT"], [6595, "BUS STOP"]]},
-    "budapest": {"title": "BUDAPEST", "edit": "drive", "spots": [[625, "TURN 1"], [1085, "TURN 2"], [2025, "TURN 5"], [2355, "CHICANE"], [3060, "TURN 11"], [3760, "TURN 13"], [3970, "FINAL CORNER"]]},
-    "zandvoort": {"title": "ZANDVOORT", "edit": "drive", "spots": [[315, "TARZAN"], [760, "HUGENHOLTZ"], [1710, "SCHEIVLAK"], [2195, "MASTERS"], [2455, "TURN 10"], [3035, "HANS ERNST"], [3700, "ARIE LUYENDIJK"]]},
-    "monza": {"title": "MONZA", "edit": "speed", "spots": [[620, "PRIMA VARIANTE"], [1300, "CURVA GRANDE"], [1835, "VARIANTE DELLA ROGGIA"], [2205, "LESMO"], [3635, "ASCARI"], [4300, "BACK STRAIGHT"], [4810, "PARABOLICA"]]},
-    "madrid": {"title": "MADRID", "edit": "street", "spots": [[340, "TURN 1"], [1445, "TURN 5"], [1850, "TURN 8"], [2420, "LA MONUMENTAL"], [3365, "TURN 14"], [4300, "TURN 18"], [5115, "FINAL CORNER"]]},
-    "baku": {"title": "BAKU", "edit": "street", "spots": [[210, "TURN 1"], [545, "TURN 2"], [1630, "TURN 4"], [2410, "OLD CITY"], [2710, "TURN 11"], [3620, "TURN 15"], [5200, "CASPIAN STRAIGHT"]],
-      "sights": [{"name": "FLAME TOWERS", "eye": [3560, -20, 34], "drift": [40, 0, -6], "look": [3626, 590, 80], "fov": 40}, {"name": "MAIDEN TOWER", "eye": [4400, 34, 46], "drift": [16, 0, -6], "look": [4449, -73, 12], "fov": 40}]},
-    "singapore": {"title": "SINGAPORE", "edit": "street", "spots": [[420, "TURN 3"], [830, "TURN 5"], [1670, "TURN 7"], [2065, "TURN 9"], [2910, "TURN 13"], [3445, "TURN 14"], [4195, "MARINA BAY"]],
-      "sights": [{"name": "MARINA BAY SANDS", "eye": [4622, 480, 40], "drift": [-50, 0, 8], "look": [4282, 580, 92], "fov": 50, "straight": true}, {"name": "SINGAPORE FLYER", "eye": [4430, 170, 36], "drift": [30, 0, -6], "look": [4451, -78, 78], "fov": 50, "straight": true}]},
-    "austin": {"title": "AUSTIN", "edit": "speed", "spots": [[350, "TURN 1"], [865, "THE ESSES"], [1410, "TURN 7"], [2275, "HAIRPIN"], [3465, "TURN 12"], [4280, "TURN 16"], [5020, "FINAL CORNER"]]},
-    "mexico": {"title": "MEXICO CITY", "edit": "drive", "spots": [[1080, "TURN 1"], [1995, "TURN 4"], [2475, "THE ESSES"], [2860, "TURN 10"], [3700, "FORO SOL"], [3805, "FORO SOL"], [3885, "NIGEL MANSELL"]]},
-    "interlagos": {"title": "SAO PAULO", "edit": "drive", "spots": [[150, "SENNA S"], [1115, "DESCIDA DO LAGO"], [1860, "FERRADURA"], [2345, "PINHEIRINHO"], [2465, "BICO DE PATO"], [2950, "JUNCAO"], [3500, "SUBIDA DOS BOXES"]]},
-    "las_vegas": {"title": "LAS VEGAS", "edit": "street", "spots": [[225, "TURN 1"], [620, "TURN 3"], [1510, "TURN 5"], [2490, "TURN 9"], [3145, "TURN 12"], [4300, "LAS VEGAS STRIP"], [5065, "TURN 14"]],
-      "sights": [{"name": "SPHERE", "eye": [2120, 4, 12], "drift": [60, 0, 3], "look": [2311, -113, 54], "fov": 62}, {"name": "THE STRIP", "eye": [4500, 4, 16], "drift": [60, 0, -4], "look": [4657, -60, 60], "fov": 60}]},
-    "lusail": {"title": "QATAR", "edit": "speed", "spots": [[620, "TURN 1"], [930, "TURN 2"], [1565, "TURN 4"], [1995, "TURN 6"], [3635, "TURN 12"], [4020, "TURN 14"], [4755, "FINAL CORNER"]]},
-    "yas_marina": {"title": "ABU DHABI", "edit": "drive", "spots": [[400, "TURN 1"], [1200, "TURN 5"], [1625, "TURN 6"], [2380, "TURN 7"], [3455, "TURN 9"], [4640, "YAS MARINA"], [4705, "TURN 13"]]}
+    "aurora_speedway": {"title": "AURORA", "edit": "speed",
+      "spots": [[975, "TURN 2"], [1415, "TURN 3"], [1805, "TURN 4"], [2260, "TURN 5"], [2625, "TURN 6"], [3100, "BACK STRAIGHT"], [3525, "FINAL CORNER"]],
+      "sights": [
+        {"name": "TURN 2", "eye": [825, 14, 58], "drift": [70, 0, -26], "look": [985, 0, 0], "fov": 44},
+        {"name": "BACK STRAIGHT", "eye": [2980, 0, 15], "drift": [80, 0, 3], "look": [3130, 0, 1], "fov": 52},
+        {"name": "FINAL CORNER", "eye": [3485, 62, 86], "drift": [46, -8, -24], "look": [3537, 0, 0], "fov": 50}
+      ]},
+    "melbourne": {"title": "MELBOURNE", "edit": "classic",
+      "spots": [[370, "TURN 1"], [1100, "TURN 3"], [1450, "TURN 5"], [1880, "TURN 6"], [3430, "TURN 10"], [4130, "TURN 11"], [4630, "TURN 13"]],
+      "sights": [
+        {"name": "ALBERT PARK LAKE", "eye": [2860, 62, 86], "drift": [46, -8, -24], "look": [2912, 0, 0], "fov": 50},
+        {"name": "TURN 1", "eye": [336, 42, 24], "drift": [68, 0, -7], "look": [370, 0, 1], "fov": 46},
+        {"name": "TURN 11", "eye": [4068, -11, 3.2], "drift": [14, 0, 24], "look": [4144, 0, 1], "fov": 50}
+      ]},
+    "shanghai": {"title": "SHANGHAI", "edit": "arena",
+      "spots": [[630, "THE SNAIL"], [1410, "TURN 6"], [1810, "TURN 7"], [2360, "TURN 9"], [3035, "TURN 13"], [4610, "HAIRPIN"], [4980, "FINAL CORNER"]],
+      "sights": [
+        {"name": "THE SNAIL", "eye": [590, -62, 86], "drift": [46, 8, -24], "look": [642, 0, 0], "fov": 50},
+        {"name": "HAIRPIN", "eye": [4548, -11, 3.2], "drift": [14, 0, 24], "look": [4624, 0, 1], "fov": 50},
+        {"name": "TURN 7", "eye": [1776, -42, 24], "drift": [68, 0, -7], "look": [1810, 0, 1], "fov": 46}
+      ]},
+    "suzuka": {"title": "SUZUKA", "edit": "drive",
+      "spots": [[535, "FIRST CURVE"], [955, "S CURVES"], [1505, "DUNLOP"], [2015, "DEGNER"], [2625, "HAIRPIN"], [3665, "SPOON"], [4680, "130R"]],
+      "sights": [
+        {"name": "CIRCUIT WHEEL", "eye": [5320.8, -6, 30], "drift": [26, 0, -4], "look": [5450.8, -88.6, 22.5], "fov": 40, "straight": true},
+        {"name": "S CURVES", "eye": [976, 42, 24], "drift": [68, 0, -7], "look": [1010, 0, 1], "fov": 46},
+        {"name": "130R", "eye": [4560, 0, 15], "drift": [80, 0, 3], "look": [4710, 0, 1], "fov": 52}
+      ]},
+    "bahrain": {"title": "BAHRAIN", "edit": "desert",
+      "spots": [[490, "TURN 1"], [1280, "TURN 4"], [2020, "TURN 8"], [2490, "TURN 10"], [3210, "TURN 11"], [3880, "TURN 13"], [4675, "FINAL CORNER"]],
+      "sights": [
+        {"name": "SAKHIR TOWER", "eye": [160.0, -8, 6], "drift": [30, 0, 6], "look": [330.0, 91.5, 20.0], "fov": 40, "straight": true},
+        {"name": "TURN 4", "eye": [1130, -14, 58], "drift": [70, 0, -26], "look": [1290, 0, 0], "fov": 44},
+        {"name": "TURN 10", "eye": [2456, -42, 24], "drift": [68, 0, -7], "look": [2490, 0, 1], "fov": 46}
+      ]},
+    "jeddah": {"title": "JEDDAH", "edit": "desert",
+      "spots": [[470, "TURN 1"], [1075, "THE ESSES"], [1615, "TURN 8"], [2350, "THE BANKING"], [3055, "TURN 16"], [4355, "TURN 22"], [5565, "FINAL CORNER"]],
+      "sights": [
+        {"name": "THE BANKING", "eye": [2230, 0, 15], "drift": [80, 0, 3], "look": [2380, 0, 1], "fov": 52},
+        {"name": "THE ESSES", "eye": [1035, -62, 86], "drift": [46, 8, -24], "look": [1087, 0, 0], "fov": 50},
+        {"name": "FINAL CORNER", "eye": [5503, 11, 3.2], "drift": [14, 0, 24], "look": [5579, 0, 1], "fov": 50}
+      ]},
+    "miami": {"title": "MIAMI", "edit": "arena",
+      "spots": [[330, "TURN 1"], [1260, "TURN 6"], [1600, "TURN 7"], [3070, "TURN 11"], [3395, "TURN 14"], [4200, "BACK STRAIGHT"], [4830, "TURN 17"]],
+      "sights": [
+        {"name": "HARD ROCK STADIUM", "eye": [760, -30, 60], "drift": [70, 10, -14], "look": [939, 163, 14], "fov": 46},
+        {"name": "TURN 17", "eye": [4768, 11, 3.2], "drift": [14, 0, 24], "look": [4844, 0, 1], "fov": 50},
+        {"name": "TURN 7", "eye": [1560, 62, 86], "drift": [46, -8, -24], "look": [1612, 0, 0], "fov": 50}
+      ]},
+    "montreal": {"title": "MONTREAL", "edit": "classic",
+      "spots": [[330, "VIRAGE SENNA"], [785, "TURN 4"], [1315, "TURN 7"], [2010, "TURN 8"], [2685, "L'EPINGLE"], [3300, "CASINO STRAIGHT"], [3890, "WALL OF CHAMPIONS"]],
+      "sights": [
+        {"name": "BIOSPHERE", "eye": [2495.4, 20, 26], "drift": [50, 0, 6], "look": [2665.4, -293.5, 31.0], "fov": 44, "straight": true},
+        {"name": "WALL OF CHAMPIONS", "eye": [3828, -11, 3.2], "drift": [14, 0, 24], "look": [3904, 0, 1], "fov": 50},
+        {"name": "L'EPINGLE", "eye": [2651, 42, 24], "drift": [68, 0, -7], "look": [2685, 0, 1], "fov": 46}
+      ]},
+    "monaco": {"title": "MONACO", "edit": "street",
+      "spots": [[215, "SAINTE DEVOTE"], [830, "MASSENET"], [890, "CASINO"], [1250, "HAIRPIN"], [1420, "PORTIER"], [2350, "TABAC"], [2890, "LA RASCASSE"]],
+      "sights": [
+        {"name": "PORT HERCULE", "eye": [2430, -230, 58], "drift": [60, 40, -16], "look": [2480, 90, 14], "fov": 48},
+        {"name": "CASINO SQUARE", "eye": [800, 6, 16], "drift": [40, -4, -5], "look": [890, 0, 4], "fov": 52},
+        {"name": "SWIMMING POOL", "eye": [2500, -60, 26], "drift": [60, 0, -6], "look": [2640, 0, 2], "fov": 46}
+      ]},
+    "barcelona": {"title": "BARCELONA", "edit": "drive",
+      "spots": [[710, "ELF"], [1025, "RENAULT"], [1565, "REPSOL"], [2015, "SEAT"], [2780, "CAMPSA"], [3355, "LA CAIXA"], [4175, "FINAL CORNER"]],
+      "sights": [
+        {"name": "ELF", "eye": [560, -14, 58], "drift": [70, 0, -26], "look": [720, 0, 0], "fov": 44},
+        {"name": "REPSOL", "eye": [1531, 42, 24], "drift": [68, 0, -7], "look": [1565, 0, 1], "fov": 46},
+        {"name": "CAMPSA", "eye": [2740, -62, 86], "drift": [46, 8, -24], "look": [2792, 0, 0], "fov": 50}
+      ]},
+    "spielberg": {"title": "SPIELBERG", "edit": "climb",
+      "spots": [[360, "NIKI LAUDA"], [1290, "REMUS"], [2090, "SCHLOSSGOLD"], [2650, "RAUCH"], [3060, "TURN 7"], [3640, "JOCHEN RINDT"], [3875, "FINAL CORNER"]],
+      "sights": [
+        {"name": "REMUS", "eye": [1170, 0, 15], "drift": [80, 0, 3], "look": [1320, 0, 1], "fov": 52},
+        {"name": "SCHLOSSGOLD", "eye": [2050, -62, 86], "drift": [46, 8, -24], "look": [2102, 0, 0], "fov": 50},
+        {"name": "JOCHEN RINDT", "eye": [3578, -11, 3.2], "drift": [14, 0, 24], "look": [3654, 0, 1], "fov": 50}
+      ]},
+    "silverstone": {"title": "SILVERSTONE", "edit": "speed",
+      "spots": [[805, "VILLAGE"], [1915, "BROOKLANDS"], [2070, "LUFFIELD"], [2945, "COPSE"], [3600, "MAGGOTTS"], [3870, "BECKETTS"], [4895, "STOWE"]],
+      "sights": [
+        {"name": "BECKETTS", "eye": [3786, -42, 24], "drift": [68, 0, -7], "look": [3820, 0, 1], "fov": 46},
+        {"name": "COPSE", "eye": [2795, -14, 58], "drift": [70, 0, -26], "look": [2955, 0, 0], "fov": 44},
+        {"name": "STOWE", "eye": [4855, -62, 86], "drift": [46, 8, -24], "look": [4907, 0, 0], "fov": 50}
+      ]},
+    "spa": {"title": "SPA", "edit": "climb",
+      "spots": [[275, "LA SOURCE"], [1020, "EAU ROUGE"], [2310, "LES COMBES"], [2985, "RIVAGE"], [3745, "POUHON"], [4835, "STAVELOT"], [6595, "BUS STOP"]],
+      "sights": [
+        {"name": "EAU ROUGE", "eye": [958, -11, 3.2], "drift": [14, 0, 24], "look": [1034, 0, 1], "fov": 50},
+        {"name": "POUHON", "eye": [3705, 62, 86], "drift": [46, -8, -24], "look": [3757, 0, 0], "fov": 50},
+        {"name": "LA SOURCE", "eye": [241, 42, 24], "drift": [68, 0, -7], "look": [275, 0, 1], "fov": 46}
+      ]},
+    "budapest": {"title": "BUDAPEST", "edit": "drive",
+      "spots": [[625, "TURN 1"], [1085, "TURN 2"], [2025, "TURN 5"], [2355, "CHICANE"], [3060, "TURN 11"], [3760, "TURN 13"], [3970, "FINAL CORNER"]],
+      "sights": [
+        {"name": "TURN 1", "eye": [585, -62, 86], "drift": [46, 8, -24], "look": [637, 0, 0], "fov": 50},
+        {"name": "TURN 5", "eye": [1905, 0, 15], "drift": [80, 0, 3], "look": [2055, 0, 1], "fov": 52},
+        {"name": "FINAL CORNER", "eye": [3936, 42, 24], "drift": [68, 0, -7], "look": [3970, 0, 1], "fov": 46}
+      ]},
+    "zandvoort": {"title": "ZANDVOORT", "edit": "classic",
+      "spots": [[315, "TARZAN"], [760, "HUGENHOLTZ"], [1710, "SCHEIVLAK"], [2195, "MASTERS"], [2455, "TURN 10"], [3035, "HANS ERNST"], [3700, "ARIE LUYENDIJK"]],
+      "sights": [
+        {"name": "HUGENHOLTZ", "eye": [726, -42, 24], "drift": [68, 0, -7], "look": [760, 0, 1], "fov": 46},
+        {"name": "TARZAN", "eye": [165, -14, 58], "drift": [70, 0, -26], "look": [325, 0, 0], "fov": 44},
+        {"name": "MASTERS", "eye": [2075, 0, 15], "drift": [80, 0, 3], "look": [2225, 0, 1], "fov": 52}
+      ]},
+    "monza": {"title": "MONZA", "edit": "classic",
+      "spots": [[620, "PRIMA VARIANTE"], [1300, "CURVA GRANDE"], [1835, "VARIANTE DELLA ROGGIA"], [2205, "LESMO"], [3635, "ASCARI"], [4300, "BACK STRAIGHT"], [4810, "PARABOLICA"]],
+      "sights": [
+        {"name": "SOPRAELEVATA", "eye": [707.4, 114.2, 6.5], "drift": [12.6, 43.2, -1.5], "look": [729.5, 216.7, 3.5], "fov": 62, "straight": true},
+        {"name": "PARABOLICA", "eye": [4660, -14, 58], "drift": [70, 0, -26], "look": [4820, 0, 0], "fov": 44},
+        {"name": "ASCARI", "eye": [3601, -42, 24], "drift": [68, 0, -7], "look": [3635, 0, 1], "fov": 46}
+      ]},
+    "madrid": {"title": "MADRID", "edit": "street",
+      "spots": [[340, "TURN 1"], [1445, "TURN 5"], [1850, "TURN 8"], [2420, "LA MONUMENTAL"], [3365, "TURN 14"], [4300, "TURN 18"], [5115, "FINAL CORNER"]],
+      "sights": [
+        {"name": "LA MONUMENTAL", "eye": [2386, 42, 24], "drift": [68, 0, -7], "look": [2420, 0, 1], "fov": 46},
+        {"name": "TURN 1", "eye": [190, 14, 58], "drift": [70, 0, -26], "look": [350, 0, 0], "fov": 44},
+        {"name": "TURN 14", "eye": [3303, -11, 3.2], "drift": [14, 0, 24], "look": [3379, 0, 1], "fov": 50}
+      ]},
+    "baku": {"title": "BAKU", "edit": "street",
+      "spots": [[210, "TURN 1"], [545, "TURN 2"], [1630, "TURN 4"], [2410, "OLD CITY"], [2710, "TURN 11"], [3620, "TURN 15"], [5200, "CASPIAN STRAIGHT"]],
+      "sights": [
+        {"name": "FLAME TOWERS", "eye": [3560, -20, 34], "drift": [40, 0, -6], "look": [3626, 590, 80], "fov": 40},
+        {"name": "MAIDEN TOWER", "eye": [4400, 34, 46], "drift": [16, 0, -6], "look": [4449, -73, 12], "fov": 40},
+        {"name": "CASPIAN STRAIGHT", "eye": [5050, 14, 58], "drift": [70, 0, -26], "look": [5210, 0, 0], "fov": 44}
+      ]},
+    "singapore": {"title": "SINGAPORE", "edit": "desert",
+      "spots": [[420, "TURN 3"], [830, "TURN 5"], [1670, "TURN 7"], [2065, "TURN 9"], [2910, "TURN 13"], [3445, "TURN 14"], [4195, "MARINA BAY"]],
+      "sights": [
+        {"name": "MARINA BAY SANDS", "eye": [4622, 480, 40], "drift": [-50, 0, 8], "look": [4282, 580, 92], "fov": 50, "straight": true},
+        {"name": "SINGAPORE FLYER", "eye": [4430, 170, 36], "drift": [30, 0, -6], "look": [4451, -78, 78], "fov": 50, "straight": true},
+        {"name": "TURN 7", "eye": [1636, -42, 24], "drift": [68, 0, -7], "look": [1670, 0, 1], "fov": 46}
+      ]},
+    "austin": {"title": "AUSTIN", "edit": "climb",
+      "spots": [[350, "TURN 1"], [865, "THE ESSES"], [1410, "TURN 7"], [2275, "HAIRPIN"], [3465, "TURN 12"], [4280, "TURN 16"], [5020, "FINAL CORNER"]],
+      "sights": [
+        {"name": "COTA TOWER", "eye": [4148.9, 10, 8], "drift": [30, 0, 6], "look": [4338.9, 56.7, 38.2], "fov": 44, "straight": true},
+        {"name": "TURN 1", "eye": [230, 0, 15], "drift": [80, 0, 3], "look": [380, 0, 1], "fov": 52},
+        {"name": "THE ESSES", "eye": [825, 62, 86], "drift": [46, -8, -24], "look": [877, 0, 0], "fov": 50}
+      ]},
+    "mexico": {"title": "MEXICO CITY", "edit": "arena",
+      "spots": [[1080, "TURN 1"], [1995, "TURN 4"], [2475, "THE ESSES"], [2860, "TURN 10"], [3700, "FORO SOL"], [3805, "FORO SOL"], [3885, "NIGEL MANSELL"]],
+      "sights": [
+        {"name": "FORO SOL", "eye": [3720, -62, 86], "drift": [46, 8, -24], "look": [3772, 0, 0], "fov": 50},
+        {"name": "TURN 1", "eye": [930, -14, 58], "drift": [70, 0, -26], "look": [1090, 0, 0], "fov": 44},
+        {"name": "THE ESSES", "eye": [2441, -42, 24], "drift": [68, 0, -7], "look": [2475, 0, 1], "fov": 46}
+      ]},
+    "interlagos": {"title": "SAO PAULO", "edit": "climb",
+      "spots": [[150, "SENNA S"], [1115, "DESCIDA DO LAGO"], [1860, "FERRADURA"], [2345, "PINHEIRINHO"], [2465, "BICO DE PATO"], [2950, "JUNCAO"], [3500, "SUBIDA DOS BOXES"]],
+      "sights": [
+        {"name": "SENNA S", "eye": [0, -14, 58], "drift": [70, 0, -26], "look": [160, 0, 0], "fov": 44},
+        {"name": "FERRADURA", "eye": [1820, -62, 86], "drift": [46, 8, -24], "look": [1872, 0, 0], "fov": 50},
+        {"name": "JUNCAO", "eye": [2888, 11, 3.2], "drift": [14, 0, 24], "look": [2964, 0, 1], "fov": 50}
+      ]},
+    "las_vegas": {"title": "LAS VEGAS", "edit": "desert",
+      "spots": [[225, "TURN 1"], [620, "TURN 3"], [1510, "TURN 5"], [2490, "TURN 9"], [3145, "TURN 12"], [4300, "LAS VEGAS STRIP"], [5065, "TURN 14"]],
+      "sights": [
+        {"name": "SPHERE", "eye": [2120, 4, 12], "drift": [60, 0, 3], "look": [2311, -113, 54], "fov": 62},
+        {"name": "THE STRIP", "eye": [4500, 4, 16], "drift": [60, 0, -4], "look": [4657, -60, 60], "fov": 60},
+        {"name": "TURN 5", "eye": [1360, -14, 58], "drift": [70, 0, -26], "look": [1520, 0, 0], "fov": 44}
+      ]},
+    "lusail": {"title": "QATAR", "edit": "speed",
+      "spots": [[620, "TURN 1"], [930, "TURN 2"], [1565, "TURN 4"], [1995, "TURN 6"], [3635, "TURN 12"], [4020, "TURN 14"], [4755, "FINAL CORNER"]],
+      "sights": [
+        {"name": "TURN 1", "eye": [580, -62, 86], "drift": [46, 8, -24], "look": [632, 0, 0], "fov": 50},
+        {"name": "TURN 6", "eye": [1961, -42, 24], "drift": [68, 0, -7], "look": [1995, 0, 1], "fov": 46},
+        {"name": "TURN 14", "eye": [3900, 0, 15], "drift": [80, 0, 3], "look": [4050, 0, 1], "fov": 52}
+      ]},
+    "yas_marina": {"title": "ABU DHABI", "edit": "desert",
+      "spots": [[400, "TURN 1"], [1200, "TURN 5"], [1625, "TURN 6"], [2380, "TURN 7"], [3455, "TURN 9"], [4640, "YAS MARINA"], [4705, "TURN 13"]],
+      "sights": [
+        {"name": "W HOTEL", "eye": [1040, -16, 9], "drift": [34, 0, 4], "look": [1260, 0, 24], "fov": 50},
+        {"name": "YAS MARINA", "eye": [4606, -42, 24], "drift": [68, 0, -7], "look": [4640, 0, 1], "fov": 46},
+        {"name": "TURN 5", "eye": [1160, 62, 86], "drift": [46, -8, -24], "look": [1212, 0, 0], "fov": 50}
+      ]}
   }
 }

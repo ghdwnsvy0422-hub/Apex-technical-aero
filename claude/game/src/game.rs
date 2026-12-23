@@ -92,7 +92,7 @@ pub struct Game {
     others: Vec<Car>,
     before: Car,
     shown: Car,
-    post: Cell<Option<(usize, Vec3)>>,
+    post: Cell<Option<(usize, bool, Vec3)>>,
     safe: f32,
     smoother: Smoother,
     hurry: bool,
@@ -661,11 +661,12 @@ impl Game {
             View::Trackside => {
                 let located = self.track.locate(self.shown.position.x, self.shown.position.z, Some(self.shown.track_index()));
                 let segment = broadcast::segment(&self.track, located.s);
+                let settled = self.track.screens.get().is_some();
                 let eye = match self.post.get() {
-                    Some((known, eye)) if known == segment => eye,
+                    Some((known, before, eye)) if known == segment && before == settled => eye,
                     _ => broadcast::post(&self.track, segment),
                 };
-                self.post.set(Some((segment, eye)));
+                self.post.set(Some((segment, settled, eye)));
                 let target = origin + Vec3::Y * 0.5;
                 let distance = eye.distance(target);
                 Camera { eye, target, up: Vec3::Y, fov: (2.0 * (4.2 / distance).atan()).clamp(0.09, 0.95) }

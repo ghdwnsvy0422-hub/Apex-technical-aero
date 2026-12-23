@@ -1,4 +1,4 @@
-use apex::championship::{Championship, Terms, LENGTHS, POINTS, SHARES};
+use apex::championship::{Left, Championship, Terms, LENGTHS, POINTS, SHARES};
 use apex::course::BUNDLED;
 use apex::game::Game;
 use apex::menu::{Act, Item, Menu, Mode, Page, Press, Settings};
@@ -238,4 +238,66 @@ fn changing_seats_takes_the_points_along() {
     assert_eq!((season.team, season.driver), (0, 0));
     assert_eq!(season.drivers()[0], (0, POINTS[0]));
     assert_eq!(season.drivers()[1], (4, POINTS[1]));
+}
+
+fn ended(cars: usize, level: f32, retired: bool) -> Championship {
+    let mut season = Championship::new(2, 0, cars, 5, Terms { level, share: 10 });
+    let field: Vec<usize> = [4].into_iter().chain((0..22).filter(|seat| *seat != 4)).take(cars).collect();
+    while let Some(circuit) = season.next().map(String::from) {
+        if retired && season.done() > 0 {
+            season.forfeit(&field);
+        } else {
+            season.score(&circuit, &field, cars);
+        }
+    }
+    season
+}
+
+#[test]
+fn a_season_pays_for_the_field_it_was_won_against() {
+    let usual = ended(20, 60.0, false).prize();
+    assert!(ended(2, 60.0, false).prize() * 8 < usual);
+    assert!(ended(20, 100.0, false).prize() > usual && ended(20, 0.0, false).prize() < usual);
+}
+
+#[test]
+fn only_the_rounds_that_were_finished_pay() {
+    let mut season = ended(4, 60.0, false);
+    let whole = season.prize();
+    season.rounds[4].order.rotate_left(1);
+    season.rounds[4].finished = 3;
+    assert_eq!(season.standing(), 1);
+    assert_eq!(season.prize(), (whole as f32 * 0.8).round() as u32);
+}
+
+#[test]
+fn a_season_pays_once_however_its_last_round_ended() {
+    let mut season = ended(20, 60.0, false);
+    season.rounds.pop();
+    assert_eq!(season.claim(), 0);
+    let field = season.rounds[0].order.clone();
+    season.forfeit(&field);
+    let prize = season.prize();
+    assert!(prize > 0);
+    assert_eq!((season.claim(), season.claim()), (prize, 0));
+}
+
+#[test]
+fn closing_the_game_in_the_middle_of_a_round_uses_up_a_try() {
+    let mut season = Championship::new(2, 1, 20, 5, Terms::default());
+    assert_eq!(season.resume(), None);
+    let field: Vec<usize> = (0..20).collect();
+    for left in [1, 0] {
+        season.enter(&field);
+        season = serde_json::from_str(&serde_json::to_string(&season).unwrap()).unwrap();
+        assert_eq!(season.resume(), Some(Left::Tries(left)));
+        assert_eq!(season.resume(), None);
+    }
+    season.enter(&field);
+    assert_eq!(season.resume(), Some(Left::Last));
+    assert_eq!((season.done(), season.place(0), season.retries()), (1, Some(20), 2));
+    let circuit = season.next().unwrap().to_string();
+    season.enter(&field);
+    season.score(&circuit, &field, 20);
+    assert_eq!(season.resume(), None);
 }

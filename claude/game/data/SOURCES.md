@@ -2,7 +2,7 @@
 
 | 자료 | 쓰는 곳 | 출처 | 조건 |
 |---|---|---|---|
-| 도로 중심선, 건물 윤곽, 해안선, 부두, 호수, 숲 | `tracks/`의 `path`, `cities/`, `scenes/` | © OpenStreetMap contributors | [ODbL 1.0](https://www.openstreetmap.org/copyright). 이 자료로 만든 파일을 나눠 줄 때도 같은 조건이 붙는다 |
+| 도로 중심선, 건물 윤곽, 해안선, 부두, 호수, 숲 | `tracks/`의 `path`, `cities/`, `scenes/`, `landmarks.json` | © OpenStreetMap contributors | [ODbL 1.0](https://www.openstreetmap.org/copyright). 이 자료로 만든 파일을 나눠 줄 때도 같은 조건이 붙는다 |
 | 모나코 땅 높이 | `tracks/monaco.json`, `cities/monaco.json` | IGN RGE ALTI | [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) |
 | 나머지 서킷 땅 높이 | `tracks/`의 `path`, 모나코를 뺀 `cities/`, `scenes/` | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen 등) | [출처 표시](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | 엔진 소리 | `sound/engine_*.pcm` | [Monza track side](https://freesound.org/people/wandererscapes/sounds/410894/) (wandererscapes, Freesound) | CC0. 녹음 설명에 차종은 없고, 기본음과 통과 속도로 보아 V6 터보 F1로 판단했다 |

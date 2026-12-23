@@ -1,6 +1,7 @@
 use crate::overpass::BANKED;
 use crate::render::CarView;
 use crate::marks::Marks;
+use crate::screens::Screens;
 use crate::mesh::{Bounds, GroundVertex};
 use crate::track::{mix, smoothstep, value_noise, Track, KERB_WIDTH, STRIP};
 use bytemuck::{Pod, Zeroable};
@@ -143,9 +144,11 @@ impl World {
         if let Some(scene) = &track.scene {
             ground.extend(scene.water());
             props.extend(crate::street::settlement(track, &scene.town));
+            props.extend(crate::landmarks::build(track, &scene.town));
         }
         people.extend(crate::hall::staff(track));
         crate::people::dress_locally(&mut people, &track.id);
+        track.screens.get_or_init(|| Screens::new(track, &props));
         World {
             marks: Marks::build(track),
             ground,

@@ -118,10 +118,16 @@ pub enum Shape {
     Stadium,
     Keep,
     Rampart,
+    Dome,
+    Pavilion,
+    Veil,
+    Banking,
+    Wing,
+    Bridge,
 }
 
-#[derive(Deserialize)]
-struct RawLandmark {
+#[derive(Deserialize, Clone)]
+pub struct RawLandmark {
     kind: Shape,
     #[serde(default)]
     at: [f32; 2],
@@ -220,6 +226,22 @@ impl Block {
 
     pub fn area(&self) -> f32 {
         area(&self.ring).abs()
+    }
+}
+
+impl From<RawLandmark> for Landmark {
+    fn from(l: RawLandmark) -> Landmark {
+        Landmark { kind: l.kind, at: Vec2::new(l.at[0], -l.at[1]), ring: ring(l.ring), size: l.size, tall: l.tall, turn: l.turn.to_radians(), from_m: l.from_m, to_m: l.to_m, side: l.side.index() }
+    }
+}
+
+impl Landmark {
+    pub fn covers(&self, p: Vec2, room: f32) -> bool {
+        match self.kind {
+            Shape::Banking => self.ring.windows(2).any(|pair| segment_distance(pair[0], pair[1], p) < self.size * 0.5 + room),
+            _ if self.ring.len() > 2 => inside(&self.ring, p) || edge_distance(&self.ring, p) < room,
+            _ => self.at.distance(p) < self.size + room,
+        }
     }
 }
 
@@ -402,7 +424,7 @@ impl City {
             landmarks: raw
                 .landmarks
                 .into_iter()
-                .map(|l| Landmark { kind: l.kind, at: Vec2::new(l.at[0], -l.at[1]), ring: ring(l.ring), size: l.size, tall: l.tall, turn: l.turn.to_radians(), from_m: l.from_m, to_m: l.to_m, side: l.side.index() })
+                .map(Landmark::from)
                 .collect(),
             sea: raw.sea.into_iter().map(|s| (ring(s.outer), s.holes.into_iter().map(ring).collect())).collect(),
             blocks,
@@ -411,7 +433,7 @@ impl City {
         })
     }
 
-    pub fn settlement(blocks: Vec<Block>) -> City {
+    pub fn settlement(blocks: Vec<Block>, landmarks: Vec<Landmark>) -> City {
         let around = |pick: fn(Vec2, Vec2) -> Vec2, start: Vec2, out: f32| blocks.iter().fold(start, |far, b| pick(far, b.centre + b.reach * out));
         let (low, high) = (around(Vec2::min, Vec2::ZERO, -1.0), around(Vec2::max, Vec2::ONE, 1.0));
         let plain = || Grid { low, step: (high - low).max_element(), columns: 2, rows: 2, heights: vec![0.0; 4] };
@@ -427,7 +449,7 @@ impl City {
             avenue: Avenue::Tree,
             flag: Flag::Monaco,
             green: 1.0,
-            landmarks: Vec::new(),
+            landmarks,
             sea: Vec::new(),
             shore: Lookup::new(low, low),
             footprints: Lookup::of(&blocks, low, high),

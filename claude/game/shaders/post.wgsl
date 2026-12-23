@@ -332,6 +332,10 @@ fn agx_curve(x: vec3f) -> vec3f {
   return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
 
+fn contrast(colour: vec3f, middle: f32, strength: f32) -> vec3f {
+  return middle * pow(max(colour, vec3f(1e-5)) / middle, vec3f(strength));
+}
+
 fn film(colour: vec3f) -> vec3f {
   let into = mat3x3f(
     0.842479062253094, 0.0423282422610123, 0.0423756549057051,
@@ -418,11 +422,11 @@ fn ghosts(uv: vec2f) -> vec3f {
   if (post.cut.w > 0.0) {
     let shade = luminance(colour);
     let stark = mix(vec3f(shade), colour, 0.35) * vec3f(0.94, 0.99, 1.08);
-    colour = mix(colour, max(mix(vec3f(0.18), stark, 1.28), vec3f(0.0)), post.cut.w);
+    colour = mix(colour, contrast(stark, 0.18, 1.28), post.cut.w);
   }
   if (post.cut.w < 0.0) {
     let bold = mix(vec3f(luminance(colour)), colour, 1.05);
-    colour = mix(colour, max(mix(vec3f(0.20), bold, 1.13), vec3f(0.0)), -post.cut.w);
+    colour = mix(colour, contrast(bold, 0.20, 1.13), -post.cut.w);
   }
   colour = mix(colour, vec3f(1.0), post.cut.x) * (1.0 - post.cut.z);
   if (has(GRAIN)) {

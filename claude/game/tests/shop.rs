@@ -177,3 +177,15 @@ fn a_test_payment_fills_the_wallet_once_a_day() {
     let kept: apex::shop::Wallet = serde_json::from_str(&serde_json::to_string(&wallet).unwrap()).unwrap();
     assert!(kept.is_filled(100));
 }
+
+#[test]
+fn a_good_result_never_costs_rating() {
+    let level = |pace| Outcome { circuit: "monza".into(), place: 1, of: 20, best: None, laps: 10, level: 45.0, beaten: None, pace: Some(pace) };
+    for races in 0..4 {
+        let mut profile = Profile::default();
+        profile.rating.races = races;
+        assert!(profile.finish(&level(5.0), true).unwrap() > 0.0, "{races}");
+    }
+    let mut last = Profile::default();
+    assert!(last.finish(&Outcome { place: 20, ..level(5.0) }, true).unwrap() < -150.0);
+}

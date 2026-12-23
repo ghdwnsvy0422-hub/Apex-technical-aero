@@ -4,7 +4,8 @@ use crate::course::{Course, Pit, Surroundings};
 use crate::pits::Lane;
 use crate::overpass::{self, Crossing};
 use crate::scene::Scene;
-use std::sync::Arc;
+use crate::screens::Screens;
+use std::sync::{Arc, OnceLock};
 pub use crate::course::KERB_WIDTH;
 
 const OVER: f32 = 1.35;
@@ -116,6 +117,7 @@ pub struct Track {
     pub crossings: Vec<Crossing>,
     pub length: f32,
     pub step: f32,
+    pub screens: OnceLock<Screens>,
 }
 
 pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -218,6 +220,7 @@ impl Track {
             crossings,
             length,
             step,
+            screens: OnceLock::new(),
         };
         track.lane = track.pit.as_ref().map(|pit| Lane::new(pit, track.pit_wall, track.length));
         track.seaward = track.sea_side();

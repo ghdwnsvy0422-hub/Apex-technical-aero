@@ -4,6 +4,7 @@ use crate::street::{flat, up};
 use crate::track::{mix, smoothstep, Track};
 use crate::world::Chunk;
 use glam::{Vec2, Vec3};
+use std::collections::HashSet;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const STOREY: f32 = 3.1;
@@ -28,6 +29,12 @@ pub fn build(track: &Track, city: &City) -> Vec<Chunk<Vertex>> {
                 Shape::Stadium => vec![stadium(frame, mark)],
                 Shape::Keep => vec![keep(frame, mark.size, mark.tall)],
                 Shape::Rampart => rampart(track, mark),
+                Shape::Dome => vec![dome(frame, mark)],
+                Shape::Pavilion => vec![pavilion(frame, mark)],
+                Shape::Veil => vec![veil(frame, mark)],
+                Shape::Banking => banking(track, mark),
+                Shape::Wing => vec![shell(track, mark)],
+                Shape::Bridge => vec![bridge(track, mark)],
             }
         })
         .filter(|mesh| !mesh.indices.is_empty())
@@ -62,35 +69,38 @@ fn globe(frame: Frame, mark: &Landmark) -> Mesh {
 fn wheel(frame: Frame, mark: &Landmark) -> Mesh {
     let mut mesh = Mesh::default();
     let (radius, high) = (mark.size, mark.tall - mark.size - 2.0);
+    let whole = (radius / 75.0).min(1.0);
+    let stout = whole.sqrt();
     let at = |angle: f32, r: f32, x: f32| frame.at(Vec3::new(x, high + angle.sin() * r, angle.cos() * r));
-    let steps = 84;
+    let steps = if whole < 0.5 { 48 } else { 84 };
     for i in 0..steps {
         let (a, b) = (i as f32 / steps as f32 * TAU, (i + 1) as f32 / steps as f32 * TAU);
         for x in [-2.4, 2.4] {
-            mesh.rod(at(a, radius, x), at(b, radius, x), 0.55, 8, m::WHITE);
-            mesh.rod(at(a, radius - 3.0, x * 0.4), at(b, radius, x), 0.16, 5, m::WHITE);
+            mesh.rod(at(a, radius, x * stout), at(b, radius, x * stout), 0.55 * stout, 8, m::WHITE);
+            mesh.rod(at(a, radius - 3.0 * stout, x * 0.4 * stout), at(b, radius, x * stout), 0.16, 5, m::WHITE);
         }
-        mesh.rod(at(a, radius - 3.0, 0.0), at(b, radius - 3.0, 0.0), 0.35, 6, m::WHITE);
-        mesh.rod(at(a, radius, -2.4), at(a, radius, 2.4), 0.20, 6, m::WHITE);
+        mesh.rod(at(a, radius - 3.0 * stout, 0.0), at(b, radius - 3.0 * stout, 0.0), 0.35 * stout, 6, m::WHITE);
+        mesh.rod(at(a, radius, -2.4 * stout), at(a, radius, 2.4 * stout), 0.20 * stout, 6, m::WHITE);
         if i % 3 == 0 {
-            for x in [-7.0, 7.0] {
-                mesh.rod(at(a, radius - 3.0, 0.0), at(a + 0.05, 1.8, x), 0.09, 4, m::STEEL);
+            for x in [-7.0 * whole, 7.0 * whole] {
+                mesh.rod(at(a, radius - 3.0 * stout, 0.0), at(a + 0.05, 1.8 * whole, x), 0.09, 4, m::STEEL);
             }
         }
         if i % 3 == 1 {
-            let pod = Frame { origin: at(a, radius + 3.4, 0.0), ..frame };
-            mesh.blob(pod, Vec3::ZERO, Vec3::new(3.4, 1.9, 1.9), 8, 14, Vec2::ZERO, m::GLASS);
-            mesh.block(pod, Vec3::new(-2.6, -1.75, -0.9), Vec3::new(2.6, -1.35, 0.9), m::WHITE);
+            let pod = Frame { origin: at(a, radius + 3.4 * stout, 0.0), ..frame };
+            mesh.blob(pod, Vec3::ZERO, Vec3::new(3.4, 1.9, 1.9) * stout, 8, 14, Vec2::ZERO, m::GLASS);
+            mesh.block(pod, Vec3::new(-2.6, -1.75, -0.9) * stout, Vec3::new(2.6, -1.35, 0.9) * stout, m::WHITE);
         }
     }
-    mesh.drum(frame.at(Vec3::new(-9.0, high, 0.0)), frame.at(Vec3::new(9.0, high, 0.0)), 2.1, 20, m::WHITE);
+    mesh.drum(frame.at(Vec3::new(-9.0 * whole, high, 0.0)), frame.at(Vec3::new(9.0 * whole, high, 0.0)), 2.1 * stout, 20, m::WHITE);
     for x in [-1.0, 1.0] {
         for z in [-1.0, 1.0] {
-            mesh.rod(frame.at(Vec3::new(x * 24.0, -1.0, z * 26.0)), frame.at(Vec3::new(x * 8.6, high, z * 0.8)), 1.35, 12, m::WHITE);
+            mesh.rod(frame.at(Vec3::new(x * 24.0 * whole, -1.0, z * 26.0 * whole)), frame.at(Vec3::new(x * 8.6 * whole, high, z * 0.8)), 1.35 * stout, 12, m::WHITE);
         }
     }
-    mesh.block(frame, Vec3::new(-20.0, -1.0, -38.0), Vec3::new(20.0, 7.0, 38.0), m::CLADDING);
-    mesh.block(frame, Vec3::new(-21.5, 7.0, -40.0), Vec3::new(21.5, 7.8, 40.0), m::WHITE);
+    let hall = Vec3::new(whole, stout, whole);
+    mesh.block(frame, Vec3::new(-20.0, -1.0, -38.0) * hall, Vec3::new(20.0, 7.0, 38.0) * hall, m::CLADDING);
+    mesh.block(frame, Vec3::new(-21.5, 7.0, -40.0) * hall, Vec3::new(21.5, 7.8, 40.0) * hall, m::WHITE);
     mesh
 }
 
@@ -348,4 +358,280 @@ fn rampart(track: &Track, mark: &Landmark) -> Vec<Mesh> {
         found.push(keep(frame, 3.6, mark.tall + 2.6));
     }
     found
+}
+
+const FINENESS: usize = 9;
+const BANK_STEPS: usize = 8;
+const HEADROOM: f32 = 6.4;
+const RAMP: f32 = 0.05;
+const HULL_ROWS: usize = 12;
+
+fn geodesic(fineness: usize) -> Vec<(Vec3, Vec3)> {
+    let g = (1.0 + 5f32.sqrt()) * 0.5;
+    let tips: Vec<Vec3> = [-1.0, 1.0].into_iter().flat_map(|a| [-g, g].into_iter().flat_map(move |b| [Vec3::new(0.0, a, b), Vec3::new(a, b, 0.0), Vec3::new(b, 0.0, a)])).collect();
+    let near = |a: Vec3, b: Vec3| (a.distance(b) - 2.0).abs() < 0.01;
+    let named = |p: Vec3| (p * 4000.0).round().as_ivec3().to_array();
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for i in 0..12 {
+        for j in i + 1..12 {
+            for k in j + 1..12 {
+                let [a, b, c] = [tips[i], tips[j], tips[k]];
+                if !(near(a, b) && near(b, c) && near(a, c)) {
+                    continue;
+                }
+                let at = |u: usize, v: usize| (a + (b - a) * u as f32 / fineness as f32 + (c - a) * v as f32 / fineness as f32).normalize();
+                for u in 0..fineness {
+                    for v in 0..fineness - u {
+                        let corners = [at(u, v), at(u + 1, v), at(u, v + 1)];
+                        for (p, q) in [(0, 1), (1, 2), (2, 0)].map(|(p, q)| (corners[p], corners[q])) {
+                            let (one, two) = (named(p), named(q));
+                            if seen.insert(if one < two { (one, two) } else { (two, one) }) {
+                                found.push((p, q));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+fn dome(frame: Frame, mark: &Landmark) -> Mesh {
+    let mut mesh = Mesh::default();
+    let middle = Vec3::Y * (mark.tall - mark.size);
+    for (radius, thick) in [(mark.size, 0.17), (mark.size - 1.3, 0.11)] {
+        for (a, b) in geodesic(FINENESS) {
+            let (p, q) = (a * radius + middle, b * radius + middle);
+            if p.y.max(q.y) > 0.0 {
+                mesh.rod(frame.at(p), frame.at(q), thick, 4, m::WHITE);
+            }
+        }
+    }
+    let stage = |mesh: &mut Mesh, x: [f32; 2], y: [f32; 2], z: [f32; 2], material: u32| mesh.block(frame, Vec3::new(x[0], y[0], z[0]), Vec3::new(x[1], y[1], z[1]), material);
+    stage(&mut mesh, [-19.0, 17.0], [-1.0, 6.0], [-16.0, 18.0], m::CLADDING);
+    stage(&mut mesh, [-14.0, 15.0], [6.0, 15.0], [-13.0, 8.0], m::GLASS);
+    stage(&mut mesh, [-15.0, 16.0], [15.0, 16.0], [-14.0, 12.0], m::WHITE);
+    stage(&mut mesh, [-10.0, 8.0], [16.0, 25.0], [-10.0, 3.0], m::CLADDING);
+    stage(&mut mesh, [-12.0, 10.0], [25.0, 25.8], [-12.0, 9.0], m::WHITE);
+    stage(&mut mesh, [-3.0, 3.0], [25.8, 33.0], [-9.0, -3.0], m::CLADDING);
+    mesh
+}
+
+fn pavilion(frame: Frame, mark: &Landmark) -> Mesh {
+    let mut mesh = Mesh::default();
+    let floors = 8;
+    let roof = mark.tall * 0.80;
+    let storey = roof / floors as f32;
+    let at = |angle: f32, r: f32, y: f32| frame.at(Vec3::new(angle.cos() * r, y, angle.sin() * r));
+    mesh.drum(at(0.0, 0.0, -2.0), at(0.0, 0.0, roof), mark.size * 0.70, 48, m::CLADDING);
+    for k in 0..=floors {
+        let y = k as f32 * storey;
+        let r = mark.size * if k == 0 { 1.0 } else { 0.90 + 0.10 * (k as f32 / floors as f32).powi(2) };
+        mesh.drum(at(0.0, 0.0, y - 0.45), at(0.0, 0.0, y), r, 56, m::WHITE);
+        if k < floors {
+            let sides = 40;
+            for i in 0..sides {
+                let (a, b) = (i as f32 / sides as f32 * TAU, (i + 1) as f32 / sides as f32 * TAU);
+                let glass = mark.size * 0.80;
+                mesh.quad([at(a, glass, y), at(b, glass, y), at(b, glass, y + storey - 0.45), at(a, glass, y + storey - 0.45)], [Vec2::ZERO; 4], m::GLASS);
+                mesh.rod(at(a, r - 0.3, y), at(a, r - 0.3, y + 1.1), 0.05, 4, m::WHITE);
+                mesh.rod(at(a, r - 0.3, y + 1.1), at(b, r - 0.3, y + 1.1), 0.05, 4, m::WHITE);
+            }
+        }
+    }
+    let sides = 16;
+    for i in 0..sides {
+        let (a, b) = (i as f32 / sides as f32 * TAU, (i + 1) as f32 / sides as f32 * TAU);
+        mesh.rod(at(a, mark.size * 0.86, 0.0), at(a, mark.size * 0.86, roof), 0.35, 8, m::WHITE);
+        let half = (a + b) * 0.5;
+        let hips = [(1.06, 0.0, 0.10), (0.62, 0.30, 0.34), (0.28, 0.68, 0.70), (0.06, 1.0, 1.0)];
+        for pair in hips.windows(2) {
+            let ((r0, rib0, dip0), (r1, rib1, dip1)) = (pair[0], pair[1]);
+            let spot = |angle: f32, r: f32, share: f32| at(angle, r * mark.size, roof + 0.6 + (mark.tall - roof - 0.6) * share);
+            for (from, to, up0, up1) in [(a, half, [rib0, dip0], [rib1, dip1]), (half, b, [dip0, rib0], [dip1, rib1])] {
+                mesh.quad([spot(to, r0, up0[1]), spot(from, r0, up0[0]), spot(from, r1, up1[0]), spot(to, r1, up1[1])], [Vec2::ZERO; 4], m::WHITE);
+                mesh.quad([spot(from, r0, up0[0]), spot(to, r0, up0[1]), spot(to, r1, up1[1]), spot(from, r1, up1[0])], [Vec2::ZERO; 4], m::WHITE);
+            }
+        }
+    }
+    mesh
+}
+
+fn veil(frame: Frame, mark: &Landmark) -> Mesh {
+    let mut mesh = Mesh::default();
+    let half = mark.size * 0.5;
+    let deck = mark.tall - 6.5;
+    let point = |x: f32, y: f32, z: f32| frame.at(Vec3::new(x, y, z));
+    let corners = [[-half, -half], [half, -half], [half, half], [-half, half]];
+    for [x, z] in corners {
+        mesh.rod(point(x, -2.0, z), point(x, deck + 4.0, z), 0.32, 8, m::WHITE);
+    }
+    let levels = (deck / 3.5) as usize;
+    for k in 0..levels {
+        let (y, next) = (k as f32 * deck / levels as f32, (k + 1) as f32 * deck / levels as f32);
+        for i in 0..4 {
+            let ([ax, az], [bx, bz]) = (corners[i], corners[(i + 1) % 4]);
+            mesh.rod(point(ax, next, az), point(bx, next, bz), 0.13, 5, m::WHITE);
+            mesh.rod(point(ax, y, az), point(bx, next, bz), 0.09, 4, m::WHITE);
+            let steps = 5;
+            for j in 0..steps {
+                let t = [j as f32 / steps as f32, (j + 1) as f32 / steps as f32];
+                let [p, q] = t.map(|t| point(mix(ax, bx, t) * 1.32, mix(y, next, (i as f32 + t) / 4.0), mix(az, bz, t) * 1.32));
+                mesh.rod(p, q, 0.24, 4, m::STEEL);
+                mesh.rod(p + Vec3::Y * 1.1, q + Vec3::Y * 1.1, 0.05, 4, m::WHITE);
+            }
+        }
+    }
+    mesh.block(frame, Vec3::new(-1.3, -1.0, -1.3), Vec3::new(1.3, deck + 5.0, 1.3), m::CLADDING);
+    mesh.block(frame, Vec3::new(-half - 2.4, deck - 0.5, -half - 4.2), Vec3::new(half + 2.4, deck, half + 1.0), m::WHITE);
+    mesh.block(frame, Vec3::new(-half - 2.4, deck, -half - 4.2), Vec3::new(half + 2.4, deck + 1.3, -half - 4.1), m::GLASS);
+    let path = [(44.0, 8.0, 3.4), (34.0, 12.5, 2.9), (22.0, 15.0, 2.2), (13.0, 18.5, 1.6), (8.5, 25.0, 1.2), (6.6, 34.0, 1.0), (6.0, 48.0, 1.0), (5.8, 62.0, 1.0), (5.0, 70.0, 1.0), (2.8, 74.6, 1.0), (-1.0, mark.tall - 0.2, 1.0), (-7.5, mark.tall - 0.4, 1.0)];
+    let tubes = 19;
+    for i in 0..tubes {
+        let x = (i as f32 / (tubes - 1) as f32 - 0.5) * (mark.size + 4.0);
+        for pair in path.windows(2) {
+            let [p, q] = [pair[0], pair[1]].map(|(z, y, spread)| point(x * spread, y, z));
+            mesh.rod(p, q, 0.16, 6, m::RED);
+        }
+    }
+    for x in [-16.0, 0.0, 16.0] {
+        mesh.rod(point(x, -1.0, 40.0), point(x, 9.0, 40.0), 0.35, 8, m::WHITE);
+    }
+    mesh
+}
+
+fn resampled(line: &[Vec2], gap: f32) -> Vec<Vec2> {
+    let mut found = vec![line[0]];
+    let mut left = gap;
+    for pair in line.windows(2) {
+        let (mut from, to) = (pair[0], pair[1]);
+        while from.distance(to) >= left {
+            from += (to - from).normalize() * left;
+            found.push(from);
+            left = gap;
+        }
+        left -= from.distance(to);
+    }
+    found
+}
+
+fn banking(track: &Track, mark: &Landmark) -> Vec<Mesh> {
+    let gap = 3.0;
+    let rough = resampled(&mark.ring, gap);
+    let n = rough.len();
+    let line: Vec<Vec2> = (0..n).map(|k| (k.saturating_sub(4)..=(k + 4).min(n - 1)).map(|j| rough[j]).sum::<Vec2>() / ((k + 4).min(n - 1) - k.saturating_sub(4) + 1) as f32).collect();
+    let middle = line.iter().sum::<Vec2>() / n as f32;
+    let away: Vec<(f32, f32)> = line.iter().map(|p| {
+        let located = track.locate(p.x, p.y, None);
+        let sample = track.at(located.s);
+        (flat(sample.pos).distance(*p), sample.barrier[(located.d > 0.0) as usize])
+    }).collect();
+    let crossing: Vec<usize> = (0..n).filter(|k| away[*k].0 < track.half_width + 2.0).collect();
+    let over: Vec<bool> = (0..n).map(|k| away[k].0 < away[k].1 + mark.size * 0.5 + 3.0 && crossing.iter().any(|j| j.abs_diff(k) < 16)).collect();
+    let gone: Vec<bool> = (0..n).map(|k| away[k].0 < away[k].1 + mark.size * 0.5 + 2.0 && !over[k]).collect();
+    let floor: Vec<f32> = line.iter().map(|p| track.terrain_height(p.x, p.y).0 + 0.25).collect();
+    let raised: Vec<f32> = line.iter().zip(&floor).zip(&over).map(|((p, floor), over)| if *over { floor.max(track.at(track.locate(p.x, p.y, None).s).pos.y + HEADROOM) } else { *floor }).collect();
+    let base: Vec<f32> = (0..n).map(|k| (0..n).map(|j| raised[j] - k.abs_diff(j) as f32 * gap * RAMP).fold(floor[k], f32::max)).collect();
+    let steep = |k: usize| smoothstep(0.0, 24.0, k.min(n - 1 - k) as f32);
+    let out = |k: usize| {
+        let ahead = (line[(k + 1).min(n - 1)] - line[k.saturating_sub(1)]).normalize_or(Vec2::X);
+        ahead.perp() * if ahead.perp().dot(line[k] - middle) > 0.0 { 1.0 } else { -1.0 }
+    };
+    let turned = (line[1] - line[0]).perp().dot(out(0)) > 0.0;
+    let spot = |k: usize, t: f32| up(line[k] + out(k) * (t - 0.5) * mark.size, base[k] + mark.tall * steep(k) * t.powf(1.7));
+    let faced = |mesh: &mut Mesh, c: [Vec3; 4], material: u32| {
+        let c = if turned { c } else { [c[1], c[0], c[3], c[2]] };
+        mesh.panel(c, material);
+    };
+    (0..n - 1)
+        .collect::<Vec<_>>()
+        .chunks(40)
+        .map(|part| {
+            let mut mesh = Mesh::default();
+            for &k in part.iter().filter(|k| !gone[**k] && !gone[**k + 1]) {
+                for j in 0..BANK_STEPS {
+                    let (t0, t1) = (j as f32 / BANK_STEPS as f32, (j + 1) as f32 / BANK_STEPS as f32);
+                    faced(&mut mesh, [spot(k, t0), spot(k + 1, t0), spot(k + 1, t1), spot(k, t1)], m::CONCRETE);
+                    faced(&mut mesh, [spot(k + 1, t0) - Vec3::Y * 0.35, spot(k, t0) - Vec3::Y * 0.35, spot(k, t1) - Vec3::Y * 0.35, spot(k + 1, t1) - Vec3::Y * 0.35], m::CONCRETE);
+                }
+                let (top, next) = (spot(k, 1.0), spot(k + 1, 1.0));
+                faced(&mut mesh, [top - Vec3::Y * 0.9, next - Vec3::Y * 0.9, next, top], m::CONCRETE);
+                faced(&mut mesh, [next - Vec3::Y * 0.9, top - Vec3::Y * 0.9, top, next], m::CONCRETE);
+                for y in [0.45, 0.80] {
+                    mesh.rod(top + Vec3::Y * y, next + Vec3::Y * y, 0.09, 4, m::GALVANISED);
+                }
+                mesh.rod(top, top + Vec3::Y * 0.9, 0.05, 4, m::GALVANISED);
+                if k % 2 == 0 && !over[k] {
+                    for t in [0.12, 0.55, 0.97] {
+                        let head = spot(k, t) - Vec3::Y * 0.3;
+                        let foot = track.terrain_height(head.x, head.z).0 - 0.8;
+                        if head.y - foot > 1.4 {
+                            mesh.rod(head.with_y(foot), head, 0.28, 6, m::CONCRETE);
+                        }
+                    }
+                }
+            }
+            mesh
+        })
+        .collect()
+}
+
+fn shell(track: &Track, mark: &Landmark) -> Mesh {
+    let mut mesh = Mesh::default();
+    let ring = &mark.ring;
+    let middle = ring.iter().sum::<Vec2>() / ring.len() as f32;
+    let tip = ring.iter().copied().max_by(|a, b| a.distance(middle).total_cmp(&b.distance(middle))).unwrap_or(middle);
+    let axis = (tip - middle).normalize_or(Vec2::X);
+    let long = ring.iter().map(|p| (*p - middle).dot(axis).abs()).fold(0.0, f32::max) * 0.72;
+    let ground = ring.iter().map(|p| track.terrain_height(p.x, p.y).0).fold(f32::MAX, f32::min);
+    let closed: Vec<Vec2> = ring.iter().copied().chain([ring[0]]).collect();
+    let edge = resampled(&closed, 4.6);
+    let n = edge.len();
+    let spot = |i: usize, row: usize| {
+        let p = edge[i % n];
+        let spine = middle + axis * (p - middle).dot(axis).clamp(-long, long);
+        let turn = row as f32 / HULL_ROWS as f32 * FRAC_PI_2;
+        let out = (p - spine) * (1.0 + 5.0 / p.distance(spine).max(4.0));
+        up(spine + out * turn.cos(), ground + 13.0 + (mark.tall + 10.0 - 13.0) * turn.sin())
+    };
+    for row in 0..HULL_ROWS {
+        for i in 0..n {
+            let c = [spot(i + 1, row), spot(i, row), spot(i, row + 1), spot(i + 1, row + 1)];
+            mesh.rod(c[0], c[2], 0.13, 4, m::WHITE);
+            mesh.rod(c[1], c[3], 0.13, 4, m::WHITE);
+            let centre = (c[0] + c[1] + c[2] + c[3]) * 0.25;
+            let pane = [(c[0] + c[1]) * 0.5, (c[1] + c[2]) * 0.5, (c[2] + c[3]) * 0.5, (c[3] + c[0]) * 0.5].map(|p| centre + (p - centre) * 0.80);
+            mesh.quad(pane, [Vec2::ZERO; 4], m::GLASS);
+            mesh.quad([pane[1], pane[0], pane[3], pane[2]], [Vec2::ZERO; 4], m::GLASS);
+        }
+    }
+    mesh
+}
+
+fn bridge(track: &Track, mark: &Landmark) -> Mesh {
+    let mut mesh = Mesh::default();
+    let ring = &mark.ring;
+    let ground = ring.iter().map(|p| track.terrain_height(p.x, p.y).0).fold(f32::MIN, f32::max);
+    let n = ring.len();
+    for (low, high, inward, material) in [(mark.size, mark.size + 0.8, 1.0, m::WHITE), (mark.size + 0.8, mark.tall - 1.2, 0.97, m::GLASS), (mark.tall - 1.2, mark.tall, 1.0, m::WHITE)] {
+        let middle = ring.iter().sum::<Vec2>() / n as f32;
+        let at = |i: usize, y: f32| up(middle + (ring[i % n] - middle) * inward, ground + y);
+        for i in 0..n {
+            let c = [at(i, low), at(i + 1, low), at(i + 1, high), at(i, high)];
+            mesh.panel(c, material);
+            mesh.panel([c[1], c[0], c[3], c[2]], material);
+        }
+        if material == m::WHITE {
+            for y in [low, high] {
+                for t in triangulate(ring) {
+                    let [a, b, c] = t.map(|i| at(i, y));
+                    mesh.quad([a, b, c, c], [Vec2::ZERO; 4], material);
+                    mesh.quad([c, b, a, a], [Vec2::ZERO; 4], material);
+                }
+            }
+        }
+    }
+    mesh
 }

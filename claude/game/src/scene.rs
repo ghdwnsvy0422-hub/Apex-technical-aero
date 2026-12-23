@@ -1,10 +1,11 @@
-use crate::city::{edge_distance, inside, ring, Block, City, Grid, Look, RawGrid};
+use crate::city::{edge_distance, inside, ring, Block, City, Grid, Landmark, Look, RawGrid, RawLandmark, Shape};
 use crate::mesh::GroundVertex;
 use crate::track::{mix, smoothstep, Track};
 use crate::world::{ground_chunk, Chunk};
 use glam::Vec2;
 use serde::Deserialize;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 
 macro_rules! scenes {
     ($($id:literal),* $(,)?) => { [$(($id, include_str!(concat!("../data/scenes/", $id, ".json")))),*] };
@@ -44,6 +45,8 @@ struct Raw {
     ground: RawGrid,
     far: RawGrid,
 }
+
+static LANDMARKS: LazyLock<HashMap<String, Vec<RawLandmark>>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/landmarks.json")).expect("bundled landmarks are valid"));
 
 pub struct Area {
     outer: Vec<Vec2>,
@@ -95,7 +98,7 @@ impl Scene {
             lakes: Vec::new(),
             woods: raw.woods.into_iter().map(Area::new).collect(),
             trees: raw.trees.into_iter().map(|[x, y]| Vec2::new(x, -y)).collect(),
-            town: City::settlement(Vec::new()),
+            town: City::settlement(Vec::new(), Vec::new()),
             ground: Grid::new(raw.ground),
             far: Grid::new(raw.far),
         };
@@ -119,11 +122,22 @@ impl Scene {
             .collect();
         level_out(&mut lakes);
         scene.lakes = lakes;
+        let landmarks: Vec<Landmark> = LANDMARKS.get(&track.id).into_iter().flatten().cloned().map(Landmark::from).collect();
+        let hotel = |mark: &Landmark| {
+            let feet = mark.ring.iter().map(|p| track.terrain_height(p.x, p.y).0);
+            let (low, high) = feet.fold((f32::MAX, f32::MIN), |(low, high), y| (low.min(y), high.max(y)));
+            Block::new(mark.ring.clone(), [low, high, mark.tall], Look::Glass)
+        };
+        let hotels: Vec<Block> = landmarks.iter().filter(|mark| mark.kind == Shape::Wing).filter_map(hotel).collect();
         let blocks = raw
             .buildings
             .into_iter()
             .filter_map(|plot| {
                 let ring = ring(plot.ring);
+                let middle = ring.iter().sum::<Vec2>() / ring.len().max(1) as f32;
+                if landmarks.iter().any(|mark| ring.iter().chain([&middle]).any(|p| mark.covers(*p, 1.0))) {
+                    return None;
+                }
                 let mut away = f32::MAX;
                 let feet = ring.iter().map(|p| {
                     let (land, nearest) = track.terrain_height(p.x, p.y);
@@ -139,13 +153,14 @@ impl Scene {
                 };
                 Block::new(ring, [low, high, plot.tall], look)
             })
+            .chain(hotels)
             .collect();
-        scene.town = City::settlement(blocks);
+        scene.town = City::settlement(blocks, landmarks);
         track.scene = Some(Arc::new(scene));
     }
 
     fn bare(&self) -> Scene {
-        Scene { lakes: Vec::new(), woods: Vec::new(), trees: Vec::new(), town: City::settlement(Vec::new()), ground: self.ground.clone(), far: self.far.clone() }
+        Scene { lakes: Vec::new(), woods: Vec::new(), trees: Vec::new(), town: City::settlement(Vec::new(), Vec::new()), ground: self.ground.clone(), far: self.far.clone() }
     }
 
     pub fn land(&self, p: Vec2, roadside: f32, nearest: f32) -> f32 {
@@ -177,7 +192,7 @@ impl Scene {
     }
 
     pub fn free(&self, p: Vec2, room: f32) -> bool {
-        !self.wet(p, room) && self.town.clear(p, room)
+        !self.wet(p, room) && self.town.clear(p, room) && !self.town.landmarks.iter().any(|mark| mark.covers(p, room))
     }
 
     pub fn water(&self) -> Vec<Chunk<GroundVertex>> {

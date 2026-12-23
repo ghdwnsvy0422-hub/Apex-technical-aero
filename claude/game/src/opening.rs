@@ -324,13 +324,14 @@ impl Opening {
         let dark = if black { 1.0 } else { 1.0 - smoothstep(0.0, WAKING, self.clock) };
         let grey = if (slow..rush).contains(&beat) { 0.6 } else if beat < drop { 0.35 } else if hot && !matches!(cut.shot, Shot::Home) { -1.0 } else { 0.0 };
         let home = cut.shot == Shot::Home;
-        let place = cut.shot.names_the_place().then(|| self.name(cut)).filter(|_| cut.beats >= 1.0);
+        let sharp = if cut.shot == Shot::Chase { view.eye.distance(view.cars[0].body.w_axis.truncate()) } else { view.eye.distance(target) };
+        let place = cut.shot.names_the_place().then(|| self.name(cut)).filter(|name| cut.beats >= 1.0 && dark < 0.5 && !self.cuts[..number].iter().any(|past| past.shot.names_the_place() && past.beats >= 1.0 && self.name(past) == *name));
         Still {
             shot: cut.shot,
             camera: Camera { eye: view.eye, target, up: view.up, fov: view.fov * (1.0 + punch) },
             cars: view.cars,
             look: Look { flash, split, dark, grey },
-            glass: Glass { flare: 0.7, distance: view.eye.distance(target), blur: if home { 0.0 } else { view.blur } },
+            glass: Glass { flare: 0.7, distance: sharp, blur: if home { 0.0 } else { view.blur } },
             fresh: self.told.replace(number) != Some(number),
             place,
             title: if number == 0 { smoothstep(0.0, 0.35, since) * smoothstep(0.0, 0.25, left) } else { 0.0 },

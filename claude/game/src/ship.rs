@@ -11,6 +11,8 @@ use std::path::Path;
 
 const TREES: [&str; 5] = ["trees.bin", "trees_albedo.png", "trees_normal.png", "leaves_albedo.png", "leaves_normal.png"];
 
+const COCKPIT_PIECES: usize = 3;
+
 fn stored(name: &str) -> String {
     format!("{name}_{}.bin", env!("SHAPE_KEY"))
 }
@@ -23,6 +25,8 @@ pub fn models(teams: &[Team], cells: &[f32]) -> Result<Vec<String>, String> {
     let fittings = Layout::load()?.fittings()?;
     let mut names = vec![stored("wheels"), stored(&format!("cockpit_{:016x}", fingerprint(bytemuck::cast_slice(&fittings))))];
     names.extend((0..4).map(|k| simpler(&format!("simpler_wheel_{k}"))));
+    let steps = detail::INNER.map(|cell| format!("{:.0}", cell * 1000.0)).join("_");
+    names.extend((0..COCKPIT_PIECES).map(|k| stored(&format!("simpler_cockpit_{k}_{steps}"))));
     for team in teams {
         let key = fingerprint(bytemuck::bytes_of(&team.shape));
         for cell in cells {
@@ -56,7 +60,9 @@ pub fn files(teams: &[Team], cells: &[f32]) -> Result<Vec<String>, String> {
 
 pub fn build(cache: &Path, teams: &[Team], cells: &[f32]) -> Result<(), String> {
     let wheels = Mesh::wheels(cache);
-    Mesh::cockpit(cache, &Layout::load()?.fittings()?);
+    for (k, part) in Mesh::cockpit(cache, &Layout::load()?.fittings()?).iter().enumerate() {
+        detail::cached_inner(cache, &format!("simpler_cockpit_{k}"), part);
+    }
     for (k, wheel) in wheels.iter().enumerate() {
         detail::cached(cache, &format!("simpler_wheel_{k}"), wheel);
     }

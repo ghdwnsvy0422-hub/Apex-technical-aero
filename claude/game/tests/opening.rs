@@ -1,9 +1,10 @@
 use apex::course::BUNDLED;
-use apex::game::Game;
-use apex::opening::{Opening, Still, SKIP};
+use apex::game::{Game, View};
+use apex::opening::{Opening, Shot, Still, SKIP};
 use apex::race::Phase;
 use apex::sound::Tune;
 use apex::track::Track;
+use apex::world::World;
 use glam::{Mat4, Vec3, Vec4Swizzles};
 
 const FRAME: f32 = 1.0 / 30.0;
@@ -191,4 +192,46 @@ fn every_word_in_the_opening_is_english() {
         opening.skip();
     }
     assert!(SKIP.iter().all(|words| latin(words)));
+}
+
+#[test]
+fn a_following_shot_is_sharp_on_the_car_it_follows() {
+    each(|id, _, stills| {
+        for (at, still) in stills.iter().filter(|(_, still)| still.shot.is_of_a_car() && still.glass.blur > 0.0) {
+            let hero = still.cars[0].body.transform_point3(Vec3::new(0.0, 0.45, -0.3)).distance(still.camera.eye);
+            assert!((still.glass.distance - hero).abs() < 2.8, "{id} {at:.2} {:?} sharp at {} but the car is at {hero}", still.shot, still.glass.distance);
+        }
+    });
+}
+
+#[test]
+fn a_place_is_named_once_and_never_over_a_black_picture() {
+    each(|id, _, stills| {
+        let mut told: Vec<&str> = Vec::new();
+        for pair in stills.windows(2) {
+            let (before, now) = (pair[0].1.place.as_deref(), pair[1].1.place.as_deref());
+            assert!(now.is_none() || pair[1].1.look.dark < 0.9, "{id} {:.2} {now:?} over black", pair[1].0);
+            if let Some(name) = now.filter(|_| before != now || pair[1].1.fresh) {
+                assert!(!told.contains(&name), "{id} {:.2} {name} again", pair[1].0);
+                told.push(name);
+            }
+        }
+    });
+}
+
+#[test]
+fn the_camera_flies_round_what_stands_beside_the_grid() {
+    for id in ["monaco", "monza", "singapore"] {
+        let mut game = lined_up(id);
+        World::build(&game.track);
+        for view in [View::Chase, View::Cockpit] {
+            game.view = view;
+            let screens = game.track.screens.get().unwrap();
+            for (at, still) in played(&game).iter().filter(|(_, still)| still.shot == Shot::Home) {
+                let eye = still.camera.eye;
+                let there = still.cars[0].body.transform_point3(Vec3::new(0.0, 0.7, 0.0));
+                assert!(!screens.crowd(eye, 0.8) && !screens.hide(eye, there), "{id} {view:?} {at:.2} {eye}");
+            }
+        }
+    }
 }

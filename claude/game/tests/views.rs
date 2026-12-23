@@ -1,6 +1,7 @@
 use apex::broadcast::{post, segment, sees};
 use apex::game::{Game, View};
 use apex::track::Track;
+use apex::world::World;
 use glam::Vec3;
 
 const FRAME: f32 = 1.0 / 60.0;
@@ -80,5 +81,28 @@ fn every_television_camera_sees_the_wheels_of_the_cars() {
         }
         println!("{name} {:.3} worst {worst:?}", seen as f32 / asked as f32);
         assert!(seen as f32 > asked as f32 * 0.96 && worst.0 < 8, "{name} {seen} of {asked}, worst {worst:?}");
+    }
+}
+
+#[test]
+fn nothing_beside_the_track_stands_before_a_television_camera() {
+    for name in ["monza", "monaco", "spa", "singapore"] {
+        let track = Track::named(name).unwrap();
+        World::build(&track);
+        let screens = track.screens.get().unwrap();
+        let posts = segment(&track, track.length - 50.0) + 1;
+        let (mut lost, mut asked, mut worst) = (0, 0, (0, 0));
+        for k in 0..posts {
+            let eye = post(&track, k);
+            let hidden = (0..34)
+                .filter(|step| {
+                    let sample = track.at(k as f32 * 170.0 - 40.0 + *step as f32 * 5.0);
+                    screens.hide(eye, sample.pos + sample.right * sample.line + Vec3::Y * 0.6)
+                })
+                .count();
+            (lost, asked, worst) = (lost + hidden, asked + 34, worst.max((hidden, k)));
+        }
+        println!("{name} cells {} lost {lost} of {asked} worst {worst:?}", screens.len());
+        assert!((lost as f32) < asked as f32 * 0.04 && worst.0 < 9, "{name} lost {lost} of {asked}, worst {worst:?}");
     }
 }

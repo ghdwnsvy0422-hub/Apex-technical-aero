@@ -229,7 +229,8 @@ impl Profile {
         }
         ranked.then(|| {
             let gained = self.rating.finish(outcome.place, &vec![artificial(outcome.level); outcome.of.saturating_sub(1)]);
-            gained + outcome.pace.map_or(0.0, |level| self.rating.learn(level))
+            let shown = outcome.pace.filter(|level| gained < 0.0 || artificial(*level) > self.rating.value);
+            gained + shown.map_or(0.0, |level| self.rating.learn(level))
         })
     }
 }

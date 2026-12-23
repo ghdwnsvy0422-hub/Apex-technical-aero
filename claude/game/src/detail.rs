@@ -16,9 +16,28 @@ pub struct Level {
 
 pub const LEVELS: [Level; 2] = [Level { cell: 0.022, pixels: 1.35 }, Level { cell: 0.065, pixels: 1.35 }];
 
+pub const INNER: [f32; 4] = [0.002, 0.005, 0.014, 0.04];
+const INNER_PIXELS: f32 = 1.35;
+const SHADED: f32 = 1.3;
+
+fn pixel(distance: f32, fov: f32) -> f32 {
+    2.0 * distance * (fov * 0.5).tan() / LINES
+}
+
 pub fn choose(distance: f32, fov: f32) -> usize {
-    let pixel = 2.0 * distance * (fov * 0.5).tan() / LINES;
-    LEVELS.iter().take_while(|level| pixel * level.pixels >= level.cell).count()
+    LEVELS.iter().take_while(|level| pixel(distance, fov) * level.pixels >= level.cell).count()
+}
+
+pub fn choose_inner(distance: f32, fov: f32) -> usize {
+    INNER.iter().take_while(|cell| pixel(distance, fov) * INNER_PIXELS >= **cell).count()
+}
+
+pub fn choose_inner_shaded(texel: f32) -> usize {
+    INNER.iter().take_while(|cell| texel * SHADED >= **cell).count().max(2)
+}
+
+pub fn choose_shaded(texel: f32) -> usize {
+    LEVELS.iter().take_while(|level| texel * SHADED >= level.cell).count()
 }
 
 pub fn apparent(distance: f32, fov: f32) -> f32 {
@@ -34,13 +53,25 @@ pub fn cached(folder: &Path, name: &str, full: &Mesh) -> Vec<Mesh> {
 }
 
 pub fn cached_from(folder: &Path, name: &str, full: impl FnOnce() -> Mesh) -> Vec<Mesh> {
-    let cells: Vec<String> = LEVELS.iter().map(|level| format!("{:.0}", level.cell * 1000.0)).collect();
-    Mesh::cached(folder, &format!("{name}_{}", cells.join("_")), || levels(&full()))
+    kept(folder, name, &LEVELS.map(|level| level.cell), full)
+}
+
+pub fn cached_inner(folder: &Path, name: &str, full: &Mesh) -> Vec<Mesh> {
+    kept(folder, name, &INNER, || full.clone())
+}
+
+fn kept(folder: &Path, name: &str, cells: &[f32], full: impl FnOnce() -> Mesh) -> Vec<Mesh> {
+    let names: Vec<String> = cells.iter().map(|cell| format!("{:.0}", cell * 1000.0)).collect();
+    Mesh::cached(folder, &format!("{name}_{}", names.join("_")), || thinner(&full(), cells))
 }
 
 pub fn levels(full: &Mesh) -> Vec<Mesh> {
+    thinner(full, &LEVELS.map(|level| level.cell))
+}
+
+fn thinner(full: &Mesh, cells: &[f32]) -> Vec<Mesh> {
     std::thread::scope(|scope| {
-        let jobs: Vec<_> = LEVELS.iter().map(|level| scope.spawn(|| thinned(full, level.cell))).collect();
+        let jobs: Vec<_> = cells.iter().map(|cell| scope.spawn(|| thinned(full, *cell))).collect();
         jobs.into_iter().map(|job| job.join().unwrap()).collect()
     })
 }

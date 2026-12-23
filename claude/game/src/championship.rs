@@ -1,11 +1,13 @@
 use crate::course::BUNDLED;
+use crate::rival::HARDEST;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 
 pub const POINTS: [u32; 10] = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 pub const LENGTHS: [u32; 4] = [5, 8, 12, 24];
 pub const SHARES: [u32; 4] = [10, 25, 50, 100];
-const PRIZES: [u32; 3] = [120, 80, 50];
+const PRIZES: [f32; 3] = [120.0, 80.0, 50.0];
+const FULL_FIELD: f32 = 20.0;
 const SHORTEST: u32 = 3;
 const INVENTED: usize = 1;
 const RETRIES: u32 = 2;
@@ -40,6 +42,14 @@ pub struct Championship {
     pub circuits: Vec<String>,
     pub rounds: Vec<Round>,
     tried: u32,
+    underway: Vec<usize>,
+    paid: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Left {
+    Tries(u32),
+    Last,
 }
 
 fn earned(place: usize, round: &Round) -> u32 {
@@ -51,7 +61,7 @@ impl Championship {
         let real = BUNDLED.len() - INVENTED;
         let length = (length as usize).clamp(2, real);
         let circuits = (0..length).map(|k| BUNDLED[INVENTED + (k * (real - 1) + (length - 1) / 2) / (length - 1)].0.to_string()).collect();
-        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), tried: 0 }
+        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), tried: 0, underway: Vec::new(), paid: false }
     }
 
     pub fn own(&self) -> usize {
@@ -84,6 +94,7 @@ impl Championship {
         if counts {
             self.rounds.push(Round { order: order.to_vec(), finished });
             self.tried = 0;
+            self.underway.clear();
         }
         counts
     }
@@ -96,6 +107,26 @@ impl Championship {
         let allowed = self.retries() > 0;
         self.tried += allowed as u32;
         allowed
+    }
+
+    pub fn enter(&mut self, field: &[usize]) {
+        self.underway = field.to_vec();
+    }
+
+    pub fn leave(&mut self) {
+        self.underway.clear();
+    }
+
+    pub fn resume(&mut self) -> Option<Left> {
+        let field = std::mem::take(&mut self.underway);
+        if field.is_empty() || self.is_over() {
+            return None;
+        }
+        if self.retry() {
+            return Some(Left::Tries(self.retries()));
+        }
+        self.forfeit(&field);
+        Some(Left::Last)
     }
 
     pub fn forfeit(&mut self, order: &[usize]) {
@@ -152,7 +183,18 @@ impl Championship {
     }
 
     pub fn prize(&self) -> u32 {
-        PRIZES.get(self.standing() - 1).map_or(0, |prize| prize * self.rounds.len() as u32 * self.is_over() as u32)
+        let Some(prize) = PRIZES.get(self.standing() - 1).filter(|_| self.is_over()) else { return 0 };
+        let finished = (0..self.rounds.len()).filter(|k| self.place(*k).is_some_and(|place| place <= self.rounds[*k].finished)).count() as f32;
+        let field = ((self.cars as f32 - 1.0) / (FULL_FIELD - 1.0)).clamp(0.0, 1.0);
+        let level = 0.6 + 0.8 * (self.terms.level / HARDEST).clamp(0.0, 1.0);
+        (prize * finished * field * level).round() as u32
+    }
+
+    pub fn claim(&mut self) -> u32 {
+        if !self.is_over() || std::mem::replace(&mut self.paid, true) {
+            return 0;
+        }
+        self.prize()
     }
 }
 

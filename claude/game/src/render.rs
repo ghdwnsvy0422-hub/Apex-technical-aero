@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::assets::{self, Ink, Pixels, Sky};
 use crate::opening::Look;
 use crate::people::{Person, Skinned};
@@ -44,6 +45,7 @@ const FULL: usize = 1000;
 const FULL_KEPT: usize = 2;
 const STAGED: u64 = 48 << 20;
 const COCKPIT_DISTANCE: f32 = 40.0;
+const OWN_PLAINNESS: f32 = 1.5;
 const PANEL_LEVELS: u32 = 4;
 const MAX_PARTICLES: u64 = 4096;
 pub const MAX_HUD: u64 = 60_000;
@@ -78,7 +80,7 @@ impl Quality {
     pub fn named(name: &str) -> Quality {
         match name {
             "draft" => Quality { shadow_size: 256, mirror_size: 96, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, tree_distance: 0.0, bare: true, body_cell: 0.05, plainness: 1.0, skip: 0, sparing: false },
-            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, tree_distance: 35.0, bare: false, body_cell: 0.0075, plainness: 2.2, skip: 1, sparing: true },
+            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, tree_distance: 35.0, bare: false, body_cell: 0.0075, plainness: 2.8, skip: 1, sparing: true },
             "medium" => Quality { shadow_size: 2048, mirror_size: 360, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, tree_distance: 70.0, bare: false, body_cell: 0.0075, plainness: 1.5, skip: 0, sparing: false },
             "ultra" => Quality { shadow_size: 4096, mirror_size: 800, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 150.0, bare: false, body_cell: 0.0075, plainness: 0.7, skip: 0, sparing: false },
             _ => Quality { shadow_size: 2048, mirror_size: 560, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 110.0, bare: false, body_cell: 0.0075, plainness: 1.0, skip: 0, sparing: false },
@@ -370,6 +372,7 @@ pub struct Renderer {
     whole: Vec<usize>,
     cloth: Vec<TextureView>,
     arrivals: usize,
+    drawn: AtomicUsize,
     season: Season,
     trees: Plants,
     grass_plants: Plants,
@@ -803,7 +806,7 @@ fn load_cloth(device: &Device, queue: &Queue, skip: u32) -> Result<Vec<TextureVi
     let mut trees: Result<_, String> = Err(String::new());
     let mut logos = Err(String::new());
     let packed = coat_packed(device);
-    let next = std::sync::atomic::AtomicUsize::new(0);
+    let next = AtomicUsize::new(0);
     let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
     let covering = |wide: TextureFormat, plain: TextureFormat| {
         let (format, size) = (if packed { wide } else { plain }, assets::SURFACE_SIZE >> skip);
@@ -813,7 +816,7 @@ fn load_cloth(device: &Device, queue: &Queue, skip: u32) -> Result<Vec<TextureVi
     let normals = covering(TextureFormat::Bc5RgUnorm, TextureFormat::Rgba8Unorm);
     let work = || -> Result<(), String> {
         loop {
-            let layer = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let layer = next.fetch_add(1, Ordering::Relaxed);
             let Some(name) = assets::SURFACES.get(layer) else { return Ok(()) };
             let made = assets::surface(name, packed)?;
             write_coat(queue, &colours, layer as u32, &made.colour, skip);
@@ -1073,6 +1076,11 @@ impl Kit {
         for (k, wheel) in wheels.iter().enumerate() {
             for (level, mesh) in detail::cached(&cache, &format!("simpler_wheel_{k}"), wheel).iter().enumerate() {
                 car_spans.insert(k + (level + 1) * SIMPLER, mesh_span(device, mesh));
+            }
+        }
+        for (k, part) in inside.iter().enumerate() {
+            for (level, mesh) in detail::cached_inner(&cache, &format!("simpler_cockpit_{k}"), part).iter().enumerate() {
+                car_spans.insert(COCKPIT + k + (level + 1) * SIMPLER, mesh_span(device, mesh));
             }
         }
         let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
@@ -1451,6 +1459,7 @@ impl Renderer {
             whole,
             cloth,
             arrivals: 0,
+            drawn: AtomicUsize::new(0),
             season,
             trees: plants(&device, &world.trees),
             near_trees: near_trees(&device, &world.trees)?,
@@ -1673,6 +1682,10 @@ impl Renderer {
         (matrices, texels)
     }
 
+    pub fn car_triangles(&self) -> usize {
+        self.drawn.load(Ordering::Relaxed)
+    }
+
     pub fn memory(&self) -> [isize; 2] {
         let counted = self.device.get_internal_counters().hal;
         [counted.texture_memory.read(), counted.buffer_memory.read()]
@@ -1766,7 +1779,7 @@ impl Renderer {
             let soil = Vec4::new(car.soil.dust, car.soil.mud, (car.team * 2 + car.driver) as f32, car.ghost as u8 as f32);
             let pose = [Vec4::new(car.wing, car.broken, car.lean.x, car.lean.z), Vec4::new((car.speed / TOP_SPEED).powi(2), car.lean.y, 1.0, 0.0)];
             let back = old_body * car.body.inverse();
-            let level = if first { 0 } else { detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness, scene.camera.fov) * SIMPLER };
+            let level = if first && !self.quality.sparing { 0 } else { detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness * if first { OWN_PLAINNESS } else { 1.0 }, scene.camera.fov) * SIMPLER };
             let mut place = |part: usize, model: Mat4, params: Vec4, pose: [Vec4; 2], shown: bool| {
                 let slot = matrices.len();
                 write(slot, model, back * model, params, soil, pose);
@@ -1783,11 +1796,13 @@ impl Renderer {
                 let pressed = [car.body.y_axis.truncate().extend(car.squash[k]), Vec4::new(car.shear[k] * hand, car.worn, 2.0, 0.0)];
                 place(k + level, *wheel, Vec4::new(spin, car.heat, car.compound, paint), pressed, true);
             }
-            let near = centre.distance(scene.camera.eye) < COCKPIT_DISTANCE;
+            let away = centre.distance(scene.camera.eye);
+            let near = away < COCKPIT_DISTANCE;
+            let inner = COCKPIT + detail::choose_inner(away * self.quality.plainness, scene.camera.fov) * SIMPLER;
             let pose = cockpit::pose(car.turn);
-            place(COCKPIT, car.body * pose.wheel, Vec4::new(car.lights, if first { 1.0 } else { 0.0 }, 0.0, paint), [Vec4::ZERO; 2], near);
+            place(inner, car.body * pose.wheel, Vec4::new(car.lights, if first { 1.0 } else { 0.0 }, 0.0, paint), [Vec4::ZERO; 2], near);
             for (k, arm) in pose.arms.iter().enumerate() {
-                place(COCKPIT + 1 + k % 2, car.body * *arm, Vec4::new(0.0, 0.0, 0.0, paint), [Vec4::ZERO; 2], near);
+                place(inner + 1 + k % 2, car.body * *arm, Vec4::new(0.0, 0.0, 0.0, paint), [Vec4::ZERO; 2], near);
             }
         }
         self.queue.write_buffer(&self.object_buffer, 0, &data);
@@ -1811,12 +1826,20 @@ impl Renderer {
         }
     }
 
-    fn draw_cars<'a>(&'a self, pass: &mut RenderPass<'a>, draws: &[Draw], matrix: &Mat4, inside: bool) {
+    fn shading_part(&self, part: usize, texel: f32) -> usize {
+        let (kind, shown) = (part % SIMPLER, part / SIMPLER);
+        let enough = if kind >= COCKPIT { detail::choose_inner_shaded(texel) } else { detail::choose_shaded(texel) };
+        let found = kind + shown.max(enough).max(self.quality.sparing as usize) * SIMPLER;
+        if self.car_spans.contains_key(&found) { found } else { part }
+    }
+
+    fn draw_cars<'a>(&'a self, pass: &mut RenderPass<'a>, draws: &[Draw], matrix: &Mat4, inside: bool, texel: Option<f32>) {
         for draw in draws {
             if !draw.bounds.touches(matrix) || draw.ghost && !inside {
                 continue;
             }
-            let span = &self.car_spans[&draw.part];
+            let span = &self.car_spans[&texel.map_or(draw.part, |texel| self.shading_part(draw.part, texel))];
+            self.drawn.fetch_add(span.count as usize / 3, Ordering::Relaxed);
             pass.set_bind_group(1, &self.object_group, &[draw.offset]);
             pass.set_vertex_buffer(0, span.vertices.slice(..));
             pass.set_index_buffer(span.indices.slice(..), IndexFormat::Uint32);
@@ -1977,6 +2000,7 @@ impl Renderer {
         let panel_count = self.hud.panel.len().min(MAX_PANEL as usize);
         self.queue.write_buffer(&self.panel_buffer, 0, bytemuck::cast_slice(&self.hud.panel[..panel_count]));
 
+        self.drawn.store(0, Ordering::Relaxed);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let mut probe = self.probe.take();
         let mut gauge = probe.as_mut().filter(|_| self.probing);
@@ -2026,7 +2050,8 @@ impl Renderer {
             pass.set_bind_group(1, &self.object_group, &[0]);
             pass.set_pipeline(&self.shadow_object);
             self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, false);
-            self.draw_cars(&mut pass, draws, matrix, false);
+            let texel = 2.0 / matrix.row(0).truncate().length() / self.quality.shadow_size as f32;
+            self.draw_cars(&mut pass, draws, matrix, false, Some(texel));
             pass.set_pipeline(&self.shadow_tree);
             self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 700.0);
             if k < 3 {
@@ -2129,7 +2154,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.mirror_groups[k], &[]);
             pass.set_bind_group(1, &self.object_group, &[0]);
             pass.set_pipeline(&self.capture.object);
-            self.draw_cars(&mut pass, draws, matrix, false);
+            self.draw_cars(&mut pass, draws, matrix, false, None);
             self.draw_world(&mut pass, &self.capture, matrix, *eye);
             self.troupe.draw(&mut pass, &self.people_captured, Watched::Around);
             pass.set_pipeline(&self.capture.sky);
@@ -2162,7 +2187,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.thin_group, &[]);
             pass.set_bind_group(1, &self.object_group, &[0]);
             pass.set_pipeline(&self.thin_object);
-            self.draw_cars(&mut pass, draws, matrix, true);
+            self.draw_cars(&mut pass, draws, matrix, true, None);
             self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, false);
             if !self.quality.bare {
                 pass.set_pipeline(&self.thin_ground);
@@ -2193,7 +2218,7 @@ impl Renderer {
         pass.set_bind_group(0, &targets.main_group, &[]);
         pass.set_bind_group(1, &self.object_group, &[0]);
         pass.set_pipeline(&self.main.object);
-        self.draw_cars(&mut pass, draws, matrix, true);
+        self.draw_cars(&mut pass, draws, matrix, true, None);
         self.draw_world(&mut pass, &self.main, matrix, eye);
         pass.set_pipeline(&self.near_tree);
         self.draw_near_trees(&mut pass);

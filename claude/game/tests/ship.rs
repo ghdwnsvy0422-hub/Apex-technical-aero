@@ -27,7 +27,8 @@ fn the_list_holds_every_team_sky_and_surface_once() {
     assert_eq!(unique.len(), files.len());
     let count = |start: &str| files.iter().filter(|name| name.starts_with(start)).count();
     assert_eq!(count("cache/body_"), 11);
-    assert_eq!(count("cache/simpler_"), 11 + 4);
+    assert_eq!(count("cache/simpler_cockpit_"), 3);
+    assert_eq!(count("cache/simpler_"), 11 + 4 + 3);
     assert_eq!(count("cache/surface_"), SURFACES.len());
     assert_eq!(count("livery/"), 11 * 4);
     assert_eq!(count("font_"), 6);

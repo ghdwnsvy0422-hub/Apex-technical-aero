@@ -1,6 +1,6 @@
 use crate::canvas::Canvas;
 use crate::care::{fitting, Start};
-use crate::championship::{Championship, Terms};
+use crate::championship::{Left, Championship, Terms};
 use crate::course::Course;
 use crate::desktop;
 use crate::driver::autopilot;
@@ -847,6 +847,9 @@ impl App {
     fn retry(&mut self, leaving: bool) -> bool {
         let Some(season) = self.profile.championship.as_mut() else { return true };
         if season.retry() {
+            if leaving {
+                season.leave();
+            }
             let left = season.retries();
             self.keep_profile();
             if leaving {
@@ -860,10 +863,17 @@ impl App {
             return false;
         }
         season.forfeit(&self.game.seats().0);
-        self.menu.follow(self.profile.championship.as_ref());
         self.menu.tell("끝내지 않고 나가서 이번 그랑프리는 꼴찌로 처리했습니다.".into());
-        self.keep_profile();
+        self.settle_season();
         true
+    }
+
+    fn settle_season(&mut self) {
+        if let Some(season) = &mut self.profile.championship {
+            self.profile.wallet.earn(season.claim());
+        }
+        self.menu.follow(self.profile.championship.as_ref());
+        self.keep_profile();
     }
 
     fn settle(&mut self, before: &Settings) {
@@ -876,6 +886,17 @@ impl App {
     }
 
     fn collect(&mut self) {
+        match self.profile.championship.as_mut().and_then(Championship::resume) {
+            Some(Left::Tries(left)) => {
+                self.settle_season();
+                self.menu.tell(format!("지난번에 시즌 그랑프리 도중에 게임이 꺼졌습니다. {left}번 더 다시 달릴 수 있습니다."));
+            }
+            Some(Left::Last) => {
+                self.settle_season();
+                self.menu.tell("시즌 그랑프리를 끝내지 않고 게임을 꺼서 꼴찌로 처리했습니다.".into());
+            }
+            None => {}
+        }
         let Some(lost) = self.profile.settle() else { return };
         self.keep_profile();
         self.menu.tell(format!("지난 경쟁전을 끝내지 않고 나가서 꼴찌로 처리했습니다. 점수 {lost:+.0}"));
@@ -890,7 +911,7 @@ impl App {
     }
 
     fn is_racing(&self) -> bool {
-        self.game.race.as_ref().is_some_and(|race| race.phase() != Phase::Over)
+        self.game.race.as_ref().is_some_and(|race| race.kind != Kind::Race || race.phase() != Phase::Over)
     }
 
     fn raced(&self) -> Settings {
@@ -958,6 +979,10 @@ impl App {
                 self.recall();
                 if mode == Mode::Ranked {
                     self.profile.stake(&agreed.circuit, agreed.level, agreed.cars);
+                    self.keep_profile();
+                }
+                if let (Mode::Season, Some(season)) = (mode, &mut self.profile.championship) {
+                    season.enter(&self.game.seats().0);
                     self.keep_profile();
                 }
                 self.due = !matches!(mode, Mode::School(_));
@@ -1071,10 +1096,7 @@ impl App {
             if let (Mode::Season, Some(season)) = (self.menu.mode(), &mut self.profile.championship) {
                 let (order, finished) = self.game.seats();
                 if season.score(&self.game.track.id, &order, finished) {
-                    let prize = season.prize();
-                    self.profile.wallet.earn(prize);
-                    self.menu.follow(self.profile.championship.as_ref());
-                    self.keep_profile();
+                    self.settle_season();
                 }
             }
             self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked), self.record);

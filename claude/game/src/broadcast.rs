@@ -11,6 +11,9 @@ const RAIL: f32 = 1.2;
 const STRIDE: f32 = 5.0;
 const LOOKS: usize = 14;
 const COMFORT: f32 = 7.0;
+const ELBOW: f32 = 0.9;
+const CROWDED: f32 = 6.0;
+const LIFT: Vec3 = Vec3::new(0.0, 0.35, 0.0);
 
 pub fn segment(track: &Track, s: f32) -> usize {
     ((s.rem_euclid(track.length) + EARLY) / SPACING) as usize
@@ -46,8 +49,14 @@ pub fn post(track: &Track, segment: usize) -> Vec3 {
             for height in HEIGHTS {
                 let eye = spot + Vec3::Y * height;
                 let near = cars.iter().map(|car| car.distance(eye)).fold(f32::MAX, f32::min);
-                let hidden = cars.iter().filter(|car| !sees(track, eye, **car)).count() as f32;
-                let cost = hidden * 3.0 + (COMFORT - near).max(0.0) + rank as f32 * 0.3 + (side != outside) as u8 as f32 * 0.5 + (height - HEIGHTS[0]) * 0.25;
+                let base = (COMFORT - near).max(0.0) + rank as f32 * 0.3 + (side != outside) as u8 as f32 * 0.5 + (height - HEIGHTS[0]) * 0.25;
+                if base >= best.0 {
+                    continue;
+                }
+                let screens = track.screens.get();
+                let crowded = screens.is_some_and(|screens| screens.crowd(eye, ELBOW)) as u8 as f32 * CROWDED;
+                let hidden = cars.iter().filter(|car| !sees(track, eye, **car) || screens.is_some_and(|screens| screens.hide(eye, **car + LIFT))).count() as f32;
+                let cost = base + crowded + hidden * 3.0;
                 if cost < best.0 {
                     best = (cost, eye);
                 }

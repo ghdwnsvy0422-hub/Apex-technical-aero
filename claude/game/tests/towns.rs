@@ -120,3 +120,30 @@ fn every_landmark_rises_to_its_real_height_where_it_really_stands() {
         }
     }
 }
+
+#[test]
+fn landmarks_of_permanent_circuits_rise_where_they_really_stand() {
+    let wanted = [("suzuka", (-168.0, -320.0), 50.0, 40.0), ("montreal", (-683.0, -1550.0), 62.0, 45.0), ("bahrain", (94.0, -327.0), 40.0, 25.0), ("austin", (188.0, -260.0), 76.5, 12.0), ("yas_marina", (2.0, -304.0), 48.0, 75.0)];
+    for (name, (x, z), tall, wide) in wanted {
+        let track = Track::named(name).unwrap();
+        let town = &track.scene.as_deref().unwrap().town;
+        let chunks = apex::landmarks::build(&track, town);
+        let ground = track.terrain_height(x, z).0;
+        let top = chunks.iter().flat_map(|c| &c.vertices).filter(|v| Vec2::new(v.pos[0] - x, v.pos[2] - z).length() < wide).map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+        assert!((top - ground - tall).abs() < tall * 0.08 + 2.0, "{name}: {} not {tall}", top - ground);
+    }
+}
+
+#[test]
+fn no_landmark_of_a_permanent_circuit_blocks_the_road() {
+    for name in ["suzuka", "montreal", "bahrain", "austin", "yas_marina", "monza"] {
+        let track = Track::named(name).unwrap();
+        for v in apex::landmarks::build(&track, &track.scene.as_deref().unwrap().town).iter().flat_map(|c| &c.vertices) {
+            assert!(v.pos.iter().chain(&v.normal).all(|n| n.is_finite()), "{name}: {:?}", v.pos);
+            let located = track.locate(v.pos[0], v.pos[2], None);
+            let sample = track.interpolated(located.index, located.blend);
+            let away = Vec2::new(v.pos[0] - sample.pos.x, v.pos[2] - sample.pos.z).length();
+            assert!(away > sample.barrier[(located.d > 0.0) as usize] + 0.3 || v.pos[1] > sample.pos.y + 5.0, "{name}: {:?} stands on the road", v.pos);
+        }
+    }
+}
