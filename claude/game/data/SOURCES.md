@@ -7,6 +7,7 @@
 | 나머지 서킷 땅 높이 | `tracks/`의 `path`, 모나코를 뺀 `cities/`, `scenes/` | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen 등) | [출처 표시](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | 엔진 소리 | `sound/engine_*.pcm` | [Monza track side](https://freesound.org/people/wandererscapes/sounds/410894/) (wandererscapes, Freesound) | CC0. 녹음 설명에 차종은 없고, 기본음과 통과 속도로 보아 V6 터보 F1로 판단했다 |
 | 바닥과 벽 표면, 하늘, 나무 | `assets/cache/surface_*`, `assets/sky*.hdr`, `assets/trees*`, `assets/leaves*` | [Poly Haven](https://polyhaven.com/) | CC0 |
+| 사람 몸과 옷, 움직임 | `assets/people/` | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (© 2020 Microsoft Corporation) | [MIT](people_license.txt). 몸을 거리별로 단순하게 줄이고, 갈아입힐 옷 부분을 회색으로 바꾸고, 필요한 동작만 골라 되풀이되게 이었다 |
 | 글꼴 | `assets/font_*.ttf` | Rajdhani (© 2014 Indian Type Foundry), Barlow Condensed (© 2017 The Barlow Project Authors), Poppins (© 2020 The Poppins Project Authors), Exo 2 (© 2013 The Exo 2 Project Authors), Montserrat (© 2011 The Montserrat Project Authors) | [SIL Open Font License 1.1](https://openfontlicense.org) |
 | 메뉴 한글 글꼴 | `fonts/menu_*.otf` | [Pretendard 1.3.9](https://github.com/orioncactus/pretendard) (길형진) | [SIL OFL 1.1](fonts/OFL.txt). 글자를 2,350자로 줄인 수정본이라 글꼴 안의 이름을 바꿨다 |
 | 관중 웅성거림 | `sound/crowd_calm.pcm` | [Crowd and field noise before and during homerun hit at MLB baseball stadium](https://freesound.org/people/bmadore/sounds/691975/) (bmadore, Freesound) | CC0. 앞쪽 0.8~13초만 쓴다 |
@@ -21,6 +22,8 @@
 | 팀 로고 | `assets/logos.png` (저장소에 넣지 않음) | [formula1.com](https://www.formula1.com/en/teams) 팀 소개의 SVG, 주소는 `garages.json` | 각 팀의 상표다. 혼자 쓰는 용도로만 받아 쓰고 나눠 주지 않는다 |
 
 엔진 소리는 `python3 tools/engine_sound.py assets_raw/sound/410894.mp3`로 다시 만든다(녹음 파일은 따로 받아야 한다). 관중과 휠 건은 `assets_raw/sound/번호/번호.mp3`에 받아 두고 `python3 tools/scene_sound.py`로 다시 만든다. 음악과 버튼음은 `assets_raw/music/`, `assets_raw/menu/`에 받아 두고 `python3 tools/menu_sound.py`로 다시 만든다. 출발 신호음, 무전음, 잭과 공기 소리, 차가 가르는 바람 소리는 녹음 없이 프로그램이 만든다.
+
+사람은 Blender 파이썬 모듈(`bpy`)과 Microsoft Rocketbox 저장소를 받아 둔 뒤 `python3 tools/bake_people.py bpy폴더 저장소폴더 작업폴더`로 다시 만든다. 누구를 쓰고 어떤 동작을 하는지는 `people.json`에 있다.
 
 메뉴 글꼴은 `python3 tools/fonts.py`로 다시 만든다.
 

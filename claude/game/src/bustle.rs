@@ -1,6 +1,6 @@
 use crate::mesh::{material as m, Frame, Mesh};
 use crate::people::{Pose, Who};
-use crate::props::{ toned, turned};
+use crate::props::{chairs, toned, turned};
 use crate::street::{flat, up, Builder};
 use crate::track::{value_noise, Sample};
 use crate::world::Random;
@@ -96,8 +96,8 @@ impl Builder<'_> {
                     slab(mesh, [x, x + TREAD], [y - 0.07, y], [s, e], m::GALVANISED);
                     slab(mesh, [x + TREAD - 0.03, x + TREAD], [y, y + RISE - 0.07], [s, e], m::DARK);
                     for (z0, z1) in [(0.10, 2.70), (3.35, bay - 0.10)] {
-                        slab(mesh, [x + 0.36, x + 0.74], [y + 0.36, y + 0.41], [s + z0, s + z1], m::SEAT);
-                        slab(mesh, [x + 0.72, x + 0.76], [y + 0.41, y + 0.70], [s + z0, s + z1], m::SEAT);
+                        let turn = |z: f32| (z - 0.35) / SEAT_GAP + 0.5;
+                        chairs(mesh, |z, x, y| place(s + z, x, y), [x + 0.35, x + 0.74], [y + 0.42, y + 0.76], [z0, z1], [turn(z0), turn(z1)]);
                     }
                 }
                 let (back, top) = (rows as f32 * TREAD, LOWEST + rows as f32 * RISE);
@@ -119,7 +119,7 @@ impl Builder<'_> {
                         continue;
                     }
                     let at = place(s + 0.35 + seat as f32 * SEAT_GAP, row as f32 * TREAD + 0.55, LOWEST + row as f32 * RISE + 0.42);
-                    self.fan(Frame { origin: at, right: sample.right * sign, back: -sample.tangent }, Who::public(tone, shade), (tone * 5.7 + shade).fract(), row < 2 || spots[k - 11][0] > 0.90);
+                    self.someone(Frame { origin: at, right: sample.right * sign, back: -sample.tangent }, Who::public(tone, shade), Pose::watching(tone * 5.7 + shade));
                 }
             }
         }

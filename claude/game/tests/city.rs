@@ -256,7 +256,7 @@ fn race_day_fills_the_streets() {
         vertices.filter(|v| v.material == kind && (seat < 0.0 || v.uv[1] == seat)).count()
     };
     assert!(count(material::STUCCO, 8.0) > 5000, "no parked cars");
-    assert!(count(material::PERSON, -1.0) > 150_000, "{}", count(material::PERSON, -1.0));
+    assert!(world.people.len() > 2000, "{}", world.people.len());
     let open: Vec<_> = track.surroundings.stands.iter().filter(|s| s.open).collect();
     assert!(open.len() >= 4);
     for stand in open {
@@ -270,15 +270,17 @@ fn race_day_fills_the_streets() {
 #[test]
 fn street_furniture_keeps_out_of_houses() {
     let (_, world) = monaco();
+    let inside = |at: Vec3| city().blocks_near(Vec2::new(at.x, at.z)).any(|b| { let p = Vec2::new(at.x, at.z); b.holds(p) && !b.over && b.away(p) > 0.35 && at.y < b.low + b.tall });
     let mut buried = 0;
     let mut seen = 0;
     for chunk in world.props.iter().filter(|c| c.reach < 1000.0) {
-        for v in chunk.vertices.iter().step_by(7).filter(|v| v.material == material::PERSON || v.uv[1] == 8.0) {
-            let p = Vec2::new(v.pos[0], v.pos[2]);
+        for v in chunk.vertices.iter().step_by(7).filter(|v| v.uv[1] == 8.0) {
             seen += 1;
-            buried += city().blocks_near(p).any(|b| b.holds(p) && !b.over && b.away(p) > 0.35 && v.pos[1] < b.low + b.tall) as usize;
+            buried += inside(v.pos.into()) as usize;
         }
     }
+    let trapped: Vec<Vec3> = world.people.iter().map(|person| person.spot()).filter(|spot| spot.y > -200.0 && inside(*spot)).collect();
+    assert!(trapped.len() * 500 < world.people.len(), "{trapped:?}");
     assert!(seen > 10_000 && buried * 500 < seen, "{buried} of {seen}");
 }
 
@@ -361,8 +363,8 @@ fn nobody_stands_on_the_water() {
     };
     let footings: Vec<Vec2> = world.props.iter().flat_map(|c| &c.vertices).filter(|v| v.material == material::CONCRETE && v.pos[1] < -2.0).map(|v| Vec2::new(v.pos[0], v.pos[2])).collect();
     let mut adrift = std::collections::BTreeSet::new();
-    for vertex in world.props.iter().flat_map(|c| &c.vertices).filter(|v| matches!(v.material, material::PERSON | material::SKIN) && v.pos[1] < 5.0) {
-        let p = Vec2::new(vertex.pos[0], vertex.pos[2]);
+    for spot in world.people.iter().map(|person| person.spot()).filter(|spot| (-200.0..5.0).contains(&spot.y)) {
+        let p = Vec2::new(spot.x, spot.z);
         if city().sea(p.x, p.y) > 0.5 && !aboard(p) && footings.iter().all(|q| q.distance(p) > 4.0) {
             adrift.insert((p.x as i32, p.y as i32));
         }

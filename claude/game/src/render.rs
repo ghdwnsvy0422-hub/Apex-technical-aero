@@ -1,4 +1,6 @@
 use crate::assets::{self, Ink, Pixels, Sky};
+use crate::people::{Person, Skinned};
+use crate::troupe::{Troupe, Watched};
 use crate::cockpit::{self, Layout};
 use crate::detail;
 use crate::light::{jitter, Effects, LampGrid, Time};
@@ -298,6 +300,11 @@ pub struct Renderer {
     thin_near_tree: RenderPipeline,
     near_tree: RenderPipeline,
     near_trees: NearTrees,
+    troupe: Troupe,
+    people: RenderPipeline,
+    people_captured: RenderPipeline,
+    thin_people: RenderPipeline,
+    shadow_people: RenderPipeline,
     shadow_object: RenderPipeline,
     shadow_tree: RenderPipeline,
     blended: RenderPipeline,
@@ -374,7 +381,7 @@ pub struct Renderer {
     marks: Vec4,
 }
 
-fn texture(device: &Device, width: u32, height: u32, layers: u32, levels: u32, samples: u32, format: TextureFormat, usage: TextureUsages) -> Texture {
+pub(crate) fn texture(device: &Device, width: u32, height: u32, layers: u32, levels: u32, samples: u32, format: TextureFormat, usage: TextureUsages) -> Texture {
     device.create_texture(&TextureDescriptor {
         label: None,
         size: Extent3d { width, height, depth_or_array_layers: layers },
@@ -387,7 +394,7 @@ fn texture(device: &Device, width: u32, height: u32, layers: u32, levels: u32, s
     })
 }
 
-fn write_level(queue: &Queue, target: &Texture, level: u32, layer: u32, width: u32, height: u32, bytes: u32, data: &[u8]) {
+pub(crate) fn write_level(queue: &Queue, target: &Texture, level: u32, layer: u32, width: u32, height: u32, bytes: u32, data: &[u8]) {
     queue.write_texture(
         TexelCopyTextureInfo {
             texture: target,
@@ -863,7 +870,7 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
     ))
 }
 
-fn coat_packed(device: &Device) -> bool {
+pub(crate) fn coat_packed(device: &Device) -> bool {
     device.features().contains(Features::TEXTURE_COMPRESSION_BC)
 }
 
@@ -875,7 +882,7 @@ fn coat_array(device: &Device, width: u32, height: u32, layers: u32, levels: u32
     (target, view)
 }
 
-fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &assets::Sheet) {
+pub(crate) fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &assets::Sheet) {
     let block = target.format().block_dimensions().0;
     let bytes = target.format().block_copy_size(None).unwrap();
     let mut at = 0;
@@ -1051,6 +1058,7 @@ impl Renderer {
             include_str!("../shaders/trees.wgsl"),
             include_str!("../shaders/skids.wgsl"),
             include_str!("../shaders/particles.wgsl"),
+            include_str!("../shaders/people.wgsl"),
         ]
         .join("\n");
         let compile = |label: &str, source: &str| {
@@ -1080,6 +1088,16 @@ impl Renderer {
             bind_group_layouts: &[&layout, &object_layout],
             push_constant_ranges: &[],
         });
+        let people_layout = crate::troupe::layout(&device);
+        let staged = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("people"),
+            bind_group_layouts: &[&layout, &object_layout, &people_layout],
+            push_constant_ranges: &[],
+        });
+        let person_buffers = [
+            vertex_layout::<Skinned>(&crate::troupe::SKINNED, VertexStepMode::Vertex),
+            vertex_layout::<Person>(&crate::troupe::PERSON, VertexStepMode::Instance),
+        ];
         let ground_buffers = [vertex_layout::<GroundVertex>(&GROUND_ATTRIBUTES, VertexStepMode::Vertex)];
         let object_buffers = [vertex_layout::<Vertex>(&OBJECT_ATTRIBUTES, VertexStepMode::Vertex)];
         let plant_buffers = [vertex_layout::<Plant>(&PLANT_ATTRIBUTES, VertexStepMode::Instance)];
@@ -1114,7 +1132,8 @@ impl Renderer {
             })
         };
         let premultiplied = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
-        let (main, capture, near_tree, blended, grass) = std::thread::scope(|scope| {
+        let person = |samples: u32, mirrored: bool| Recipe { layout: Some(&staged), samples, mirrored, cutout: samples > 1, vertex: "person_vertex", fragment: Some("person_fragment"), buffers: &person_buffers, ..base() };
+        let (main, capture, near_tree, blended, grass, people, people_captured) = std::thread::scope(|scope| {
             let main = scope.spawn(|| family(4, false));
             let capture = scope.spawn(|| family(1, true));
             let near_tree = scope.spawn(|| pipeline(&device, Recipe { cutout: true, vertex: "near_tree_vertex", fragment: Some("near_tree_fragment"), buffers: &leaf_buffers, ..base() }));
@@ -1126,8 +1145,10 @@ impl Renderer {
                 depth: Some((CompareFunction::Greater, false)),
                 ..base()
             }));
+            let people = scope.spawn(|| pipeline(&device, person(4, false)));
+            let captured = scope.spawn(|| pipeline(&device, person(1, true)));
             let grass = pipeline(&device, Recipe { vertex: "grass_vertex", fragment: Some("grass_fragment"), buffers: &plant_buffers, ..base() });
-            (joined(main), joined(capture), joined(near_tree), joined(blended), grass)
+            (joined(main), joined(capture), joined(near_tree), joined(blended), grass, joined(people), joined(captured))
         });
         let thin = |vertex, fragment, buffers| pipeline(&device, Recipe { samples: 1, vertex, fragment: Some(fragment), buffers, ..base() });
         let shadow_recipe = |vertex, fragment, buffers| {
@@ -1262,6 +1283,11 @@ impl Renderer {
             thin_object: thin("object_vertex", "object_thin", &object_buffers),
             thin_tree: thin("tree_vertex", "tree_thin", &plant_buffers),
             thin_near_tree: thin("near_tree_vertex", "near_tree_thin", &leaf_buffers),
+            thin_people: pipeline(&device, Recipe { fragment: Some("person_thin"), ..person(1, false) }),
+            shadow_people: pipeline(&device, Recipe { vertex: "person_shadow_vertex", fragment: None, target: None, depth: Some((CompareFunction::LessEqual, true)), bias: (2, 1.6), ..person(1, false) }),
+            troupe: Troupe::new(&device, &queue, &people_layout, if quality.bare { &[] } else { &world.people })?,
+            people,
+            people_captured,
             near_tree,
             shadow_object: shadow_recipe("object_shadow_vertex", None, &object_buffers),
             shadow_tree: shadow_recipe("tree_shadow_vertex", Some("tree_shadow_fragment"), &plant_buffers),
@@ -1805,6 +1831,7 @@ impl Renderer {
         self.queue.write_buffer(&self.overlay_uniform, 0, bytemuck::cast_slice(&canvas));
         self.load_bodies(scene.cars);
         self.choose_near_trees(&view_proj, camera.eye);
+        self.troupe.gather(&self.queue, &self.quality, &view_proj, camera.eye, camera.fov);
         let cars = if self.quality.bare { &[] } else { scene.cars };
         let draws = self.upload_objects(scene, cars);
         let panel_count = self.hud.panel.len().min(MAX_PANEL as usize);
@@ -1862,6 +1889,9 @@ impl Renderer {
             self.draw_cars(&mut pass, draws, matrix, false);
             pass.set_pipeline(&self.shadow_tree);
             self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 700.0);
+            if k < 3 {
+                self.troupe.draw(&mut pass, &self.shadow_people, Watched::Shaded);
+            }
         }
     }
 
@@ -1895,6 +1925,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.face_groups[face], &[]);
             pass.set_bind_group(1, &self.object_group, &[0]);
             self.draw_world(&mut pass, &self.capture, &matrix, eye);
+            self.troupe.draw(&mut pass, &self.people_captured, Watched::Around);
             pass.set_pipeline(&self.capture.sky);
             pass.draw(0..3, 0..1);
         }
@@ -1960,6 +1991,7 @@ impl Renderer {
             pass.set_pipeline(&self.capture.object);
             self.draw_cars(&mut pass, draws, matrix, false);
             self.draw_world(&mut pass, &self.capture, matrix, *eye);
+            self.troupe.draw(&mut pass, &self.people_captured, Watched::Around);
             pass.set_pipeline(&self.capture.sky);
             pass.draw(0..3, 0..1);
         }
@@ -2000,6 +2032,7 @@ impl Renderer {
             self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 4000.0);
             pass.set_pipeline(&self.thin_near_tree);
             self.draw_near_trees(&mut pass);
+            self.troupe.draw(&mut pass, &self.thin_people, Watched::Seen);
         }
         draw_to(encoder, &targets.ao_raw, &self.ao_pipeline, &targets.ao_group[self.frames % 2]);
         draw_to(encoder, &targets.ao, &self.ao_blur_pipeline, &targets.ao_blur_group);
@@ -2024,6 +2057,7 @@ impl Renderer {
         self.draw_world(&mut pass, &self.main, matrix, eye);
         pass.set_pipeline(&self.near_tree);
         self.draw_near_trees(&mut pass);
+        self.troupe.draw(&mut pass, &self.people, Watched::Seen);
         if self.skid_count > 0 {
             pass.set_pipeline(&self.skid);
             pass.set_vertex_buffer(0, self.skid_buffer.slice(..));

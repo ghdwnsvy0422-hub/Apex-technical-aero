@@ -87,8 +87,6 @@ pub mod material {
     pub const CLADDING: u32 = 37;
     pub const GLASS: u32 = 38;
     pub const SEAT: u32 = 39;
-    pub const PERSON: u32 = 40;
-    pub const FAR_PERSON: u32 = 1040;
     pub const BELT: u32 = 41;
     pub const ROOF: u32 = 42;
     pub const RED_LAMP: u32 = 43;
@@ -124,6 +122,7 @@ pub mod material {
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    pub people: Vec<crate::people::Person>,
 }
 
 pub fn fingerprint(bytes: &[u8]) -> u64 {
@@ -304,6 +303,7 @@ impl Mesh {
             let (vertex_bytes, rest) = rest.split_at_checked(vertices)?;
             let (index_bytes, rest) = rest.split_at_checked(indices)?;
             parts.push(Mesh {
+                people: Vec::new(),
                 vertices: bytemuck::pod_collect_to_vec(vertex_bytes),
                 indices: bytemuck::pod_collect_to_vec(index_bytes),
             });

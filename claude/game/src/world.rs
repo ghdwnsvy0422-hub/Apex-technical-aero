@@ -46,6 +46,7 @@ pub struct World {
     pub grass: Vec<PlantPatch>,
     pub lamps: Vec<crate::light::Lamp>,
     pub hall: (Chunk<crate::mesh::Vertex>, Vec<crate::light::Lamp>),
+    pub people: Vec<crate::people::Person>,
     pub berths: Vec<crate::street::Berth>,
     pub bays: Vec<CarView>,
 }
@@ -129,7 +130,7 @@ impl World {
         let mut ground = road_strip(track);
         ground.extend(if track.city.is_some() { crate::shore::ground(track) } else { terrain(track, &ground) });
         let relief = Relief::new(&ground);
-        let (mut props, mut lamps, footings, bays) = crate::props::build_on(track, Some(&relief));
+        let (mut props, mut lamps, footings, bays, mut people) = crate::props::build_on(track, Some(&relief));
         let mut berths = Vec::new();
         if let Some(city) = &track.city {
             let street = crate::street::build(track, city, &footings);
@@ -137,17 +138,21 @@ impl World {
             props.extend(crate::landmarks::build(track, city));
             lamps.extend(street.lamps);
             berths = street.berths;
+            people.extend(street.people);
         }
         if let Some(scene) = &track.scene {
             ground.extend(scene.water());
             props.extend(crate::street::settlement(track, &scene.town));
         }
+        people.extend(crate::hall::staff(track));
+        crate::people::dress_locally(&mut people, &track.id);
         World {
             marks: Marks::build(track),
             ground,
             props,
             lamps,
             hall: crate::hall::build(track),
+            people,
             berths,
             bays,
             trees: if let Some(city) = &track.city { crate::street::trees(track, city) } else { trees(track, &relief) },

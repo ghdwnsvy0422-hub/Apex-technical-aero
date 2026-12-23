@@ -1,3 +1,7 @@
+mod bodies;
+
+use apex::crowd::Crowd;
+use bodies::crowd_faces;
 use apex::{assets, mesh::material, track::Track, world::World};
 use std::sync::OnceLock;
 
@@ -195,10 +199,11 @@ fn every_team_has_its_own_garage() {
 fn the_scenery_fits_the_triangle_budget() {
     let street = Track::named("monaco").unwrap();
     for (track, world) in [(&world().0, &world().1), (&street, city())] {
+        let crowd = Crowd::new(&world.people);
         let largest = world.props.iter().map(|c| c.indices.len() / 3).max().unwrap();
         let drawn = |eye: glam::Vec3| -> usize {
             let near = world.props.iter().filter(|c| eye.clamp(c.bounds.low, c.bounds.high).distance(eye) >= c.from && eye.clamp(c.bounds.low, c.bounds.high).distance(eye) < c.reach);
-            near.map(|c| c.indices.len() / 3).sum()
+            near.map(|c| c.indices.len() / 3).sum::<usize>() + crowd_faces(&crowd, eye).1
         };
         let most = (0..track.length as usize / 40).map(|k| drawn(track.at(k as f32 * 40.0).pos)).max().unwrap();
         println!("{most} triangles, {largest} in one stretch");
@@ -210,19 +215,21 @@ fn the_scenery_fits_the_triangle_budget() {
 fn a_distant_crowd_is_drawn_plainly_and_does_not_vanish() {
     let track = Track::named("bahrain").unwrap();
     let world = World::build(&track);
-    let people = |far: bool| -> Vec<_> { world.props.iter().filter(|c| c.vertices.iter().all(|v| matches!(v.material, material::PERSON | material::SKIN)) && (c.from > 0.0) == far).collect() };
-    let (close, distant) = (people(false), people(true));
-    let count = |chunks: &[&apex::world::Chunk<apex::mesh::Vertex>]| chunks.iter().map(|c| c.indices.len() / 3).sum::<usize>();
-    assert!(count(&distant) > 20_000 && count(&distant) * 4 < count(&close), "{} {}", count(&close), count(&distant));
-    let lost = close.iter().filter(|c| !distant.iter().any(|d| d.from == c.reach && d.reach >= 450.0 && (d.bounds.low - c.bounds.low).abs().max_element() < 1.0 && (d.bounds.high - c.bounds.high).abs().max_element() < 1.0)).count();
-    assert_eq!(lost, 0, "of {}", close.len());
-    assert!(distant.iter().filter(|c| c.reach >= 800.0).count() > 20);
+    let crowd = Crowd::new(&world.people);
+    let outside: Vec<glam::Vec3> = world.people.iter().map(|person| person.spot()).filter(|spot| spot.y > -200.0).collect();
+    for from in outside.iter().step_by(outside.len() / 6) {
+        let eye = *from + glam::Vec3::new(260.0, 90.0, 0.0);
+        let near = outside.iter().filter(|spot| spot.distance(eye) < 1100.0).count();
+        let (seen, drawn) = crowd_faces(&crowd, eye);
+        assert!(seen >= near && near > 1000, "{seen} of {near}");
+        assert!(drawn < seen * 260, "{} faces each", drawn / seen);
+    }
     let drawn = |eye: glam::Vec3| -> usize {
         let away = |c: &apex::world::Chunk<apex::mesh::Vertex>| eye.clamp(c.bounds.low, c.bounds.high).distance(eye);
-        world.props.iter().filter(|c| (c.from..c.reach).contains(&away(c))).map(|c| c.indices.len() / 3).sum()
+        world.props.iter().filter(|c| (c.from..c.reach).contains(&away(c))).map(|c| c.indices.len() / 3).sum::<usize>() + crowd_faces(&crowd, eye).1
     };
     let most = (0..track.length as usize / 40).map(|k| drawn(track.at(k as f32 * 40.0).pos)).max().unwrap();
-    println!("{} people close, {most} drawn", count(&close));
+    println!("{} people, {most} drawn", outside.len());
     assert!(most < 3_200_000, "{most}");
 }
 
@@ -230,7 +237,7 @@ fn a_distant_crowd_is_drawn_plainly_and_does_not_vanish() {
 fn round_shapes_waste_no_triangles_at_their_poles() {
     let mut mesh = apex::mesh::Mesh::default();
     let frame = apex::mesh::Frame { origin: glam::Vec3::ZERO, right: glam::Vec3::X, back: glam::Vec3::Z };
-    mesh.blob(frame, glam::Vec3::ZERO, glam::Vec3::ONE, 3, 6, glam::Vec2::ZERO, material::PERSON);
+    mesh.blob(frame, glam::Vec3::ZERO, glam::Vec3::ONE, 3, 6, glam::Vec2::ZERO, material::STUCCO);
     let at = |i: u32| glam::Vec3::from(mesh.vertices[i as usize].pos);
     let thin = mesh.indices.chunks(3).filter(|t| (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length() < 1e-5).count();
     assert_eq!((thin, mesh.indices.len() / 3), (0, 24));

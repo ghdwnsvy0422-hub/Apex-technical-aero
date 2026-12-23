@@ -1,7 +1,7 @@
 use crate::course::{Gate, House, Roof, Trim};
 use crate::light::Lamp;
 use crate::gear::Kit;
-use crate::people::{distant, fan, figure, Pose, Who};
+use crate::people::{fan, figure, Person, Pose, Who};
 use crate::logos::Ground;
 use crate::mesh::{material as m, Bounds, Frame, Mesh};
 use crate::street::Berth;
@@ -15,10 +15,6 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 const GROUND_FLOOR: f32 = 4.6;
 const STOREY: f32 = 3.7;
-pub const CROWD_PLAIN: f32 = 34.0;
-const CROWD_CELL: f32 = 24.0;
-const STAFF_CLOSE: f32 = 13.0;
-pub const CROWD_REACH: f32 = 1100.0;
 const DROPPED: f32 = 1.2;
 const PARKED: f32 = 39.0;
 const OASIS: f32 = 140.0;
@@ -35,7 +31,6 @@ struct Props<'a> {
     footings: Vec<Berth>,
     bays: Vec<CarView>,
     relief: Option<&'a crate::world::Relief>,
-    staff: Vec<[Mesh; 3]>,
 }
 
 impl Props<'_> {
@@ -378,8 +373,8 @@ impl Props<'_> {
                 let y = front + row as f32 * rise;
                 slab(mesh, [x, x + 0.86], [y - 0.5, y], [s, e], m::CONCRETE);
                 for (z0, z1) in [(0.09, steps - 0.27 * unit), (steps + 0.27 * unit, bay - 0.05)] {
-                    slab(mesh, [x + 0.42, x + 0.80], [y + 0.38, y + 0.43], [s + z0, s + z1], m::SEAT);
-                    slab(mesh, [x + 0.79, x + 0.83], [y + 0.40, y + 0.78], [s + z0, s + z1], m::SEAT);
+                    let turn = |z: f32| (z / unit - 0.30) / 0.54 + 0.5;
+                    chairs(mesh, |z, x, y| place(s + z, x, y), [x + 0.40, x + 0.81], [y + 0.43, y + 0.80], [z0, z1], [turn(z0), turn(z1)]);
                 }
                 slab(mesh, [x + 0.02, x + 0.41], [y, y + rise * 0.5], [s + steps - 0.24 * unit, s + steps + 0.24 * unit], m::CONCRETE);
             }
@@ -388,13 +383,11 @@ impl Props<'_> {
                 mesh.rod(place(s + 3.06, x, y), place(s + 3.06, x, y + 1.0), 0.025, 6, m::STEEL);
                 mesh.rod(place(s + 3.06, x, y + 1.0), place(s + 3.06, x + depth * 0.4, y + 1.0 + depth * 0.4 / 0.82 * rise), 0.025, 6, m::STEEL);
             }
-            let taken: std::collections::HashSet<(usize, usize)> = people.iter().map(|person| (person.0, person.1)).collect();
             for (row, seat, colour, tone, pose) in people {
-                let seen = row < 3 || !taken.contains(&(row - 1, seat));
                 let z = (0.30 + seat as f32 * 0.54) * unit;
                 let seat_place = place(s + z, row as f32 * 0.82 + 0.60, front + row as f32 * rise + 0.43);
                 let frame = Frame { origin: seat_place, right: sample.right * sign, back: -sample.tangent };
-                spectator(mesh, frame, colour, tone, pose, seen);
+                fan(mesh, frame, &Who::public(colour, tone), pose);
             }
             slab(mesh, [back, back + 0.2], [-0.5, top + 1.6], [s, e], m::CLADDING);
             for x in [depth * 0.35, depth * 0.75] {
@@ -505,7 +498,6 @@ impl Props<'_> {
             _ => kit.tyre_trolley(kit.at(b(1.7, 0.03, half - 1.45), -1.45), 0.0),
         }
         kit.extinguisher(kit.at(b(0.75, 0.03, half - 0.78), 0.0));
-        let mut staff: [Mesh; 3] = Default::default();
         for (k, [x, z, tone, turn]) in crew.into_iter().enumerate() {
             let bench = open + 1.02;
             let posts = match slot % 2 {
@@ -515,9 +507,9 @@ impl Props<'_> {
             };
             let at = if k == 3 { b(-0.55 - x * 0.5, 0.0, 0.9 + z * 1.1) } else { b(posts[k].0 + (x - 0.5) * 0.4, 0.03, posts[k].1 + (z - 0.5) * 0.12) };
             let turn = if k == 3 { (turn - 0.5) * 1.2 } else { posts[k].2 + (turn - 0.5) * 0.5 };
-            mechanic(&mut staff, turned(frame, at, turn), Vec2::new(6.0 + tone * 0.9, team as f32), tone);
+            let pose = if k == 3 { Pose::working(tone * 7.3) } else { Pose::busy(tone * 7.3) };
+            figure(kit.mesh, turned(frame, at, turn), &Who::crew(tone, team as f32), &pose);
         }
-        self.staff.push(staff);
         if slot % 2 == 1 {
             let place = Mat4::from_cols((-frame.back).extend(0.0), Vec3::Y.extend(0.0), frame.right.extend(0.0), frame.at(b(4.25, low, -0.09)).extend(1.0));
             let car = Car::on_grid(self.track, 0.0, 0.0);
@@ -1188,33 +1180,30 @@ pub(crate) fn turned(frame: Frame, at: Vec3, angle: f32) -> Frame {
     Frame { origin: frame.at(at), right: frame.right * cos + frame.back * sin, back: frame.back * cos - frame.right * sin }
 }
 
-fn spectator(mesh: &mut Mesh, frame: Frame, tone: f32, shade: f32, pose: f32, front: bool) {
-    let who = Who::public(tone, shade);
-    fan(mesh, frame, &who, pose, front);
-    let first = mesh.vertices.len();
-    distant(mesh, frame, &who, true);
-    mesh.vertices[first..].iter_mut().for_each(|v| v.material = m::FAR_PERSON);
-}
-
 pub(crate) fn toned(mesh: &mut Mesh, first: usize, uv: [f32; 2]) {
     mesh.vertices[first..].iter_mut().for_each(|v| v.uv = uv);
 }
 
-fn mechanic([close, plain, far]: &mut [Mesh; 3], frame: Frame, uv: Vec2, pose: f32) {
-    let who = Who::dressed(uv);
-    let pose = Pose::working((pose * 1.37 + uv.x * 3.1).fract());
-    figure(close, frame, &who.close(), &pose);
-    figure(plain, frame, &who, &pose);
-    distant(far, frame, &who, false);
+pub(crate) fn chairs(mesh: &mut Mesh, place: impl Fn(f32, f32, f32) -> Vec3, x: [f32; 2], y: [f32; 2], z: [f32; 2], turn: [f32; 2]) {
+    let deep = 0.035;
+    let away = (place(z[0], x[1], y[0]) - place(z[0], x[0], y[0])).normalize();
+    let mut face = |low: [f32; 2], high: [f32; 2], v: [f32; 2], out: Vec3| {
+        let corners = [place(z[0], low[0], low[1]), place(z[1], low[0], low[1]), place(z[1], high[0], high[1]), place(z[0], high[0], high[1])];
+        let uv = [Vec2::new(turn[0], v[0]), Vec2::new(turn[1], v[0]), Vec2::new(turn[1], v[1]), Vec2::new(turn[0], v[1])];
+        let order = if (corners[1] - corners[0]).cross(corners[2] - corners[0]).dot(out) < 0.0 { [3, 2, 1, 0] } else { [0, 1, 2, 3] };
+        mesh.quad(order.map(|k| corners[k]), order.map(|k| uv[k]), m::SEAT);
+    };
+    face([x[1], y[0]], [x[0], y[0]], [0.0, 1.0], Vec3::Y);
+    face([x[0], y[0] - deep], [x[0], y[0]], [-2.0, -2.0], -away);
+    face([x[1] - deep, y[0]], [x[1], y[1]], [0.0, 1.0], -away);
+    face([x[1] + deep, y[0] - 0.05], [x[1] + deep, y[1]], [0.0, 1.0], away);
+    face([x[1], y[1]], [x[1] + deep, y[1]], [-2.0, -2.0], Vec3::Y);
 }
 
 fn bystander(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
     let who = Who::dressed(uv);
-    let pick = (pose * 1.37 + uv.x * 3.1).fract();
+    let pick = pose * 1.37 + uv.x * 3.1;
     figure(mesh, frame, &who, &if who.crew.is_some() { Pose::working(pick) } else { Pose::standing(pick) });
-    let first = mesh.vertices.len();
-    distant(mesh, frame, &who, false);
-    mesh.vertices[first..].iter_mut().for_each(|v| v.material = m::FAR_PERSON);
 }
 
 pub(crate) fn tyre_stack(mesh: &mut Mesh, frame: Frame, at: Vec3, count: usize, compound: f32) {
@@ -1227,16 +1216,11 @@ pub(crate) fn tyre_stack(mesh: &mut Mesh, frame: Frame, at: Vec3, count: usize, 
 }
 
 pub(crate) fn part(mesh: &Mesh, reach: f32, wanted: impl Fn(u32) -> bool) -> Chunk<crate::mesh::Vertex> {
-    some(mesh, &mesh.indices, reach, wanted)
-}
-
-fn some(mesh: &Mesh, from: &[u32], reach: f32, wanted: impl Fn(u32) -> bool) -> Chunk<crate::mesh::Vertex> {
-    let (first, last) = from.iter().fold((u32::MAX, 0), |(low, high), index| (low.min(*index), high.max(*index)));
-    let mut places = vec![u32::MAX; (last + 1).saturating_sub(first) as usize];
+    let mut places = vec![u32::MAX; mesh.vertices.len()];
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
-    for index in from.chunks(3).filter(|t| wanted(mesh.vertices[t[0] as usize].material)).flatten() {
-        let place = &mut places[(*index - first) as usize];
+    for index in mesh.indices.chunks(3).filter(|t| wanted(mesh.vertices[t[0] as usize].material)).flatten() {
+        let place = &mut places[*index as usize];
         if *place == u32::MAX {
             *place = vertices.len() as u32;
             vertices.push(mesh.vertices[*index as usize]);
@@ -1246,28 +1230,13 @@ fn some(mesh: &Mesh, from: &[u32], reach: f32, wanted: impl Fn(u32) -> bool) -> 
     Chunk { bounds: Bounds::around(vertices.iter().map(|v| &v.pos)), vertices, indices, from: 0.0, reach }
 }
 
-fn gathered(mesh: &Mesh) -> Vec<Vec<u32>> {
-    let mut groups: std::collections::BTreeMap<[i32; 2], Vec<u32>> = Default::default();
-    let (mut cell, mut before) = ([0; 2], m::FAR_PERSON);
-    for t in mesh.indices.chunks(3) {
-        let first = &mesh.vertices[t[0] as usize];
-        if !matches!(first.material, m::PERSON | m::SKIN | m::FAR_PERSON) {
-            continue;
-        }
-        if before == m::FAR_PERSON && first.material != m::FAR_PERSON {
-            cell = [first.pos[0], first.pos[2]].map(|x| (x / CROWD_CELL).floor() as i32);
-        }
-        before = first.material;
-        groups.entry(cell).or_default().extend(t);
-    }
-    groups.into_values().collect()
-}
+type Built = (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<Berth>, Vec<CarView>, Vec<Person>);
 
-pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<Berth>, Vec<CarView>) {
+pub fn build(track: &Track) -> Built {
     build_on(track, None)
 }
 
-pub fn build_on(track: &Track, relief: Option<&crate::world::Relief>) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<Berth>, Vec<CarView>) {
+pub fn build_on(track: &Track, relief: Option<&crate::world::Relief>) -> Built {
     let mut props = Props {
         track,
         meshes: vec![Mesh::default(); (track.length / 60.0) as usize],
@@ -1276,7 +1245,6 @@ pub fn build_on(track: &Track, relief: Option<&crate::world::Relief>) -> (Vec<Ch
         footings: Vec::new(),
         bays: Vec::new(),
         relief,
-        staff: Vec::new(),
     };
     props.barriers();
     props.pit_lane();
@@ -1297,33 +1265,8 @@ pub fn build_on(track: &Track, relief: Option<&crate::world::Relief>) -> (Vec<Ch
     props.oasis();
     let lamps = props.floodlights();
     props.meshes.extend(crate::overpass::build(track));
-    let mut chunks: Vec<Chunk<crate::mesh::Vertex>> = props
-        .meshes
-        .into_iter()
-        .filter(|mesh| !mesh.indices.is_empty())
-        .flat_map(|mesh| {
-            let near = |kind: u32| matches!(kind, m::PERSON | m::SKIN);
-            let rest = part(&mesh, f32::MAX, |kind| kind != m::FAR_PERSON && !near(kind));
-            let mut chunks = vec![rest];
-            for group in gathered(&mesh) {
-                let mut close = some(&mesh, &group, CROWD_PLAIN, near);
-                let mut far = some(&mesh, &group, CROWD_REACH, |kind| kind == m::FAR_PERSON);
-                far.from = CROWD_PLAIN;
-                let bounds = Bounds { low: close.bounds.low.min(far.bounds.low), high: close.bounds.high.max(far.bounds.high) };
-                (close.bounds, far.bounds) = (bounds, bounds);
-                far.vertices.iter_mut().for_each(|v| v.material = m::PERSON);
-                chunks.extend([close, far]);
-            }
-            chunks
-        })
-        .filter(|chunk| !chunk.indices.is_empty())
-        .collect();
-    for staff in &props.staff {
-        let bounds = Bounds::around(staff.iter().flat_map(|mesh| &mesh.vertices).map(|v| &v.pos));
-        for (mesh, span) in staff.iter().zip([0.0..STAFF_CLOSE, STAFF_CLOSE..CROWD_PLAIN, CROWD_PLAIN..CROWD_REACH]) {
-            chunks.push(Chunk { vertices: mesh.vertices.clone(), indices: mesh.indices.clone(), bounds, from: span.start, reach: span.end });
-        }
-    }
-    (chunks, lamps, props.footings, props.bays)
+    let people = props.meshes.iter().flat_map(|mesh| mesh.people.iter().copied()).collect();
+    let chunks = props.meshes.iter().map(|mesh| part(mesh, f32::MAX, |_| true)).filter(|chunk| !chunk.indices.is_empty()).collect();
+    (chunks, lamps, props.footings, props.bays, people)
 }
 

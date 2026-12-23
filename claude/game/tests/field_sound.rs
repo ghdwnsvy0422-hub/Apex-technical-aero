@@ -263,7 +263,7 @@ fn the_own_car_dominates_on_board_and_the_cockpit_is_closed() {
 fn every_group_follows_its_own_volume_without_a_click() {
     let own = State { rpm: 11_000.0, throttle: 1.0, gear: 5, speed: 70.0, ..Default::default() };
     let crowd = Crowd { level: 0.9, side: 0.0, thrill: 1.0 };
-    let none = Mix { master: 1.0, engine: 0.0, others: 0.0, effects: 0.0, crowd: 0.0 };
+    let none = Mix { master: 1.0, engine: 0.0, others: 0.0, effects: 0.0, crowd: 0.0, music: 0.0 };
     let shared = Arc::new(Shared::default());
     let mut player = Player::new(RATE as f32, shared.clone());
     let mut listen = |scene: Scene, mix: Mix| {
@@ -297,8 +297,8 @@ fn every_group_follows_its_own_volume_without_a_click() {
         all.extend([on, off, half].concat());
     }
     assert!(snap(&all) < 0.8, "{}", snap(&all));
-    shared.set_mix(&Mix { master: 7.0, engine: f32::NAN, others: -1.0, effects: 0.25, crowd: 1.0 });
-    assert_eq!(shared.mix(), Mix { master: 1.0, engine: 0.0, others: 0.0, effects: 0.25, crowd: 1.0 });
+    shared.set_mix(&Mix { master: 7.0, engine: f32::NAN, others: -1.0, effects: 0.25, crowd: 1.0, music: 3.0 });
+    assert_eq!(shared.mix(), Mix { master: 1.0, engine: 0.0, others: 0.0, effects: 0.25, crowd: 1.0, music: 1.0 });
 }
 
 #[test]

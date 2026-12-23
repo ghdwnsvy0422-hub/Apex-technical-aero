@@ -4,7 +4,7 @@ use crate::mesh::{material as m, Bounds, Frame, Mesh, Vertex};
 use crate::props::turned;
 use crate::shore::{landward, pieces, quay_height};
 use crate::track::{mix, Track};
-use crate::people::{distant, fan, figure, Pose, Who};
+use crate::people::{settle, Person, Pose, Who};
 use crate::yacht::Yacht;
 use crate::world::{patches, planted, Chunk, PlantPatch, Random};
 use glam::{Vec2, Vec3};
@@ -14,9 +14,6 @@ const CELL: f32 = 160.0;
 const FINE_CELL: f32 = 60.0;
 const FINE_REACH: f32 = 170.0;
 const PLAIN_FROM: f32 = 150.0;
-const CROWD_FROM: f32 = 35.0;
-const CROWD_REACH: f32 = 500.0;
-const CROWD_CELL: f32 = 16.0;
 const STOREY: f32 = 3.1;
 const BAY: f32 = 3.3;
 const AVENUE_GAP: f32 = 24.0;
@@ -55,6 +52,7 @@ pub struct Street {
     pub props: Vec<Chunk<Vertex>>,
     pub lamps: Vec<Lamp>,
     pub berths: Vec<Berth>,
+    pub people: Vec<Person>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -63,14 +61,13 @@ enum Grain {
     Fine,
     Close,
     Plain,
-    People,
-    Crowd,
 }
 
 pub(crate) struct Builder<'a> {
     pub(crate) track: &'a Track,
     pub(crate) city: &'a City,
     cells: BTreeMap<(i32, i32, Grain), Mesh>,
+    pub(crate) people: Vec<Person>,
     pub(crate) random: Random,
     pub(crate) taken: Vec<(Vec2, f32)>,
     pub(crate) fronts: Vec<(Vec2, Vec2, Vec2, f32)>,
@@ -115,7 +112,8 @@ pub fn build(track: &Track, city: &City, footings: &[Berth]) -> Street {
     builder.palms();
     builder.bustle();
     let lamps = builder.tunnel();
-    Street { props: builder.chunks(), lamps, berths }
+    let people = std::mem::take(&mut builder.people);
+    Street { props: builder.chunks(), lamps, berths, people }
 }
 
 pub fn settlement(track: &Track, city: &City) -> Vec<Chunk<Vertex>> {
@@ -128,30 +126,28 @@ pub fn settlement(track: &Track, city: &City) -> Vec<Chunk<Vertex>> {
 
 impl Builder<'_> {
     fn new<'a>(track: &'a Track, city: &'a City) -> Builder<'a> {
-        Builder { track, city, cells: BTreeMap::new(), random: Random::new(29), taken: Vec::new(), fronts: Vec::new() }
+        Builder { track, city, cells: BTreeMap::new(), people: Vec::new(), random: Random::new(29), taken: Vec::new(), fronts: Vec::new() }
     }
 
     fn chunks(self) -> Vec<Chunk<Vertex>> {
         let around = |mesh: &Mesh| Bounds::around(mesh.vertices.iter().map(|v| &v.pos));
-        let mut pairs: BTreeMap<(i32, i32, bool), Bounds> = BTreeMap::new();
-        for ((x, z, grain), mesh) in &self.cells {
+        let mut pairs: BTreeMap<(i32, i32), Bounds> = BTreeMap::new();
+        for ((x, z, _), mesh) in self.cells.iter().filter(|((.., grain), _)| matches!(grain, Grain::Close | Grain::Plain)) {
             let own = around(mesh);
-            pairs.entry((*x, *z, matches!(grain, Grain::People | Grain::Crowd))).and_modify(|all| *all = Bounds { low: all.low.min(own.low), high: all.high.max(own.high) }).or_insert(own);
+            pairs.entry((*x, *z)).and_modify(|all| *all = Bounds { low: all.low.min(own.low), high: all.high.max(own.high) }).or_insert(own);
         }
         self.cells
             .into_iter()
             .filter(|(_, mesh)| !mesh.indices.is_empty())
             .map(|((x, z, grain), mesh)| {
-                let paired = matches!(grain, Grain::Close | Grain::Plain | Grain::People | Grain::Crowd);
+                let paired = matches!(grain, Grain::Close | Grain::Plain);
                 let (from, reach) = match grain {
                     Grain::Whole => (0.0, f32::MAX),
                     Grain::Fine => (0.0, FINE_REACH),
                     Grain::Close => (0.0, PLAIN_FROM),
                     Grain::Plain => (PLAIN_FROM, f32::MAX),
-                    Grain::People => (0.0, CROWD_FROM),
-                    Grain::Crowd => (CROWD_FROM, CROWD_REACH),
                 };
-                let bounds = if paired { pairs[&(x, z, matches!(grain, Grain::People | Grain::Crowd))] } else { around(&mesh) };
+                let bounds = if paired { pairs[&(x, z)] } else { around(&mesh) };
                 Chunk { from, reach, bounds, vertices: mesh.vertices, indices: mesh.indices }
             })
             .collect()
@@ -163,15 +159,7 @@ impl Builder<'_> {
     }
 
     pub(crate) fn someone(&mut self, frame: Frame, who: Who, pose: Pose) {
-        let p = flat(frame.origin);
-        figure(self.cell(p, CROWD_CELL, Grain::People), frame, &who, &pose);
-        distant(self.cell(p, CROWD_CELL, Grain::Crowd), frame, &who, pose.hips.y < 0.3);
-    }
-
-    pub(crate) fn fan(&mut self, frame: Frame, who: Who, pose: f32, front: bool) {
-        let p = flat(frame.origin);
-        fan(self.cell(p, CROWD_CELL, Grain::People), frame, &who, pose, front);
-        distant(self.cell(p, CROWD_CELL, Grain::Crowd), frame, &who, true);
+        settle(&mut self.people, Person::new(frame, &who, &pose));
     }
 
     pub(crate) fn mesh(&mut self, p: Vec2) -> &mut Mesh {
@@ -923,7 +911,7 @@ impl Builder<'_> {
 
 pub fn trees(track: &Track, city: &City) -> Vec<PlantPatch> {
     let mut random = Random::new(3);
-    let probe = Builder { track, city, cells: BTreeMap::new(), random: Random::new(1), taken: Vec::new(), fronts: Vec::new() };
+    let probe = Builder { track, city, cells: BTreeMap::new(), people: Vec::new(), random: Random::new(1), taken: Vec::new(), fronts: Vec::new() };
     let young = if city.flag == Flag::Monaco { 1.0 } else { 0.62 };
     let mut plants = Vec::new();
     let mut plant = |p: Vec2, share: f32, random: &mut Random| {

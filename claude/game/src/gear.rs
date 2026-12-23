@@ -49,7 +49,7 @@ impl Kit<'_> {
     }
 
     pub fn person(&mut self, place: Vec3, facing: Vec2, tone: f32, head: Head, pose: Pose) {
-        let who = Who { head, ..Who::crew(tone, self.team) }.close();
+        let who = Who { head, ..Who::crew(tone, self.team) };
         let frame = turned(self.frame, place, (-facing.y).atan2(-facing.x));
         figure(self.mesh, frame, &who, &pose);
     }

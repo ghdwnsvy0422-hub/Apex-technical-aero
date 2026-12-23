@@ -112,7 +112,7 @@ pub fn thinned(full: &Mesh, cell: f32) -> Mesh {
             }
         })
         .collect();
-    let mut mesh = Mesh { vertices, indices };
+    let mut mesh = Mesh { vertices, indices, ..Default::default() };
     mesh.optimize();
     mesh
 }

@@ -31,6 +31,7 @@ fn the_list_holds_every_team_sky_and_surface_once() {
     assert_eq!(count("cache/surface_"), SURFACES.len());
     assert_eq!(count("livery/"), 11 * 4);
     assert_eq!(count("font_"), 6);
+    assert_eq!((count("people/"), count("cache/people_")), (1, 1));
     for time in times() {
         assert!(unique.contains(&time.sky), "{}", time.sky);
     }

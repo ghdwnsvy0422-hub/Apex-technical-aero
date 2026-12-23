@@ -17,6 +17,7 @@ GROUPS = {
     "cache/body_": "차체",
     "cache/simpler_": "멀리 있는 차",
     "cache/surface_": "바닥과 벽 표면",
+    "cache/people_": "사람 옷과 얼굴",
     "cache/": "운전석과 바퀴",
     "livery/": "차 무늬",
     "logos": "팀 로고",

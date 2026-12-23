@@ -1,3 +1,6 @@
+mod bodies;
+
+use bodies::stood;
 use apex::game::Game;
 use apex::hall;
 use apex::light::LampGrid;
@@ -87,12 +90,13 @@ fn the_crew_works_around_the_car_without_hiding_it() {
         let away = Vec3::from(p) - frame.origin;
         Vec3::new(away.dot(frame.right), away.y, away.dot(frame.back))
     };
-    let people: Vec<Vec3> = chunk.vertices.iter().filter(|v| v.material == m::PERSON).map(|v| place(v.pos)).collect();
-    assert!(people.len() > 6 * 500, "{}", people.len());
+    let staff = hall::staff(&track);
+    assert!(staff.len() >= 9, "{}", staff.len());
+    let people: Vec<Vec3> = staff.iter().flat_map(|person| [0, 11, 22].map(|frame| stood(person, 1, frame))).flatten().map(|p| place(p.into())).collect();
     assert!(people.iter().all(|p| p.x > hall::LOW.x && p.x < hall::HIGH.x && p.z > hall::LOW.z && p.z < hall::HIGH.z && p.y > -0.02 && p.y < 2.2));
     assert!(people.iter().all(|p| !(p.x.abs() < 0.55 && (-2.6..2.2).contains(&p.z) && p.y < 0.8)), "someone stands in the car");
     assert!(people.iter().any(|p| p.x.abs() < 2.4 && p.z.abs() < 3.0), "nobody works on the car");
-    let near: Vec<Vec3> = chunk.vertices.iter().filter(|v| !matches!(v.material, m::FLOOR | m::TUBE)).map(|v| place(v.pos)).filter(|p| p.y > 0.1).collect();
+    let near: Vec<Vec3> = chunk.vertices.iter().filter(|v| !matches!(v.material, m::FLOOR | m::TUBE)).map(|v| place(v.pos)).chain(people).filter(|p| p.y > 0.1).collect();
     for k in 0..20 {
         let eye = place(hall::camera(&track, Vec2::new(1920.0, 1080.0), k as f32 * 4.0).eye.into());
         for goal in [Vec3::new(0.9, 0.4, -1.8), Vec3::new(0.9, 0.4, 1.6), Vec3::new(0.0, 0.8, 0.0), Vec3::new(0.0, 0.3, -2.9), Vec3::new(0.0, 0.8, 2.3)] {

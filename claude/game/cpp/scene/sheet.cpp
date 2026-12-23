@@ -182,30 +182,27 @@ void halve_normals(const std::vector<uint8_t>& source, uint32_t w, uint32_t h, s
   }
 }
 
-}  // namespace
-
-extern "C" uint64_t apex_surface_size(uint32_t size, uint32_t levels, uint32_t packed) {
+uint64_t pair_size(uint32_t w, uint32_t h, uint32_t levels, uint32_t packed) {
   uint64_t total = 0;
   for (uint32_t i = 0; i < levels; i++) {
-    uint64_t side = std::max(size >> i, 1u);
-    total += packed ? (side + 3) / 4 * ((side + 3) / 4) * 16 : side * side * 4;
+    uint64_t lw = std::max(w >> i, 1u), lh = std::max(h >> i, 1u);
+    total += packed ? (lw + 3) / 4 * ((lh + 3) / 4) * 16 : lw * lh * 4;
   }
   return total;
 }
 
-extern "C" void apex_surface(const uint8_t* colour, const uint8_t* normal, uint32_t size, uint32_t levels, uint32_t packed, uint8_t* colour_out, uint8_t* normal_out) {
-  std::vector<uint8_t> paint(colour, colour + size_t(size) * size * 4), bumps(normal, normal + size_t(size) * size * 4), rough, next;
+void pack_pair(const uint8_t* colour, const uint8_t* normal, uint32_t w, uint32_t h, uint32_t levels, bool packed, bool roughen, uint8_t* colour_out, uint8_t* normal_out) {
+  std::vector<uint8_t> paint(colour, colour + size_t(w) * h * 4), bumps(normal, normal + size_t(w) * h * 4), rough, next;
   for (uint32_t i = 0; i < levels; i++) {
-    uint32_t side = std::max(size >> i, 1u);
     rough = paint;
-    for (size_t k = 0; k < size_t(side) * side; k++) {
+    for (size_t k = 0; roughen && k < size_t(w) * h; k++) {
       V3 n{float(bumps[k * 4]) / 127.5f - 1, float(bumps[k * 4 + 1]) / 127.5f - 1, float(bumps[k * 4 + 2]) / 127.5f - 1};
       float lost = i ? clampf(1.0f - length(n), 0, 1) : 0.0f;
       float r = float(paint[k * 4 + 3]) / 255.0f;
       rough[k * 4 + 3] = uint8_t(clampf(std::sqrt(r * r + lost * 0.8f), 0, 1) * 255.0f + 0.5f);
     }
     if (packed) {
-      colour_out = encode_wide(rough, side, side, colour_out, [](const uint8_t texels[16][4], uint8_t* out) {
+      colour_out = encode_wide(rough, w, h, colour_out, [](const uint8_t texels[16][4], uint8_t* out) {
         uint8_t values[16], solid[16][4];
         channel_of(texels, 3, values);
         encode_channel(values, out);
@@ -213,7 +210,7 @@ extern "C" void apex_surface(const uint8_t* colour, const uint8_t* normal, uint3
         for (auto& texel : solid) texel[3] = 255;
         encode_block(solid, out + 8);
       });
-      normal_out = encode_wide(bumps, side, side, normal_out, [](const uint8_t texels[16][4], uint8_t* out) {
+      normal_out = encode_wide(bumps, w, h, normal_out, [](const uint8_t texels[16][4], uint8_t* out) {
         uint8_t values[16];
         channel_of(texels, 0, values);
         encode_channel(values, out);
@@ -226,12 +223,28 @@ extern "C" void apex_surface(const uint8_t* colour, const uint8_t* normal, uint3
       colour_out += rough.size();
       normal_out += bumps.size();
     }
-    uint32_t half = std::max(side / 2, 1u);
-    halve(paint, side, side, next, half, half);
+    uint32_t nw = std::max(w / 2, 1u), nh = std::max(h / 2, 1u);
+    halve(paint, w, h, next, nw, nh);
     paint.swap(next);
-    halve_normals(bumps, side, side, next, half, half);
+    halve_normals(bumps, w, h, next, nw, nh);
     bumps.swap(next);
+    w = nw;
+    h = nh;
   }
+}
+
+}  // namespace
+
+extern "C" uint64_t apex_surface_size(uint32_t size, uint32_t levels, uint32_t packed) { return pair_size(size, size, levels, packed); }
+
+extern "C" void apex_surface(const uint8_t* colour, const uint8_t* normal, uint32_t size, uint32_t levels, uint32_t packed, uint8_t* colour_out, uint8_t* normal_out) {
+  pack_pair(colour, normal, size, size, levels, packed != 0, true, colour_out, normal_out);
+}
+
+extern "C" uint64_t apex_clothes_size(uint32_t w, uint32_t h, uint32_t levels, uint32_t packed) { return pair_size(w, h, levels, packed); }
+
+extern "C" void apex_clothes(const uint8_t* colour, const uint8_t* normal, uint32_t w, uint32_t h, uint32_t levels, uint32_t packed, uint8_t* colour_out, uint8_t* normal_out) {
+  pack_pair(colour, normal, w, h, levels, packed != 0, false, colour_out, normal_out);
 }
 
 extern "C" uint64_t apex_sheet_size(uint32_t w, uint32_t h, uint32_t levels, uint32_t packed) {

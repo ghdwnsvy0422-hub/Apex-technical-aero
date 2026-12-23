@@ -1278,33 +1278,6 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   (*s).occlusion = min((*s).occlusion, mix(1.0, shade_top, opening));
 }
 
-fn visage(at: vec2f, depth: f32, skin: vec3f, hair: vec3f, wide: vec2f) -> vec3f {
-  let x = abs(at.x);
-  let clear = exp(-max(wide.x * 1.4, wide.y * 4.0));
-  let soft = clamp(wide, vec2f(0.02, 0.010), vec2f(0.5));
-  let front = smoothstep(0.20, 0.34, at.y);
-  var colour = skin * mix(0.55, 1.0, front);
-  colour *= 1.0 - 0.20 * front * smoothstep(0.55, 1.0, x);
-  colour = mix(colour, skin * vec3f(1.18, 0.86, 0.82), 0.45 * smoothstep(0.22, 0.0, length((vec2f(x, at.y) - vec2f(0.55, 0.485)) * vec2f(1.0, 2.6))));
-  let socket = smoothstep(0.34, 0.0, length((vec2f(x, at.y) - vec2f(0.42, 0.605)) * vec2f(1.0, 3.6)));
-  colour *= 1.0 - 0.45 * socket;
-  let beard = step(0.62, fract(depth * 13.7)) * smoothstep(0.44, 0.40, at.y - 0.10 * x) * front;
-  colour = mix(colour, mix(skin, hair, 0.72), beard * 0.75);
-  let ball = 1.0 - smoothstep(1.0 - soft.x * 5.0, 1.0 + soft.x * 5.0, length((vec2f(x, at.y) - vec2f(0.42, 0.600)) / vec2f(0.195, 0.026)));
-  let iris = 1.0 - smoothstep(0.075 - soft.x, 0.085 + soft.x, length((vec2f(x, at.y) - vec2f(0.42, 0.602)) * vec2f(1.0, 3.4)));
-  colour = mix(colour, mix(vec3f(0.34, 0.32, 0.30), vec3f(0.018, 0.012, 0.010), iris), ball * clear);
-  let brow = band(at.y, 0.648 - 0.02 * x, 0.672 - 0.03 * x, soft.y) * band(x, 0.16, 0.72, soft.x);
-  colour = mix(colour, mix(hair, skin * 0.3, 0.3), brow * 0.85 * clear);
-  colour *= 1.0 - 0.30 * clear * band(x, 0.10, 0.20, 0.05) * band(at.y, 0.47, 0.60, 0.02);
-  colour *= 1.0 - 0.50 * clear * band(x, 0.03, 0.17, 0.03) * band(at.y, 0.462, 0.476, soft.y);
-  let smile = 0.05 * x * x;
-  let mouth = 1.0 - smoothstep(0.30 - soft.x, 0.34 + soft.x, x);
-  let lips = band(at.y - smile, 0.398, 0.428, soft.y) * mouth;
-  colour = mix(colour, mix(skin, vec3f(0.26, 0.060, 0.055), 0.55), lips * 0.8 * clear);
-  colour *= 1.0 - 0.65 * clear * band(at.y - smile, 0.411, 0.416, soft.y) * mouth;
-  return colour;
-}
-
 fn printed_shirt(at: vec2f, pick: f32, wide: vec2f) -> vec3f {
   let tone = (floor(pick / 16.0) + 0.5) / 16.0;
   let depth = (pick - floor(pick / 16.0) * 16.0 + 0.5) / 16.0;
@@ -1327,73 +1300,9 @@ fn printed_shirt(at: vec2f, pick: f32, wide: vec2f) -> vec3f {
     case 4u: { mark = band(x, 0.60, 0.74, soft.x) + band(at.y, 0.86, 1.0, soft.y); }
     case 5u: { mark = 1.0 - smoothstep(0.38 - soft.x, 0.41 + soft.x, length((at - vec2f(0.0, 0.58)) * vec2f(1.0, 3.0))); }
     case 6u: { mark = band(at.y + at.x * 0.35, 0.50, 0.64, soft.y); }
-    default: { mark = 1.0 - smoothstep(0.10 - soft.x, 0.12 + soft.x, length((at - vec2f(0.45, 0.72)) * vec2f(1.0, 3.0))); }
+    default: { mark = 0.0; }
   }
-  var colour = mix(base, ink, clamp(mark, 0.0, 1.0) * 0.92);
-  let opening = 1.0 - smoothstep(0.0, 0.035 + soft.x, abs(x - (at.y - 0.80) * 1.7)) ;
-  colour *= 1.0 - 0.45 * opening * step(0.80, at.y) * exp(-wide.x * 6.0);
-  colour *= 1.0 - 0.28 * smoothstep(0.62, 1.0, x);
-  return colour;
-}
-
-fn held_banner(at: vec2f, pick: f32, wide: vec2f) -> vec3f {
-  let team = team_tones(u32(pick) % 11u);
-  let soft = clamp(wide, vec2f(0.008, 0.015), vec2f(0.5));
-  let cell = vec2f((at.x + 0.82) * 7.3, (at.y - 0.24) / 0.52);
-  let glyph = floor(vec2f(fract(cell.x) * 4.0, cell.y * 5.0));
-  let stroke = step(glyph.x, 2.5) * step(0.38, hash21(vec2f(floor(cell.x) + pick * 3.0, glyph.x * 7.0 + glyph.y)) + step(glyph.x, 0.5) * 0.5);
-  let text = stroke * step(0.0, cell.y) * step(cell.y, 1.0) * band(at.x, -0.82, 0.82, soft.x) * step(0.12, hash21(vec2f(floor(cell.x), pick)));
-  let rim = 1.0 - band(at.x, -0.95, 0.95, soft.x) * band(at.y, 0.09, 0.91, soft.y);
-  return mix(team.back, team.ink, max(rim, mix(0.35, text, exp(-wide.x * 12.0))));
-}
-
-fn person(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
-  let crew = in.uv.x > 59.0;
-  let code = in.uv.x - select(20.0, 60.0, crew);
-  let part = i32(floor(code * 0.5));
-  let tone = clamp(code - f32(part) * 2.0, 0.0, 1.0);
-  let painted = !crew && part >= 12;
-  let at = vec2f((code - f32(part) * 2.0 - 0.05) / 0.9 - 1.0, (fract(in.uv.y) - 0.04) / 0.90);
-  let wide = vec2f(fwidth(in.uv.x) / 0.9, min(fwidth(in.uv.y), 0.5));
-  let depth = select(select(in.uv.y, fract(tone * 23.7), crew), (floor(in.uv.y) + 0.5) / 16.0, painted);
-  let side = select(floor(max(in.uv.y, 0.0) + 0.5), frame.viewport.w, in.uv.y > 89.5);
-  let dress = dressed(side);
-  let skin = mix(vec3f(0.40, 0.235, 0.165), vec3f(0.095, 0.050, 0.032), depth * depth);
-  let hair = mix(vec3f(0.012, 0.009, 0.007), mix(vec3f(0.11, 0.065, 0.032), vec3f(0.22, 0.21, 0.20), step(0.93, depth)), step(0.72, depth));
-  let above = in.world.y;
-  let weave = noise(vec2f(in.world.x + in.world.z, above) * 260.0) * exp(-fwidth(above) * 180.0);
-  let fold = layered_noise(vec2f((in.world.x - in.world.z) * 5.0, above * 11.0));
-  var colour = vec3f(0.05);
-  (*s).roughness = 0.88;
-  switch (part) {
-    case 0: {
-      colour = select(shirt_colour(fract(tone * 7.31 + depth * 3.17), depth), dress.back, crew);
-      if (!crew && fract(tone * 31.0) > 0.95) { colour = mix(colour, vec3f(0.42), smoothstep(0.42, 0.58, abs(fract(above * 7.0) * 2.0 - 1.0)) * 0.55 * exp(-fwidth(above) * 30.0)); }
-    }
-    case 1: { colour = skin; (*s).roughness = 0.52; (*s).translucency = 0.05; }
-    case 2: {
-      colour = select(mix(vec3f(0.020, 0.030, 0.055), select(vec3f(0.18, 0.155, 0.115), vec3f(0.028), fract(tone * 9.0) > 0.5), step(0.55, fract(tone * 5.7))), mix(dress.back * 0.16, vec3f(0.018), 0.6), crew);
-    }
-    case 3: { colour = hair * mix(0.7, 1.3, noise(in.world.xz * 300.0)); (*s).roughness = 0.6; }
-    case 4: { colour = mix(vec3f(0.020), vec3f(0.55), step(0.55, fract(tone * 11.0 + select(0.0, 0.5, crew)))); (*s).roughness = 0.6; }
-    case 5: { colour = vec3f(0.014, 0.015, 0.017); (*s).roughness = 0.28; }
-    case 6: { colour = mix(vec3f(0.018), dress.ink * 0.5, step(0.6, tone)); }
-    case 7: { colour = select(shirt_colour(tone, 1.0 - depth), dress.back * 0.8, crew); }
-    case 8: { colour = mix(dress.back, dress.ink, smoothstep(0.55, 0.60, abs(n.y))); (*s).roughness = 0.2; (*s).coat = 0.9; }
-    case 9: { colour = vec3f(0.010, 0.012, 0.015); (*s).roughness = 0.05; (*s).coat = 1.0; }
-    case 10: { colour = vec3f(0.52, 0.49, 0.46); (*s).roughness = 0.12; }
-    case 12: { colour = visage(at, depth, skin, hair, wide); (*s).roughness = 0.55; (*s).translucency = 0.05; }
-    case 13: { colour = printed_shirt(at, floor(in.uv.y), wide); }
-    case 14: { colour = held_banner(at, floor(in.uv.y), wide); }
-    default: { colour = mix(skin, vec3f(0.24, 0.055, 0.050), 0.45); (*s).roughness = 0.42; }
-  }
-  if (part == 1) { colour *= mix(vec3f(0.90, 0.86, 0.84), vec3f(1.06, 1.03, 1.02), layered_noise(vec2f(in.world.x + in.world.z, above) * 34.0)); }
-  if (part == 0 || part == 2 || part == 13) {
-    colour *= mix(0.72, 1.12, fold) * mix(0.86, 1.08, weave);
-    (*s).normal = normalize(n + (vec3f(noise(vec2f(above * 17.0, in.world.x * 9.0)), noise(vec2f(above * 13.0 + 7.0, in.world.z * 9.0)), noise(vec2f(in.world.x * 11.0, in.world.z * 11.0 + above * 6.0))) - 0.5) * 0.55);
-  }
-  (*s).albedo = colour * select(mix(1.0, 0.40, after_dark()), 1.0, crew);
-  (*s).occlusion = 0.85;
+  return mix(base, ink, clamp(mark, 0.0, 1.0) * 0.92);
 }
 
 fn hull(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
@@ -1822,30 +1731,11 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let row = floor(in.world.y * 0.6);
       s.albedo = mix(vec3f(0.018, 0.050, 0.19), vec3f(0.55, 0.045, 0.02), step(0.72, hash21(vec2f(floor((in.world.x + in.world.z) * 0.09), row))));
       s.roughness = 0.45;
-    }
-    case 40u: {
-      if (in.uv.x > 19.0) { person(&s, in, n); break; }
-      let crew = in.uv.x >= 6.0;
-      let kind = floor(in.uv.x * 0.5) - select(0.0, 3.0, crew);
-      let tone = fract(in.uv.x);
-      let depth = select(in.uv.y, fract(tone * 23.7), crew);
-      let side = select(floor(max(in.uv.y, 0.0) + 0.5), frame.viewport.w, in.uv.y > 89.5);
-      var dress = team_tones(u32(side));
-      let outfit = paint[OWN * HEADER + 16u];
-      let bright = dot(dress.back, vec3f(0.2126, 0.7152, 0.0722));
-  if (bright > 0.42 && dot(dress.ink, vec3f(0.2126, 0.7152, 0.0722)) < bright) { dress = Tones(dress.ink, dress.back); }
-  if (abs(outfit.w - 1.0 - side) < 0.5) { dress.back = outfit.rgb; }
-      let shirt = select(shirt_colour(fract(tone * 7.31 + depth * 3.17), depth), mix(dress.back, dress.ink * 0.5, step(0.75, fract(tone * 5.3))), crew);
-      let skin = mix(vec3f(0.36, 0.21, 0.145), vec3f(0.10, 0.052, 0.032), depth * depth);
-      let hair = mix(vec3f(0.012, 0.009, 0.007), vec3f(0.10, 0.060, 0.030), step(0.75, depth));
-      let cap = select(mix(hair, shirt_colour(tone, 1.0 - depth), step(0.52, tone)), dress.back * 0.8, crew);
-      let trousers = mix(vec3f(0.020, 0.030, 0.055), vec3f(0.13, 0.115, 0.09), step(0.66, tone));
-      if (kind < 0.5) { s.albedo = shirt; }
-      else if (kind < 1.5) { s.albedo = mix(skin, cap, smoothstep(0.10, 0.22, ln.y)); }
-      else { s.albedo = trousers; }
-      s.albedo *= select(mix(1.0, 0.40, after_dark()), 1.0, crew);
-      s.roughness = 0.88;
-      s.occlusion = 0.7;
+      let u = abs(fract(in.uv.x) - 0.5);
+      let edge = smoothstep(0.36, 0.45, u);
+      let corner = length(max(vec2f(u - 0.36, in.uv.y - 0.80) / vec2f(0.09, 0.20), vec2f(0.0)));
+      if (u > 0.45 || corner > 1.0) { return Shaded(s, 0.0); }
+      s.occlusion = mix(0.62, 1.0, smoothstep(0.0, 0.45, abs(in.uv.y))) * mix(1.0, 0.85, edge);
     }
     case 41u: {
       s.albedo = vec3f(0.024) * mix(0.8, 1.6, noise(in.uv * vec2f(1.2, 6.0)));
@@ -2131,8 +2021,7 @@ struct Covered {
   if (torn_off(in.local)) { discard; }
   let shaded = object_surface(in, front);
   if (shaded.alpha <= 0.0) { discard; }
-  let lifted = in.world + shaded.surface.normal * select(0.0, 0.045, in.material == 40u || in.material == 1040u);
-  let colour = haze(shade_from(shaded.surface, in.world, lifted, in.clip.xy), in.world);
+  let colour = haze(shade(shaded.surface, in.world, in.clip.xy), in.world);
   var mask = 15u;
   if (shaded.alpha < 0.95 || object.soil.w > 0.5) {
     let checker = (u32(in.clip.x) + u32(in.clip.y)) % 2u;

@@ -4,7 +4,7 @@ use crate::light::Lamp;
 use crate::logos::Ground;
 use crate::mesh::{material as m, Frame, Mesh};
 use crate::pages::framing;
-use crate::people::{Head, Pose};
+use crate::people::{Head, Person, Pose};
 use crate::props::part;
 use crate::render::{Camera, CarView};
 use crate::sim::WHEEL_RADIUS;
@@ -107,6 +107,12 @@ fn furnish(kit: &mut Kit) {
     kit.person(b(left + 1.02, 0.0, -2.2), Vec2::new(-1.0, 0.1), 0.18, Head::Cap, Pose::holding(1.08));
     kit.person(b(left + 1.55, 0.0, -7.2), Vec2::new(-1.0, -0.2), 0.41, Head::Cap, Pose::holding(1.15));
     kit.wheel_gun(kit.at(b(-1.98, 0.42, -1.62), PI), Vec3::ZERO);
+}
+
+pub fn staff(track: &Track) -> Vec<Person> {
+    let mut mesh = Mesh::default();
+    furnish(&mut Kit { mesh: &mut mesh, frame: frame(track), team: OWN_TEAM });
+    mesh.people
 }
 
 pub fn build(track: &Track) -> (Chunk<crate::mesh::Vertex>, Vec<Lamp>) {

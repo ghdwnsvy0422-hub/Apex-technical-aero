@@ -4,6 +4,7 @@ use crate::detail;
 use crate::light::times;
 use crate::livery::FONTS;
 use crate::mesh::{fingerprint, Mesh};
+use crate::people;
 use crate::render::COATS;
 use crate::teams::Team;
 use std::path::Path;
@@ -46,6 +47,8 @@ pub fn files(teams: &[Team], cells: &[f32]) -> Result<Vec<String>, String> {
         }
     }
     names.push(crate::logos::FILE.into());
+    names.push(people::FILE.into());
+    names.push(people::clothes_name(people::stamp()?, true));
     names.extend(SURFACES.map(|name| format!("cache/surface_{name}_packed.bin")));
     names.extend(models(teams, cells)?.into_iter().map(|name| format!("cache/{name}")));
     Ok(names)
@@ -70,6 +73,7 @@ pub fn prepare(teams: &[Team], cells: &[f32]) -> Result<Vec<String>, String> {
     for name in SURFACES {
         assets::surface(name, true)?;
     }
+    people::clothes(people::stamp()?, true)?;
     let folder = assets::folder();
     build(&folder.join("cache"), teams, cells)?;
     let names = files(teams, cells)?;

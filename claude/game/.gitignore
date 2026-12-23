@@ -5,6 +5,7 @@ assets/*
 !assets/trees.bin
 !assets/leaves_albedo.png
 !assets/leaves_normal.png
+!assets/people/
 assets_raw/
 shots/
 dist/
