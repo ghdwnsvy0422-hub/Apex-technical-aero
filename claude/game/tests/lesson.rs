@@ -83,7 +83,7 @@ fn the_race_lessons_speak_to_the_moment() {
     assert!(!lesson.is_over());
     let race = game.race.as_mut().unwrap();
     let goal = game.track.length * plan.laps as f32;
-    race.racers.iter_mut().for_each(|racer| racer.distance = goal);
+    race.racers.iter_mut().for_each(|racer| racer.distance = goal + racer.s);
     game.advance(Controls::default(), FRAME);
     lesson.watch(&game, FRAME);
     assert!(lesson.is_over());

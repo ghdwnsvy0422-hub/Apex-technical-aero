@@ -258,6 +258,9 @@ impl Game {
 
     pub fn recall(&mut self, reference: Reference) {
         if (reference.length - self.track.length).abs() < 1.0 && reference.marks.iter().chain(reference.trail.iter().flatten()).all(|value| value.is_finite()) {
+            if let Some((_, marks)) = &mut self.kept {
+                marks.clone_from(&reference.marks);
+            }
             self.timer.recall(reference.marks);
             self.phantom.recall(&reference.trail, &reference.wheels, portrait(&self.car, (self.team, self.driver), self.tyre));
         }
@@ -313,8 +316,8 @@ impl Game {
             self.ladder = Some(self.race.as_ref().map_or_else(|| Arc::new(Ladder::new(&self.track)), |race| race.ladder.clone()));
         }
         if let Some(race) = &mut self.race {
-            let car = &mut race.racers[race.player.unwrap_or(0)].car;
-            (car.aided, car.manual) = (aids.grip, !aids.gears);
+            let racer = &mut race.racers[race.player.unwrap_or(0)];
+            (racer.car.aided, racer.car.manual) = (aids.grip, !aids.gears && racer.finish.is_none());
         }
         self.hand_over();
     }
@@ -552,7 +555,7 @@ impl Game {
                 self.choose_direction(&wanted);
                 match &self.ladder {
                     _ if self.back => Controls { throttle: wanted.brake, brake: wanted.throttle, back: true, ..wanted },
-                    Some(ladder) => help(&self.car, &self.track, ladder, &self.aids, wanted, self.race.as_ref().and_then(|race| race.allowed(self.safe))),
+                    Some(ladder) => help(&self.car, &self.track, ladder, &self.aids, wanted, self.race.as_ref().and_then(|race| [race.allowed(self.safe), race.held_up(&self.track)].into_iter().flatten().min_by(f32::total_cmp))),
                     None => wanted,
                 }
             };

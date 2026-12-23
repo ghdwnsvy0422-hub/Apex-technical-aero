@@ -127,7 +127,7 @@ fn the_report_finds_the_corner_that_costs_the_most() {
     assert_eq!((result.place, result.of), (2, 2));
     assert!(result.best.unwrap() > 60.0 && result.best.unwrap() < 90.0);
     let loss = result.worst.unwrap();
-    assert_eq!(loss.turn, slow.number);
+    assert_eq!(loss.place, [slow.from, slow.to].map(|s| s / race.ladder.length));
     assert!(loss.seconds > 0.1 && loss.seconds < 4.0);
 }
 

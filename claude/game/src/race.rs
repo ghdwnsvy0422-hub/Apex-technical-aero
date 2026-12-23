@@ -35,6 +35,7 @@ const QUEUE: f32 = 45.0;
 pub const SECTORS: usize = 3;
 const CRAWLING: f32 = 9.0;
 const NOWHERE: f32 = 1e4;
+const SEEN_OUT: f32 = 12.0;
 const CALLED: f32 = 190.0;
 const COMMITTED: f32 = 120.0;
 const AWAY: f32 = 30.0;
@@ -65,7 +66,13 @@ const LIMPING: f32 = 0.7;
 const BESIDE: f32 = 20.0;
 const CLUTCHED: f32 = 0.5;
 const SHY: f32 = 0.45;
-const EASING: f32 = 0.30;
+const EASING: f32 = 0.8;
+const BACKED_OFF: f32 = 1.5;
+const ABREAST: f32 = 2.1;
+const WATCHED: f32 = 220.0;
+const FORESEEN: f32 = 0.5;
+const CALM_BRAKING: f32 = 16.0;
+const SPACE: f32 = 0.8;
 const CREEPING: f32 = 6.0;
 const WARNED: f32 = 450.0;
 const LAPPING: f32 = 0.5;
@@ -129,7 +136,7 @@ pub struct Racer {
     pub splits: [Option<f32>; SECTORS],
     pub best: Option<f32>,
     pub trace: Trace,
-    clean: bool,
+    pub clean: bool,
     crossed: f32,
     jumped: bool,
     slot: f32,
@@ -140,6 +147,7 @@ pub struct Racer {
     stray: f32,
     caution: f32,
     shy: f32,
+    touched: f32,
 }
 
 impl Racer {
@@ -391,6 +399,7 @@ impl Race {
                     stray: 0.0,
                     caution: 0.0,
                     shy: 0.0,
+                    touched: 0.0,
                 }
             })
             .collect();
@@ -502,6 +511,27 @@ impl Race {
         Some((self.ladder.fastest(s) * (1.0 - (1.0 - SLOWED) * smoothstep(0.0, NOTICE, since))).max(SLOWEST))
     }
 
+    pub fn held_up(&self, track: &Track) -> Option<f32> {
+        let own = &self.racers[self.player?];
+        if own.ghost > 0.0 || own.pitting {
+            return None;
+        }
+        let speed = own.car.velocity.length();
+        self.racers
+            .iter()
+            .enumerate()
+            .filter(|(k, other)| Some(*k) != self.player && !other.retired && other.ghost <= 0.0)
+            .map(|(_, other)| ((other.s - own.s).rem_euclid(track.length), other))
+            .filter(|(gap, other)| {
+                let other_speed = other.car.velocity.length();
+                let meeting = ((gap - CAR) / (speed - other_speed).max(1.0)).clamp(0.0, FORESEEN);
+                let aside = |after: f32| (other.d - own.d + (other.drift - own.drift) * after).abs() < ABREAST;
+                *gap > CAR * 0.8 && *gap < WATCHED && (aside(0.0) || aside(meeting))
+            })
+            .map(|(gap, other)| (other.car.velocity.length_squared() + 2.0 * CALM_BRAKING * (gap - CAR - SPACE).max(0.0)).sqrt())
+            .min_by(f32::total_cmp)
+    }
+
     pub fn flag(&self, track: &Track) -> Option<Flag> {
         let own = &self.racers[self.player.filter(|_| self.kind == Kind::Race && self.phase() == Phase::Green && self.green() > SETTLING)?];
         if own.finish.is_some() {
@@ -538,8 +568,21 @@ impl Race {
         if self.kind == Kind::Qualifying || !self.is_done() {
             return;
         }
-        while self.phase() != Phase::Over {
+        let until = self.clock + SEEN_OUT;
+        while self.phase() != Phase::Over && self.clock < until {
             self.step(track, Controls::default());
+        }
+        let (length, run) = (self.ladder.length, self.clock - self.hold);
+        let goal = length * self.laps as f32;
+        for racer in self.racers.iter_mut().filter(|racer| racer.finish.is_none() && !racer.retired) {
+            if racer.broken || racer.distance < length * 0.5 {
+                racer.retired = true;
+                continue;
+            }
+            let left = length - racer.distance.rem_euclid(length);
+            racer.finish = Some(run + left * run / racer.distance);
+            racer.distance += left;
+            racer.lapped = ((goal - racer.distance) / length).round().max(0.0) as u32;
         }
     }
 
@@ -602,12 +645,12 @@ impl Race {
     fn plan_stops(&mut self, player: usize) {
         let (length, laps) = (self.ladder.length, self.laps);
         let racer = &mut self.racers[player];
-        if self.kind == Kind::Race && self.stops && racer.stops == 0 {
-            let start = racer.car.tyres.compound;
+        if self.kind == Kind::Race && self.stops {
+            let start = racer.used.first().copied().unwrap_or(racer.car.tyres.compound);
             let plans = (0..PLANS).map(|k| strategy(&self.law, laps, self.toll, self.seed.wrapping_add(k * 7919))).collect::<Vec<_>>();
             let plan = plans.iter().find(|(first, _)| *first == start).or(plans.iter().find(|(_, plan)| plan.iter().any(|(_, next)| *next != start)));
             let now = racer.lap(length);
-            racer.plan = plan.map(|(_, plan)| plan.iter().map(|(lap, next)| ((*lap).max(now), *next)).collect()).unwrap_or_default();
+            racer.plan = plan.map(|(_, plan)| plan.iter().skip(racer.stops as usize).map(|(lap, next)| ((*lap).max(now), *next)).filter(|(lap, _)| racer.stops == 0 || *lap < laps).collect()).unwrap_or_default();
         }
     }
 
@@ -789,6 +832,7 @@ impl Race {
                 let along = lane.along(racer.s);
                 let due = racer.car.damage.is_serious() && racer.lap(length) < self.laps || racer.plan.first().is_some_and(|(lap, _)| racer.lap(length) + if slowing { EARLIER } else { 0 } >= *lap) || own && racer.call.is_some();
                 racer.pitting = match racer.pitting {
+                    true if own && !due && along < -COMMITTED => false,
                     true => along < lane.end + AWAY && (!lane.is_walled(along) || lane.encloses(racer.s, racer.d)),
                     false => due && !grid && !racer.broken && along < -COMMITTED && along > -CALLED && racer.finish.is_none(),
                 };
@@ -814,17 +858,20 @@ impl Race {
             racer.shy = (racer.shy - TICK).max(0.0);
             if racer.shy > 0.0 && racer.rival.is_some() && racer.car.velocity.length() > CREEPING {
                 racer.car.controls.throttle = 0.0;
-                racer.car.controls.brake = racer.car.controls.brake.max(EASING);
+                if racer.car.velocity.length() > racer.touched - BACKED_OFF {
+                    racer.car.controls.brake = racer.car.controls.brake.max(EASING);
+                }
             }
             let warned = slowing || hazards.iter().any(|at| (5.0..WARNED).contains(&(at - racer.s).rem_euclid(length)));
             racer.caution = if warned { racer.caution + TICK } else { 0.0 };
-            if warned && racer.rival.is_some() {
+            let steered = racer.rival.is_some() || own && usher.is_some() && racer.pitting;
+            if warned && steered {
                 let reach = racer.car.velocity.length() * LIFTING;
                 let blocked = near.iter().enumerate().any(|(j, other)| j != k && strays[j] <= 0.0 && other.d < NOWHERE && near[k].speed > other.speed - 0.3 && (0.0..reach).contains(&(other.s - racer.s).rem_euclid(length)));
                 racer.car.controls.boost = false;
                 racer.car.controls.throttle *= if blocked { 0.0 } else { 1.0 };
             }
-            if let Some(limit) = allowed[k].filter(|_| racer.rival.is_some() && !racer.broken) {
+            if let Some(limit) = allowed[k].filter(|_| steered && !racer.broken) {
                 let over = racer.car.velocity.length() - limit;
                 racer.car.controls.boost = false;
                 if over > -0.5 {
@@ -857,7 +904,7 @@ impl Race {
                 if hit > 0.0 && !away(other.s, other.d) && other.finish.is_none() && rest[0].finish.is_none() {
                     let (behind, ahead) = if other.distance < own { (other, &mut rest[0]) } else { (&mut rest[0], other) };
                     let speed = ahead.car.velocity.length();
-                    behind.shy = SHY;
+                    (behind.shy, behind.touched) = (SHY, speed);
                     let overlap = 1.0 - ((ahead.distance - behind.distance) / CAR).clamp(0.0, 1.0);
                     behind.conduct.rammed(hit, behind.car.controls.brake, speed, overlap);
                 }
@@ -868,7 +915,7 @@ impl Race {
             let place = track.locate(racer.car.position.x, racer.car.position.z, Some(racer.car.track_index()));
             let moved = (place.s - racer.s + length * 1.5).rem_euclid(length) - length * 0.5;
             let laps = (racer.distance / length).floor();
-            racer.distance += moved;
+            racer.distance = ((racer.distance + moved - place.s) / length).round() * length + place.s;
             let reached = (racer.distance / length).floor();
             let crossing = reached > laps && reached > racer.crossed;
             racer.crossed = racer.crossed.max(reached);
@@ -927,11 +974,12 @@ impl Race {
             let astray = racing && racer.ghost <= 0.0 && racer.finish.is_none() && !away(racer.s, racer.d) && racer.car.velocity.length() < sample.speed * STRAY;
             racer.stray = if astray { racer.stray + TICK } else { 0.0 };
             let outside = free && racer.finish.is_none() && track.is_outside(&place);
-            racer.clean &= !outside;
+            racer.clean &= !track.is_outside(&place);
             let usual = if free && moved < LEAP { moved.max(0.0) / self.ladder.fastest(place.s).max(1.0) } else { 0.0 };
             let along = if racer.car.backing() { 0.0 } else { racer.car.velocity.dot(sample.tangent) };
             let turned = racer.conduct.advance(outside, racer.car.velocity.length(), along, usual);
-            racer.slow = if grid || racer.broken || racer.rival.is_none() || racer.service.is_some() || racer.car.velocity.length() > 3.0 { 0.0 } else { racer.slow + TICK };
+            let helped = racer.rival.is_some() || Some(k) == self.player && self.usher.is_some() && racer.car.controls.throttle > 0.3;
+            racer.slow = if grid || racer.broken || !helped || racer.service.is_some() || racer.car.velocity.length() > 3.0 { 0.0 } else { racer.slow + TICK };
             if turned || racer.car.needs_rescue() || racer.slow > STUCK_SECONDS * if racer.pitting { 2.5 } else { 1.0 } {
                 racer.put(track, racer.s, track.at(racer.s).line);
                 racer.clean = false;

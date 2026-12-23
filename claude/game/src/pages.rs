@@ -104,6 +104,24 @@ impl Standing {
     }
 }
 
+struct Fitted {
+    points: Vec<Vec2>,
+}
+
+impl Fitted {
+    fn new(outline: &[Vec2], room: Area) -> Fitted {
+        let (low, high) = outline.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(low, high), p| (low.min(*p), high.max(*p)));
+        let scale = (Vec2::new(room.w, room.h) / (high - low)).min_element();
+        Fitted { points: outline.iter().map(|p| room.middle() + (*p - (low + high) * 0.5) * scale).collect() }
+    }
+
+    fn along(&self, share: f32) -> Vec2 {
+        let n = self.points.len();
+        let at = share.rem_euclid(1.0) * n as f32;
+        self.points[at as usize % n].lerp(self.points[(at as usize + 1) % n], at.fract())
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Grid {
     unit: f32,
@@ -395,10 +413,10 @@ fn row(item: Item, page: Page) -> (f32, f32) {
         Page::Main => (58.0, 35.0),
         Page::Pause | Page::Result => (84.0, 40.0),
         Page::Race if item == Item::Go => (70.0, 32.0),
-        Page::Settings | Page::Race => (52.0, 25.0),
-        Page::Keys => (56.0, 25.0),
+        Page::Settings | Page::Race => (52.0, 27.0),
+        Page::Keys => (56.0, 27.0),
         _ if matches!(item, Item::Go | Item::Ready) => (78.0, 34.0),
-        _ => (66.0, 27.0),
+        _ => (66.0, 30.0),
     }
 }
 
@@ -407,6 +425,8 @@ fn first_row(page: Page) -> f32 {
         Page::Main => 384.0,
         Page::Pause | Page::Result => 300.0,
         Page::Records => 850.0,
+        Page::Settings => 164.0,
+        Page::Aids | Page::Race => 176.0,
         _ => 190.0,
     }
 }
@@ -719,9 +739,9 @@ impl View<'_> {
         let baseline = area.middle().y + height * u * 0.36;
         let inset = 24.0 * u;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
-        let face = if slot.item.is_choice() { Face::Text } else { Face::Title };
+        let face = if slot.item.is_choice() && near < 0.5 { Face::Text } else { Face::Title };
         let colour = mixed(if slot.item.is_choice() { soft } else { white }, on, near);
-        let shown = if slot.item.is_choice() { height * 0.92 } else { height };
+        let shown = if slot.item.is_choice() { height * (0.92 + 0.08 * near) } else { height };
         let words = if slot.item == Item::Deal { self.deal(menu) } else { label(slot.item, menu.mode(), page) };
         canvas.text(words, Vec2::new(area.x + (near * NUDGE * u).round(), baseline), face, shown * u, 0.0, colour);
         if let Item::Key(action) = slot.item {
@@ -863,20 +883,14 @@ impl View<'_> {
     }
 
     fn outline(&self, canvas: &mut Canvas, circuit: &Circuit, room: Area, unit: f32, tint: Colour) {
-        let (low, high) = circuit.outline.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(low, high), p| (low.min(*p), high.max(*p)));
-        let scale = (Vec2::new(room.w, room.h) / (high - low)).min_element();
-        let place = |p: Vec2| room.middle() + (p - (low + high) * 0.5) * scale;
-        let points: Vec<Vec2> = circuit.outline.iter().map(|p| place(*p)).collect();
-        let n = points.len();
-        let along = |share: f32| {
-            let at = share.rem_euclid(1.0) * n as f32;
-            points[at as usize % n].lerp(points[(at as usize + 1) % n], at.fract())
-        };
-        canvas.ribbon(&points, 13.0 * unit, hex(NIGHT, 0.9));
-        canvas.ribbon(&points, 5.5 * unit, hex(WHITE, 0.16));
+        let fitted = Fitted::new(&circuit.outline, room);
+        let (points, n) = (&fitted.points, fitted.points.len());
+        let along = |share: f32| fitted.along(share);
+        canvas.ribbon(points, 13.0 * unit, hex(NIGHT, 0.9));
+        canvas.ribbon(points, 5.5 * unit, hex(WHITE, 0.16));
         let traced = self.flow.traced();
         if traced >= 1.0 {
-            canvas.ribbon(&points, 5.5 * unit, hex(WHITE, 1.0));
+            canvas.ribbon(points, 5.5 * unit, hex(WHITE, 1.0));
         } else {
             let mut line: Vec<Vec2> = points[..(traced * n as f32) as usize].to_vec();
             line.push(along(traced));
@@ -1264,11 +1278,12 @@ impl View<'_> {
         canvas.text("받은 크레딧", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
         canvas.text(&format!("+{}", grouped((summary.credits as f32 * self.flow.grow()).round() as u32)), grid.at(x + w - 32.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
         y += 110.0;
-        self.card(canvas, grid.area(x, y, w, 196.0));
+        self.card(canvas, grid.area(x, y, w, if report.worst.is_some() { 346.0 } else { 196.0 }));
         let ahead = summary.ahead.as_deref().unwrap_or("-");
         let lines = match &report.worst {
             Some(loss) => {
-                [format!("가장 손해 본 곳: {}번 코너", loss.turn), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), if summary.carried { slower(loss) } else { loss.tip.text().to_string() }]
+                self.lost(canvas, crate::menu::circuit(&summary.circuit), grid.area(inset, y + 186.0, w - 64.0, 136.0), u, loss.place);
+                ["가장 손해 본 코너".to_string(), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), if summary.carried { slower(loss) } else { loss.tip.text().to_string() }]
             }
             None if report.best.is_none() => ["코너 비교".to_string(), "끝까지 달린 바퀴가 없어".to_string(), "비교할 기록이 없습니다.".to_string()],
             None => ["손해 본 코너가 없습니다".to_string(), format!("{ahead}보다 느린 곳이 없었습니다."), if summary.carried { "세팅이 잘 맞았습니다." } else { "이대로 달리세요." }.to_string()],
@@ -1278,6 +1293,16 @@ impl View<'_> {
             let size = canvas.fit(line, face, size * u, room);
             canvas.text(line, grid.at(inset, y + 56.0 + k as f32 * 50.0), face, size, 0.0, white);
         }
+    }
+
+    fn lost(&self, canvas: &mut Canvas, circuit: &Circuit, room: Area, unit: f32, [from, to]: [f32; 2]) {
+        let line = Fitted::new(&circuit.outline, room);
+        canvas.ribbon(&line.points, 4.0 * unit, hex(WHITE, 0.55));
+        let across = (line.points[1] - line.points[0]).normalize_or(Vec2::X).perp() * 9.0 * unit;
+        canvas.trail(&[line.points[0] - across, line.points[0] + across], 3.0 * unit, &|_| hex(WHITE, 1.0));
+        let wide = (to - from).rem_euclid(1.0);
+        let marked: Vec<Vec2> = (0..=32).map(|k| line.along(from + wide * k as f32 / 32.0)).collect();
+        canvas.trail(&marked, 9.0 * unit, &|_| hex(BAD, 1.0));
     }
 
     fn verdict(&self, canvas: &mut Canvas, summary: &Summary, grid: Grid) {

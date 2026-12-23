@@ -85,6 +85,7 @@ pub struct Line {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Summary {
+    pub circuit: String,
     pub report: Report,
     pub rows: Vec<Line>,
     pub ahead: Option<String>,
@@ -121,7 +122,7 @@ impl Summary {
             tyres: race.racers[order[k]].used.clone(),
             penalty: race.racers[order[k]].conduct.penalty,
         };
-        Some(Summary { report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), change: improve(&Course::new(&game.track), &game.setup, game.level) })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), change: improve(&Course::new(&game.track), &game.setup, game.level) })
     }
 }
 

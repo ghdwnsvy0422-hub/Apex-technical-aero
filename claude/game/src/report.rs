@@ -50,7 +50,7 @@ impl Tip {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Loss {
-    pub turn: usize,
+    pub place: [f32; 2],
     pub seconds: f32,
     pub tip: Tip,
     pub slower: f32,
@@ -205,7 +205,7 @@ pub fn report(race: &Race) -> Option<Report> {
             .filter_map(|(k, corner)| Some((corner, own.trace.passage(k)?, other.trace.passage(k)?)))
             .max_by(|a, b| (a.1.time - a.2.time).total_cmp(&(b.1.time - b.2.time)))
             .filter(|(_, own, other)| own.time > other.time + 0.02)
-            .map(|(corner, own, other)| Loss { turn: corner.number, seconds: own.time - other.time, tip: tip(&own, &other), slower: other.slowest - own.slowest })
+            .map(|(corner, own, other)| Loss { place: [corner.from, corner.to].map(|s| s / race.ladder.length), seconds: own.time - other.time, tip: tip(&own, &other), slower: other.slowest - own.slowest })
     });
     let measured = |k: usize| race.racers[k].trace.measured(&race.bent, race.step);
     Some(Report { place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured) })

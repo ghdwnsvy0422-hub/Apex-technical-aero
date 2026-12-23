@@ -926,7 +926,7 @@ impl Hud {
         }
         let across = sides[0].normalize_or(Vec2::X) * 9.0 * u;
         self.line(points[0] - across, points[0] + across, 4.0 * u, SIGNAL);
-        for row in status.board.iter().flat_map(|board| &board.rows).filter(|row| !row.player) {
+        for row in status.board.iter().flat_map(|board| &board.rows).filter(|row| !row.player && !row.out) {
             let p = at(row.place.x, row.place.y);
             self.disc(p, 6.5 * u, DARK);
             self.disc(p, 4.8 * u, lifted(row.colour));
