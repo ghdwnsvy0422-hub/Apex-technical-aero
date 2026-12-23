@@ -437,6 +437,19 @@ fn nothing_overlaps_or_leaves_the_screen() {
 }
 
 #[test]
+fn a_part_changed_during_a_race_is_announced_for_the_next_one() {
+    let said = |pages: &[Page]| {
+        let mut menu = Menu::driving(Settings { circuit: "monza".into(), ..Default::default() }, Mode::Race);
+        pages.iter().for_each(|page| menu.open(*page));
+        menu.point(Item::Aero);
+        menu.press(Press::Right);
+        (menu.is_midrace(), menu.said().unwrap_or_default().starts_with("다음 레이스부터"))
+    };
+    assert_eq!(said(&[Page::Pause, Page::Garage]), (true, true));
+    assert_eq!(said(&[Page::Result, Page::Garage]), (false, false));
+}
+
+#[test]
 fn text_is_sharp_and_numbers_do_not_jump() {
     let mut canvas = Canvas::new().unwrap();
     let wide = |canvas: &mut Canvas, text: &str| canvas.width(text, apex::canvas::Face::Number, 40.0);

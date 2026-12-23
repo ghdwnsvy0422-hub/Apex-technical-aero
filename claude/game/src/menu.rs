@@ -616,6 +616,10 @@ impl Menu {
         self.is_open() && (!self.is_paused() || self.page() == Some(Page::Garage))
     }
 
+    pub fn is_midrace(&self) -> bool {
+        self.mode != Mode::Free && self.pages.first().is_some_and(|(page, _)| *page == Page::Pause)
+    }
+
     pub fn is_paused(&self) -> bool {
         self.pages.first().is_some_and(|(page, _)| matches!(page, Page::Pause | Page::Result))
     }
@@ -757,9 +761,10 @@ impl Menu {
             0.0 => String::new(),
             top => format!(" 최고 속도는 {:.0}km/h {}.", top.abs(), words(-top)),
         };
+        let from = if self.is_midrace() { "다음 레이스부터 " } else { "" };
         self.tell(match lap {
-            0.0 => format!("한 바퀴 기록은 그대로입니다.{faster}"),
-            lap => format!("한 바퀴가 {:.2}초 {}.{faster}", lap.abs(), words(lap)),
+            0.0 => format!("{from}한 바퀴 기록은 그대로입니다.{faster}"),
+            lap => format!("{from}한 바퀴가 {:.2}초 {}.{faster}", lap.abs(), words(lap)),
         });
     }
 

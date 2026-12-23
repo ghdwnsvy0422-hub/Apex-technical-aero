@@ -911,7 +911,6 @@ impl Race {
                 }
             }
         }
-        let goal = length * self.laps as f32;
         let behind: Vec<bool> = near
             .iter()
             .enumerate()
@@ -957,9 +956,9 @@ impl Race {
             racer.drift += ((place.d - racer.d) / TICK - racer.drift) * 0.05;
             (racer.s, racer.d) = (place.s, place.d);
             let flagged = !qualifying && self.ended.is_some() && laps >= 0.0 && crossing;
-            if (racer.distance >= goal || flagged) && racer.finish.is_none() {
-                racer.lapped = ((goal - racer.distance) / length).ceil().max(0.0) as u32;
-                let late = (racer.distance - goal).rem_euclid(length) / racer.car.velocity.length().max(1.0);
+            if (reached >= self.laps as f32 || flagged) && racer.finish.is_none() {
+                racer.lapped = (self.laps as f32 - reached).max(0.0) as u32;
+                let late = (racer.distance - reached * length).max(0.0) / racer.car.velocity.length().max(1.0);
                 racer.finish = Some(if qualifying { racer.splits.iter().flatten().sum() } else { self.clock - self.hold - late });
                 if two && racer.used.iter().all(|compound| *compound == racer.used[0]) {
                     racer.conduct.unchanged();

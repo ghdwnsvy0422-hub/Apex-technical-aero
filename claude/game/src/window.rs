@@ -920,7 +920,8 @@ impl App {
             self.kept = self.menu.settings.clone();
             self.changed = Instant::now();
             if matches!(self.menu.page(), Some(Page::Garage | Page::Prepare)) {
-                self.game.set_setup(*self.menu.settings.setup());
+                let setup = *self.menu.settings.setup();
+                if self.menu.is_midrace() { self.game.plan_setup(setup) } else { self.game.set_setup(setup) }
             }
             self.tune();
             self.keep();

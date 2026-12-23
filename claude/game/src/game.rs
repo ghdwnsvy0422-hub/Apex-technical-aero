@@ -81,6 +81,7 @@ pub struct Game {
     pub level: f32,
     easiest: f32,
     pub setup: Setup,
+    fitted: Setup,
     pub aids: Aids,
     after: Option<u32>,
     opening: Option<(u32, u32, bool)>,
@@ -140,6 +141,7 @@ impl Game {
             level: 60.0,
             easiest: 60.0,
             setup: Setup::default(),
+            fitted: Setup::default(),
             aids: Aids::default(),
             after: None,
             opening: None,
@@ -220,7 +222,9 @@ impl Game {
                     next.tempt_fate();
                 }
                 next.prepare(CHOOSING);
+                let carried = self.carried;
                 self.enter(next);
+                self.carried |= carried;
             }
         }
     }
@@ -301,12 +305,20 @@ impl Game {
     }
 
     pub fn set_setup(&mut self, setup: Setup) {
-        self.setup = setup;
+        (self.setup, self.fitted) = (setup, setup);
         self.car.tune = setup.tune();
         self.shown.tune = self.car.tune;
         if let Some(race) = &mut self.race {
             race.tune(race.player.unwrap_or(0), setup.tune());
         }
+    }
+
+    pub fn plan_setup(&mut self, setup: Setup) {
+        self.setup = setup;
+    }
+
+    pub fn raced_setup(&self) -> Setup {
+        self.fitted
     }
 
     pub fn set_aids(&mut self, aids: Aids) {
@@ -325,7 +337,7 @@ impl Game {
     fn hand_over(&mut self) {
         let auto = self.aids.auto;
         if auto != self.chauffeur.is_some() {
-            let tune = self.setup.tune();
+            let tune = self.fitted.tune();
             self.chauffeur = auto.then(|| Rival::new(Arc::new(plan(&mut self.planned, &self.track, &tune).pace(self.level)), 1));
             self.smoother = Smoother::default();
             self.back = false;
@@ -397,7 +409,8 @@ impl Game {
         self.hurry = false;
         self.counted = false;
         self.fastest = None;
-        race.tune(player, self.setup.tune());
+        self.fitted = self.setup;
+        race.tune(player, self.fitted.tune());
         race.racers[player].car.aided = self.aids.grip;
         race.racers[player].car.manual = !self.aids.gears;
         for k in 0..race.racers.len() {
@@ -503,8 +516,9 @@ impl Game {
         } else {
             self.car = Car::on_grid(&self.track, self.safe, self.track.at(self.safe).line * 0.5);
         }
-        self.car.tune = self.setup.tune();
-        (self.car.aided, self.car.manual) = (self.aids.grip, !self.aids.gears && !self.aids.auto);
+        self.car.tune = self.fitted.tune();
+        let over = self.race.as_ref().is_some_and(|race| race.racers[race.player.unwrap_or(0)].finish.is_some());
+        (self.car.aided, self.car.manual) = (self.aids.grip, !self.aids.gears && !self.aids.auto && !over);
         if let Some(race) = &mut self.race {
             race.racers[race.player.unwrap_or(0)].car = self.car.clone();
         }

@@ -1,3 +1,4 @@
+use apex::assist::Aids;
 use apex::game::Game;
 use apex::profile::{Outcome, Profile, Summary};
 use apex::race::{Kind, Phase};
@@ -394,4 +395,58 @@ fn a_long_race_splits_the_rivals_between_one_and_two_stops() {
         println!("{id} {laps} {stops:?}");
         assert!(stops[1] > 15 && stops[2] > 15, "{id} {stops:?}");
     }
+}
+
+#[test]
+fn a_setup_chosen_during_a_race_waits_for_the_next_one() {
+    let mut game = Game::on(Track::aurora(), None);
+    let (fitted, planned) = (Setup::default(), Setup { aero: 0, ..Setup::default() });
+    game.set_setup(fitted);
+    game.begin(4, 60.0, 3, 5, false);
+    game.proceed();
+    run(&mut game, 12.0);
+    assert_eq!(game.race.as_ref().unwrap().phase(), Phase::Green);
+    game.plan_setup(planned);
+    let own = |game: &Game| { let race = game.race.as_ref().unwrap(); race.racers[race.player.unwrap()].car.tune };
+    assert_eq!((game.car.tune, own(&game), game.raced_setup()), (fitted.tune(), fitted.tune(), fitted));
+    game.reset();
+    assert_eq!((game.car.tune, own(&game)), (fitted.tune(), fitted.tune()));
+    game.restart();
+    assert_eq!((game.car.tune, own(&game), game.raced_setup()), (planned.tune(), planned.tune(), planned));
+}
+
+#[test]
+fn a_grid_place_won_by_the_car_itself_is_not_the_players() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.begin(4, 80.0, 3, 5, true);
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    run(&mut game, 5.0);
+    game.set_aids(Aids::default());
+    assert!(game.is_carried());
+    game.proceed();
+    while game.race.as_ref().unwrap().kind == Kind::Qualifying {
+        run(&mut game, 1.0);
+        game.proceed();
+        assert!(game.time < 300.0);
+    }
+    assert!(game.is_carried(), "the qualifying lap is forgotten");
+    game.begin(4, 80.0, 3, 5, false);
+    assert!(!game.is_carried());
+}
+
+#[test]
+fn a_reset_after_the_flag_leaves_the_gears_to_the_car() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.autopilot = true;
+    game.set_aids(Aids { gears: false, ..Aids::default() });
+    game.begin(2, 60.0, 1, 3, false);
+    game.proceed();
+    while !game.race.as_ref().unwrap().is_done() {
+        if game.car.rpm > 11300.0 { game.shift(1) } else if game.car.rpm < 7000.0 && game.car.gear > 1 { game.shift(-1) }
+        run(&mut game, 1.0 / 60.0);
+        assert!(game.time < 300.0);
+    }
+    game.reset();
+    run(&mut game, 15.0);
+    assert!(!game.car.manual && game.car.gear > 2, "gear {} at {:.0} rpm", game.car.gear, game.car.rpm);
 }

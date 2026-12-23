@@ -47,7 +47,7 @@ impl Past {
     pub fn of(game: &Game) -> Option<Past> {
         let race = game.race.as_ref()?;
         let own = &race.racers[race.player?];
-        Some(Past { setup: game.setup, lap: own.best?, level: game.level, carried: game.is_carried(), measured: own.trace.measured(&race.bent, race.step) })
+        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), measured: own.trace.measured(&race.bent, race.step) })
     }
 
     fn is_like(&self, other: &Past) -> bool {
@@ -155,9 +155,9 @@ impl Summary {
         let past = past.filter(|past| now.is_some_and(|now| now.is_like(past)));
         let course = Course::new(&game.track);
         let lap = |setup: &Setup| course.forecast(&setup.tune(), game.level).lap;
-        let told = lap(&game.setup);
+        let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.setup, game.level), told, now, past, hoped })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped })
     }
 }
 

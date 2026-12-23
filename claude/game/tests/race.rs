@@ -451,3 +451,20 @@ fn a_car_that_slid_off_the_road_comes_back_without_spinning() {
         }
     });
 }
+
+#[test]
+fn a_car_over_the_line_has_done_every_lap() {
+    let track = Track::named("jeddah").unwrap();
+    let mut race = Race::new(&track, 22, None, 60.0, 5, 4);
+    let mut order = Vec::new();
+    while race.phase() != Phase::Over {
+        race.step(&track, Controls::default());
+        for (k, racer) in race.racers.iter().enumerate() {
+            if let (Some(finish), false) = (racer.finish, order.contains(&k)) {
+                order.push(k);
+                assert!((race.green() - finish).abs() < 0.05, "car {k} crossed at {:.3} and is booked at {finish:.3}", race.green());
+            }
+        }
+    }
+    assert!(order.len() > 15);
+}
