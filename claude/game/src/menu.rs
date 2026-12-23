@@ -686,6 +686,11 @@ impl Menu {
         self.asking
     }
 
+    pub fn suggest(&mut self, level: f32) {
+        self.settings.level = ((level / STEP).round() * STEP).clamp(0.0, HARDEST);
+        self.tell(format!("연습 기록에 맞춰 상대 실력을 {:.0}으로 맞췄습니다.", self.settings.level));
+    }
+
     pub fn tell(&mut self, words: String) {
         self.said = Some(words);
     }

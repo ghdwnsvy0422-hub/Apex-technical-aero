@@ -206,6 +206,7 @@ pub struct Race {
     pub clock: f32,
     pub bump: f32,
     pub law: Arc<Law>,
+    toll: f32,
     pub kind: Kind,
     pub corners: Vec<Corner>,
     difficulty: f32,
@@ -268,12 +269,35 @@ fn shared(a: usize, b: usize) -> usize {
     if b == 0 { a } else { shared(b, a % b) }
 }
 
-fn suited(law: &Law, racer: &Racer, laps: u32, two: bool, length: f32) -> Compound {
+struct Costs([Vec<f32>; 3]);
+
+impl Costs {
+    fn new(law: &Law, laps: u32, favour: [f32; 3]) -> Costs {
+        Costs(Compound::ALL.map(|compound| {
+            let mut sum = 0.0;
+            let more = |lap: u32| {
+                sum += law.loss(compound, lap as f32 + 0.5) * favour[compound.index()];
+                sum
+            };
+            std::iter::once(0.0).chain((0..laps).map(more)).collect()
+        }))
+    }
+
+    fn stint(&self, compound: Compound, laps: u32) -> f32 {
+        self.0[compound.index()][laps as usize]
+    }
+}
+
+fn suited(law: &Law, racer: &Racer, laps: u32, two: bool, length: f32, stop: f32) -> Compound {
     let left = laps.saturating_sub(racer.lap(length)).max(1);
-    let bound = two && racer.used.iter().all(|compound| *compound == racer.used[0]);
-    let cost = |compound: &Compound| (0..left).map(|lap| law.loss(*compound, lap as f32 + 0.5)).sum::<f32>();
-    let legal = Compound::ALL.into_iter().filter(|compound| !bound || *compound != racer.used[0]);
-    legal.min_by(|a, b| cost(a).total_cmp(&cost(b))).unwrap_or_default()
+    let bound = |compound: Compound| two && racer.used.iter().all(|used| *used == compound);
+    let costs = Costs::new(law, left, [1.0; 3]);
+    let cost = |next: Compound| {
+        let last = Compound::ALL.into_iter().filter(|last| !(bound(next) && bound(*last)));
+        let split = last.flat_map(|last| (1..left).map(move |at| (last, at))).map(|(last, at)| costs.stint(next, at) + costs.stint(last, left - at) + stop);
+        split.fold(if bound(next) { f32::MAX } else { costs.stint(next, left) }, f32::min)
+    };
+    Compound::ALL.into_iter().min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or_default()
 }
 
 fn strategy(law: &Law, laps: u32, stop: f32, seed: u32) -> (Compound, Vec<(u32, Compound)>) {
@@ -282,17 +306,29 @@ fn strategy(law: &Law, laps: u32, stop: f32, seed: u32) -> (Compound, Vec<(u32, 
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         1.0 + ((random >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * reach
     };
-    let favour = Compound::ALL.map(|_| taste(FAVOUR));
-    let stint = |compound: Compound, laps: u32| (0..laps).map(|lap| law.loss(compound, lap as f32 + 0.5)).sum::<f32>() * favour[compound.index()];
+    let costs = Costs::new(law, laps, Compound::ALL.map(|_| taste(FAVOUR)));
     let mut best = (f32::MAX, Compound::Medium, Vec::new());
+    let mut consider = |cost: f32, start: Compound, plan: Vec<(u32, Compound)>| {
+        let cost = cost * taste(CHOOSY);
+        if cost < best.0 {
+            best = (cost, start, plan);
+        }
+    };
     for start in Compound::ALL {
-        let whole = (laps < SHORTEST_WITH_STOPS).then(|| (stint(start, laps), Vec::new()));
-        let split = Compound::ALL.into_iter().filter(|next| *next != start && whole.is_none()).flat_map(|next| (1..laps).map(move |at| (next, at)));
-        let split: Vec<_> = split.map(|(next, at)| (stint(start, at) + stint(next, laps - at) + stop, vec![(at, next)])).collect();
-        for (cost, plan) in whole.into_iter().chain(split) {
-            let cost = cost * taste(CHOOSY);
-            if cost < best.0 {
-                best = (cost, start, plan);
+        if laps < SHORTEST_WITH_STOPS {
+            consider(costs.stint(start, laps), start, Vec::new());
+            continue;
+        }
+        for next in Compound::ALL.into_iter().filter(|next| *next != start) {
+            for at in 1..laps {
+                consider(costs.stint(start, at) + costs.stint(next, laps - at) + stop, start, vec![(at, next)]);
+            }
+        }
+        for (next, last) in Compound::ALL.into_iter().flat_map(|next| Compound::ALL.map(|last| (next, last))).filter(|(next, last)| *next != start || *last != start) {
+            let cost = |(a, b): (u32, u32)| costs.stint(start, a) + costs.stint(next, b - a) + costs.stint(last, laps - b) + stop * 2.0;
+            let quickest = (1..laps).flat_map(|a| (a + 1..laps).map(move |b| (a, b))).min_by(|a, b| cost(*a).total_cmp(&cost(*b)));
+            if let Some((a, b)) = quickest {
+                consider(cost((a, b)), start, vec![(a, next), (b, last)]);
             }
         }
     }
@@ -365,7 +401,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), difficulty, prepared: 0.0, law, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None }
+        Race { racers, player, laps, clock: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), difficulty, prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -526,7 +562,7 @@ impl Race {
     }
 
     pub fn advised(&self, k: usize) -> Compound {
-        suited(&self.law, &self.racers[k], self.laps, self.needs_two_compounds(), self.ladder.length)
+        suited(&self.law, &self.racers[k], self.laps, self.needs_two_compounds(), self.ladder.length, self.toll)
     }
 
     pub fn nemesis(&self) -> Option<usize> {
@@ -543,6 +579,14 @@ impl Race {
         let (player, nemesis) = (self.player?, self.nemesis()?);
         self.racers[player].finish?;
         self.order().into_iter().find(|k| *k == player || *k == nemesis).map(|k| k == player)
+    }
+
+    pub fn measured(&self) -> Option<f32> {
+        let own = self.racers[self.player?].best?;
+        let known = |racer: &Racer| Some(racer.best? / self.ladder.time(racer.rival.as_ref()?.pace.difficulty));
+        let mut shares: Vec<f32> = self.racers.iter().filter_map(known).collect();
+        shares.sort_by(f32::total_cmp);
+        Some(self.ladder.level(own / shares.get(shares.len() / 2)?))
     }
 
     pub fn rank_by(&mut self, strength: &[f32]) {
@@ -626,7 +670,7 @@ impl Race {
         let moving: Vec<Near> = near.iter().zip(&self.racers).map(|(near, racer)| Near { d: if near.speed < CRAWLING { NOWHERE } else { racer.d }, ..*near }).collect();
         let length = track.length;
         let lit = self.lights() > 0.0;
-        let two = self.needs_two_compounds();
+        let (two, toll) = (self.needs_two_compounds(), self.toll);
         let racing = !qualifying && !grid && self.green() > SETTLING;
         let away = |s: f32, d: f32| track.lane.is_some_and(|lane| lane.holds(s, d));
         let hazards: Vec<f32> = self.racers.iter().filter(|racer| racing && racer.stray > STRAYED).map(|racer| racer.s).collect();
@@ -711,7 +755,7 @@ impl Race {
                     let speed = if leaving[j] && (other.speed >= 3.0 || gap < 0.0) { other.speed.max(lane.limit) } else { other.speed };
                     !lane.holds(other.s, other.d) || speed < 3.0 || !(-6.0..speed * margin + 6.0).contains(&gap)
                 });
-                racer.attend(lane, clear, |racer| suited(&self.law, racer, self.laps, two, length));
+                racer.attend(lane, clear, |racer| suited(&self.law, racer, self.laps, two, length, toll));
                 leaving[k] = racer.is_leaving(lane);
             }
             racer.car.step(track);

@@ -8,6 +8,7 @@ pub const SHARES: [u32; 4] = [10, 25, 50, 100];
 const PRIZES: [u32; 3] = [120, 80, 50];
 const SHORTEST: u32 = 3;
 const INVENTED: usize = 1;
+const RETRIES: u32 = 2;
 
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -38,6 +39,7 @@ pub struct Championship {
     pub terms: Terms,
     pub circuits: Vec<String>,
     pub rounds: Vec<Round>,
+    tried: u32,
 }
 
 fn earned(place: usize, round: &Round) -> u32 {
@@ -49,7 +51,7 @@ impl Championship {
         let real = BUNDLED.len() - INVENTED;
         let length = (length as usize).clamp(2, real);
         let circuits = (0..length).map(|k| BUNDLED[INVENTED + (k * (real - 1) + (length - 1) / 2) / (length - 1)].0.to_string()).collect();
-        Championship { team, driver, cars, terms, circuits, rounds: Vec::new() }
+        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), tried: 0 }
     }
 
     pub fn own(&self) -> usize {
@@ -72,8 +74,27 @@ impl Championship {
         let counts = self.next() == Some(circuit);
         if counts {
             self.rounds.push(Round { order: order.to_vec(), finished });
+            self.tried = 0;
         }
         counts
+    }
+
+    pub fn retries(&self) -> u32 {
+        RETRIES.saturating_sub(self.tried)
+    }
+
+    pub fn retry(&mut self) -> bool {
+        let allowed = self.retries() > 0;
+        self.tried += allowed as u32;
+        allowed
+    }
+
+    pub fn forfeit(&mut self, order: &[usize]) {
+        let Some(circuit) = self.next().map(String::from) else { return };
+        let own = self.own();
+        let others = order.iter().copied().filter(|seat| *seat != own);
+        let order: Vec<usize> = others.chain([own]).collect();
+        self.score(&circuit, &order, order.len() - 1);
     }
 
     pub fn place(&self, round: usize) -> Option<usize> {

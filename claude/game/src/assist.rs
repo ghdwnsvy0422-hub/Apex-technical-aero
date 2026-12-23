@@ -7,7 +7,8 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 const UNDER: f32 = 0.98;
-const CAUTION: f32 = 0.60;
+const AIDED: f32 = 12.0;
+const SPARE: (f32, f32) = (0.92, 1.06);
 const MARKED: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
 const EASING: f32 = 0.35;
@@ -58,14 +59,14 @@ pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Cont
         given.steer = mix(wanted.steer, steer_along(car, track, &place, shift).steer, GUIDANCE).clamp(-1.0, 1.0);
     }
     if aids.brake {
-        let grip = car.pace() * CAUTION;
+        let grip = car.pace() * ladder.grip(AIDED) * mix(SPARE.0, SPARE.1, smoothstep(15.0, 60.0, speed));
         let safe = [0.10, 0.30].map(|ahead| ladder.speed(place.s + speed * ahead, grip)).into_iter().fold(limit.unwrap_or(f32::MAX) * UNDER, f32::min);
         let over = speed - safe;
         if over > 0.0 {
             given.throttle = 0.0;
             given.brake = wanted.brake.max((over * EASING).clamp(0.0, 1.0));
         } else {
-            given.throttle = wanted.throttle.min((-over * 0.5 + 0.1).clamp(0.0, 1.0));
+            given.throttle = wanted.throttle.min((-over * 0.5 + 0.5).clamp(0.0, 1.0));
         }
     }
     given

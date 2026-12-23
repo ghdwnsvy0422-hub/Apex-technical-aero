@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-pub const PLACEMENTS: u32 = 10;
+pub const PLACEMENTS: u32 = 6;
 const FIRST: f32 = 1000.0;
 const USUAL: f32 = 40.0;
 const PLACING: f32 = 64.0;
+const TRUST: [f32; 3] = [0.7, 0.5, 0.35];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Tier {
@@ -70,6 +71,13 @@ impl Rating {
         if self.races >= PLACEMENTS {
             self.peak = self.peak.max(self.value);
         }
+        gained
+    }
+
+    pub fn learn(&mut self, level: f32) -> f32 {
+        let Some(trust) = self.races.checked_sub(1).and_then(|k| TRUST.get(k as usize)) else { return 0.0 };
+        let gained = (artificial(level) - self.value) * trust;
+        self.value += gained;
         gained
     }
 

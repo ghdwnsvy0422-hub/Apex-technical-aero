@@ -216,7 +216,7 @@ impl Game {
         }
         let player = race.player?;
         let place = race.order().iter().position(|k| *k == player)? + 1;
-        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best, laps: race.laps, level: self.easiest, beaten: race.beaten() })
+        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best, laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured() })
     }
 
     pub fn settle(&mut self) -> bool {
@@ -231,7 +231,7 @@ impl Game {
             race.racers[player].finish?;
             race.order().iter().position(|k| *k == player)
         });
-        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best, laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten) }
+        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best, laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten), pace: None }
     }
 
     pub fn fresh_best(&mut self) -> Option<f32> {

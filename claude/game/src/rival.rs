@@ -220,14 +220,26 @@ impl Ladder {
         self.speed(s, LIMIT)
     }
 
-    pub fn pace(self: &Arc<Self>, difficulty: f32) -> Pace {
-        let difficulty = difficulty.clamp(0.0, HARDEST);
-        let share = difficulty / HARDEST;
-        let wanted = self.lap(1.0) * (mix(SLOWEST, 1.0, share) + EVENNESS * share * (1.0 - share));
+    pub fn time(&self, difficulty: f32) -> f32 {
+        let share = difficulty.clamp(0.0, HARDEST) / HARDEST;
+        self.lap(1.0) * (mix(SLOWEST, 1.0, share) + EVENNESS * share * (1.0 - share))
+    }
+
+    pub fn level(&self, lap: f32) -> f32 {
+        (0..=HARDEST as u32).map(|level| level as f32).min_by(|a, b| (self.time(*a) - lap).abs().total_cmp(&(self.time(*b) - lap).abs())).unwrap_or_default()
+    }
+
+    pub fn grip(&self, difficulty: f32) -> f32 {
+        let wanted = self.time(difficulty);
         let k = (1..RUNGS - 1).find(|k| self.rungs[*k].lap <= wanted).unwrap_or(RUNGS - 1);
         let (slow, fast) = (self.rungs[k - 1].lap, self.rungs[k].lap);
         let place = (k - 1) as f32 + ((slow - wanted) / (slow - fast).max(1e-4)).clamp(0.0, 1.0);
-        Pace { difficulty, grip: mix(LOWEST, LIMIT, place / (RUNGS - 1) as f32), lap: wanted, ladder: self.clone() }
+        mix(LOWEST, LIMIT, place / (RUNGS - 1) as f32)
+    }
+
+    pub fn pace(self: &Arc<Self>, difficulty: f32) -> Pace {
+        let difficulty = difficulty.clamp(0.0, HARDEST);
+        Pace { difficulty, grip: self.grip(difficulty), lap: self.time(difficulty), ladder: self.clone() }
     }
 }
 

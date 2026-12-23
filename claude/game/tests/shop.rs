@@ -11,7 +11,7 @@ fn rich(credits: u32) -> Profile {
 }
 
 fn outcome(place: usize) -> Outcome {
-    Outcome { circuit: "monza".into(), place, of: 8, best: None, level: 60.0, laps: 5, beaten: None }
+    Outcome { circuit: "monza".into(), place, of: 8, best: None, level: 60.0, laps: 5, beaten: None, pace: None }
 }
 
 #[test]
@@ -159,4 +159,21 @@ fn the_drawn_circuit_cannot_be_practised() {
     assert!(profile.withholds(&circuit) && !profile.withholds("somewhere"));
     profile.finish(&outcome(3), true);
     assert!(!profile.withholds(&circuit));
+}
+
+#[test]
+fn a_test_payment_fills_the_wallet_once_a_day() {
+    let mut wallet = rich(0).wallet;
+    let packs = &catalogue().packs;
+    let order = wallet.refill(&packs[0].id, 100).unwrap();
+    assert!(!wallet.settle(order, Answer::Cancelled));
+    assert!(!wallet.is_filled(100));
+    let order = wallet.refill(&packs[0].id, 100).unwrap();
+    assert!(wallet.settle(order, Answer::Paid));
+    assert!(wallet.is_filled(100));
+    assert!(wallet.refill(&packs[2].id, 100).is_none());
+    assert_eq!(wallet.credits, packs[0].credits);
+    assert!(!wallet.is_filled(101) && wallet.refill(&packs[2].id, 101).is_some());
+    let kept: apex::shop::Wallet = serde_json::from_str(&serde_json::to_string(&wallet).unwrap()).unwrap();
+    assert!(kept.is_filled(100));
 }

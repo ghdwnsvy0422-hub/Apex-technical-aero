@@ -50,3 +50,19 @@ fn harder_opponents_have_higher_ratings() {
     assert!(artificial(0.0) < 800.0 && artificial(100.0) >= 2000.0);
     assert!(artificial(60.0) > artificial(50.0));
 }
+
+#[test]
+fn a_few_races_find_the_level_of_a_driver() {
+    for level in [5.0, 45.0, 90.0] {
+        let mut rating = Rating::default();
+        for _ in 0..3 {
+            rating.finish(4, &[rating.value; 7]);
+            rating.learn(level);
+        }
+        let away = (rating.value - artificial(level)).abs();
+        assert!(away < 90.0, "level {level} {away}");
+    }
+    let mut known = Rating { races: PLACEMENTS + 5, ..Rating::default() };
+    known.learn(90.0);
+    assert_eq!(known.value, 1000.0);
+}

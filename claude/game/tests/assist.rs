@@ -58,7 +58,7 @@ fn a_beginner_gets_around_with_the_aids_and_not_without() {
                 let ladder = std::sync::Arc::new(Ladder::new(&Track::named(name).unwrap()));
                 let (easiest, easy) = (ladder.pace(0.0).lap, ladder.pace(12.0).lap);
                 println!("{name} aided {lap:.1} level 0 {easiest:.1} level 12 {easy:.1}");
-                assert!(lap > easy && lap < easiest * 1.12, "{lap} {easy} {easiest}");
+                assert!(lap > easy && lap < easiest, "{lap} {easy} {easiest}");
                 assert!(alone.hardest > 8.0 || alone.outside > 5.0 || alone.lap.is_none());
             });
         }

@@ -209,3 +209,22 @@ fn a_season_field_is_made_of_whole_teams() {
         }
     }
 }
+
+#[test]
+fn a_round_can_be_started_again_only_twice() {
+    let mut season = Championship::new(2, 1, 20, 5, Terms::default());
+    assert_eq!(season.retries(), 2);
+    assert!(season.retry() && season.retry());
+    assert!(!season.retry());
+    assert_eq!(season.retries(), 0);
+    let order: Vec<usize> = (0..20).collect();
+    season.forfeit(&order);
+    assert_eq!((season.done(), season.place(0), season.retries()), (1, Some(20), 2));
+    let scored: u32 = season.drivers().iter().map(|(_, points)| points).sum();
+    assert_eq!(scored, apex::championship::POINTS.iter().sum::<u32>());
+    assert_eq!(season.drivers().iter().find(|(seat, _)| *seat == season.own()).unwrap().1, 0);
+    assert!(season.retry());
+    let circuit = season.next().unwrap().to_string();
+    assert!(season.score(&circuit, &order, 20));
+    assert_eq!(season.retries(), 2);
+}

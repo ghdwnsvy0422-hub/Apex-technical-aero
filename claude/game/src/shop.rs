@@ -114,6 +114,8 @@ pub struct Wallet {
     worn: BTreeMap<Kind, String>,
     orders: BTreeMap<u64, String>,
     next: u64,
+    asked: u64,
+    filled: Option<u64>,
 }
 
 impl Wallet {
@@ -161,6 +163,18 @@ impl Wallet {
         Some(self.next)
     }
 
+    pub fn is_filled(&self, day: u64) -> bool {
+        self.filled == Some(day)
+    }
+
+    pub fn refill(&mut self, pack: &str, day: u64) -> Option<u64> {
+        if self.is_filled(day) {
+            return None;
+        }
+        self.asked = day;
+        self.order(pack)
+    }
+
     pub fn open_orders(&self) -> Vec<u64> {
         self.orders.keys().copied().collect()
     }
@@ -168,6 +182,9 @@ impl Wallet {
     pub fn settle(&mut self, order: u64, answer: Answer) -> bool {
         let Some(id) = self.orders.remove(&order) else { return false };
         let pack = catalogue().packs.iter().find(|pack| pack.id == id).filter(|_| answer == Answer::Paid);
-        pack.inspect(|pack| self.earn(pack.credits)).is_some()
+        let Some(pack) = pack else { return false };
+        self.earn(pack.credits);
+        self.filled = Some(self.asked);
+        true
     }
 }

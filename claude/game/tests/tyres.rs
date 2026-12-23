@@ -23,8 +23,15 @@ fn a_five_lap_race_loses_what_the_design_says() {
     }
 }
 
-fn total(law: &Law, compound: Compound, stints: &[u32]) -> f32 {
-    stints.iter().flat_map(|laps| (0..*laps).map(|lap| law.loss(compound, lap as f32 + 0.5))).sum::<f32>()
+fn total(law: &Law, compound: Compound, laps: u32) -> f32 {
+    (0..laps).map(|lap| law.loss(compound, lap as f32 + 0.5)).sum::<f32>()
+}
+
+fn onward(law: &Law, laps: u32, stop: f32, before: Compound) -> f32 {
+    let legal = || Compound::ALL.into_iter().filter(move |next| *next != before);
+    let straight = legal().map(|next| total(law, next, laps)).fold(f32::MAX, f32::min);
+    let again = |next: Compound| (1..laps).flat_map(move |at| Compound::ALL.map(move |last| total(law, next, at) + total(law, last, laps - at) + stop));
+    legal().flat_map(again).fold(straight, f32::min)
 }
 
 #[test]
@@ -32,10 +39,15 @@ fn several_plans_are_close_enough_to_choose_between_at_any_distance() {
     let ladder = Ladder::new(&Track::named("monza").unwrap());
     for (laps, stop) in [(5, 10.0), (5, 16.0), (10, 20.0), (25, 20.0), (53, 22.0)] {
         let law = Law::new(&ladder, laps, stop);
+        let from = |start: Compound, next: Compound, at: u32| {
+            let straight = total(&law, next, laps - at);
+            let again = (1..laps - at).flat_map(|run| Compound::ALL.map(|last| total(&law, next, run) + total(&law, last, laps - at - run) + stop));
+            total(&law, start, at) + again.fold(straight, f32::min)
+        };
         let mut plans = Vec::new();
         for start in Compound::ALL {
             for next in Compound::ALL.into_iter().filter(|next| *next != start) {
-                let costs = (1..laps).map(|at| (total(&law, start, &[at]) + total(&law, next, &[laps - at]), at));
+                let costs = (1..laps).map(|at| (from(start, next, at), at));
                 let (cost, at) = costs.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
                 plans.push((cost, start, next, at));
             }
@@ -44,10 +56,50 @@ fn several_plans_are_close_enough_to_choose_between_at_any_distance() {
         println!("{laps} laps stop {stop} {plans:.1?}");
         let (best, worst) = (plans[0].0, plans[5].0);
         assert!(worst - best < stop * 0.20, "{laps} {stop} {plans:.1?}");
-        let early = total(&law, Compound::Soft, &[(laps / 5).max(1)]) + total(&law, Compound::Hard, &[laps - (laps / 5).max(1)]);
+        let first = (laps / 5).max(1);
+        let early = total(&law, Compound::Soft, first) + onward(&law, laps - first, stop, Compound::Soft);
         assert!(early - best < stop * 0.13, "{laps} {stop} an early stop costs {:.1}", early - best);
-        let greedy = total(&law, Compound::Soft, &[laps - 1]) + total(&law, Compound::Medium, &[1]);
+        let greedy = total(&law, Compound::Soft, laps - 1) + total(&law, Compound::Medium, 1);
         assert!(greedy - best > stop * 0.3, "{laps} {stop} {:.1}", greedy - best);
+    }
+}
+
+#[test]
+fn one_stop_and_two_stops_are_both_worth_it_in_a_long_race() {
+    let ladder = Ladder::new(&Track::named("monza").unwrap());
+    for (laps, stop) in [(24, 16.0), (27, 22.0), (40, 25.0), (53, 22.0), (78, 20.0)] {
+        let law = Law::new(&ladder, laps, stop);
+        let once = Compound::ALL.into_iter().flat_map(|start| (1..laps).map(move |at| (start, at)))
+            .flat_map(|(start, at)| Compound::ALL.into_iter().filter(move |next| *next != start).map(move |next| (start, next, at)))
+            .map(|(start, next, at)| (total(&law, start, at) + total(&law, next, laps - at), start, next, at))
+            .min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let mut twice = (f32::MAX, 0, 0, [Compound::Soft; 3]);
+        for a in 1..laps - 1 {
+            for b in a + 1..laps {
+                for k in 1..26 {
+                    let set = [k / 9, k / 3 % 3, k % 3].map(Compound::nth);
+                    if set[0] == set[1] && set[1] == set[2] {
+                        continue;
+                    }
+                    let cost = total(&law, set[0], a) + total(&law, set[1], b - a) + total(&law, set[2], laps - b) + stop;
+                    if cost < twice.0 {
+                        twice = (cost, a, b, set);
+                    }
+                }
+            }
+        }
+        println!("{laps} laps stop {stop} once {once:.1?} twice {twice:.1?} end grip {:.2}", law.grip(once.2, (laps - once.3) as f32));
+        assert!((once.0 - twice.0).abs() < stop * 0.25, "{laps} {stop} {once:.1?} {twice:.1?}");
+    }
+}
+
+#[test]
+fn a_set_lasts_about_a_stint_at_any_distance() {
+    let ladder = Ladder::new(&Track::named("monza").unwrap());
+    for laps in [5, 15, 30, 53] {
+        let mut tyres = Tyres::new(Compound::Medium, Arc::new(Law::new(&ladder, laps, 20.0)));
+        tyres.used = [laps as f32 / 3.0; 4];
+        assert!(tyres.wear() > 0.25 && tyres.wear() < 0.75, "{laps} {}", tyres.wear());
     }
 }
 

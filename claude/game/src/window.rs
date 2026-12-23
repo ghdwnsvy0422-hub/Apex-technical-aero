@@ -46,6 +46,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Fullscreen, Window, WindowId};
 
+const DAY: u64 = 86_400;
 const PAD_HELP: &str = "트리거와 왼쪽 스틱 운전   A 부스트   X 피트   LB RB 기어   Y 시점   Back 되돌리기   Start 메뉴";
 const UNKNOWN: &str = "새 조작 장치를 찾았습니다. F2를 눌러 설정하세요";
 const UNPLUGGED: &str = "조작 장치가 빠졌습니다. 키보드로 조작하세요";
@@ -658,6 +659,9 @@ impl App {
                 return self.show_result();
             }
         }
+        if matches!(act, Some(Act::Restart | Act::Leave)) && self.menu.mode() == Mode::Season && self.is_racing() && !self.retry(act == Some(Act::Leave)) {
+            return self.show_cursor();
+        }
         if act == Some(Act::Leave) {
             self.withdraw();
         }
@@ -692,7 +696,11 @@ impl App {
                 }
             }
             Some(Act::Order(pack)) => {
-                if let Some(order) = self.profile.wallet.order(pack) {
+                let day = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs() / DAY);
+                if self.profile.wallet.is_filled(day) {
+                    self.menu.tell("오늘은 이미 충전했습니다. 내일 다시 할 수 있습니다.".into());
+                }
+                if let Some(order) = self.profile.wallet.refill(pack, day) {
                     self.keep_profile();
                     self.profile.wallet.settle(order, self.till.ask(order));
                     self.keep_profile();
@@ -713,6 +721,28 @@ impl App {
             self.load();
         }
         self.show_cursor();
+    }
+
+    fn retry(&mut self, leaving: bool) -> bool {
+        let Some(season) = self.profile.championship.as_mut() else { return true };
+        if season.retry() {
+            let left = season.retries();
+            self.keep_profile();
+            if leaving {
+                self.menu.tell(format!("이번 그랑프리는 {left}번 더 다시 달릴 수 있습니다."));
+            }
+            return true;
+        }
+        if !leaving {
+            self.menu.open(Page::Pause);
+            self.menu.tell("이번 그랑프리는 더 다시 시작할 수 없습니다.".into());
+            return false;
+        }
+        season.forfeit(&self.game.seats().0);
+        self.menu.follow(self.profile.championship.as_ref());
+        self.menu.tell("끝내지 않고 나가서 이번 그랑프리는 꼴찌로 처리했습니다.".into());
+        self.keep_profile();
+        true
     }
 
     fn settle(&mut self, before: &Settings) {
@@ -902,6 +932,14 @@ impl App {
             let ranked = self.menu.mode() == Mode::Ranked;
             let gained = self.profile.finish(&outcome, ranked);
             self.keep_profile();
+            if let (Mode::School(_), Some(level)) = (self.menu.mode(), outcome.pace) {
+                if self.profile.taught(level) {
+                    let before = self.menu.settings.clone();
+                    self.menu.suggest(level);
+                    self.settle(&before);
+                    self.keep_profile();
+                }
+            }
             if let (Mode::Season, Some(season)) = (self.menu.mode(), &mut self.profile.championship) {
                 let (order, finished) = self.game.seats();
                 if season.score(&self.game.track.id, &order, finished) {

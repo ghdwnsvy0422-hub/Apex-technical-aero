@@ -61,6 +61,7 @@ pub struct Outcome {
     pub level: f32,
     pub laps: u32,
     pub beaten: Option<bool>,
+    pub pace: Option<f32>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -142,6 +143,15 @@ impl Profile {
         ((self.rating.value - easiest) / (artificial(HARDEST) - easiest) * HARDEST).clamp(0.0, HARDEST)
     }
 
+    pub fn taught(&mut self, level: f32) -> bool {
+        let fresh = self.rating.races == 0;
+        if fresh {
+            self.rating.value = artificial(level);
+            self.rating.peak = self.rating.value;
+        }
+        fresh
+    }
+
     pub fn draw(&mut self, chance: f32) -> String {
         let weight = |id: &str| if self.recent.iter().any(|known| known == id) { RARE } else { 1.0 };
         let mut left = chance.clamp(0.0, 1.0) * BUNDLED.iter().map(|(id, _)| weight(id)).sum::<f32>();
@@ -170,7 +180,7 @@ impl Profile {
 
     pub fn settle(&mut self) -> Option<f32> {
         let Stake { circuit, level, of } = self.staked.take()?;
-        self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None }, true)
+        self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None, pace: None }, true)
     }
 
     pub fn reward(outcome: &Outcome, ranked: bool) -> u32 {
@@ -217,6 +227,9 @@ impl Profile {
         if let Some(best) = outcome.best {
             self.lap(&outcome.circuit, best);
         }
-        ranked.then(|| self.rating.finish(outcome.place, &vec![artificial(outcome.level); outcome.of.saturating_sub(1)]))
+        ranked.then(|| {
+            let gained = self.rating.finish(outcome.place, &vec![artificial(outcome.level); outcome.of.saturating_sub(1)]);
+            gained + outcome.pace.map_or(0.0, |level| self.rating.learn(level))
+        })
     }
 }

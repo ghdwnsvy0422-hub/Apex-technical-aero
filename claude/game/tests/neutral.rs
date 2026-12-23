@@ -68,6 +68,12 @@ fn neutral_drive(share: Option<f32>) -> (f32, Vec<Verdict>) {
     let pace = apex::rival::Pace::new(&track, 90.0);
     let mut driver = apex::rival::Rival::new(std::sync::Arc::new(pace), 1);
     let (mut seen, mut verdicts) = (0.0, Vec::new());
+    while race.phase() != Phase::Green {
+        race.step(&track, Controls::default());
+    }
+    let racer = &mut race.racers[0];
+    racer.put(&track, 250.0, 0.0);
+    (racer.s, racer.d, racer.distance) = (250.0, 0.0, 250.0);
     while race.phase() != Phase::Over && (seen == 0.0 || race.neutral().is_some()) {
         let mut controls = driver.alone(&race.racers[0].car, &track);
         if let Some((limit, share)) = race.allowed(race.racers[0].s).zip(share) {

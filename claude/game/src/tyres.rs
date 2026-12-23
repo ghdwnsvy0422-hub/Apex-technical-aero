@@ -6,6 +6,11 @@ use std::sync::Arc;
 const FEWEST: f32 = 4.0;
 const NEVER_STOPPING: f32 = 5.0;
 const USUAL_STOP: f32 = 10.0;
+const LONG: [f32; 2] = [10.0, 24.0];
+const HARSHER: f32 = 0.56;
+const GENTLER: f32 = 1.2;
+const CLOSER: f32 = 0.75;
+const STINT: f32 = 0.6;
 const FRESH: [f32; 3] = [0.0, 1.3, 1.9];
 const FADING: [f32; 3] = [2.4, 1.1, 0.5];
 const LEAST_GRIP: f32 = 0.55;
@@ -50,6 +55,7 @@ impl Compound {
 pub struct Law {
     fresh: [f32; 3],
     fading: [f32; 3],
+    lasting: f32,
     lost: [f32; STEPS],
     length: f32,
 }
@@ -57,15 +63,19 @@ pub struct Law {
 impl Law {
     pub fn new(ladder: &Ladder, laps: u32, stop: f32) -> Law {
         let laps = (laps as f32).max(FEWEST);
-        let stretch = NEVER_STOPPING / laps;
+        let long = smoothstep(LONG[0], LONG[1], laps);
+        let harsh = mix(1.0, (stop * (HARSHER - GENTLER / laps)).max(1.0), long);
+        let lasting = laps * mix(1.0, STINT, long);
+        let stretch = NEVER_STOPPING / laps * harsh * mix(1.0, CLOSER, long);
         let pairs = |n: f32| n * (n - 1.0) * 0.5;
-        let single = pairs(NEVER_STOPPING) / pairs(laps);
-        let worst = FRESH[1] * stretch + FADING[1] * single * (laps - 0.5);
+        let single = pairs(NEVER_STOPPING) / pairs(laps) * harsh;
+        let worst = FRESH[1] * stretch + FADING[1] * single * (lasting - 0.5);
         let scale = (stop / USUAL_STOP).min(1.0).min((ladder.lap(WORN_OUT) - ladder.lap(1.0)) / worst);
         let best = ladder.lap(1.0);
         Law {
             fresh: FRESH.map(|loss| loss * scale * stretch),
             fading: FADING.map(|loss| loss * single * scale),
+            lasting,
             lost: std::array::from_fn(|k| ladder.lap(share(k)) - best),
             length: ladder.length,
         }
@@ -136,7 +146,7 @@ impl Tyres {
         match &self.law {
             Some(law) => {
                 let k = self.compound.index();
-                (law.fading[k] * used / (law.fading[1] * NEVER_STOPPING).max(1e-3)).min(1.0)
+                (law.fading[k] * used / (law.fading[1] * law.lasting).max(1e-3)).min(1.0)
             }
             None => (used / NEVER_STOPPING).min(1.0),
         }

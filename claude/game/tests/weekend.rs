@@ -81,7 +81,7 @@ fn sectors_are_compared_with_the_others() {
 }
 
 fn outcome(place: usize) -> Outcome {
-    Outcome { circuit: "monza".into(), place, of: 8, best: Some(84.0 + place as f32), level: 60.0, laps: 5, beaten: None }
+    Outcome { circuit: "monza".into(), place, of: 8, best: Some(84.0 + place as f32), level: 60.0, laps: 5, beaten: None, pace: None }
 }
 
 #[test]
@@ -341,4 +341,57 @@ fn the_result_lists_laps_stops_tyres_and_penalties() {
     assert_eq!((last.stops, last.penalty, last.best, last.tyres.as_slice()), (1, 5.0, Some(50.0), &[Compound::Soft, Compound::Hard][..]));
     assert!(summary.rows[0].quickest && !last.quickest);
     assert_eq!(summary.rows[0].tyres.len(), 1);
+}
+
+#[test]
+fn a_race_measures_the_pace_of_the_player_against_the_rivals() {
+    let track = Track::named("monza").unwrap();
+    let ladder = std::sync::Arc::new(apex::rival::Ladder::new(&track));
+    let mut race = apex::race::Race::new(&track, 8, Some(3), 60.0, 5, 1);
+    assert_eq!(race.measured(), None);
+    for wanted in [10.0f32, 55.0, 95.0] {
+        for k in 0..race.racers.len() {
+            let level = race.racers[k].rival.as_ref().map_or(wanted, |rival| rival.pace.difficulty);
+            race.racers[k].best = Some(ladder.pace(level).lap * 1.02);
+        }
+        let found = race.measured().unwrap();
+        assert!((found - wanted).abs() < 4.0, "{wanted} {found}");
+    }
+    race.racers[3].best = None;
+    assert_eq!(race.measured(), None);
+}
+
+#[test]
+fn the_first_ranked_races_move_the_rating_to_the_measured_pace() {
+    let mut profile = Profile::default();
+    let quick = Outcome { pace: Some(95.0), ..outcome(1) };
+    let gained = profile.finish(&quick, true).unwrap();
+    assert!(gained > 300.0 && (profile.rating.value - 1000.0 - gained).abs() < 1e-2, "{gained}");
+    assert!(profile.level() > 50.0);
+}
+
+#[test]
+fn the_lessons_find_the_starting_level() {
+    let mut profile = Profile::default();
+    assert!(profile.taught(20.0));
+    assert!((profile.level() - 20.0).abs() < 0.5, "{}", profile.level());
+    profile.finish(&outcome(3), true);
+    assert!(!profile.taught(80.0));
+    assert!(profile.level() < 40.0);
+}
+
+#[test]
+fn a_long_race_splits_the_rivals_between_one_and_two_stops() {
+    for (id, laps) in [("monza", 27), ("spa", 44), ("monaco", 39)] {
+        let track = Track::named(id).unwrap();
+        let mut stops = [0; 3];
+        for seed in 0..4 {
+            for racer in &apex::race::Race::new(&track, 22, None, 60.0, laps, seed).racers {
+                stops[racer.plan.len()] += 1;
+                assert!(racer.plan.windows(2).all(|pair| pair[0].0 < pair[1].0) && racer.plan.iter().all(|(lap, _)| *lap < laps));
+            }
+        }
+        println!("{id} {laps} {stops:?}");
+        assert!(stops[1] > 15 && stops[2] > 15, "{id} {stops:?}");
+    }
 }

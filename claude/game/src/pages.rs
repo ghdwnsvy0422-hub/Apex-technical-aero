@@ -313,6 +313,8 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Frames => "오른쪽 위에 초당 화면 수를 보여 줍니다.",
         Item::Resume => "멈춘 곳에서 이어 달립니다.",
         Item::Restart if mode.is_alone() => "출발선에서 다시 달립니다.",
+        Item::Restart if mode == Mode::Season => "이번 그랑프리를 다시 시작합니다. 나가기까지 더해 두 번까지입니다.",
+        Item::Leave if mode == Mode::Season && page == Page::Pause => "나가면 다시 시작한 것으로 셉니다. 남은 횟수가 없으면 꼴찌로 끝납니다.",
         Item::Restart => "레이스를 처음부터 다시 시작합니다.",
         Item::Change => "서킷, 팀, 타이어를 다시 고릅니다.",
         Item::Leave if page == Page::Result => "결과는 저장되었습니다.",
@@ -339,7 +341,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Preset => "보조 기능을 한꺼번에 고릅니다.",
         Item::Brake => "코너 앞에서 대신 속도를 줄입니다.",
         Item::Steer => "주행선을 따라가도록 핸들을 도와줍니다.",
-        Item::Grip => "바퀴가 헛돌거나 잠기지 않게 합니다.",
+        Item::Grip => "바퀴가 헛돌거나 잠기지 않게 합니다. 키보드로 몰 때는 꺼도 늘 도와줍니다.",
         Item::Line => "빠른 길과 멈출 곳을 도로 위에 보여 줍니다.",
         Item::Gears => "수동이면 직접 기어를 바꿉니다. 게임패드는 LB와 RB입니다.",
         Item::Scale => "작을수록 빠르고 흐립니다. 자동은 60 FPS에 맞춥니다.",
@@ -370,7 +372,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Pay => "크레딧이 바로 빠집니다.",
         Item::Credits => "레이스를 마쳐도 크레딧을 받습니다.",
         Item::Pack => "담긴 크레딧과 값을 모두 보여 줍니다.",
-        Item::Order => "시험 결제라서 실제 돈은 나가지 않습니다.",
+        Item::Order => "시험 결제라서 실제 돈은 나가지 않습니다. 하루에 한 번만 충전할 수 있습니다.",
         Item::Again => "예선부터 새 레이스를 시작합니다.",
     }
 }

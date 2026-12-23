@@ -53,7 +53,7 @@ fn raced() -> Profile {
     let mut profile = Profile::default();
     for (id, _) in BUNDLED {
         for place in [21, 22] {
-            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true) }, true);
+            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true), pace: None }, true);
         }
     }
     profile.rating.value = 2088.0;
@@ -817,4 +817,12 @@ fn the_race_opening_can_be_switched_off_and_stays_off() {
     assert!(!menu.settings.opening);
     let kept = serde_json::to_value(&menu.settings).unwrap();
     assert!(!Settings::read(&kept).opening);
+}
+
+#[test]
+fn the_level_is_set_from_a_lesson() {
+    let mut menu = Menu::new(Settings::default());
+    menu.suggest(33.4);
+    assert_eq!(menu.settings.level, 35.0);
+    assert!(menu.said().is_some_and(|words| words.contains("35")));
 }
