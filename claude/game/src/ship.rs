@@ -18,15 +18,14 @@ fn stored(name: &str) -> String {
 }
 
 fn simpler(name: &str) -> String {
-    stored(&format!("{name}_{}", detail::LEVELS.map(|level| format!("{:.0}", level.cell * 1000.0)).join("_")))
+    stored(&detail::sized(name, &detail::LEVELS.map(|level| level.cell)))
 }
 
 pub fn models(teams: &[Team], cells: &[f32]) -> Result<Vec<String>, String> {
     let fittings = Layout::load()?.fittings()?;
     let mut names = vec![stored("wheels"), stored(&format!("cockpit_{:016x}", fingerprint(bytemuck::cast_slice(&fittings))))];
     names.extend((0..4).map(|k| simpler(&format!("simpler_wheel_{k}"))));
-    let steps = detail::INNER.map(|cell| format!("{:.0}", cell * 1000.0)).join("_");
-    names.extend((0..COCKPIT_PIECES).map(|k| stored(&format!("simpler_cockpit_{k}_{steps}"))));
+    names.extend((0..COCKPIT_PIECES).map(|k| stored(&detail::sized(&format!("simpler_cockpit_{k}"), &detail::INNER))));
     for team in teams {
         let key = fingerprint(bytemuck::bytes_of(&team.shape));
         for cell in cells {

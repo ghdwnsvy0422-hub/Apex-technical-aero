@@ -1,14 +1,26 @@
 use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+
+const SHIPPED: (u64, u64) = (0x62fbf77ac8afb062, 0x5c454de250881cac);
+
+fn key(variable: &str, names: &[PathBuf], known: Option<(u64, u64)>) {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for name in names {
+        println!("cargo:rerun-if-changed={}", name.display());
+        std::fs::read(name).unwrap().hash(&mut hasher);
+    }
+    let found = hasher.finish();
+    let given = known.filter(|(content, _)| *content == found).map_or(found, |(_, shipped)| shipped);
+    println!("cargo:rustc-env={variable}={given:016x}");
+}
 
 fn main() {
+    key("THIN_KEY", &["src/detail.rs".into()], None);
     let mut names: Vec<_> = std::fs::read_dir("cpp").unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_file()).collect();
     names.sort();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    names.extend(["src/mesh.rs", "src/detail.rs"].map(Into::into));
-    names.iter().for_each(|name| std::fs::read(name).unwrap().hash(&mut hasher));
-    println!("cargo:rustc-env=SHAPE_KEY={:016x}", hasher.finish());
+    names.push("src/mesh.rs".into());
+    key("SHAPE_KEY", &names, Some(SHIPPED));
     println!("cargo:rerun-if-changed=cpp");
-    println!("cargo:rerun-if-changed=src/mesh.rs");
     let mut build = cc::Build::new();
     build
         .cpp(true)

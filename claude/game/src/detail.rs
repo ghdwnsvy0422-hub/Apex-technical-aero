@@ -63,8 +63,12 @@ pub fn cached_inner(folder: &Path, name: &str, full: &Mesh) -> Vec<Mesh> {
 }
 
 fn kept(folder: &Path, name: &str, cells: &[f32], full: impl FnOnce() -> Mesh) -> Vec<Mesh> {
-    let names: Vec<String> = cells.iter().map(|cell| format!("{:.0}", cell * 1000.0)).collect();
-    Mesh::cached(folder, &format!("{name}_{}", names.join("_")), || thinner(&full(), cells))
+    Mesh::cached(folder, &sized(name, cells), || thinner(&full(), cells))
+}
+
+pub fn sized(name: &str, cells: &[f32]) -> String {
+    let steps: String = cells.iter().map(|cell| format!("{:.0}_", cell * 1000.0)).collect();
+    format!("{name}_{steps}{}", env!("THIN_KEY"))
 }
 
 pub fn levels(full: &Mesh) -> Vec<Mesh> {
