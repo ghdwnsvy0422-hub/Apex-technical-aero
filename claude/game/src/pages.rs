@@ -14,7 +14,7 @@ use crate::track::smoothstep;
 use crate::shop::Kind;
 use crate::rating::{artificial, PLACEMENTS};
 use crate::render::{Camera, CarView};
-use crate::report::Loss;
+use crate::report::{Loss, Tip};
 use crate::rival::Forecast;
 use crate::setup::{Change, Step};
 use crate::teams::Season;
@@ -1327,7 +1327,7 @@ impl View<'_> {
         let lines = match &report.worst {
             Some(loss) => {
                 self.lost(canvas, crate::menu::circuit(&summary.circuit), grid.area(inset, y + 186.0, w - 64.0, 136.0), u, loss.place);
-                ["가장 손해 본 코너".to_string(), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), if summary.carried { slower(loss) } else { loss.tip.text().to_string() }]
+                ["가장 손해 본 코너".to_string(), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), if summary.carried && loss.tip != Tip::Traffic { slower(loss) } else { loss.tip.text().to_string() }]
             }
             None if report.best.is_none() => ["코너 비교".to_string(), "끝까지 달린 바퀴가 없어".to_string(), "비교할 기록이 없습니다.".to_string()],
             None => ["손해 본 코너가 없습니다".to_string(), format!("{ahead}보다 느린 곳이 없었습니다."), if summary.carried { "세팅이 잘 맞았습니다." } else { "이대로 달리세요." }.to_string()],

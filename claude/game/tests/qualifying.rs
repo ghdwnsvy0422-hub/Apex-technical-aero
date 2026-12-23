@@ -1,6 +1,6 @@
 use apex::race::{slot, Kind, Phase, Race};
-use apex::report::{corners, report, Tip};
-use apex::sim::{Controls, TICK};
+use apex::report::{corners, report, Tip, Trace};
+use apex::sim::{Car, Controls, TICK};
 use apex::track::Track;
 use apex::tyres::Compound;
 
@@ -134,11 +134,13 @@ fn the_report_finds_the_corner_that_costs_the_most() {
 #[test]
 fn the_advice_names_the_difference() {
     use apex::report::{tip, Passage};
-    let rival = Passage { time: 6.0, slowest: 40.0, brake: Some(100.0), power: Some(180.0) };
+    let rival = Passage { time: 6.0, slowest: 40.0, brake: Some(100.0), power: Some(180.0), held: 0.0 };
     assert_eq!(tip(&Passage { brake: Some(80.0), ..rival }, &rival), Tip::BrakeLater);
     assert_eq!(tip(&Passage { brake: Some(125.0), slowest: 36.0, ..rival }, &rival), Tip::BrakeEarlier);
     assert_eq!(tip(&Passage { slowest: 35.0, ..rival }, &rival), Tip::MoreSpeed);
     assert_eq!(tip(&Passage { power: Some(215.0), ..rival }, &rival), Tip::PowerEarlier);
+    assert_eq!(tip(&Passage { slowest: 35.0, held: 0.8, ..rival }, &rival), Tip::Traffic);
+    assert_eq!(tip(&Passage { slowest: 35.0, held: 0.2, ..rival }, &rival), Tip::MoreSpeed);
 }
 
 #[test]
@@ -148,4 +150,20 @@ fn rivals_in_qualifying_are_not_held_up_by_each_other() {
     finish(&mut session, &track, 200.0);
     let times: Vec<f32> = session.order().iter().map(|k| session.racers[*k].finish.unwrap()).collect();
     assert!(times[7] < times[0] * 1.012, "{times:?}");
+}
+
+#[test]
+fn a_corner_taken_behind_another_car_is_told_apart_from_a_slow_one() {
+    let track = Track::aurora();
+    let corners = corners(&track);
+    let held = |behind: bool| {
+        let mut trace = Trace::default();
+        let mut car = Car::on_grid(&track, 0.0, 0.0);
+        car.roll(50.0);
+        for k in 0..(track.length * 2.2) as usize {
+            trace.record(&corners, track.length, (k as f32).rem_euclid(track.length), &car, false, true, behind);
+        }
+        (0..corners.len()).map(|k| trace.passage(k).unwrap().held).fold(0.0, f32::max)
+    };
+    assert_eq!((held(false), held(true)), (0.0, 1.0));
 }

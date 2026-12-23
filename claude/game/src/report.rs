@@ -8,6 +8,7 @@ const JOINED: f32 = 45.0;
 const LEAST_TURN: f32 = 0.28;
 const APART: f32 = 8.0;
 const SLOWER: f32 = 1.5;
+const HELD: f32 = 0.6;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Corner {
@@ -22,11 +23,12 @@ pub struct Passage {
     pub slowest: f32,
     pub brake: Option<f32>,
     pub power: Option<f32>,
+    pub held: f32,
 }
 
 impl Default for Passage {
     fn default() -> Passage {
-        Passage { time: 0.0, slowest: f32::MAX, brake: None, power: None }
+        Passage { time: 0.0, slowest: f32::MAX, brake: None, power: None, held: 0.0 }
     }
 }
 
@@ -36,6 +38,7 @@ pub enum Tip {
     BrakeEarlier,
     MoreSpeed,
     PowerEarlier,
+    Traffic,
 }
 
 impl Tip {
@@ -45,6 +48,7 @@ impl Tip {
             Tip::BrakeEarlier => "조금 일찍 멈추고 빨리 다시 밟으세요.",
             Tip::MoreSpeed => "코너 가운데 속도를 더 높이세요.",
             Tip::PowerEarlier => "가속 페달을 더 일찍 밟으세요.",
+            Tip::Traffic => "앞차에 막혀 늦었습니다. 세팅 탓이 아닙니다.",
         }
     }
 }
@@ -117,12 +121,13 @@ pub struct Trace {
 }
 
 impl Trace {
-    pub fn record(&mut self, corners: &[Corner], length: f32, s: f32, car: &Car, bent: bool, counts: bool) {
+    pub fn record(&mut self, corners: &[Corner], length: f32, s: f32, car: &Car, bent: bool, counts: bool, behind: bool) {
         let inside = |corner: &Corner| (s - corner.from).rem_euclid(length) < (corner.to - corner.from).rem_euclid(length);
         let here = self.current.filter(|k| corners.len() > 1 && inside(&corners[*k])).or_else(|| corners.iter().position(inside));
         let Some(here) = here else { return };
         if self.current != Some(here) {
             if let (Some(k), true) = (self.current, self.whole) {
+                self.now.held /= self.now.time.max(TICK);
                 self.passages.resize(corners.len(), Default::default());
                 let (weight, mean) = &mut self.passages[k];
                 *weight += 1.0;
@@ -139,6 +144,7 @@ impl Trace {
                         slowest: blend(mean.slowest, self.now.slowest),
                         brake: place(mean.brake, self.now.brake),
                         power: place(mean.power, self.now.power),
+                        held: blend(mean.held, self.now.held),
                     }
                 };
             }
@@ -150,6 +156,7 @@ impl Trace {
         let speed = car.velocity.length();
         self.whole &= counts;
         self.now.time += TICK;
+        self.now.held += if behind { TICK } else { 0.0 };
         if self.whole {
             self.top = self.top.max(speed);
             self.spent[bent as usize] += TICK;
@@ -174,7 +181,7 @@ impl Trace {
         (self.run[0] + self.run[1] > (long[0] + long[1]) * 0.8).then(|| Measured { top: self.top, bends: time(1), straights: time(0) })
     }
 
-    fn passage(&self, corner: usize) -> Option<Passage> {
+    pub fn passage(&self, corner: usize) -> Option<Passage> {
         self.passages.get(corner).filter(|(weight, _)| *weight > 0.0).map(|(_, passage)| *passage)
     }
 }
@@ -182,7 +189,9 @@ impl Trace {
 pub fn tip(own: &Passage, other: &Passage) -> Tip {
     let later = own.brake.zip(other.brake).map_or(0.0, |(own, other)| own - other);
     let slower = other.slowest - own.slowest;
-    if later < -APART {
+    if own.held > HELD {
+        Tip::Traffic
+    } else if later < -APART {
         Tip::BrakeLater
     } else if later > APART && slower > 0.0 {
         Tip::BrakeEarlier

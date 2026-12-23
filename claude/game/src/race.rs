@@ -19,6 +19,7 @@ const LAST_CALL: f32 = 200.0;
 const CHEQUERED: f32 = 60.0;
 const STRIDES: [usize; 3] = [5, 7, 9];
 const CAR: f32 = 5.3;
+const TRAILING: f32 = 0.7;
 const LEAP: f32 = 100.0;
 const SPREAD: f32 = 0.8;
 const PLANS: u32 = 24;
@@ -911,6 +912,11 @@ impl Race {
             }
         }
         let goal = length * self.laps as f32;
+        let behind: Vec<bool> = near
+            .iter()
+            .enumerate()
+            .map(|(k, own)| near.iter().enumerate().any(|(j, other)| j != k && !self.racers[j].retired && !self.racers[j].pitting && (CAR * 0.5..CAR + own.speed * TRAILING).contains(&(other.s - own.s).rem_euclid(length))))
+            .collect();
         for (k, racer) in self.racers.iter_mut().enumerate().filter(|(_, racer)| !racer.retired) {
             let place = track.locate(racer.car.position.x, racer.car.position.z, Some(racer.car.track_index()));
             let moved = (place.s - racer.s + length * 1.5).rem_euclid(length) - length * 0.5;
@@ -920,7 +926,7 @@ impl Race {
             let crossing = reached > laps && reached > racer.crossed;
             racer.crossed = racer.crossed.max(reached);
             let free = racer.ghost <= 0.0 || qualifying;
-            racer.trace.record(&self.corners, length, place.s, &racer.car, self.bent[(place.s.rem_euclid(length) / self.step) as usize % self.bent.len()], free && !grid && racer.service.is_none() && racer.finish.is_none());
+            racer.trace.record(&self.corners, length, place.s, &racer.car, self.bent[(place.s.rem_euclid(length) / self.step) as usize % self.bent.len()], free && !grid && racer.service.is_none() && racer.finish.is_none(), behind[k]);
             let now = self.clock - (racer.distance.rem_euclid(length) / racer.car.velocity.length().max(1.0)).min(TICK);
             if qualifying {
                 if let Some(began) = racer.began {

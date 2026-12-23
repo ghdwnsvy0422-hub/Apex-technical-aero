@@ -93,7 +93,7 @@ fn lifted(colour: [f32; 3]) -> [f32; 4] {
 
 const WHITE: [f32; 4] = [0.92, 0.93, 0.95, 1.0];
 const MUTED: [f32; 4] = [0.50, 0.53, 0.57, 1.0];
-const PANEL: [f32; 4] = [0.0016, 0.0016, 0.0016, 0.90];
+const PANEL: [f32; 4] = [0.0016, 0.0016, 0.0016, 0.97];
 const SIGNAL: [f32; 4] = [0.85, 0.07, 0.02, 1.0];
 const GREEN: [f32; 4] = [0.05, 0.62, 0.20, 1.0];
 const AMBER: [f32; 4] = [0.85, 0.42, 0.02, 1.0];
@@ -456,7 +456,7 @@ impl Hud {
         let middle = self.size.x * 0.5;
         let fit = |text: f32, height: f32| height * (w * 0.92 / text).min(1.0);
         self.rect(0.0, 0.0, self.size.x, self.size.y, [0.0, 0.0, 0.0, 0.45]);
-        self.rect(x, y, w, h, [0.004, 0.006, 0.010, 0.94]);
+        self.rect(x, y, w, h, [0.004, 0.006, 0.010, 0.985]);
         self.rect(x, y, w, 4.0 * u, SIGNAL);
         self.text(&format!("조작 장치 설정   {} / {}", prompt.step, prompt.steps), middle, y + 48.0 * u, 0, 26.0 * u, 0.5, MUTED);
         let height = fit(self.width(prompt.text, 1, 42.0 * u), 42.0 * u);
@@ -829,7 +829,7 @@ impl Hud {
         let over = tall * LEAN;
         self.poly(&[Vec2::new(middle.x - radius * 0.7 - wing + over, top), Vec2::new(middle.x, top), Vec2::new(middle.x, top + tall), Vec2::new(middle.x - radius * 0.7 - wing, top + tall)], PANEL);
         self.poly(&[Vec2::new(middle.x, top), Vec2::new(middle.x + radius * 0.7 + wing, top), Vec2::new(middle.x + radius * 0.7 + wing - over, top + tall), Vec2::new(middle.x, top + tall)], PANEL);
-        self.disc(middle, radius + 12.0 * u, [0.004, 0.006, 0.010, 0.94]);
+        self.disc(middle, radius + 12.0 * u, [0.004, 0.006, 0.010, 0.985]);
         let (from, sweep, count) = (TAU * 0.375, TAU * 0.75, 27);
         let share = ((car.rpm - 4000.0) / (MAX_RPM - 4000.0)).clamp(0.0, 1.0);
         let flash = lights(car.rpm) >= 1.0;
