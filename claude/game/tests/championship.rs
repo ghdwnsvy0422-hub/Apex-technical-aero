@@ -1,4 +1,4 @@
-use apex::championship::{Left, Championship, Terms, LENGTHS, POINTS, SHARES};
+use apex::championship::{Left, Championship, Round, Terms, LENGTHS, POINTS, SHARES};
 use apex::course::BUNDLED;
 use apex::game::Game;
 use apex::menu::{Act, Item, Menu, Mode, Page, Press, Settings};
@@ -321,4 +321,33 @@ fn the_rivals_stay_the_same_when_the_player_changes_seats() {
     season.sit(5, 0);
     let rivals = |season: &Championship| line_up(season).into_iter().filter(|seat| *seat != season.own()).collect::<Vec<_>>();
     assert_eq!(rivals(&season), first.iter().copied().filter(|seat| *seat != 5).map(|seat| if seat == 10 { 5 } else { seat }).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_damaged_season_is_put_aside_instead_of_stopping_the_game() {
+    let good = Championship::new(3, 1, 18, 5, Terms::default());
+    let damage: [fn(&mut Championship); 7] = [
+        |season| season.team = 11,
+        |season| season.driver = 2,
+        |season| season.cars = 90,
+        |season| season.circuits[0] = "somewhere".into(),
+        |season| season.circuits.clear(),
+        |season| season.rounds = vec![Round { order: vec![40, 7], finished: 2 }],
+        |season| season.rounds = vec![Round { order: vec![7], finished: 1 }; 6],
+    ];
+    let load = |season: &Championship, k: usize| {
+        let folder = std::env::temp_dir().join(format!("apex_hurt_{}_{k}", std::process::id()));
+        let store = Store::at(folder.clone());
+        Profile { championship: Some(season.clone()), races: 4, ..Default::default() }.save(&store).unwrap();
+        let profile = Profile::load(&store);
+        let copied = folder.join("profile.json.broken").exists();
+        std::fs::remove_dir_all(folder).unwrap();
+        (profile.championship, profile.races, copied)
+    };
+    assert_eq!(load(&good, 99), (Some(good.clone()), 4, false));
+    for (k, spoil) in damage.into_iter().enumerate() {
+        let mut season = good.clone();
+        spoil(&mut season);
+        assert_eq!(load(&season, k), (None, 4, true), "damage {k}");
+    }
 }

@@ -64,6 +64,19 @@ impl Championship {
         Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), tried: 0, underway: Vec::new(), paid: false }
     }
 
+    pub fn is_sound(&self, teams: usize) -> bool {
+        let known = |circuit: &String| BUNDLED.iter().any(|(id, _)| id == circuit);
+        let seats = teams * 2;
+        self.team < teams
+            && self.driver < 2
+            && (2..=seats).contains(&self.cars)
+            && self.terms.level.is_finite()
+            && !self.circuits.is_empty()
+            && self.circuits.iter().all(known)
+            && self.rounds.len() <= self.circuits.len()
+            && self.rounds.iter().flat_map(|round| &round.order).chain(&self.underway).all(|seat| *seat < seats)
+    }
+
     pub fn own(&self) -> usize {
         self.team * 2 + self.driver
     }

@@ -221,7 +221,6 @@ pub fn settle(folder: &Path) {
     if folder.join(TRIAL).exists() {
         let _ = fs::remove_file(folder.join(TRIAL));
         let _ = fs::remove_dir_all(folder.join(OLD));
-        let _ = fs::remove_dir_all(folder.join(FRESH));
     }
 }
 

@@ -72,12 +72,16 @@ impl Store {
         })
     }
 
+    pub fn copy_aside(&self, name: &str) {
+        let _ = fs::copy(self.folder.join(name), self.folder.join(format!("{name}.broken")));
+    }
+
     pub fn mended<T: DeserializeOwned + Default + Serialize>(&self, name: &str) -> Result<Option<T>, String> {
         let Some(Value::Object(known)) = self.load::<Value>(name)? else { return Ok(None) };
         if let Ok(whole) = serde_json::from_value(Value::Object(known.clone())) {
             return Ok(Some(whole));
         }
-        let _ = fs::copy(self.folder.join(name), self.folder.join(format!("{name}.broken")));
+        self.copy_aside(name);
         let mut sound = serde_json::to_value(T::default()).map_err(|error| error.to_string())?;
         for (key, value) in known {
             let before = sound[&key].take();

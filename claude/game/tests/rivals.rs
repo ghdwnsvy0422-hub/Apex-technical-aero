@@ -1,5 +1,6 @@
 use glam::{Quat, Vec3};
 use apex::driver::{autopilot, LapTimer};
+use apex::race::{Phase, Race};
 use apex::rival::{Near, Pace, Rival, HARDEST};
 use apex::sim::{Car, Controls, TICK};
 use apex::track::Track;
@@ -212,6 +213,45 @@ fn a_car_sliding_exactly_sideways_still_gets_usable_controls() {
             car.velocity = right * side;
             let given = autopilot(&car, &track);
             assert!([given.steer, given.throttle, given.brake].iter().all(|value| value.is_finite()), "turn {k}: {} {} {}", given.steer, given.throttle, given.brake);
+        }
+    }
+}
+
+#[test]
+fn a_rival_beside_the_road_comes_back_even_past_a_train_of_cars() {
+    for id in ["suzuka", "miami"] {
+        let track = Track::named(id).unwrap();
+        let mut fresh = Race::new(&track, 8, None, 60.0, 3, 7);
+        fresh.skip();
+        while fresh.phase() == Phase::Grid {
+            fresh.clock += 1.0;
+        }
+        let spots = (1..(track.length / 460.0) as usize).flat_map(|k| [-1.0, 1.0].map(|side| (k as f32 * 460.0, side)));
+        for (s, side) in spots {
+            let d = side * (track.half_width + 1.4).min(track.at(s).barrier[(side > 0.0) as usize] - 1.2);
+            if d.abs() < track.half_width + 0.6 {
+                continue;
+            }
+            let mut race = Race::new(&track, 8, None, 60.0, 3, 7);
+            race.skip();
+            race.clock = fresh.clock + 15.0;
+            let speed = (track.at(s).speed * 0.85).clamp(20.0, 70.0);
+            for (k, racer) in race.racers.iter_mut().enumerate() {
+                let (s, d) = if k == 0 { (s, d) } else { (s - 66.0 + 14.0 * k as f32, track.at(s).line * 0.6) };
+                racer.put(&track, s, d);
+                racer.car.roll(speed);
+                (racer.s, racer.d, racer.distance) = (s, d, s);
+                racer.plan.clear();
+            }
+            let (mut out, mut hit) = (0.0, 0.0f32);
+            for _ in 0..(14.0 / TICK) as usize {
+                race.step(&track, Controls::default());
+                let racer = &race.racers[0];
+                out += if racer.d.abs() > track.half_width + 0.5 { TICK } else { 0.0 };
+                hit = hit.max(racer.car.impact);
+            }
+            assert!(out < 8.0, "{id}: {out:.1} s beside the road from {s:.0} m, side {side}");
+            assert!(hit < 12.0, "{id}: came back into a car at {hit:.1} m/s from {s:.0} m");
         }
     }
 }

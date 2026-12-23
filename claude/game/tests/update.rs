@@ -141,3 +141,17 @@ fn a_file_that_is_held_for_a_moment_does_not_rule_a_version_out() {
     assert_eq!(update::begin(&folder), Begin::Again);
     assert_eq!((text(&folder, "Apex.exe"), text(&folder, "assets/more/dusk.hdr")), ("new game".into(), "dusk".into()));
 }
+
+#[test]
+fn a_version_fetched_while_the_last_one_proves_itself_is_kept() {
+    let folder = home("chained");
+    install(&folder, 1, &[("Apex.exe", b"one")]);
+    let (second, feed) = publish(2, &[("Apex.exe", b"two", true)]);
+    update::fetch(&folder, &second, &reach(&feed), &mut |_| ()).unwrap();
+    assert_eq!((update::begin(&folder), update::begin(&folder)), (Begin::Again, Begin::Prove));
+    let (third, feed) = publish(3, &[("Apex.exe", b"three", true)]);
+    assert_eq!(update::fetch(&folder, &third, &reach(&feed), &mut |_| ()), Ok(true));
+    update::settle(&folder);
+    assert_eq!(update::begin(&folder), Begin::Again);
+    assert_eq!((text(&folder, "Apex.exe"), Parts::of(&folder).unwrap().number), ("three".into(), 3));
+}

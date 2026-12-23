@@ -1,8 +1,10 @@
+use apex::assist::Aids;
 use apex::course::BUNDLED;
+use apex::game::Game;
 use apex::pits::{self, STALLS};
 use apex::race::{Phase, Race};
 use apex::rival::Ladder;
-use apex::sim::{Car, Controls, TICK};
+use apex::sim::{Car, Controls, Device, TICK};
 use apex::track::{Surface, Track};
 use apex::tyres::Compound;
 
@@ -309,4 +311,28 @@ fn a_car_waiting_for_its_box_does_not_trap_the_car_in_front_of_it() {
     }
     assert!(race.racers.iter().any(|racer| racer.stops > 0));
     assert!(worst < 6.0, "{worst}");
+}
+
+#[test]
+fn a_helped_player_never_stays_stuck_at_the_pit_entry() {
+    let mut game = Game::on(Track::named("singapore").unwrap(), None);
+    game.level = 60.0;
+    game.set_aids(Aids::all());
+    game.begin(22, 60.0, 3, 7, false);
+    game.proceed();
+    let held = Controls { throttle: 1.0, device: Device::Keys, ..Default::default() };
+    let (mut still, mut longest) = (0, 0);
+    for _ in 0..60 * 60 * 12 {
+        game.advance(held, 1.0 / 60.0);
+        let race = game.race.as_ref().unwrap();
+        let own = &race.racers[race.player.unwrap()];
+        if own.finish.is_some() || race.phase() == Phase::Over {
+            break;
+        }
+        still = if race.green() > 8.0 && own.service.is_none() && own.car.velocity.length() < 1.0 { still + 1 } else { 0 };
+        longest = longest.max(still);
+        assert!(longest < 60 * 40, "stood still for 40 s at {:.0} m, {:.1} m aside", own.s, own.d);
+    }
+    let race = game.race.as_ref().unwrap();
+    assert!(race.racers[race.player.unwrap()].finish.is_some());
 }

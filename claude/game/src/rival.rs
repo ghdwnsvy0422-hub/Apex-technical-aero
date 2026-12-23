@@ -19,6 +19,7 @@ const APART: f32 = 2.35;
 const OUTSIDE: f32 = 0.5;
 const COMING: f32 = 0.6;
 const GENTLY: f32 = 0.3;
+const WAITING: (f32, f32) = (1.5, 4.0);
 const ENOUGH: f32 = 2.3;
 const ROOM: f32 = 1.3;
 const TIGHTEST: f32 = 0.6;
@@ -358,12 +359,13 @@ pub struct Rival {
     lessons: Vec<f32>,
     wide: bool,
     slipped: f32,
+    waited: f32,
     turning: bool,
 }
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, burning: false, thrift: THRIFT.0 + THRIFT.1 * (seed.wrapping_mul(2_654_435_761) >> 24) as f32 / 256.0, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, turning: false }
+        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, burning: false, thrift: THRIFT.0 + THRIFT.1 * (seed.wrapping_mul(2_654_435_761) >> 24) as f32 / 256.0, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false }
     }
 
     pub fn aim_for(&mut self, difficulty: f32) {
@@ -408,9 +410,11 @@ impl Rival {
         let outside = located.d.abs() > track.half_width + OUTSIDE && speed > REJOINING;
         let mut controls = if outside {
             let busy = near.iter().enumerate().any(|(k, other)| k != me && other.d.abs() < track.half_width + WIDTH && (-speed * COMING..LENGTH * 2.0).contains(&((other.s - located.s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5)));
-            let back = if busy { 0.0 } else { GENTLY };
+            self.waited += TICK;
+            let back = if busy { GENTLY * smoothstep(WAITING.0, WAITING.1, self.waited) } else { GENTLY };
             steer_towards(car, track, &located, 0.0, |s| located.d + (track.at(s).line - located.d) * back)
         } else {
+            self.waited = 0.0;
             steer_along(car, track, &located, self.shift)
         };
         self.burning = if self.burning { car.charge > SPENT } else { car.charge > self.thrift };

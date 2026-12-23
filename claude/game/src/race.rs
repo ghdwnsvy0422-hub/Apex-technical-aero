@@ -520,7 +520,7 @@ impl Race {
         self.racers
             .iter()
             .enumerate()
-            .filter(|(k, other)| Some(*k) != self.player && !other.retired && other.ghost <= 0.0)
+            .filter(|(k, other)| Some(*k) != self.player && !other.retired && other.ghost <= 0.0 && (other.distance - own.distance).abs() < track.length * LAPPED)
             .map(|(_, other)| ((other.s - own.s).rem_euclid(track.length), other))
             .filter(|(gap, other)| {
                 let other_speed = other.car.velocity.length();
@@ -978,7 +978,7 @@ impl Race {
             let usual = if free && moved < LEAP { moved.max(0.0) / self.ladder.fastest(place.s).max(1.0) } else { 0.0 };
             let along = if racer.car.backing() { 0.0 } else { racer.car.velocity.dot(sample.tangent) };
             let turned = racer.conduct.advance(outside, racer.car.velocity.length(), along, usual);
-            let helped = racer.rival.is_some() || Some(k) == self.player && self.usher.is_some() && racer.car.controls.throttle > 0.3;
+            let helped = racer.rival.is_some() || Some(k) == self.player && self.usher.is_some() && racer.car.controls.throttle > if racer.pitting { 0.05 } else { 0.3 };
             racer.slow = if grid || racer.broken || !helped || racer.service.is_some() || racer.car.velocity.length() > 3.0 { 0.0 } else { racer.slow + TICK };
             if turned || racer.car.needs_rescue() || racer.slow > STUCK_SECONDS * if racer.pitting { 2.5 } else { 1.0 } {
                 racer.put(track, racer.s, track.at(racer.s).line);

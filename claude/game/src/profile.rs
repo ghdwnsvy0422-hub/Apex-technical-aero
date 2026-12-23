@@ -8,6 +8,7 @@ use crate::rival::{Course, HARDEST};
 use crate::setup::{step, Setup, Step};
 use crate::shop::Wallet;
 use crate::store::Store;
+use crate::teams::Season;
 use crate::tyres::Compound;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -163,7 +164,16 @@ impl Summary {
 impl Profile {
     pub fn load(store: &Store) -> Profile {
         match store.mended(FILE) {
-            Ok(known) => known.unwrap_or_default(),
+            Ok(known) => {
+                let mut known: Profile = known.unwrap_or_default();
+                let teams = Season::load().map_or(0, |season| season.teams.len());
+                if known.championship.as_ref().is_some_and(|season| teams > 0 && !season.is_sound(teams)) {
+                    eprintln!("시즌 기록이 손상되어 따로 두고 새로 시작합니다");
+                    store.copy_aside(FILE);
+                    known.championship = None;
+                }
+                known
+            }
             Err(error) => {
                 eprintln!("기록을 읽을 수 없어 새로 시작합니다: {error}");
                 Profile { unread: store.folder().join(FILE).exists(), ..Default::default() }
