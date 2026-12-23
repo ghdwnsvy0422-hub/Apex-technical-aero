@@ -243,7 +243,7 @@ impl Pose {
     }
 
     pub fn working(pick: f32) -> Pose {
-        Pose::of(&["stand", "listen", "wait", "talk", "notes"], pick)
+        Pose::of(&["stand", "wait", "stand", "wait"], pick)
     }
 
     pub fn busy(pick: f32) -> Pose {

@@ -201,6 +201,22 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
           let outer = smoothstep(0.150, 0.154, abs(rest.z)) * leg;
           let cuff = band(abs(rest.z), 0.33, 0.365, 0.002) * arm;
           dye = mix(dye, ink, clamp(max(cuff, select(0.0, outer, suit)), 0.0, 1.0));
+          let fine = max(fwidth(rest.y), 0.0004);
+          let side = abs(rest.z);
+          let trunk = step(-0.82, rest.y) * (1.0 - arm);
+          let dark = vec3f(0.020, 0.021, 0.025);
+          if (!suit) {
+            let slope = side - 0.128 - smoothstep(-0.62, -0.30, rest.y) * 0.030;
+            let panel = smoothstep(-fine, fine, slope) * trunk * step(rest.y, -0.27);
+            let piping = band(slope, -0.0045, 0.0, fine) * trunk * step(rest.y, -0.27);
+            dye = mix(mix(dye, dark, panel), ink, piping);
+            let collar = smoothstep(-0.236 - fine, -0.236 + fine, rest.y - side * 0.16) * step(side, 0.105);
+            let opening = band(side, 0.0085, 0.0100, fine) * step(-0.385, rest.y) * step(in.rest.w, 0.0);
+            let button = (1.0 - smoothstep(0.0036, 0.0036 + fine, length(vec2f(side, (fract(rest.y / 0.042) - 0.5) * 0.042)))) * step(-0.375, rest.y) * step(in.rest.w, 0.0);
+            dye = mix(dye, dark, collar);
+            dye = mix(dye * (1.0 - opening * 0.55), vec3f(0.55), button * (1.0 - collar) * 0.4);
+          }
+          dye *= mix(0.62, 1.10, creases(vec3f(rest.z, rest.y * 0.5, rest.y * 0.8 + in.look.x) * 0.75));
         }
         if (cloth.team < 0.0 && in.rest.w < 0.0) {
           let torso = vec2f(-rest.z / 0.19, (rest.y + 0.80) / 0.60);
