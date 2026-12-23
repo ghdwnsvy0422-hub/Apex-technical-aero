@@ -114,7 +114,7 @@ def pack(folder, target):
 def squeeze(folder, target):
     fresh = target.with_suffix(".new")
     fresh.unlink(missing_ok=True)
-    run("7z", "a", "-t7z", "-m0=lzma2", "-mx=5", "-mmt=3", "-bso0", "-bsp0", str(fresh), str(folder))
+    run("7z", "a", "-t7z", "-m0=lzma2", "-mx=5", "-mmt=4", "-bso0", "-bsp0", str(fresh), str(folder))
     fresh.replace(target)
     print(f"{target}: {target.stat().st_size / 1e6:.1f} MB")
 
