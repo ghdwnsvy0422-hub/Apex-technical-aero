@@ -60,7 +60,7 @@ fn repairs(uv: vec2f, pw: vec2f) -> Repair {
   let cell = floor(uv.y / cell_length);
   for (var k = 0.0; k < 2.0; k += 1.0) {
     let pick = hash22(vec2f(cell * 7.0 + k, 11.0 + k * 5.0));
-    if (pick.x > 0.20) { continue; }
+    if (pick.x > select(0.24, 0.46, frame.marks.w > 0.5)) { continue; }
     let size = hash22(vec2f(cell + 31.0, k + 3.0));
     let long = mix(2.5, 19.0, size.x * size.x);
     let wide = mix(0.9, 3.7, size.y);
@@ -70,7 +70,7 @@ fn repairs(uv: vec2f, pw: vec2f) -> Repair {
     let edge = max(far.x, far.y);
     let soft = max(pw.x, pw.y);
     let inside = 1.0 - smoothstep(-soft, soft, edge);
-    let tone = mix(0.62, 1.22, hash21(vec2f(cell, k + 9.0)));
+    let tone = mix(0.52, 1.20, hash21(vec2f(cell, k + 9.0)));
     out.shade = mix(out.shade, tone, inside);
     out.fresh = max(out.fresh, inside);
     out.seal = max(out.seal, (1.0 - smoothstep(0.022, 0.034 + soft, abs(edge))) * 0.04 / (0.04 + soft));
@@ -90,7 +90,7 @@ fn cracks(uv: vec2f, pw: vec2f) -> vec2f {
   let off = abs(uv.x - (id.x + mix(0.3, 0.7, place.x)) * strip - wander);
   let ends = smoothstep(0.04, 0.10, along - place.y * 0.4) * (1.0 - smoothstep(0.0, 0.10, along - place.y * 0.4 - mix(0.2, 0.5, pick.y)));
   let width = 0.026 + 0.016 * noise(uv * vec2f(1.0, 3.0));
-  let sealed = (1.0 - smoothstep(width, width + 0.010 + pw.x, off)) * width / (width + pw.x) * step(pick.x, 0.10) * smoothstep(0.0, 0.3, ends);
+  let sealed = (1.0 - smoothstep(width, width + 0.010 + pw.x, off)) * width / (width + pw.x) * step(pick.x, select(0.14, 0.34, frame.marks.w > 0.5)) * smoothstep(0.0, 0.3, ends);
   let gap = 11.0;
   let line = floor(uv.y / gap);
   let chance = hash22(vec2f(line, 83.0));
@@ -185,8 +185,10 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   let lane_tone = hash21(vec2f(paver, floor(uv.y / 260.0) + 50.0));
   let fix = repairs(uv, pw);
 
-  var base = mix(0.064, 0.094, old) * mix(0.90, 1.10, lane_tone) * fix.shade;
-  base *= mix(1.0, wide, 0.85) * mix(1.0, middle, 0.55);
+  var base = mix(0.056, 0.083, old) * mix(0.88, 1.12, lane_tone) * fix.shade;
+  base *= pow(max(wide, 0.05), 1.35) * mix(1.0, middle, 0.85);
+  let blotch = noise(uv * vec2f(1.7, 0.6) + 11.0) * 0.6 + noise(uv * vec2f(4.3, 2.1) + 5.0) * 0.4;
+  base *= mix(1.0, mix(0.80, 1.20, blotch), 1.0 - smoothstep(0.12, 0.60, soft));
   base *= mix(0.86, 1.14, layered_noise(vec2f(uv.x * 0.6, uv.y * 0.09)));
   var colour = vec3f(1.0, 0.978, 0.945) * base * clamp(mix(1.0, grain, 0.58 * near + 0.06), 0.50, 1.40);
   var fine = Chips(0.5, 0.3, vec2f(0.0));
@@ -200,7 +202,7 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   colour *= mix(1.0, pebble, fine_seen * 0.85) * mix(1.0, gravel, coarse_seen * 0.80);
   colour *= mix(vec3f(1.0), mix(vec3f(0.96, 0.99, 1.04), vec3f(1.06, 1.0, 0.93), hash21(vec2f(coarse.tone * 91.0, 3.0))), coarse_seen);
   let mottle = noise(uv * vec2f(11.0, 7.0)) * 0.5 + noise(uv * vec2f(27.0, 19.0)) * 0.5;
-  colour *= mix(1.0, mix(0.86, 1.14, mottle), (1.0 - smoothstep(0.03, 0.16, soft)) * 0.8);
+  colour *= mix(1.0, mix(0.76, 1.24, mottle), 1.0 - smoothstep(0.04, 0.20, soft));
   var rough = mix(0.78, 0.93, stone.colour.a);
   var relief = 0.62;
 
