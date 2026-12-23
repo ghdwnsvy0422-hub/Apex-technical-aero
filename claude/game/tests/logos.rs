@@ -83,7 +83,8 @@ fn no_logo_is_seen_from_behind() {
     }
     assert!(walls > 20, "{walls}");
     let world = apex::world::World::build(&track);
-    for vertex in world.props.iter().flat_map(|chunk| &chunk.vertices).filter(|v| shown(v).is_some()) {
+    let worn = |chunk: &apex::world::Chunk<Vertex>| chunk.vertices.iter().all(|v| matches!(v.material, m::PERSON | m::EMBLEM));
+    for vertex in world.props.iter().filter(|chunk| !worn(chunk)).flat_map(|chunk| &chunk.vertices).filter(|v| shown(v).is_some()) {
         let place = Vec3::from(vertex.pos);
         let road = track.samples.iter().map(|sample| sample.pos).min_by(|a, b| a.distance(place).total_cmp(&b.distance(place))).unwrap();
         let toward = ((road - place) * Vec3::new(1.0, 0.0, 1.0)).normalize();

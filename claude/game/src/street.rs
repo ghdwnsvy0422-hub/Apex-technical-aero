@@ -956,10 +956,20 @@ pub(crate) fn palm(mesh: &mut Mesh, random: &mut Random, foot: Vec2, ground: f32
     let lean = Vec2::from_angle(random.next() * std::f32::consts::TAU) * random.range(0.0, 0.7);
     let turns: Vec<[f32; 3]> = (0..34).map(|_| [random.next(), random.next(), random.next()]).collect();
     let trunk = |t: f32| up(foot + lean * t * t, ground - 0.3 + (tall + 0.3) * t);
-    for k in 0..4 {
-        let first = mesh.vertices.len();
-        mesh.rod(trunk(k as f32 / 4.0), trunk((k + 1) as f32 / 4.0), 0.27 - 0.022 * k as f32, 9, m::FROND);
-        mesh.vertices[first..].iter_mut().for_each(|v| v.uv[1] += 10.0 + k as f32 * tall / 4.0);
+    let girth = |t: f32| 0.235 - 0.055 * t + 0.11 * (1.0 - t / 0.10).max(0.0).powi(2) + 0.035 * ((t - 0.90) / 0.10).max(0.0);
+    let rings = [0.0, 0.03, 0.07, 0.12, 0.35, 0.62, 0.90, 1.0];
+    let base = mesh.vertices.len() as u32;
+    for t in rings {
+        for i in 0..=9 {
+            let around = Vec3::new((i as f32 / 9.0 * std::f32::consts::TAU).cos(), 0.0, (i as f32 / 9.0 * std::f32::consts::TAU).sin());
+            mesh.vertices.push(Vertex { pos: (trunk(t) + around * girth(t)).into(), normal: around.into(), uv: [i as f32 / 9.0, 10.0 + tall * t], material: m::FROND });
+        }
+    }
+    for k in 0..rings.len() as u32 - 1 {
+        for i in 0..9 {
+            let a = base + k * 10 + i;
+            mesh.indices.extend([a, a + 10, a + 1, a + 1, a + 10, a + 11]);
+        }
     }
     let head = trunk(1.0);
     for (i, [a, b, c]) in turns.iter().enumerate() {

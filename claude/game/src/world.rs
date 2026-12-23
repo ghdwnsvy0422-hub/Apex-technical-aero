@@ -7,6 +7,11 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
 const COVERED: f32 = 36.0;
+const RIM: f32 = 0.10;
+const RIM_REACH: f32 = 0.8;
+const PRESSES: usize = 3;
+const CLEARANCE: f32 = 0.02;
+const LEAST_HOLD: f32 = 0.01;
 const CHUNK_ROWS: usize = 50;
 
 pub struct Chunk<V> {
@@ -72,11 +77,59 @@ impl Random {
     }
 }
 
+pub struct Relief {
+    faces: Vec<[Vec3; 3]>,
+    cells: std::collections::HashMap<(i32, i32), Vec<u32>>,
+}
+
+const RELIEF_CELL: f32 = 12.0;
+
+impl Relief {
+    pub fn new(ground: &[Chunk<GroundVertex>]) -> Relief {
+        let mut relief = Relief { faces: Vec::new(), cells: Default::default() };
+        for chunk in ground {
+            for face in chunk.indices.chunks_exact(3) {
+                let corners = [face[0], face[1], face[2]].map(|k| Vec3::from(chunk.vertices[k as usize].pos));
+                let low = corners[0].min(corners[1]).min(corners[2]) / RELIEF_CELL;
+                let high = corners[0].max(corners[1]).max(corners[2]) / RELIEF_CELL;
+                if (high - low).max_element() > 3.0 {
+                    continue;
+                }
+                let index = relief.faces.len() as u32;
+                relief.faces.push(corners);
+                for x in low.x.floor() as i32..=high.x.floor() as i32 {
+                    for z in low.z.floor() as i32..=high.z.floor() as i32 {
+                        relief.cells.entry((x, z)).or_default().push(index);
+                    }
+                }
+            }
+        }
+        relief
+    }
+
+    pub fn lowest(&self, x: f32, z: f32, room: f32) -> Option<f32> {
+        [(0.0, 0.0), (room, 0.0), (-room, 0.0), (0.0, room), (0.0, -room)].into_iter().filter_map(|(east, south)| self.height(x + east, z + south)).reduce(f32::min)
+    }
+
+    pub fn height(&self, x: f32, z: f32) -> Option<f32> {
+        let at = Vec2::new(x, z);
+        let cell = ((x / RELIEF_CELL).floor() as i32, (z / RELIEF_CELL).floor() as i32);
+        let over = |face: &[Vec3; 3]| {
+            let [a, b, c] = face.map(|p| Vec2::new(p.x, p.z));
+            let whole = (b - a).perp_dot(c - a);
+            let (u, v) = ((at - a).perp_dot(c - a) / whole, (b - a).perp_dot(at - a) / whole);
+            (whole.abs() > 1e-6 && u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| face[0].y + (face[1].y - face[0].y) * u + (face[2].y - face[0].y) * v)
+        };
+        self.cells.get(&cell)?.iter().filter_map(|index| over(&self.faces[*index as usize])).reduce(f32::max)
+    }
+}
+
 impl World {
     pub fn build(track: &Track) -> World {
         let mut ground = road_strip(track);
-        ground.extend(if track.city.is_some() { crate::shore::ground(track) } else { terrain(track) });
-        let (mut props, mut lamps, footings, bays) = crate::props::build(track);
+        ground.extend(if track.city.is_some() { crate::shore::ground(track) } else { terrain(track, &ground) });
+        let relief = Relief::new(&ground);
+        let (mut props, mut lamps, footings, bays) = crate::props::build_on(track, Some(&relief));
         let mut berths = Vec::new();
         if let Some(city) = &track.city {
             let street = crate::street::build(track, city, &footings);
@@ -97,7 +150,7 @@ impl World {
             hall: crate::hall::build(track),
             berths,
             bays,
-            trees: if let Some(city) = &track.city { crate::street::trees(track, city) } else { trees(track) },
+            trees: if let Some(city) = &track.city { crate::street::trees(track, city) } else { trees(track, &relief) },
             grass: if track.street { Vec::new() } else { grass(track) },
         }
     }
@@ -227,7 +280,14 @@ pub fn ground_chunk(vertices: Vec<GroundVertex>, indices: Vec<u32>) -> Chunk<Gro
     Chunk { vertices, indices, bounds, from: 0.0, reach: f32::MAX }
 }
 
-fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
+fn faces(chunk: &Chunk<GroundVertex>) -> impl Iterator<Item = (Vec3, f32)> + '_ {
+    chunk.indices.chunks_exact(3).map(|face| {
+        let corners = [face[0], face[1], face[2]].map(|k| &chunk.vertices[k as usize]);
+        (corners.iter().map(|v| Vec3::from(v.pos)).sum::<Vec3>() / 3.0, corners[0].path[0].abs())
+    })
+}
+
+fn terrain(track: &Track, strips: &[Chunk<GroundVertex>]) -> Vec<Chunk<GroundVertex>> {
     let area = Bounds::around(track.samples.iter().map(|s| s.pos.as_ref()));
     let centre = (area.low + area.high) * 0.5;
     let cells = 360usize;
@@ -257,7 +317,7 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
                         height = height.min(floor - 0.04);
                     }
                     let shaded = smoothstep(0.44, 0.60, canopy(track, x, z)) * smoothstep(26.0, 60.0, distance);
-                    *cell = (Vec3::new(x, height, z), shaded, distance < COVERED || distance < STRIP - 1.0 && track.under_strip(x, z, 1.5));
+                    *cell = (Vec3::new(x, height, z), shaded, if track.street || track.near_crossing(x, z, 90.0) { distance < COVERED || distance < STRIP - 1.0 && track.under_strip(x, z, 1.5) } else { distance < STRIP && track.under_strip(x, z, 0.6) });
                 }
             });
         }
@@ -266,15 +326,49 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
         let around = (z.saturating_sub(1)..=(z + 1).min(cells)).flat_map(|z| (x.saturating_sub(1)..=(x + 1).min(cells)).map(move |x| (x, z)));
         around.map(|(x, z)| grid[z * side + x].0.y).fold(f32::MAX, f32::min)
     };
+    let inner = |k: usize| {
+        let (x, z) = (k % side, k / side);
+        (z.saturating_sub(1)..=(z + 1).min(cells)).all(|z| (x.saturating_sub(1)..=(x + 1).min(cells)).all(|x| grid[z * side + x].2))
+    };
     let sunk: Vec<f32> = (0..side * side)
         .map(|k| match grid[k] {
             (p, _, false) => p.y,
             (p, _, true) if track.street => p.y - 0.6,
+            (p, _, true) if !track.near_crossing(p.x, p.z, 90.0) && !inner(k) && !track.under_strip(p.x, p.z, 1.3 * (warp(k % side + 1) - warp(k % side))) => {
+                let gap = RIM_REACH * (warp(k % side + 1) - warp(k % side));
+                let around = [(0.0, 0.0), (gap, 0.0), (-gap, 0.0), (0.0, gap), (0.0, -gap), (gap, gap), (-gap, gap), (gap, -gap), (-gap, -gap)];
+                let floor = |(east, south): (f32, f32)| {
+                    let (x, z) = (p.x + east, p.z + south);
+                    let found = track.locate(x, z, None);
+                    let sample = track.interpolated(found.index, found.blend);
+                    let covered = found.d.abs() < sample.reach[(found.d > 0.0) as usize];
+                    covered.then(|| track.verge(&sample, found.d).min(track.terrain_height(x, z).0))
+                };
+                around.into_iter().filter_map(floor).fold(p.y, f32::min) - RIM
+            }
             _ => lowest(k % side, k / side) - 0.6,
         })
         .collect();
     for (cell, height) in grid.iter_mut().zip(sunk) {
         cell.0.y = height;
+    }
+    let places: Vec<f32> = (0..side).map(warp).collect();
+    let cell = |at: f32| places.partition_point(|place| *place <= at).clamp(1, cells) - 1;
+    for _ in 0..PRESSES {
+        for (p, _) in strips.iter().flat_map(faces).filter(|(p, d)| *d < STRIP && !track.street && !track.near_crossing(p.x, p.z, 110.0)) {
+            let (east, south) = (p.x - centre.x, p.z - centre.z);
+            let (x, z) = (cell(east), cell(south));
+            let (u, v) = ((east - places[x]) / (places[x + 1] - places[x]), (south - places[z]) / (places[z + 1] - places[z]));
+            let a = z * side + x;
+            let corners = if u + v <= 1.0 { [(a, 1.0 - u - v), (a + 1, u), (a + side, v)] } else { [(a + side + 1, u + v - 1.0), (a + 1, 1.0 - v), (a + side, 1.0 - u)] };
+            let over = corners.iter().map(|(k, share)| grid[*k].0.y * share).sum::<f32>() - p.y + CLEARANCE;
+            let held = corners.iter().filter(|(k, _)| grid[*k].2).map(|(_, share)| share * share).sum::<f32>();
+            if over > 0.0 && held > LEAST_HOLD {
+                for (k, share) in corners {
+                    grid[k].0.y -= if grid[k].2 { over * share / held } else { 0.0 };
+                }
+            }
+        }
     }
     let vertex = |x: usize, z: usize| {
         let at = |x: usize, z: usize| grid[z.min(cells) * side + x.min(cells)].0;
@@ -378,7 +472,7 @@ fn tree(place: [f32; 3], firs: f32, old: f32, random: &mut Random) -> Plant {
     planted(place, kind, size * (1.0 + 0.5 * old), random)
 }
 
-fn trees(track: &Track) -> Vec<PlantPatch> {
+fn trees(track: &Track, relief: &Relief) -> Vec<PlantPatch> {
     let mut random = Random::new(3);
     let mut plants = Vec::new();
     let area = Bounds::around(track.samples.iter().map(|s| s.pos.as_ref()));
@@ -444,6 +538,11 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
         };
         plants.push(planted([p.x, height - 0.08, p.z], kind, size, &mut random));
         bushes += 1;
+    }
+    for plant in &mut plants {
+        if let Some(height) = relief.lowest(plant.pos[0], plant.pos[2], 0.25) {
+            plant.pos[1] = plant.pos[1].min(height - 0.08);
+        }
     }
     patches(plants, 160.0, 14.0)
 }

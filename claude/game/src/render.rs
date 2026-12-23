@@ -805,7 +805,7 @@ fn draw_to(encoder: &mut CommandEncoder, target: &TextureView, pipeline: &Render
 
 fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout, time: &Time, title: &str, street: bool) -> Result<(Vec<TextureView>, Sky), String> {
     let mut surfaces = Vec::new();
-    let mut trees = (Err(String::new()), Err(String::new()));
+    let mut trees: Result<_, String> = Err(String::new());
     let (mut sky, mut logos) = (Err(String::new()), Err(String::new()));
     let packed = coat_packed(device);
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -816,7 +816,10 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
     std::thread::scope(|scope| {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(&work)).collect();
-        let tree_job = scope.spawn(|| (assets::atlas("trees"), assets::atlas("leaves")));
+        let tree_job = scope.spawn(|| {
+            let spans: Vec<f32> = serde_json::from_str(include_str!("../data/trees.json")).map_err(|error| error.to_string())?;
+            Ok((crate::plates::trees(&assets::tree_shapes()?, &spans)?, assets::atlas("leaves")?))
+        });
         let sky_job = scope.spawn(|| Sky::load(time, street));
         let logo_job = scope.spawn(crate::logos::sheet);
         surfaces = jobs.into_iter().flat_map(|job| job.join().unwrap()).collect();
@@ -838,7 +841,7 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
         write_coat(queue, &normals, layer, &made.normal);
     }
     let layered = |whole: &Texture| whole.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
-    let ((tree_colour, tree_normal), (leaf_colour, leaf_normal)) = (trees.0?, trees.1?);
+    let ((tree_colour, tree_normal), (leaf_colour, leaf_normal)) = trees?;
     let sky = sky?;
     let sky_map = texture(device, sky.width, sky.height, 1, 1, 1, TextureFormat::Rgb9e5Ufloat, usage);
     write_level(queue, &sky_map, 0, 0, sky.width, sky.height, 4, bytemuck::cast_slice(&sky.packed));

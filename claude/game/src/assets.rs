@@ -103,6 +103,10 @@ pub fn chain(base: Vec<u8>, width: u32, height: u32, limit: usize) -> Pixels {
     mip_chain(base, width, height, true, true, limit)
 }
 
+pub fn plain_chain(base: Vec<u8>, width: u32, height: u32, limit: usize) -> Pixels {
+    mip_chain(base, width, height, false, false, limit)
+}
+
 extern "C" {
     fn apex_surface_size(size: u32, levels: u32, packed: u32) -> u64;
     fn apex_surface(colour: *const u8, normal: *const u8, size: u32, levels: u32, packed: u32, colour_out: *mut u8, normal_out: *mut u8);

@@ -36,6 +36,7 @@ pub mod pads;
 pub mod pages;
 pub mod people;
 pub mod phantom;
+pub mod plates;
 pub mod pits;
 pub mod plugs;
 pub mod probe;

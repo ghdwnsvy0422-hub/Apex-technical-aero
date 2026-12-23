@@ -191,14 +191,16 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   var colour = vec3f(1.0, 0.978, 0.945) * base * clamp(mix(1.0, grain, 0.58 * near + 0.06), 0.50, 1.40);
   var fine = Chips(0.5, 0.3, vec2f(0.0));
   var coarse = fine;
-  if (soft < 0.016) { fine = chips(uv, 0.013, 5.0); }
-  if (soft < 0.050) { coarse = chips(uv + 0.37, 0.034, 9.0); }
-  let fine_seen = 1.0 - smoothstep(0.003, 0.016, soft);
-  let coarse_seen = 1.0 - smoothstep(0.010, 0.050, soft);
-  let pebble = mix(0.62, 1.05, smoothstep(0.02, 0.22, fine.gap)) * mix(0.72, 1.55, fine.tone * fine.tone);
-  let gravel = mix(0.80, 1.36, coarse.tone * coarse.tone * coarse.tone) * mix(0.86, 1.02, smoothstep(0.0, 0.14, coarse.gap));
+  if (soft < 0.011) { fine = chips(uv, 0.0095, 5.0); }
+  if (soft < 0.030) { coarse = chips(uv + 0.37, 0.021, 9.0); }
+  let fine_seen = 1.0 - smoothstep(0.002, 0.011, soft);
+  let coarse_seen = 1.0 - smoothstep(0.005, 0.030, soft);
+  let pebble = mix(0.74, 1.04, smoothstep(0.02, 0.22, fine.gap)) * mix(0.82, 1.32, fine.tone * fine.tone);
+  let gravel = mix(0.91, 1.20, coarse.tone * coarse.tone * coarse.tone) * mix(0.93, 1.01, smoothstep(0.0, 0.14, coarse.gap));
   colour *= mix(1.0, pebble, fine_seen * 0.85) * mix(1.0, gravel, coarse_seen * 0.80);
   colour *= mix(vec3f(1.0), mix(vec3f(0.96, 0.99, 1.04), vec3f(1.06, 1.0, 0.93), hash21(vec2f(coarse.tone * 91.0, 3.0))), coarse_seen);
+  let mottle = noise(uv * vec2f(11.0, 7.0)) * 0.5 + noise(uv * vec2f(27.0, 19.0)) * 0.5;
+  colour *= mix(1.0, mix(0.86, 1.14, mottle), (1.0 - smoothstep(0.03, 0.16, soft)) * 0.8);
   var rough = mix(0.78, 0.93, stone.colour.a);
   var relief = 0.62;
 
@@ -223,8 +225,8 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   relief = mix(relief, 0.7, paint);
 
   let rubbed = worn.x * mix(1.0, 0.80 + 0.35 * fine.tone, fine_seen);
-  let gripping = clamp(rubbed * 1.22 * mix(1.0, 0.70 + 0.4 * grain, near), 0.0, 1.0);
-  colour = mix(colour, vec3f(0.0135, 0.0132, 0.0138) * mix(1.0, grain, 0.45 * near), gripping * 0.93);
+  let gripping = clamp(rubbed * 1.10 * mix(1.0, 0.70 + 0.4 * grain, near), 0.0, 0.80) * (1.0 - paint * 0.72);
+  colour = mix(colour, vec3f(0.0170, 0.0166, 0.0170) * mix(1.0, grain, 0.45 * near), gripping * 0.80);
   rough = mix(rough, mix(0.47, 0.40, after_dark()), gripping * 0.85);
   relief *= 1.0 - gripping * 0.55;
 

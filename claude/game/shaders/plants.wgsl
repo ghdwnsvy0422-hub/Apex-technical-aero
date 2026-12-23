@@ -18,6 +18,9 @@ struct TreeOut {
 
 const TREE_SPAN = array<f32, 8>(SPANS);
 
+const FAR_SHADE: f32 = 0.42;
+const FAR_SUNNY: f32 = 0.90;
+
 fn place_tree(index: u32, plant: PlantIn, toward: vec3f) -> TreeOut {
   let corner = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0))[index];
   let flat_toward = normalize(vec3f(toward.x, 0.0, toward.z) + vec3f(1e-5, 0.0, 0.0));
@@ -75,14 +78,17 @@ fn tree_alpha(in: TreeOut) -> vec4f {
   let width = max(fwidth(texel.a), 0.08);
   let alpha = clamp((texel.a - 0.38) / width + 0.5, 0.0, 1.0) * in.fade;
   if (alpha < 0.05) { discard; }
-  let packed = textureSampleLevel(tree_normal, clamped, tree_uv(in.uv, in.view.x + step(0.5, in.view.y), in.look.x), 0.5).xyz * 2.0 - 1.0;
+  let relief = textureSampleLevel(tree_normal, clamped, tree_uv(in.uv, in.view.x + step(0.5, in.view.y), in.look.x), 0.5);
+  let packed = relief.xyz * 2.0 - 1.0;
   let forward = cross(in.right, vec3f(0.0, 1.0, 0.0));
   let bulge = vec3f((in.uv.x - 0.5) * 1.6, (0.55 - in.uv.y) * 1.2, 0.55);
-  let mixed = normalize(packed * 0.55 + bulge * 0.75);
+  let mixed = normalize(packed * 0.95 + bulge * 0.55);
   let n = normalize(in.right * mixed.x + vec3f(0.0, 1.0, 0.0) * mixed.y + forward * mixed.z);
-  let depth = smoothstep(0.0, 0.55, length(in.uv - vec2f(0.5, 0.45)));
-  let open = mix(0.50, 1.0, depth) * mix(1.0, 0.55, smoothstep(0.55, 1.0, in.uv.y));
-  let s = leaf_surface(texel.rgb * season(in.look), n, open);
+  let open = mix(0.70, 1.0, relief.a * relief.a);
+  let around = normalize(in.right * bulge.x * 1.5 + vec3f(0.0, 1.0, 0.0) * bulge.y * 1.3 + forward * 0.35);
+  let facet = normalize(in.right * packed.x + vec3f(0.0, 1.0, 0.0) * packed.y + forward * packed.z);
+  let sunward = smoothstep(-0.55, 0.75, dot(around, frame.sun_direction.xyz) + (dot(facet, frame.sun_direction.xyz) - 0.45) * 0.9);
+  let s = leaf_surface(mix(vec3f(grey(texel.rgb)), texel.rgb, 0.90) * season(in.look) * 1.22 * mix(FAR_SHADE, FAR_SUNNY, sunward), n, open);
   let ahead = in.world + frame.sun_direction.xyz * TREE_SPAN[u32(in.look.x)] * 0.42;
   let colour = haze(shade_from(s, in.world, ahead, in.clip.xy), in.world);
   return vec4f(colour, alpha);

@@ -11,12 +11,13 @@ use crate::world::{Chunk, Random};
 use crate::render::CarView;
 use crate::sim::Car;
 use glam::{Mat4, Vec2, Vec3};
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI};
 
 const GROUND_FLOOR: f32 = 4.6;
 const STOREY: f32 = 3.7;
 pub const CROWD_PLAIN: f32 = 34.0;
 const CROWD_CELL: f32 = 24.0;
+const STAFF_CLOSE: f32 = 13.0;
 pub const CROWD_REACH: f32 = 1100.0;
 const DROPPED: f32 = 1.2;
 const PARKED: f32 = 39.0;
@@ -33,6 +34,8 @@ struct Props<'a> {
     edge: Option<f32>,
     footings: Vec<Berth>,
     bays: Vec<CarView>,
+    relief: Option<&'a crate::world::Relief>,
+    staff: Vec<[Mesh; 3]>,
 }
 
 impl Props<'_> {
@@ -475,14 +478,24 @@ impl Props<'_> {
             mesh.block(frame, b(x - 0.09, boom + 0.02, -1.15), b(x + 0.09, boom + 0.16, 1.15), m::DARK);
         }
         for (x, z) in [(-6.2, -1.05), (-6.2, 1.05), (-2.4, -1.05), (-2.4, 1.05)] {
+            let stowed = x < -4.0;
+            let gun = if stowed { b(x + 0.10, boom - 0.34, z) } else { b(x, 1.62, z) };
+            let hang = if stowed { b(x + 0.20, boom - 0.30, z) } else { gun + b(0.02, 0.05, 0.0) };
+            let slack = if stowed { 1.05 } else { 0.16 };
+            let from = b(x - 0.05, boom + 0.02, z);
             let turn = |k: usize| {
-                let (s, c) = (k as f32 * 1.4).sin_cos();
-                frame.at(b(x + c * 0.05, boom + 0.02 - k as f32 * 0.062, z + s * 0.05))
+                let t = k as f32 / 16.0;
+                let dip = (t * std::f32::consts::PI).sin();
+                let aside = if stowed { b(0.0, -slack * dip, 0.10 * dip) } else { b(0.0, 0.0, slack * (t * std::f32::consts::TAU).sin()) };
+                frame.at(from.lerp(hang, t) + aside)
             };
-            for k in 0..22 {
-                mesh.rod(turn(k), turn(k + 1), 0.011, 4, m::DARK);
+            for k in 0..16 {
+                mesh.rod(turn(k), turn(k + 1), 0.010, 5, m::DARK);
             }
-            Kit { mesh: &mut *mesh, frame, team: team as f32 }.wheel_gun(frame, b(x, 1.62, z));
+            if stowed {
+                mesh.rod(frame.at(b(x + 0.10, boom + 0.02, z)), frame.at(b(x + 0.10, boom - 0.30, z)), 0.008, 5, m::STEEL);
+            }
+            Kit { mesh: &mut *mesh, frame, team: team as f32 }.wheel_gun(frame, gun);
         }
         let mut kit = Kit { mesh, frame, team: team as f32 };
         match slot {
@@ -492,13 +505,19 @@ impl Props<'_> {
             _ => kit.tyre_trolley(kit.at(b(1.7, 0.03, half - 1.45), -1.45), 0.0),
         }
         kit.extinguisher(kit.at(b(0.75, 0.03, half - 0.78), 0.0));
-        let mesh = self.bucket(s);
+        let mut staff: [Mesh; 3] = Default::default();
         for (k, [x, z, tone, turn]) in crew.into_iter().enumerate() {
-            let beside = (z - 0.5).signum() * (1.35 + 0.35 * z) - 0.1;
-            let at = if k == 3 { b(-0.3 - x * 0.9, 0.0, (z - 0.5) * 5.0) } else { b(1.2 + x * 6.0, 0.03, if slot % 2 == 1 { beside } else { (z - 0.42) * 4.0 }) };
-            let turn = if slot % 2 == 1 && k != 3 { beside.signum() * -FRAC_PI_2 + (turn - 0.5) * 0.9 } else { turn * std::f32::consts::TAU };
-            bystander(mesh, turned(frame, at, turn), Vec2::new(6.0 + tone * 0.9, team as f32), tone);
+            let bench = open + 1.02;
+            let posts = match slot % 2 {
+                1 => [(3.05, 1.42, FRAC_PI_2), (5.75, 1.50, FRAC_PI_2), (4.6, bench, FRAC_PI_2)],
+                _ if slot == 2 => [(3.4, bench, FRAC_PI_2), (5.6, bench, FRAC_PI_2), (6.2, 0.6, PI)],
+                _ => [(5.0, bench, FRAC_PI_2), (6.4, bench, FRAC_PI_2), (4.9, 0.9, 0.0)],
+            };
+            let at = if k == 3 { b(-0.55 - x * 0.5, 0.0, 0.9 + z * 1.1) } else { b(posts[k].0 + (x - 0.5) * 0.4, 0.03, posts[k].1 + (z - 0.5) * 0.12) };
+            let turn = if k == 3 { (turn - 0.5) * 1.2 } else { posts[k].2 + (turn - 0.5) * 0.5 };
+            mechanic(&mut staff, turned(frame, at, turn), Vec2::new(6.0 + tone * 0.9, team as f32), tone);
         }
+        self.staff.push(staff);
         if slot % 2 == 1 {
             let place = Mat4::from_cols((-frame.back).extend(0.0), Vec3::Y.extend(0.0), frame.right.extend(0.0), frame.at(b(4.25, low, -0.09)).extend(1.0));
             let car = Car::on_grid(self.track, 0.0, 0.0);
@@ -867,7 +886,10 @@ impl Props<'_> {
                 let crowd = (value_noise(s * 0.021, side as f32 * 9.0) * 14.0) as usize;
                 for _ in 0..crowd {
                     let (back, along) = (7.0 + self.random.next().powi(2) * 9.0, s + self.random.next() * 9.0);
-                    let (p, sample) = self.wall_point(along, side, back);
+                    let (mut p, sample) = self.wall_point(along, side, back);
+                    if let Some(height) = self.relief.and_then(|relief| relief.lowest(p.x, p.z, 0.18)) {
+                        p.y = height;
+                    }
                     let spot = Vec2::new(p.x, p.z);
                     let dry = track.city.as_ref().is_none_or(|city| city.sea(p.x, p.z) < -0.7 && city.clear(spot, 0.4));
                     if !track.off_road(p.x, p.z, 1.0) || !dry || track.scene.as_ref().is_some_and(|scene| !scene.free(spot, 0.4)) {
@@ -1178,6 +1200,14 @@ pub(crate) fn toned(mesh: &mut Mesh, first: usize, uv: [f32; 2]) {
     mesh.vertices[first..].iter_mut().for_each(|v| v.uv = uv);
 }
 
+fn mechanic([close, plain, far]: &mut [Mesh; 3], frame: Frame, uv: Vec2, pose: f32) {
+    let who = Who::dressed(uv);
+    let pose = Pose::working((pose * 1.37 + uv.x * 3.1).fract());
+    figure(close, frame, &who.close(), &pose);
+    figure(plain, frame, &who, &pose);
+    distant(far, frame, &who, false);
+}
+
 fn bystander(mesh: &mut Mesh, frame: Frame, uv: Vec2, pose: f32) {
     let who = Who::dressed(uv);
     let pick = (pose * 1.37 + uv.x * 3.1).fract();
@@ -1234,6 +1264,10 @@ fn gathered(mesh: &Mesh) -> Vec<Vec<u32>> {
 }
 
 pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<Berth>, Vec<CarView>) {
+    build_on(track, None)
+}
+
+pub fn build_on(track: &Track, relief: Option<&crate::world::Relief>) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<Berth>, Vec<CarView>) {
     let mut props = Props {
         track,
         meshes: vec![Mesh::default(); (track.length / 60.0) as usize],
@@ -1241,6 +1275,8 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<
         edge: None,
         footings: Vec::new(),
         bays: Vec::new(),
+        relief,
+        staff: Vec::new(),
     };
     props.barriers();
     props.pit_lane();
@@ -1261,7 +1297,7 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<
     props.oasis();
     let lamps = props.floodlights();
     props.meshes.extend(crate::overpass::build(track));
-    let chunks = props
+    let mut chunks: Vec<Chunk<crate::mesh::Vertex>> = props
         .meshes
         .into_iter()
         .filter(|mesh| !mesh.indices.is_empty())
@@ -1282,6 +1318,12 @@ pub fn build(track: &Track) -> (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<
         })
         .filter(|chunk| !chunk.indices.is_empty())
         .collect();
+    for staff in &props.staff {
+        let bounds = Bounds::around(staff.iter().flat_map(|mesh| &mesh.vertices).map(|v| &v.pos));
+        for (mesh, span) in staff.iter().zip([0.0..STAFF_CLOSE, STAFF_CLOSE..CROWD_PLAIN, CROWD_PLAIN..CROWD_REACH]) {
+            chunks.push(Chunk { vertices: mesh.vertices.clone(), indices: mesh.indices.clone(), bounds, from: span.start, reach: span.end });
+        }
+    }
     (chunks, lamps, props.footings, props.bays)
 }
 

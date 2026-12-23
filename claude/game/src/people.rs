@@ -24,6 +24,9 @@ enum Part {
     Visor,
     Eye,
     Lip,
+    Face,
+    Print,
+    Banner,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -527,7 +530,10 @@ fn head(mesh: &mut Mesh, frame: Frame, who: &Who, pose: &Pose, neck: Vec3, spine
     if who.fine {
         Skull { middle, crown, face, side, odd: who.tone }.draw(mesh, frame, who);
     } else {
+        let first = mesh.vertices.len();
         loft(mesh, frame, &skull, who.sides(10).max(4), who.uv(Part::Skin));
+        let depth = if who.crew.is_some() { (who.tone * 23.7).fract() } else { who.shade };
+        Chart { middle, face, side, up: crown, wide: 0.075, low: -0.262, high: 0.194 }.draw(mesh, first, frame, Part::Face, step(depth));
     }
     if !who.fine && (who.shade > 0.55 || who.crew.is_some() && who.tone > 0.5) {
         let glasses = [slice(0.0, 0.012, 0.0, 0.0), slice(0.0, 0.012, 0.092, 0.072), slice(0.028, 0.012, 0.093, 0.073), slice(0.029, 0.012, 0.0, 0.0)];
@@ -613,6 +619,33 @@ fn gesture(pick: usize, side: f32, loose: f32) -> (Vec3, Vec3) {
     }
 }
 
+struct Chart {
+    middle: Vec3,
+    face: Vec3,
+    side: Vec3,
+    up: Vec3,
+    wide: f32,
+    low: f32,
+    high: f32,
+}
+
+impl Chart {
+    fn draw(&self, mesh: &mut Mesh, first: usize, frame: Frame, part: Part, pick: f32) {
+        for vertex in &mut mesh.vertices[first..] {
+            let from = Vec3::from(vertex.pos) - frame.origin;
+            let p = Vec3::new(from.dot(frame.right), from.y, from.dot(frame.back)) - self.middle;
+            let across = (p.dot(self.side) / self.wide).clamp(-1.0, 1.0);
+            let level = ((p.dot(self.up) - self.low) / (self.high - self.low)).clamp(0.0, 1.0);
+            let level = if p.dot(self.face) < -0.002 { 0.0 } else { level };
+            vertex.uv = [PUBLIC + part as u32 as f32 * 2.0 + 0.05 + (across * 0.5 + 0.5) * 1.8, pick.floor() + 0.04 + level * 0.90];
+        }
+    }
+}
+
+fn step(value: f32) -> f32 {
+    (value.clamp(0.0, 0.99) * 16.0).floor()
+}
+
 fn bone(mesh: &mut Mesh, frame: Frame, points: &[(Vec3, f32)], sides: u32, uv: Vec2) {
     let last = points.len() - 1;
     let rings: Vec<Ring> = (0..=last)
@@ -627,6 +660,9 @@ fn bone(mesh: &mut Mesh, frame: Frame, points: &[(Vec3, f32)], sides: u32, uv: V
 
 pub fn fan(mesh: &mut Mesh, frame: Frame, who: &Who, pose: f32, front: bool) {
     let v = Vec3::new;
+    let who = &Who { tone: (step(who.tone) + 0.5) / 16.0, shade: (step(who.shade) + 0.5) / 16.0, ..*who };
+    let cloth = step(who.tone) * 16.0 + step(who.shade);
+    let shirt = Vec2::new(PUBLIC + Part::Print as u32 as f32 * 2.0 + 0.05, cloth + 0.04);
     let pose = pose.rem_euclid(1.0);
     let pick = ((pose * 16.0) as usize).saturating_sub(7).min(FAN_POSES - 1);
     let loose = (pose * 16.0).fract();
@@ -635,7 +671,11 @@ pub fn fan(mesh: &mut Mesh, frame: Frame, who: &Who, pose: f32, front: bool) {
     let ring = |x: f32, y: f32, deep: f32, wide: f32| Ring { centre: v(x + lean * y * 1.6, y, 0.0), u: Vec3::X * deep, v: Vec3::Z * wide };
     let chest = [ring(0.0, -0.02, 0.0, 0.0), ring(0.0, 0.0, 0.125, 0.170), ring(0.0, 0.32, 0.112, 0.170), ring(0.0, 0.45, 0.092, 0.182), ring(0.0, 0.52, 0.064, 0.100), ring(0.0, 0.55, 0.0, 0.0)];
     let plain = [chest[0], chest[1], chest[3], ring(0.0, 0.535, 0.050, 0.070), chest[5]];
-    loft(mesh, frame, if front { &chest } else { &plain }, round - 1, who.uv(Part::Shirt));
+    let first = mesh.vertices.len();
+    loft(mesh, frame, if front { &chest } else { &plain }, round - 1, shirt);
+    let upright = v(lean * 1.6, 1.0, 0.0).normalize();
+    let trunk = Chart { middle: Vec3::ZERO, face: -Vec3::X, side: Vec3::Z, up: upright, wide: 0.182, low: 0.0, high: 0.56 };
+    trunk.draw(mesh, first, frame, Part::Print, cloth);
     let (sin, cos) = ((loose - 0.5) * 1.1).sin_cos();
     let (face, side) = (v(-cos, 0.0, sin), v(sin, 0.0, cos));
     let slice = |ahead: f32, y: f32, deep: f32, wide: f32| Ring { centre: v(-0.015 + lean * 0.9, y, 0.0) + face * ahead, u: face * deep, v: side * wide };
@@ -643,26 +683,35 @@ pub fn fan(mesh: &mut Mesh, frame: Frame, who: &Who, pose: f32, front: bool) {
     let top = who.uv(if capped { Part::Accent } else { Part::Hair });
     let low = if capped { 0.722 } else if who.tone < 0.22 { 0.555 } else { 0.640 };
     let back = if capped { 0.0 } else { -0.030 };
+    let skull = Chart { middle: v(-0.015 + lean * 0.9, 0.0, 0.0), face, side, up: Vec3::Y, wide: 0.074, low: 0.487, high: 0.783 };
+    let first = mesh.vertices.len();
     if front {
         loft(mesh, frame, &[slice(0.0, 0.49, 0.0, 0.0), slice(0.0, 0.50, 0.056, 0.054), slice(0.010, 0.575, 0.052, 0.048), slice(0.028, 0.585, 0.066, 0.046), slice(0.012, 0.655, 0.094, 0.070), slice(0.002, 0.735, 0.096, 0.074), slice(0.0, 0.785, 0.0, 0.0)], round, who.uv(Part::Skin));
         loft(mesh, frame, &[slice(0.092, 0.690, 0.0, 0.0), slice(0.098, 0.665, 0.022, 0.014), slice(0.094, 0.645, 0.0, 0.0)], 3, who.uv(Part::Skin));
+        skull.draw(mesh, first, frame, Part::Face, step(who.shade));
         if who.shade > 0.62 {
             loft(mesh, frame, &[slice(0.010, 0.690, 0.0, 0.0), slice(0.010, 0.690, 0.092, 0.075), slice(0.010, 0.716, 0.093, 0.076), slice(0.010, 0.717, 0.0, 0.0)], 6, who.uv(Part::Dark));
         }
         loft(mesh, frame, &[slice(back, low, 0.0, 0.0), slice(back, low + 0.002, 0.084 + back * 0.4, 0.080), slice(back * 0.4, 0.745, 0.101, 0.081), slice(-0.004, 0.796, 0.066, 0.056), slice(-0.006, 0.816, 0.0, 0.0)], round, top);
     } else {
         loft(mesh, frame, &[slice(0.0, 0.49, 0.0, 0.0), slice(0.008, 0.575, 0.052, 0.048), slice(0.016, 0.650, 0.092, 0.069), slice(0.002, 0.735, 0.090, 0.070), slice(0.0, 0.785, 0.0, 0.0)], round, who.uv(Part::Skin));
-        loft(mesh, frame, &[slice(back, low, 0.0, 0.0), slice(back * 0.4, 0.735, 0.101, 0.081), slice(-0.004, 0.796, 0.066, 0.056), slice(-0.006, 0.816, 0.0, 0.0)], round, top);
+        skull.draw(mesh, first, frame, Part::Face, step(who.shade));
+        loft(mesh, frame, &[slice(back, low, 0.0, 0.0), slice(back * 0.4, 0.735, 0.101, 0.081), slice(-0.004, 0.796, 0.066, 0.056), slice(-0.006, 0.816, 0.0, 0.0)], round - 1, top);
     }
     if capped {
-        loft(mesh, frame, &[slice(0.090, 0.722, 0.0, 0.0), slice(0.090, 0.724, 0.078, 0.062), slice(0.090, 0.734, 0.0, 0.0)], round - 2, top);
+        loft(mesh, frame, &[slice(0.090, 0.722, 0.0, 0.0), slice(0.090, 0.724, 0.078, 0.062), slice(0.090, 0.734, 0.0, 0.0)], if front { 6 } else { 3 }, top);
     }
     let bare = who.tone > 0.72;
     for side in [-1.0, 1.0] {
         let aside = side * (0.10 + 0.05 * loose);
         let (hip, knee, foot) = (v(0.05, 0.075, side * 0.085), v(-0.43, 0.085, aside), v(-0.40 - 0.10 * loose, -0.36, aside));
-        bone(mesh, frame, &[(hip, 0.0), (hip, 0.090), (hip.lerp(knee, 0.96), 0.068), (knee - Vec3::X * 0.045, 0.0)], thin, who.uv(Part::Legs));
+        if !front {
+            bone(mesh, frame, &[(hip, 0.0), (hip, 0.090), (knee, 0.062), (foot, 0.0)], thin, who.uv(Part::Legs));
+            let sole = |x: f32, tall: f32, wide: f32| Ring { centre: foot + v(-x, tall * 0.5 - 0.06, 0.0), u: Vec3::Y * tall * 0.5, v: Vec3::Z * wide };
+            loft(mesh, frame, &[sole(-0.07, 0.0, 0.0), sole(-0.05, 0.10, 0.042), sole(0.19, 0.0, 0.0)], 3, who.uv(Part::Shoe));
+        }
         if front {
+            bone(mesh, frame, &[(hip, 0.0), (hip, 0.090), (hip.lerp(knee, 0.96), 0.068), (knee - Vec3::X * 0.045, 0.0)], thin, who.uv(Part::Legs));
             bone(mesh, frame, &[(knee + Vec3::Y * 0.03, 0.0), (knee, 0.058), (foot, 0.042), (foot - Vec3::Y * 0.01, 0.0)], thin, who.uv(if bare { Part::Skin } else { Part::Legs }));
             let sole = |x: f32, tall: f32, wide: f32| Ring { centre: foot + v(-x, tall * 0.5 - 0.06, 0.0), u: Vec3::Y * tall * 0.5, v: Vec3::Z * wide };
             loft(mesh, frame, &[sole(-0.07, 0.0, 0.0), sole(-0.06, 0.09, 0.036), sole(0.12, 0.07, 0.044), sole(0.19, 0.0, 0.0)], 4, who.uv(Part::Shoe));
@@ -673,13 +722,13 @@ pub fn fan(mesh: &mut Mesh, frame: Frame, who: &Who, pose: f32, front: bool) {
         let (first, way) = ((elbow - shoulder).normalize(), (hand - elbow).normalize());
         let cuff = elbow.lerp(hand, 0.70);
         if !front && !bare {
-            bone(mesh, frame, &[(shoulder - first * 0.05, 0.0), (shoulder, 0.060), (elbow, 0.045), (cuff, 0.036), (cuff + way * 0.01, 0.0)], thin, who.uv(Part::Shirt));
-            bone(mesh, frame, &[(cuff, 0.0), (hand + way * 0.045, 0.045), (hand + way * 0.125, 0.0)], thin, who.uv(Part::Skin));
+            bone(mesh, frame, &[(shoulder - first * 0.05, 0.0), (shoulder, 0.060), (elbow, 0.045), (cuff, 0.036), (cuff + way * 0.01, 0.0)], thin, shirt);
+            bone(mesh, frame, &[(cuff, 0.0), (hand + way * 0.045, 0.045), (hand + way * 0.125, 0.0)], 3, who.uv(Part::Skin));
             continue;
         }
-        bone(mesh, frame, &[(shoulder - first * 0.05, 0.0), (shoulder, 0.060), (elbow, 0.045), (elbow + first * 0.03, 0.0)], thin, who.uv(Part::Shirt));
+        bone(mesh, frame, &[(shoulder - first * 0.05, 0.0), (shoulder, 0.060), (elbow, 0.045), (elbow + first * 0.03, 0.0)], thin, shirt);
         if !bare {
-            bone(mesh, frame, &[(elbow - way * 0.03, 0.0), (elbow, 0.044), (cuff, 0.036), (cuff + way * 0.01, 0.0)], thin, who.uv(Part::Shirt));
+            bone(mesh, frame, &[(elbow - way * 0.03, 0.0), (elbow, 0.044), (cuff, 0.036), (cuff + way * 0.01, 0.0)], thin, shirt);
         }
         let from = if bare { elbow } else { elbow.lerp(hand, 0.66) };
         bone(mesh, frame, &[(from, 0.0), (from.lerp(hand, 0.02), if bare { 0.037 } else { 0.030 }), (hand, 0.025), (hand + way * 0.055, 0.040), (hand + way * 0.125, 0.0)], thin, who.uv(Part::Skin));
@@ -688,7 +737,12 @@ pub fn fan(mesh: &mut Mesh, frame: Frame, who: &Who, pose: f32, front: bool) {
     match pick {
         6 => mesh_box(mesh, frame, (left + right) * 0.5 + v(-0.03 + lean * 0.7, 0.10, 0.0), v(0.008, 0.042, 0.080), who.uv(Part::Dark)),
         7 => mesh_box(mesh, frame, left + v(-0.05 + lean * 0.7, 0.07, 0.0), v(0.034, 0.055, 0.034), who.uv(Part::Accent)),
-        8 => mesh_box(mesh, frame, (left + right) * 0.5 + v(lean * 0.7, 0.05, 0.0), v(0.006, 0.085, 0.40), who.uv(Part::Accent)),
+        8 => {
+            let (first, middle) = (mesh.vertices.len(), (left + right) * 0.5 + v(lean * 0.7, 0.05, 0.0));
+            mesh_box(mesh, frame, middle, v(0.006, 0.105, 0.40), who.uv(Part::Accent));
+            let sheet = Chart { middle: middle + Vec3::X * 0.02, face: -Vec3::X, side: Vec3::Z, up: Vec3::Y, wide: 0.40, low: -0.105, high: 0.105 };
+            sheet.draw(mesh, first, frame, Part::Banner, cloth);
+        }
         _ => {}
     }
 }

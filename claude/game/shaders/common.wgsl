@@ -379,7 +379,7 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
   }
   if (s.translucency > 0.0) {
     let through = pow(max(dot(-v, l), 0.0), 3.0) * 0.8 + 0.30;
-    light += diffuse_colour * vec3f(1.10, 1.12, 0.50) * radiance * through * s.translucency * max(0.0, 0.62 - 0.45 * nl) * s.occlusion / PI;
+    light += diffuse_colour * vec3f(0.98, 1.10, 0.58) * radiance * through * s.translucency * max(0.0, 0.62 - 0.45 * nl) * s.occlusion / PI;
   }
   let r = reflect(-v, n);
   let around_light = select(sky_irradiance(n), vec3f(1.0, 0.99, 0.97) * (0.26 + 0.16 * n.y), room);

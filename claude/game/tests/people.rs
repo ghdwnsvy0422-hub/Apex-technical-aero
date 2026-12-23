@@ -186,7 +186,8 @@ fn a_fan_behind_others_costs_half_and_looks_the_same_from_the_front() {
         fan(&mut full, FRAME, &PUBLIC, k as f32 / 20.0, true);
         fan(&mut plain, FRAME, &PUBLIC, k as f32 / 20.0, false);
         assert!(plain.indices.len() / 3 < 210, "{}", plain.indices.len() / 3);
-        for part in [0, 1, 3] {
+        for part in [1, 3, 12, 13] {
+            assert!(!parts(&plain, part).is_empty(), "{part}");
             let reach = |mesh: &Mesh| parts(mesh, part).into_iter().fold((Vec3::MAX, Vec3::MIN), |(low, high), p| (low.min(p), high.max(p)));
             let (a, b) = (reach(&full), reach(&plain));
             assert!((a.0 - b.0).abs().max_element() < 0.05 && (a.1 - b.1).abs().max_element() < 0.05, "{k} {part} {a:?} {b:?}");

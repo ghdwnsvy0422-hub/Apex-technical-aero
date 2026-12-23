@@ -832,10 +832,10 @@ impl Track {
             height += kerb * lip * (t * std::f32::consts::PI * 0.62).sin();
             let surface = if kerb > 0.3 {
                 Surface::Kerb
-            } else if self.street || self.pit_share(sample, side) > 0.5 {
+            } else if self.street {
                 Surface::Asphalt
             } else {
-                Surface::Grass
+                self.outer_surface(sample, side, a)
             };
             return (height, surface);
         }

@@ -412,9 +412,11 @@ fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
   if (in_gravel > 0.0) {
     let coarse = untiled(in.world.xz * 0.23 + 5.0, 2, 0.3);
     var g = plain_surface(perturb(n, vec3f(1.0, 0.0, 0.0), normalize(gravel.normal + coarse.normal * vec3f(0.6, 0.6, 0.0)), 1.7 * near));
-    let rake = sin((a + noise(vec2f(s_along * 0.1, 7.0)) * 0.5) * 9.0) * 0.5 + 0.5;
+    let drift = noise(vec2f(s_along * 0.035, 7.0)) * 2.6 + noise(in.world.xz * 0.45) * 0.55 + noise(in.world.xz * 1.9) * 0.16;
+    let combed = smoothstep(0.30, 0.62, noise(in.world.xz * 0.085 + 3.0)) * smoothstep(0.18, 0.55, noise(in.world.xz * 0.7 + 40.0));
+    let rake = mix(0.5, sin((a + drift) * mix(6.0, 10.5, noise(vec2f(s_along * 0.012, 21.0)))) * 0.5 + 0.5, combed);
     let stones = grey(gravel.colour.rgb) / max(grey(mean_colour(2)), 1e-3) * mix(1.0, grey(coarse.colour.rgb) / max(grey(mean_colour(2)), 1e-3), 0.5);
-    g.albedo = vec3f(0.330, 0.275, 0.198) * clamp(stones, 0.30, 1.75) * mix(0.84, 1.06, rake * near);
+    g.albedo = vec3f(0.330, 0.275, 0.198) * clamp(stones, 0.30, 1.75) * mix(0.90, 1.05, rake * near);
     g.albedo *= mix(0.80, 1.10, layered_noise(in.world.xz * 0.21));
     let ploughed = smoothstep(0.62, 0.70, noise(vec2f(d * 0.55 - s_along * 0.10, s_along * 0.018 + 5.0)));
     g.albedo *= 1.0 - 0.28 * ploughed;
@@ -443,8 +445,13 @@ fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
     }
     s = lay(s, r, paved);
     let grit = select(1.0, 0.0, street || all_paved) * (1.0 - is_road) * smoothstep(runoff_limit - 1.6, runoff_limit, a) * step(pit, 0.5);
-    let scatter = smoothstep(0.62, 0.70, noise(in.world.xz * 21.0)) * grit * near;
-    s.albedo = mix(s.albedo, vec3f(0.27, 0.225, 0.165), scatter);
+    if (grit > 0.01 && pw < 0.03) {
+      let loose = chips(in.world.xz, 0.032, 17.0);
+      let thrown = step(1.0 - 0.34 * grit * grit, loose.tone) * smoothstep(0.14, 0.26, loose.gap) * (1.0 - smoothstep(0.008, 0.03, pw));
+      let hue = fract(loose.tone * 57.0);
+      s.albedo = mix(s.albedo, mix(vec3f(0.17, 0.145, 0.115), vec3f(0.36, 0.31, 0.235), hue) * mix(0.72, 1.12, loose.lean.y + 0.5), thrown);
+    }
+    s.albedo = mix(s.albedo, vec3f(0.150, 0.130, 0.100), grit * 0.22 * noise(in.world.xz * 3.0));
   }
 
   let apron = select(1.0, 0.0, street) * band(a, kerb_edge, kerb_edge + 1.35 + frayed * 0.25, pw) * step(0.05, kerb) * (1.0 - in_asphalt) * (1.0 - in_gravel);

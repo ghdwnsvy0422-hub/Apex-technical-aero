@@ -161,10 +161,12 @@ extern "C" void apex_marks(const Station* stations, uint32_t count, float length
     for (uint32_t c = 0; c < columns; c++) {
       float d = (float(c) + 0.5f) * cell - half_span;
       float off = d - here.line;
-      float reach = 1.55f + 0.5f * field(s * 0.013f, 1.5f, 5);
-      float groove = std::exp(-off * off / (2 * reach * reach));
+      float reach = 1.9f + 0.6f * field(s * 0.013f, 1.5f, 5);
+      float broad = std::exp(-off * off / (2 * reach * reach));
+      float track = (std::fabs(off) - 0.80f) / 0.46f;
+      float groove = 0.62f * broad + 0.38f * std::exp(-0.5f * track * track);
       float streak = 0.6f * field(d * 5.5f, s * 0.018f, 1) + 0.4f * field(d * 17.0f, s * 0.05f, 2);
-      rubber[c] = groove * (0.40f + 0.32f * drive) * (0.55f + 0.9f * streak);
+      rubber[c] = groove * (0.38f + 0.26f * drive) * (0.45f + 1.0f * streak);
       float side = smooth(2.2f, 6.0f, std::fabs(off));
       float edge = smooth(half_width - 2.4f, half_width, std::fabs(d));
       float outer = d * outward > 0 ? 1.0f : 0.45f;
