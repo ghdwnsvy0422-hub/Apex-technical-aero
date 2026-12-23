@@ -428,7 +428,8 @@ fn ghosts(uv: vec2f) -> vec3f {
     let bold = mix(vec3f(luminance(colour)), colour, 1.05);
     colour = mix(colour, contrast(bold, 0.20, 1.13), -post.cut.w);
   }
-  colour = mix(colour, vec3f(1.0), post.cut.x) * (1.0 - post.cut.z);
+  let struck = min(colour * (1.0 + 14.0 * post.cut.x), vec3f(1.0));
+  colour = mix(struck, vec3f(1.0), post.cut.x * post.cut.x) * (1.0 - post.cut.z);
   if (has(GRAIN)) {
     let grain = interleaved(in.clip.xy + vec2f(post.look.z * 37.0, post.look.z * 17.0)) - 0.5;
     colour = max(colour + grain * 0.0045 * sqrt(colour + 0.002), vec3f(0.0));

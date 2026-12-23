@@ -19,6 +19,7 @@ use crate::sim::wheel_centre;
 use crate::assist::GUIDES;
 use crate::soil::Soil;
 use crate::skids::{Mark, Skids, CAPACITY};
+use crate::scale::{Distant, SLACK};
 use crate::track::Track;
 use crate::workshop::Workshop;
 use crate::world::{Chunk, Plant, PlantPatch, World};
@@ -348,6 +349,7 @@ pub struct Renderer {
     time: Time,
     pub effects: Effects,
     settled: usize,
+    distant: Distant,
     frames: usize,
     clock: f32,
     shrink_pipeline: RenderPipeline,
@@ -1484,6 +1486,7 @@ impl Renderer {
             time: time.clone(),
             effects: Effects::default(),
             settled: 0,
+            distant: Distant::default(),
             frames: 0,
             clock: 0.0,
             grid_line: track.length,
@@ -1573,6 +1576,7 @@ impl Renderer {
         self.near_ready = false;
         self.next_face = 0;
         self.settled = 0;
+        self.distant = Distant::default();
         self.skid_seen = 0;
     }
 
@@ -1644,20 +1648,21 @@ impl Renderer {
             bloom,
         });
         self.settled = 0;
+        self.distant = Distant::default();
     }
 
     fn shadow_depth(&self) -> f32 {
         (TALLEST / self.sky.sun_direction.y.max(0.05)).clamp(160.0, 420.0)
     }
 
-    fn cascades(&self, camera: &Camera, aspect: f32, car: Vec3) -> ([Mat4; 4], [f32; 4]) {
+    fn cascades(&self, camera: &Camera, aspect: f32, car: Vec3) -> ([Mat4; 4], [f32; 4], Vec3) {
         let forward = (camera.target - camera.eye).normalize();
         let half = (camera.fov * 0.5).tan();
         let corner = Vec3::new(half * aspect, half, 1.0).length();
         let sun = self.sky.sun_direction;
         let mut matrices = [Mat4::IDENTITY; 4];
         let mut texels = [0.0; 4];
-        let mut start = 0.0f32;
+        let (mut start, mut last) = (0.0f32, Vec3::ZERO);
         for k in 0..4 {
             let end = CASCADE_ENDS[k];
             let middle = (start + end) * 0.5;
@@ -1667,6 +1672,8 @@ impl Renderer {
             } else {
                 ((wide * wide + (end - middle).powi(2)).sqrt().min(end * 1.25).ceil(), camera.eye + forward * middle)
             };
+            let radius = if k == 3 { radius + SLACK } else { radius };
+            last = centre;
             let texel = radius * 2.0 / self.quality.shadow_size as f32;
             let view = Mat4::look_to_rh(Vec3::ZERO, -sun, Vec3::Y);
             let mut place = view.transform_point3(centre);
@@ -1679,7 +1686,7 @@ impl Renderer {
             texels[k] = texel;
             start = end;
         }
-        (matrices, texels)
+        (matrices, texels, last)
     }
 
     pub fn car_triangles(&self) -> usize {
@@ -1929,7 +1936,8 @@ impl Renderer {
             shade_count += 1;
         }
         let car = scene.cars.first().map_or(camera.target, |car| car.body.transform_point3(Vec3::new(0.0, 0.45, -0.3)));
-        let (cascades, texels) = self.cascades(&camera, aspect, car);
+        let (mut cascades, texels, far) = self.cascades(&camera, aspect, car);
+        let stale = self.distant.settle(far, self.sky.sun_direction, &mut cascades[3]);
         let indoors = camera.eye.y < hall::ROOF;
         let exposure = if indoors { INDOOR_EXPOSURE } else { self.time.exposure };
         let lit = if indoors { 1.0 } else { USUAL_EXPOSURE / self.time.exposure };
@@ -2008,7 +2016,7 @@ impl Renderer {
             probe.begin(&mut encoder);
         }
         let mut mark = |encoder: &mut CommandEncoder| if let Some(probe) = &mut gauge { probe.mark(encoder) };
-        self.shadow_passes(&mut encoder, &cascades, &draws, camera.eye);
+        self.shadow_passes(&mut encoder, &cascades[..if stale { 4 } else { 3 }], &draws, camera.eye);
         mark(&mut encoder);
         if scene.refresh_reflections && !scene.cars.is_empty() && !(self.quality.bare && self.near_ready) {
             self.reflection_passes(&mut encoder, &data, scene.cars[0].body);
@@ -2040,7 +2048,7 @@ impl Renderer {
         self.frames += 1;
     }
 
-    fn shadow_passes(&self, encoder: &mut CommandEncoder, cascades: &[Mat4; 4], draws: &[Draw], eye: Vec3) {
+    fn shadow_passes(&self, encoder: &mut CommandEncoder, cascades: &[Mat4], draws: &[Draw], eye: Vec3) {
         for (k, matrix) in cascades.iter().enumerate() {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 depth_stencil_attachment: Some(depth_attachment(&self.cascade_views[k], 1.0)),

@@ -2,9 +2,11 @@ use apex::course::BUNDLED;
 use apex::game::{Game, View};
 use apex::opening::{Opening, Shot, Still, SKIP};
 use apex::race::Phase;
+use apex::render::Camera;
 use apex::sound::Tune;
 use apex::track::Track;
 use apex::world::World;
+use std::sync::LazyLock;
 use glam::{Mat4, Vec3, Vec4Swizzles};
 
 const FRAME: f32 = 1.0 / 30.0;
@@ -29,7 +31,10 @@ fn played(game: &Game) -> Vec<(f32, Still)> {
 }
 
 fn seen(still: &Still, point: Vec3) -> Option<[f32; 2]> {
-    let camera = still.camera;
+    projected(&still.camera, point)
+}
+
+fn projected(camera: &Camera, point: Vec3) -> Option<[f32; 2]> {
     let matrix = Mat4::perspective_infinite_reverse_rh(camera.fov, 16.0 / 9.0, 0.05) * Mat4::look_at_rh(camera.eye, camera.target, camera.up);
     let clip = matrix * point.extend(1.0);
     (clip.w > 0.0).then(|| (clip.xyz() / clip.w).truncate().to_array())
@@ -234,4 +239,36 @@ fn the_camera_flies_round_what_stands_beside_the_grid() {
             }
         }
     }
+}
+
+static SPANS: LazyLock<Vec<f32>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/trees.json")).unwrap());
+
+fn blocked(world: &World, camera: &Camera) -> Option<(f32, Vec3)> {
+    let reach = camera.eye.distance(camera.target) * 0.85;
+    let half = (camera.fov * 0.5).tan();
+    let patches = world.trees.iter().filter(|patch| camera.eye.clamp(patch.bounds.low, patch.bounds.high).distance(camera.eye) < reach);
+    patches
+        .flat_map(|patch| &patch.plants)
+        .filter(|plant| plant.kind < 6.0)
+        .filter_map(|plant| {
+            let tall = SPANS[plant.kind as usize] * plant.size;
+            let crown = Vec3::from(plant.pos) + Vec3::Y * tall * 0.62;
+            let away = crown.distance(camera.eye);
+            let [x, y] = projected(camera, crown)?;
+            let wide = tall * 0.30 / (away * half);
+            (away < reach && x.abs() < 0.5 + wide * 0.4 && y.abs() < 0.6 + wide * 0.6 && wide > 0.45).then_some((wide, crown))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+#[test]
+fn no_tree_stands_in_front_of_a_sight() {
+    each(|id, game, stills| {
+        let world = World::build(&game.track);
+        for (at, still) in stills.iter().filter(|(_, still)| still.shot == Shot::Sight) {
+            if let Some((wide, crown)) = blocked(&world, &still.camera) {
+                panic!("{id} {at:.2} {:?} a tree {wide:.2} wide at {crown} hides the view", still.place);
+            }
+        }
+    });
 }

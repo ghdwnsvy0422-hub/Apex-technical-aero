@@ -225,8 +225,9 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   relief = mix(relief, 0.7, paint);
 
   let rubbed = worn.x * mix(1.0, 0.80 + 0.35 * fine.tone, fine_seen);
-  let gripping = clamp(rubbed * 1.10 * mix(1.0, 0.70 + 0.4 * grain, near), 0.0, 0.80) * (1.0 - paint * 0.72);
-  colour = mix(colour, vec3f(0.0170, 0.0166, 0.0170) * mix(1.0, grain, 0.45 * near), gripping * 0.80);
+  let gripping = clamp(rubbed * 1.75 * mix(1.0, 0.70 + 0.4 * grain, near), 0.0, 0.86) * (1.0 - paint * 0.72);
+  colour *= mix(1.0, mix(1.20, 0.92, smoothstep(0.02, 0.22, worn.x)), is_road * (1.0 - paint));
+  colour = mix(colour, vec3f(0.0170, 0.0166, 0.0170) * mix(1.0, grain, 0.45 * near), gripping * 0.86);
   rough = mix(rough, mix(0.47, 0.40, after_dark()), gripping * 0.85);
   relief *= 1.0 - gripping * 0.55;
 

@@ -84,3 +84,16 @@ fn no_shader_writes_the_sample_mask_that_crashes_intel_drivers() {
         assert!(!inside && !mask(&result.binding), "{}", entry.name);
     }
 }
+
+#[test]
+fn no_shader_raises_a_number_that_rounding_can_make_negative() {
+    for entry in std::fs::read_dir("shaders").unwrap() {
+        let path = entry.unwrap().path();
+        for (number, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
+            for (at, _) in line.match_indices("pow(1.0 - ") {
+                let base = &line[at + "pow(1.0 - ".len()..];
+                assert!(base.starts_with("clamp(") || base.starts_with("min("), "{}:{} {line}", path.display(), number + 1);
+            }
+        }
+    }
+}

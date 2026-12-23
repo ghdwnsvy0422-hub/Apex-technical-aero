@@ -1,3 +1,5 @@
+use glam::{Mat4, Vec3};
+
 pub const LEAST: f32 = 0.6;
 const STEP: f32 = 0.1;
 const TARGET: f32 = 1.0 / 45.0;
@@ -41,5 +43,30 @@ impl Governor {
         }
         self.share = (self.share - STEP).max(LEAST);
         true
+    }
+}
+
+pub const SLACK: f32 = 16.0;
+const KEPT: u32 = 3;
+
+#[derive(Default)]
+pub struct Distant {
+    kept: Option<(Vec3, Vec3, Mat4)>,
+    age: u32,
+}
+
+impl Distant {
+    pub fn settle(&mut self, centre: Vec3, sun: Vec3, matrix: &mut Mat4) -> bool {
+        match self.kept {
+            Some((at, lit, drawn)) if self.age < KEPT && lit == sun && at.distance(centre) < SLACK => {
+                self.age += 1;
+                *matrix = drawn;
+                false
+            }
+            _ => {
+                (self.kept, self.age) = (Some((centre, sun, *matrix)), 0);
+                true
+            }
+        }
     }
 }

@@ -63,3 +63,27 @@ fn a_machine_near_fifty_frames_keeps_every_pixel() {
     run(&mut governor, 1.0 / 50.0, 3000);
     assert_eq!(governor.share, 1.0);
 }
+
+#[test]
+fn the_farthest_shadows_rest_between_drawings_but_never_leave_the_view() {
+    use apex::scale::{Distant, SLACK};
+    use glam::{Mat4, Vec3};
+    let mut distant = Distant::default();
+    let sun = Vec3::Y;
+    let mut drawn = 0;
+    let mut shown = Vec3::ZERO;
+    for frame in 0..240 {
+        let centre = Vec3::X * frame as f32 * 1.5;
+        let mut matrix = Mat4::from_translation(centre);
+        let redrawn = distant.settle(centre, sun, &mut matrix);
+        drawn += redrawn as u32;
+        if redrawn {
+            shown = centre;
+        }
+        assert_eq!(matrix, Mat4::from_translation(shown), "the picture and the matrix must belong together");
+        assert!(shown.distance(centre) < SLACK);
+    }
+    assert_eq!(drawn, 60);
+    assert!(distant.settle(Vec3::Z * 900.0, sun, &mut Mat4::IDENTITY.clone()));
+    assert!(distant.settle(Vec3::Z * 900.0, Vec3::X, &mut Mat4::IDENTITY.clone()));
+}

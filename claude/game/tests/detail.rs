@@ -1,4 +1,5 @@
 use apex::detail::{apparent, choose, levels, thinned, LEVELS};
+use glam::Vec3;
 use apex::menu::QUALITIES;
 use apex::mesh::{Bounds, Mesh, Vertex};
 use apex::render::Quality;
@@ -173,4 +174,40 @@ fn moving_wings_stay_apart_from_the_body_in_simpler_cars() {
             }
         }
     }
+}
+
+#[test]
+fn a_slanted_edge_stays_straight_when_the_plate_is_simplified() {
+    let turn = glam::Quat::from_rotation_y(0.37);
+    let (across, along, pitch) = (90u32, 60u32, 0.005f32);
+    let mut plate = Mesh::default();
+    for j in 0..=along {
+        for i in 0..=across {
+            let p = turn * Vec3::new(i as f32 * pitch, 0.01, j as f32 * pitch);
+            plate.vertices.push(Vertex { pos: p.into(), normal: [0.0, 1.0, 0.0], uv: [0.0; 2], material: 1 });
+        }
+    }
+    for j in 0..along {
+        for i in 0..across {
+            let a = j * (across + 1) + i;
+            let b = a + across + 1;
+            plate.indices.extend([a, b, a + 1, a + 1, b, b + 1]);
+        }
+    }
+    let thin = thinned(&plate, 0.022);
+    let mut uses = std::collections::HashMap::new();
+    for t in thin.indices.chunks(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *uses.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+        }
+    }
+    let (wide, long) = (across as f32 * pitch, along as f32 * pitch);
+    let off = uses.iter().filter(|(_, count)| **count == 1).flat_map(|((a, b), _)| [*a, *b]).map(|k| {
+        let p = turn.inverse() * Vec3::from(thin.vertices[k as usize].pos);
+        p.x.abs().min((p.x - wide).abs()).min(p.z.abs()).min((p.z - long).abs())
+    });
+    let off = off.fold(0.0f32, f32::max);
+    println!("{off} of {} vertices", thin.vertices.len());
+    assert!(off < 0.002, "{off}");
+    assert!(thin.vertices.len() < plate.vertices.len() / 8);
 }

@@ -177,7 +177,7 @@ fn grazing(f0: vec3f) -> f32 {
 }
 
 fn fresnel(f0: vec3f, vh: f32) -> vec3f {
-  return f0 + (grazing(f0) - f0) * pow(1.0 - vh, 5.0);
+  return f0 + (grazing(f0) - f0) * pow(1.0 - min(vh, 1.0), 5.0);
 }
 
 fn environment_brdf(f0: vec3f, roughness: f32, nv: f32) -> vec3f {
@@ -288,7 +288,7 @@ fn lamp_light(s: Surface, world: vec3f, v: vec3f, f0: vec3f, diffuse_colour: vec
     }
     light += diffuse_colour * vec3f(1.05, 1.08, 0.6) * radiance * s.translucency * s.occlusion * max(0.25 - 0.15 * nl, 0.0) / PI;
     if (s.coat > 0.0 && cnl > 0.0) {
-      light += radiance * cnl * s.coat * (0.04 + 0.96 * pow(1.0 - vh, 5.0)) * min(distribution(max(dot(s.coat_normal, h), 0.0), 0.05) * visibility(cnv, cnl, 0.05), 400.0);
+      light += radiance * cnl * s.coat * (0.04 + 0.96 * pow(1.0 - min(vh, 1.0), 5.0)) * min(distribution(max(dot(s.coat_normal, h), 0.0), 0.05) * visibility(cnv, cnl, 0.05), 400.0);
     }
   }
   return light;
@@ -379,6 +379,8 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
   }
   if (s.translucency > 0.0) {
     let through = pow(max(dot(-v, l), 0.0), 3.0) * 0.8 + 0.30;
+    let within = mix(0.35, 1.0, s.occlusion) * (0.7 + 0.3 * n.y);
+    light += diffuse_colour * (frame.sun_colour.rgb * vec3f(0.050, 0.056, 0.030) + sky_irradiance(vec3f(0.0, 1.0, 0.0)) * vec3f(0.16, 0.19, 0.12)) * within * s.translucency;
     light += diffuse_colour * vec3f(0.98, 1.10, 0.58) * radiance * through * s.translucency * max(0.0, 0.62 - 0.45 * nl) * s.occlusion / PI;
   }
   let r = reflect(-v, n);
@@ -397,12 +399,12 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
     let coat_roughness = clamp(sqrt(sqrt(0.00003 + min(dot(cv, vec3f(1.0)) * 0.5, 0.1))), 0.06, 0.6);
     let cr = reflect(-v, cn);
     let coat_ao = clamp(pow(cnv + ao, 0.45) - 1.0 + ao, 0.0, 1.0);
-    let cf = (0.04 + 0.96 * pow(1.0 - cnv, 5.0)) * s.coat;
+    let cf = (0.04 + 0.96 * pow(1.0 - min(cnv, 1.0), 5.0)) * s.coat;
     var gloss = reflected(select(cr, in_hall(world, cr), room), coat_roughness, local) * cf * coat_ao;
     let cnl = dot(cn, l);
     if (cnl > 0.0 && sun > 0.0) {
       let ca = coat_roughness * coat_roughness;
-      let cs = (0.04 + 0.96 * pow(1.0 - vh, 5.0)) * s.coat;
+      let cs = (0.04 + 0.96 * pow(1.0 - min(vh, 1.0), 5.0)) * s.coat;
       gloss += min(distribution(max(dot(cn, h), 0.0), ca) * visibility(cnv, cnl, ca), 900.0) * cs * radiance * cnl;
     }
     light = light * (1.0 - cf) + gloss;

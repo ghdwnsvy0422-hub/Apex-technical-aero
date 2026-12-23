@@ -998,7 +998,7 @@ fn neon(s: ptr<function, Surface>, uv: vec2f) {
 fn window_glass(s: ptr<function, Surface>, cell: vec2f, seed: f32, at: vec2f, n: vec3f) {
   let pick = hash21(cell + seed * 7.0);
   let curtain = step(0.45, pick) * smoothstep(0.10 + pick * 0.25, 0.13 + pick * 0.25, abs(at.x - 0.5) * 2.0);
-  let lit = step(0.60, hash21(cell * 1.7 + seed + 4.0) * 0.5 + hash21(vec2f(floor(cell.x / 6.0), cell.y) + seed * 3.0) * 0.5);
+  let lit = step(0.64, hash21(cell * 1.7 + seed + 4.0) * 0.45 + hash21(vec2f(floor(cell.x / 6.0), cell.y) + seed * 3.0) * 0.40 + noise(vec2f(cell.x * 0.13, cell.y * 0.21) + seed) * 0.30);
   let use_of = hash21(cell * 2.3 + seed + 9.0);
   let room = mix(vec3f(0.012, 0.013, 0.014), vec3f(0.20, 0.185, 0.16), curtain * 0.7);
   (*s).albedo = room;
@@ -1015,7 +1015,8 @@ fn window_glass(s: ptr<function, Surface>, cell: vec2f, seed: f32, at: vec2f, n:
   let inside = mix(1.0, (ceiling + lamp * 1.6) * mix(1.0, 0.30, shelf) * mix(1.0, 0.42, blind), near);
   let telly = step(0.93, use_of);
   let shine = mix(warm, vec3f(0.30, 0.48, 0.95) * mix(0.5, 1.1, noise(vec2f(frame.options.z * 2.3, use_of * 90.0))), telly);
-  let strength = mix(0.05, 0.36, hash21(cell + 8.0) * hash21(cell + 8.5) + 0.18);
+  let bright = hash21(cell + 8.0) * hash21(cell + 8.5);
+  let strength = mix(mix(0.035, 0.30, bright * bright + 0.05), mix(0.05, 0.36, bright + 0.18), near);
   let shut = (1.0 - lit) * step(0.35, use_of) * 0.012;
   (*s).emission = (shine * lit * strength * inside * mix(1.0, 0.55, curtain) + vec3f(0.55, 0.62, 0.75) * shut) * frame.lens.w;
 }
@@ -1179,6 +1180,32 @@ fn hall_wall(s: ptr<function, Surface>, bay: f32, level: f32, floors: f32, seed:
   }
 }
 
+fn plinth(s: ptr<function, Surface>, bay: f32, level: f32, seed: f32, wall: vec3f, n: vec3f, slide: vec2f, pw: vec2f, detail: f32) {
+  let course = level * 7.0;
+  let row = floor(course);
+  let brick = bay * 3.6 + fract(row * 0.5) * 1.0;
+  let block = hash21(vec2f(floor(brick), row) + seed);
+  let joint = min(min(fract(brick), 1.0 - fract(brick)) / 3.6 * 3.3, min(fract(course), 1.0 - fract(course)) / 7.0 * 3.1);
+  let groove = (1.0 - smoothstep(0.012, 0.030 + pw.y * 2.0, joint)) * detail;
+  let stone = mix(wall, vec3f(0.34, 0.31, 0.26), 0.55) * mix(0.80, 1.12, block);
+  let span = fract(bay / 3.0) * 3.0;
+  let pier = 1.0 - band(span, 0.32, 2.68, pw.x);
+  let ledge = band(fract(level), 0.90, 1.0, pw.y);
+  let deep = vec2f(span, fract(level)) - slide * 0.35 * detail;
+  let arch = 0.40 + sqrt(max(1.0 - pow((deep.x - 1.5) / 0.86, 2.0), 0.0)) * 0.36;
+  let niche = band(deep.x, 0.64, 2.36, pw.x) * band(deep.y, 0.05, arch, pw.y);
+  let mouth = band(span, 0.64, 2.36, pw.x) * band(fract(level), 0.05, 0.40 + sqrt(max(1.0 - pow((span - 1.5) / 0.86, 2.0), 0.0)) * 0.36, pw.y);
+  let use_of = hash21(vec2f(floor(bay / 3.0), floor(level)) + seed * 2.0);
+  let fill = select(select(vec3f(0.030, 0.032, 0.034), shutter_tone(seed) * mix(0.55, 1.0, smoothstep(0.2, 0.8, fract(level * 26.0))), use_of > 0.45), stone * 0.62, use_of > 0.72);
+  (*s).albedo = stone * mix(1.0, 0.55, groove) * mix(1.0, 1.16, max(pier, ledge));
+  (*s).albedo = mix((*s).albedo, mix(stone * 0.40, fill, niche), mouth);
+  let shadow = band(fract(level), 0.80, 0.90, 0.05) * (1.0 - ledge) + (1.0 - smoothstep(0.32, 0.46, span)) * step(0.32, span);
+  (*s).occlusion = min((*s).occlusion, 1.0 - 0.45 * min(shadow, 1.0));
+  let soot = smoothstep(0.42, 0.75, noise(vec2f(bay * 5.0, seed)) * 0.6 + noise(vec2f(bay * 1.7, level * 0.8)) * 0.4);
+  (*s).albedo *= 1.0 - soot * 0.32;
+  (*s).roughness = 0.90;
+}
+
 fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   let code = floor(in.uv.x / 64.0);
   let bay = in.uv.x - code * 64.0;
@@ -1211,9 +1238,11 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   (*s).albedo = wall;
   (*s).roughness = 0.86;
   (*s).normal = perturb(n, along, rough_cast.normal, 0.35);
-  let city_glow = wall * vec3f(1.0, 0.80, 0.58) * frame.lens.w * (0.010 + 0.034 * exp(-max(level, 0.0) * 0.30));
+  let crown = step(11.5, floors) * exp(-max(floors - level, 0.0) * 0.45);
+  let city_glow = (wall + 0.05) * frame.lens.w * (vec3f(0.019, 0.017, 0.016) + vec3f(1.0, 0.80, 0.58) * 0.040 * exp(-max(level, 0.0) * 0.22) + mix(vec3f(1.0, 0.82, 0.60), vec3f(0.55, 0.75, 1.0), step(0.6, hash21(vec2f(seed, 5.0)))) * 0.085 * crown);
   (*s).emission = city_glow;
-  if (level < -0.02 || level > floors - 0.06) { return; }
+  if (level < -0.02) { plinth(s, bay, level, seed, wall, n, slide, pw, detail); return; }
+  if (level > floors - 0.06) { return; }
   if (style > 2.5) { terraced(s, cell, at, seed, wall, n, pw, slide, detail); return; }
   if (cell.y < 0.5 && style < 0.5) {
     let groove = abs(fract(at.y * 7.0) - 0.5) * 2.0;
@@ -1417,8 +1446,8 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let bent = normalize(ln - vec3f(1.0, 0.0, 0.0) * slope.x + around * slope.y);
       s.normal = normalize((object.model * vec4f(bent, 0.0)).xyz);
       let unworn = band(across, mix(0.375, 0.440, age), 0.50, 0.012);
-      let rubber = mix(vec3f(0.017, 0.0165, 0.016), vec3f(0.060, 0.056, 0.051), wear.y);
-      s.albedo = mix(mix(rubber, vec3f(0.013), unworn * 0.75), vec3f(0.016), wall);
+      let rubber = mix(vec3f(0.034, 0.033, 0.032), vec3f(0.056, 0.053, 0.049), wear.y);
+      s.albedo = mix(mix(rubber, vec3f(0.024), unworn * 0.75), vec3f(0.022), wall);
       s.roughness = mix(mix(mix(0.98, 0.74, wear.z), 0.60, unworn * 0.8), 0.60, wall);
       s.occlusion *= mix(1.0, 0.72 + 0.28 * smoothstep(-0.0009, 0.0003, wear.x), 1.0 - wall);
       let pw = max(fwidth(radius), 0.0003);
@@ -2055,7 +2084,7 @@ fn object_lit(in: ObjectOut, front: bool) -> vec4f {
 @fragment fn object_blended(in: ObjectOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let shaded = object_surface(in, front);
   let v = normalize(frame.eye.xyz - in.world);
-  let edge = pow(1.0 - abs(dot(v, normalize(in.normal))), 5.0);
+  let edge = pow(1.0 - min(abs(dot(v, normalize(in.normal))), 1.0), 5.0);
   let alpha = select(shaded.alpha, clamp(shaded.alpha + edge, 0.0, 1.0), in.material == 38u);
   if (alpha < 0.004) { discard; }
   let colour = haze(shade(shaded.surface, in.world, in.clip.xy), in.world);

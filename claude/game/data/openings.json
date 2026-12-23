@@ -70,13 +70,13 @@
       "sights": [
         {"name": "THE SNAIL", "eye": [590, -62, 86], "drift": [46, 8, -24], "look": [642, 0, 0], "fov": 50},
         {"name": "HAIRPIN", "eye": [4548, -11, 3.2], "drift": [14, 0, 24], "look": [4624, 0, 1], "fov": 50},
-        {"name": "TURN 7", "eye": [1776, -42, 24], "drift": [68, 0, -7], "look": [1810, 0, 1], "fov": 46}
+        {"name": "TURN 7", "eye": [1801, -25.2, 24], "drift": [68, 0, -7], "look": [1810, 0, 1], "fov": 46}
       ]},
     "suzuka": {"title": "SUZUKA", "edit": "drive",
       "spots": [[535, "FIRST CURVE"], [955, "S CURVES"], [1505, "DUNLOP"], [2015, "DEGNER"], [2625, "HAIRPIN"], [3665, "SPOON"], [4680, "130R"]],
       "sights": [
-        {"name": "CIRCUIT WHEEL", "eye": [5320.8, -6, 30], "drift": [26, 0, -4], "look": [5450.8, -88.6, 22.5], "fov": 40, "straight": true},
-        {"name": "S CURVES", "eye": [976, 42, 24], "drift": [68, 0, -7], "look": [1010, 0, 1], "fov": 46},
+        {"name": "CIRCUIT WHEEL", "eye": [5295.8, -6, 30], "drift": [26, 0, -4], "look": [5450.8, -88.6, 22.5], "fov": 40, "straight": true},
+        {"name": "S CURVES", "eye": [800, 8, 62], "drift": [60, 0, -18], "look": [985, 0, 0], "fov": 50},
         {"name": "130R", "eye": [4560, 0, 15], "drift": [80, 0, 3], "look": [4710, 0, 1], "fov": 52}
       ]},
     "bahrain": {"title": "BAHRAIN", "edit": "desert",
@@ -111,20 +111,20 @@
       "spots": [[215, "SAINTE DEVOTE"], [830, "MASSENET"], [890, "CASINO"], [1250, "HAIRPIN"], [1420, "PORTIER"], [2350, "TABAC"], [2890, "LA RASCASSE"]],
       "sights": [
         {"name": "PORT HERCULE", "eye": [2430, -230, 58], "drift": [60, 40, -16], "look": [2480, 90, 14], "fov": 48},
-        {"name": "CASINO SQUARE", "eye": [800, 6, 16], "drift": [40, -4, -5], "look": [890, 0, 4], "fov": 52},
+        {"name": "CASINO SQUARE", "eye": [800, 6, 16], "drift": [40, -4, -5], "look": [890, 22, 6], "fov": 58},
         {"name": "SWIMMING POOL", "eye": [2500, -60, 26], "drift": [60, 0, -6], "look": [2640, 0, 2], "fov": 46}
       ]},
     "barcelona": {"title": "BARCELONA", "edit": "drive",
       "spots": [[710, "ELF"], [1025, "RENAULT"], [1565, "REPSOL"], [2015, "SEAT"], [2780, "CAMPSA"], [3355, "LA CAIXA"], [4175, "FINAL CORNER"]],
       "sights": [
         {"name": "ELF", "eye": [560, -14, 58], "drift": [70, 0, -26], "look": [720, 0, 0], "fov": 44},
-        {"name": "REPSOL", "eye": [1531, 42, 24], "drift": [68, 0, -7], "look": [1565, 0, 1], "fov": 46},
+        {"name": "REPSOL", "eye": [1531, 25.2, 24], "drift": [68, 0, -7], "look": [1565, 0, 1], "fov": 46},
         {"name": "CAMPSA", "eye": [2740, -62, 86], "drift": [46, 8, -24], "look": [2792, 0, 0], "fov": 50}
       ]},
     "spielberg": {"title": "SPIELBERG", "edit": "climb",
       "spots": [[360, "NIKI LAUDA"], [1290, "REMUS"], [2090, "SCHLOSSGOLD"], [2650, "RAUCH"], [3060, "TURN 7"], [3640, "JOCHEN RINDT"], [3875, "FINAL CORNER"]],
       "sights": [
-        {"name": "REMUS", "eye": [1170, 0, 15], "drift": [80, 0, 3], "look": [1320, 0, 1], "fov": 52},
+        {"name": "REMUS", "eye": [1120, 0, 15], "drift": [80, 0, 3], "look": [1320, 0, 1], "fov": 52},
         {"name": "SCHLOSSGOLD", "eye": [2050, -62, 86], "drift": [46, 8, -24], "look": [2102, 0, 0], "fov": 50},
         {"name": "JOCHEN RINDT", "eye": [3578, -11, 3.2], "drift": [14, 0, 24], "look": [3654, 0, 1], "fov": 50}
       ]},
@@ -139,7 +139,7 @@
       "spots": [[275, "LA SOURCE"], [1020, "EAU ROUGE"], [2310, "LES COMBES"], [2985, "RIVAGE"], [3745, "POUHON"], [4835, "STAVELOT"], [6595, "BUS STOP"]],
       "sights": [
         {"name": "EAU ROUGE", "eye": [958, -11, 3.2], "drift": [14, 0, 24], "look": [1034, 0, 1], "fov": 50},
-        {"name": "POUHON", "eye": [3705, 62, 86], "drift": [46, -8, -24], "look": [3757, 0, 0], "fov": 50},
+        {"name": "POUHON", "eye": [3645, 54, 90], "drift": [46, -8, -24], "look": [3757, 0, 0], "fov": 50},
         {"name": "LA SOURCE", "eye": [241, 42, 24], "drift": [68, 0, -7], "look": [275, 0, 1], "fov": 46}
       ]},
     "budapest": {"title": "BUDAPEST", "edit": "drive",
@@ -161,7 +161,7 @@
       "sights": [
         {"name": "SOPRAELEVATA", "eye": [707.4, 114.2, 6.5], "drift": [12.6, 43.2, -1.5], "look": [729.5, 216.7, 3.5], "fov": 62, "straight": true},
         {"name": "PARABOLICA", "eye": [4660, -14, 58], "drift": [70, 0, -26], "look": [4820, 0, 0], "fov": 44},
-        {"name": "ASCARI", "eye": [3601, -42, 24], "drift": [68, 0, -7], "look": [3635, 0, 1], "fov": 46}
+        {"name": "ASCARI", "eye": [3626, -25.2, 24], "drift": [68, 0, -7], "look": [3635, 0, 1], "fov": 46}
       ]},
     "madrid": {"title": "MADRID", "edit": "street",
       "spots": [[340, "TURN 1"], [1445, "TURN 5"], [1850, "TURN 8"], [2420, "LA MONUMENTAL"], [3365, "TURN 14"], [4300, "TURN 18"], [5115, "FINAL CORNER"]],
