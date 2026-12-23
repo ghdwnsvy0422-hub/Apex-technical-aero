@@ -2034,22 +2034,22 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
   return Shaded(s, alpha);
 }
 
-struct Covered {
-  @location(0) colour: vec4f,
-  @builtin(sample_mask) mask: u32,
-}
-
-@fragment fn object_fragment(in: ObjectOut, @builtin(front_facing) front: bool) -> Covered {
+fn object_lit(in: ObjectOut, front: bool) -> vec4f {
   if (torn_off(in.local)) { discard; }
   let shaded = object_surface(in, front);
   if (shaded.alpha <= 0.0) { discard; }
   let colour = haze(shade(shaded.surface, in.world, in.clip.xy), in.world);
-  var mask = 15u;
-  if (shaded.alpha < 0.95 || object.soil.w > 0.5) {
-    let checker = (u32(in.clip.x) + u32(in.clip.y)) % 2u;
-    mask = select(9u, 6u, checker == 0u);
-  }
-  return Covered(vec4f(colour, 1.0), mask);
+  return vec4f(colour, select(1.0, 0.5, shaded.alpha < 0.95 || object.soil.w > 0.5));
+}
+
+@fragment fn object_fragment(in: ObjectOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  return object_lit(in, front);
+}
+
+@fragment fn object_captured(in: ObjectOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  let lit = object_lit(in, front);
+  if (lit.a < 0.95 && (u32(in.clip.x) + u32(in.clip.y)) % 2u == 0u) { discard; }
+  return lit;
 }
 
 @fragment fn object_blended(in: ObjectOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {

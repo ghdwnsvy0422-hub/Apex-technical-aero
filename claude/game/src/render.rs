@@ -1215,7 +1215,7 @@ impl Renderer {
         let family = |samples: u32, mirrored: bool| {
             std::thread::scope(|scope| {
                 let ground = scope.spawn(|| forge.pipeline(Recipe { samples, mirrored, ..base() }));
-                let object = scope.spawn(|| forge.pipeline(Recipe { samples, mirrored, vertex: "object_vertex", fragment: Some("object_fragment"), buffers: &object_buffers, ..base() }));
+                let object = scope.spawn(|| forge.pipeline(Recipe { samples, mirrored, cutout: samples > 1, vertex: "object_vertex", fragment: Some(if samples > 1 { "object_fragment" } else { "object_captured" }), buffers: &object_buffers, ..base() }));
                 let tree = scope.spawn(|| forge.pipeline(Recipe { samples, mirrored, cutout: samples > 1, vertex: "tree_vertex", fragment: Some("tree_fragment"), buffers: &plant_buffers, ..base() }));
                 let sky = forge.pipeline(Recipe { samples, vertex: "sky_vertex", fragment: Some("sky_fragment"), buffers: &[], depth: Some((CompareFunction::GreaterEqual, false)), ..base() });
                 Pipelines { ground: joined(ground), object: joined(object), tree: joined(tree), sky }

@@ -1,6 +1,6 @@
 use apex::render::scene_source;
 use std::collections::HashSet;
-use wgpu::naga::{front::wgsl, Block, Expression, Function, Handle, Module, SampleLevel, Statement};
+use wgpu::naga::{front::wgsl, Binding, Block, BuiltIn, Expression, Function, Handle, Module, SampleLevel, Statement, TypeInner};
 
 fn slopes(function: &Function) -> bool {
     function.expressions.iter().any(|(_, expression)| {
@@ -71,5 +71,16 @@ fn a_slope_asked_for_in_a_loop_is_noticed() {
 fn no_shader_asks_for_a_slope_in_a_loop() {
     for source in [scene_source().unwrap(), include_str!("../shaders/post.wgsl").into(), include_str!("../shaders/cube.wgsl").into(), include_str!("../shaders/overlay.wgsl").into()] {
         assert_eq!(faults(&source), [""; 0]);
+    }
+}
+
+#[test]
+fn no_shader_writes_the_sample_mask_that_crashes_intel_drivers() {
+    let module = wgsl::parse_str(&scene_source().unwrap()).unwrap();
+    let mask = |binding: &Option<Binding>| matches!(binding, Some(Binding::BuiltIn(BuiltIn::SampleMask)));
+    for entry in &module.entry_points {
+        let Some(result) = &entry.function.result else { continue };
+        let inside = matches!(&module.types[result.ty].inner, TypeInner::Struct { members, .. } if members.iter().any(|member| mask(&member.binding)));
+        assert!(!inside && !mask(&result.binding), "{}", entry.name);
     }
 }
