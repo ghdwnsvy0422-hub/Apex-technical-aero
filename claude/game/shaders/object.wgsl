@@ -177,6 +177,14 @@ fn legend_at(p: vec3f, dx: vec3f, dy: vec3f) -> vec4f {
   return vec4f(ink.rgb, ink.a);
 }
 
+fn creases(p: vec3f) -> f32 {
+  let bent = noise(p.xz * 9.0 + p.y * 5.0);
+  let across = noise(vec2f(p.z * 24.0 + p.x * 17.0 * sign(p.x) + bent * 2.2, p.x * 7.0 + p.y * 9.0));
+  let fine = noise(vec2f(p.z * 47.0 - p.y * 31.0 + bent * 3.0, p.x * 23.0 + 8.0));
+  let ridge = 1.0 - abs(across * 2.0 - 1.0);
+  return clamp(1.0 - pow(ridge, 3.0) * 0.85 - pow(1.0 - abs(fine * 2.0 - 1.0), 4.0) * 0.30, 0.0, 1.0);
+}
+
 fn stitches(edge: f32, along: f32, pw: f32) -> f32 {
   let thread = band(abs(edge), 0.0, 0.00045, max(pw * 0.6, 0.0001));
   let gap = smoothstep(0.18, 0.30, abs(fract(along / 0.0030) - 0.5) * 2.0);
@@ -689,9 +697,14 @@ fn overall(s: ptr<function, Surface>, p: vec3f, n: vec3f, world: vec3f, pw: f32)
   colour = mix(colour, accent, band(side, 0.205, 0.222, pw));
   let weave = woven(p, n, 0.0011) * (1.0 - smoothstep(0.00025, 0.0007, pw));
   let creased = layered_noise(vec2f(p.x * 14.0 + p.y * 9.0, p.z * 16.0 - p.y * 11.0));
-  colour *= mix(0.72, 1.12, creased);
+  let crease = creases(p * 0.8);
+  colour *= mix(0.80, 1.10, creased) * mix(0.50, 1.05, crease);
+  let legs = step(p.z, -0.66) * step(p.y, 0.55);
+  let felled = max(stitches(side - 0.098, p.z, pw), stitches(side - 0.106, p.z, pw)) * legs;
+  colour *= 1.0 - 0.45 * band(side, 0.0965, 0.1075, pw) * legs;
+  colour = mix(colour, vec3f(0.34), felled * 0.8);
   (*s).roughness = 0.90;
-  var height = creased * 0.0035;
+  var height = creased * 0.0030 + crease * 0.0070;
   let lap = step(-0.62, p.z) * step(p.z, -0.33);
   let over = p.z + 0.40 + side * 0.22;
   let strap = band(over, -0.0255, 0.0255, pw) * lap;
@@ -1629,16 +1642,17 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let suede = noise(planar(p, ln) * 1500.0);
       let trim = paint_slot(4u).rgb;
       let suit = paint_slot(6u).rgb;
-      let cloth_tone = select(vec3f(0.20, 0.205, 0.215), suit * 0.62, dot(suit, vec3f(0.2126, 0.7152, 0.0722)) > 0.05);
-      let base = cloth_tone * mix(1.0, mix(0.82, 1.08, suede), near);
+      let crease = creases(p * 1.7);
+      let worn = layered_noise(planar(p, ln) * 46.0);
+      let base = vec3f(0.024, 0.026, 0.031) * mix(1.0, mix(0.70, 1.30, suede), near) * mix(0.75, 1.45, worn);
       s.albedo = mix(base, trim * mix(0.86, 1.06, 0.5 + 0.5 * knit * near), concealed); 
-      s.albedo *= mix(0.86, 0.34, after_dark());
+      s.albedo *= mix(0.86, 0.34, after_dark()) * mix(0.62, 1.06, crease);
       s.roughness = mix(0.86, 0.60, concealed);
       let away = -hidden;
       let thread = max(stitches(away - 0.0016, p.y * 0.8 + p.z * 0.6, pw), stitches(away + 0.0016, p.y * 0.8 + p.z * 0.6, pw));
       s.albedo = mix(s.albedo, vec3f(0.42), thread * 0.75);
       let raised = smoothstep(-0.0007, 0.0004, hidden) * 0.00055;
-      s.normal = bump(n, in.world, raised + (knit * 0.00005 * concealed + suede * 0.00010 * (1.0 - concealed)) * near);
+      s.normal = bump(n, in.world, raised + (knit * 0.00005 * concealed + suede * 0.00010 * (1.0 - concealed)) * near + crease * 0.0028);
     }
     case 29u: {
       let index = u32(in.uv.x + 0.5);
@@ -1665,10 +1679,12 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let cloth = woven(p, ln, 0.0008);
       s.albedo = mix(paint_slot(6u).rgb * 0.85, paint_slot(4u).rgb, concealed) * mix(0.90, 0.34, after_dark());
       s.albedo *= mix(1.0, mix(0.88, 1.06, 0.5 + 0.5 * cloth), near);
+      let crease = creases(p);
+      s.albedo *= mix(0.55, 1.06, crease) * mix(0.90, 1.05, layered_noise(planar(p, ln) * 14.0));
       let seam_line = stitches(abs(hidden) - 0.0022, p.z, pw);
       s.albedo = mix(s.albedo, s.albedo * 0.45 + 0.02, seam_line);
       s.roughness = 0.90;
-      let fold = layered_noise(vec2f(atan2(p.y, p.x) * 1.6, p.z * 26.0)) * 0.0022;
+      let fold = crease * 0.0065;
       s.normal = bump(n, in.world, cloth * 0.00002 * near + fold);
     }
     case 32u: {
