@@ -1,3 +1,4 @@
+use crate::championship::Championship;
 use crate::course::BUNDLED;
 use crate::game::Game;
 use crate::hud::clock;
@@ -41,6 +42,7 @@ pub struct Profile {
     pub lessons: BTreeSet<usize>,
     pub staked: Option<Stake>,
     pub drawn: Option<String>,
+    pub championship: Option<Championship>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -100,6 +102,7 @@ impl Summary {
             colour: row.colour,
             time: match row.time.filter(|_| k == 0) {
                 Some(time) => clock(time),
+                None if row.out => "리타이어".into(),
                 None if row.lapped > 0 => format!("+{}바퀴", row.lapped),
                 None => format!("+{:.3}", row.gap),
             },

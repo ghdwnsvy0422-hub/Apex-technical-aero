@@ -105,6 +105,9 @@ pub struct Game {
     pub pit_key: &'static str,
     pub reset_key: &'static str,
     pub free: bool,
+    eventful: bool,
+    pub formed: bool,
+    ranks: Vec<[f32; 2]>,
 }
 
 impl Game {
@@ -159,24 +162,31 @@ impl Game {
             pit_key: "P",
             reset_key: "R",
             free: true,
+            eventful: false,
+            formed: false,
+            ranks: Vec::new(),
         }
     }
 
     pub fn line_up(&mut self, count: usize, level: f32, laps: u32, seed: u32) {
         let race = Race::new(&self.track, count, Some(count - 1), level, laps, seed);
         self.level = level;
-        self.names = Season::load().map(|season| season.teams).unwrap_or_default().iter().map(name_plates).collect();
+        let teams = Season::load().map(|season| season.teams).unwrap_or_default();
+        self.names = teams.iter().map(name_plates).collect();
+        self.ranks = teams.iter().map(|team| std::array::from_fn(|k| team.drivers.get(k).map_or(0.0, |driver| driver.rank as f32))).collect();
         self.enter(race);
     }
 
     pub fn begin(&mut self, count: usize, level: f32, laps: u32, seed: u32, qualifying: bool) {
         self.line_up(count, level, laps, seed);
         self.opening = Some((laps, seed, qualifying));
+        self.eventful = true;
         if qualifying {
             self.after = Some(laps);
             self.enter(Race::qualifying(&self.track, count, Some(count - 1), level, seed));
         } else if let Some(race) = &mut self.race {
             race.prepare(CHOOSING);
+            race.tempt_fate();
         }
     }
 
@@ -188,6 +198,9 @@ impl Game {
         } else if race.phase() == Phase::Over {
             if let Some(laps) = self.after.take() {
                 let mut next = race.grid(&self.track, laps);
+                if self.eventful {
+                    next.tempt_fate();
+                }
                 next.prepare(CHOOSING);
                 self.enter(next);
             }
@@ -327,6 +340,10 @@ impl Game {
             let (team, driver) = self.seat_from(k, player);
             race.racers[k].stall = team * 2 + driver;
         }
+        if self.formed {
+            let strength: Vec<f32> = (0..race.racers.len()).map(|k| self.seat_from(k, player)).map(|(team, driver)| -self.ranks.get(team).map_or(0.0, |ranks| ranks[driver])).collect();
+            race.rank_by(&strength);
+        }
         let racer = &race.racers[race.player.unwrap_or(0)];
         self.car = racer.car.clone();
         self.safe = racer.s;
@@ -341,7 +358,13 @@ impl Game {
         self.stand();
     }
 
-    fn seat(&self, racer: usize) -> (usize, usize) {
+    pub fn seats(&self) -> (Vec<usize>, usize) {
+        let Some(race) = &self.race else { return (Vec::new(), 0) };
+        let order = race.order().into_iter().map(|k| self.seat(k)).map(|(team, driver)| team * 2 + driver).collect();
+        (order, race.racers.iter().filter(|racer| !racer.retired).count())
+    }
+
+    pub fn seat(&self, racer: usize) -> (usize, usize) {
         self.seat_from(racer, self.race.as_ref().and_then(|race| race.player).unwrap_or(0))
     }
 
@@ -372,7 +395,7 @@ impl Game {
                     _ => (first.distance - racer.distance).max(0.0) / racer.car.velocity.length().max(25.0),
                 };
                 let pitting = self.track.lane.is_some_and(|lane| lane.encloses(racer.s, racer.d));
-                Row { nemesis: race.kind == Kind::Race && race.nemesis() == Some(k), code, team, colour, gap, lapped: if racer.finish.is_some() { racer.lapped } else { 0 }, compound: Some(racer.car.tyres.compound).filter(|_| Some(k) == race.player || race.phase() != Phase::Grid), time: racer.finish.map(|time| time + racer.conduct.penalty), penalty: racer.conduct.penalty, pitting, place: Vec2::new(racer.car.position.x, racer.car.position.z), player: Some(k) == race.player, finished: racer.finish.is_some() }
+                Row { nemesis: race.kind == Kind::Race && race.nemesis() == Some(k), code, team, colour, gap, lapped: if racer.finish.is_some() { racer.lapped } else { 0 }, compound: Some(racer.car.tyres.compound).filter(|_| Some(k) == race.player || race.phase() != Phase::Grid), time: racer.finish.map(|time| time + racer.conduct.penalty), penalty: racer.conduct.penalty, pitting, place: Vec2::new(racer.car.position.x, racer.car.position.z), player: Some(k) == race.player, finished: racer.finish.is_some(), out: racer.retired }
             })
             .collect::<Vec<_>>();
         let mut held = 0.0f32;
@@ -395,7 +418,7 @@ impl Game {
             }
         });
         let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
-        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), level: self.level, pit_key: self.pit_key })
+        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key })
     }
 
     pub fn reset(&mut self) {
@@ -455,7 +478,7 @@ impl Game {
                 self.choose_direction(&wanted);
                 match &self.ladder {
                     _ if self.back => Controls { throttle: wanted.brake, brake: wanted.throttle, back: true, ..wanted },
-                    Some(ladder) => help(&self.car, &self.track, ladder, &self.aids, wanted),
+                    Some(ladder) => help(&self.car, &self.track, ladder, &self.aids, wanted, self.race.as_ref().and_then(|race| race.allowed(self.safe))),
                     None => wanted,
                 }
             };
@@ -544,7 +567,7 @@ impl Game {
         let Some(race) = &self.race else { return cars };
         let share = self.leftover / TICK;
         for (k, (racer, before)) in race.racers.iter().zip(&self.others).enumerate() {
-            if Some(k) != race.player {
+            if Some(k) != race.player && !(racer.retired && race.neutral().is_none()) {
                 cars.push(portrait(&before.towards(&racer.car, share), self.seat(k), racer.car.tyres.compound.index()));
             }
         }

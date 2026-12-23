@@ -17,6 +17,8 @@ const VIOLENT: f32 = 20.0;
 const BRAKING: f32 = 0.15;
 const BESIDE: f32 = 0.5;
 const SAVED: f32 = 0.3;
+const HASTY: f32 = 0.5;
+const LENIENT: f32 = 0.05;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Verdict {
@@ -27,6 +29,7 @@ pub enum Verdict {
     CausedCollision(u32),
     JumpStart,
     PassedUnderYellow,
+    TooFast,
     OneCompound,
 }
 
@@ -41,6 +44,7 @@ pub struct Conduct {
     charged: bool,
     saved: f32,
     against: f32,
+    hasty: f32,
 }
 
 impl Conduct {
@@ -97,6 +101,19 @@ impl Conduct {
         if !matches!(self.last, Some((Verdict::PassedUnderYellow, _))) {
             self.penalty += PENALTY;
             self.tell(Verdict::PassedUnderYellow);
+        }
+    }
+
+    pub fn hurried(&mut self, over: Option<f32>) {
+        let Some(over) = over else {
+            self.hasty = 0.0;
+            return;
+        };
+        let before = self.hasty;
+        self.hasty = if before < HASTY { (before + (over - LENIENT).clamp(-0.1, 1.0) * TICK).max(0.0) } else { before };
+        if self.hasty >= HASTY && before < HASTY {
+            self.penalty += PENALTY;
+            self.tell(Verdict::TooFast);
         }
     }
 

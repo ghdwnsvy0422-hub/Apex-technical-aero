@@ -1,3 +1,4 @@
+use crate::championship::Championship;
 use crate::canvas::{hex, Area, Canvas, Colour, Face};
 use crate::flow::{ease, Flow};
 use crate::game::{parade, Game};
@@ -48,6 +49,7 @@ const READABLE: f32 = 4.6;
 const CLEAR: f32 = 800.0;
 const FOOT: f32 = 772.0;
 const LEAN: f32 = 0.21;
+const ROOM: f32 = 926.0;
 const BEVEL: f32 = 26.0;
 const NUDGE: f32 = 14.0;
 const MARGIN: f32 = 72.0;
@@ -123,7 +125,7 @@ impl Grid {
 
 pub fn rim(page: Page) -> f32 {
     match page {
-        Page::Records | Page::Prepare | Page::Garage | Page::Result => 862.0,
+        Page::Records | Page::Prepare | Page::Season | Page::Founding | Page::Garage | Page::Result => 862.0,
         _ => FOOT + FRAME.y * LEAN,
     }
 }
@@ -175,6 +177,8 @@ fn heading(page: Page, mode: Mode) -> &'static str {
         Page::Credits => "크레딧 충전",
         Page::Keys => "키 바꾸기",
         Page::School => "연습",
+        Page::Season => "시즌",
+        Page::Founding => "새 시즌",
         Page::Sound => "소리",
         Page::Aids => "운전 보조",
         Page::Records => "기록",
@@ -198,6 +202,12 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Cars => "참가 차량",
         Item::Laps => "바퀴 수",
         Item::Time => "시간대",
+        Item::Go if page == Page::Season => "다음 그랑프리 출발",
+        Item::Go if page == Page::Founding => "시즌 시작",
+        Item::Season if page == Page::Result => "시즌 순위",
+        Item::Season => "시즌",
+        Item::Rounds => "경기 수",
+        Item::Fresh => "새 시즌 시작",
         Item::Go => "출발",
         Item::Back => "뒤로",
         Item::Quality => "그래픽 품질",
@@ -281,6 +291,11 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Cars => "내 차까지 더한 수입니다. 예선이 없으면 맨 뒤에서 출발합니다.",
         Item::Laps => "이 서킷의 실제 레이스 거리까지 고를 수 있습니다.",
         Item::Time => "하늘과 조명이 바뀝니다.",
+        Item::Go if page == Page::Founding => "실제 일정 순서로 달리며 점수를 모읍니다.",
+        Item::Season if page == Page::Result => "점수를 보고 다음 그랑프리로 갑니다.",
+        Item::Season => "그랑프리를 차례로 달려 챔피언을 가립니다.",
+        Item::Rounds => "24경기는 실제 시즌 전체입니다.",
+        Item::Fresh => "지금 시즌의 점수는 지워집니다.",
         Item::Go => "이대로 달리기 시작합니다.",
         Item::Back => "이전 화면으로 돌아갑니다.",
         Item::Quality => "높을수록 선명하고 느립니다. 이 화면을 나갈 때 바뀝니다.",
@@ -293,6 +308,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Restart => "레이스를 처음부터 다시 시작합니다.",
         Item::Change => "서킷, 팀, 타이어를 다시 고릅니다.",
         Item::Leave if page == Page::Result => "결과는 저장되었습니다.",
+        Item::Leave if mode == Mode::Season => "이 그랑프리는 나중에 처음부터 다시 달립니다.",
         Item::Leave if mode == Mode::Ranked => "지금 그만두면 꼴찌로 기록됩니다.",
         Item::Leave => "지금 달리던 것은 기록되지 않습니다.",
         Item::Qualifying => "한 바퀴 기록으로 출발 순서를 정합니다.",
@@ -352,7 +368,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
 
 fn row(item: Item, page: Page) -> (f32, f32) {
     match page {
-        Page::Main => (66.0, 37.0),
+        Page::Main => (58.0, 35.0),
         Page::Pause | Page::Result => (84.0, 40.0),
         Page::Race if item == Item::Go => (70.0, 32.0),
         Page::Race | Page::Keys | Page::Settings => (56.0, 25.0),
@@ -563,6 +579,10 @@ impl View<'_> {
             Page::Garage => self.garage(canvas, menu, grid, tint),
             Page::Prepare => self.prepare(canvas, menu, grid, tint),
             Page::Records => self.records(canvas, grid, tint),
+            Page::Season | Page::Founding => match self.profile.championship.as_ref().filter(|season| page == Page::Season || season.is_over()) {
+                Some(season) => self.championship(canvas, season, grid, tint),
+                None => self.entry(canvas, menu, grid, tint),
+            },
             Page::Shop | Page::Confirm => self.shop(canvas, menu, grid),
             Page::Credits => self.credits(canvas, menu, grid),
             Page::Result => {
@@ -672,7 +692,8 @@ impl View<'_> {
         match item {
             Item::Circuit => plain(&chosen.circuit().name),
             Item::Cars => plain(&format!("{}대", chosen.cars)),
-            Item::Laps => plain(&format!("{}바퀴", chosen.laps)),
+            Item::Laps => plain(&format!("{}바퀴", chosen.laps.min(menu.circuit().laps))),
+            Item::Rounds => plain(&format!("{}경기", chosen.rounds)),
             Item::Time => plain(named(&TIMES, &chosen.time)),
             Item::Quality => plain(named(&QUALITIES, &chosen.quality)),
             Item::Detail => plain(SWITCH[chosen.detail as usize]),
@@ -972,6 +993,61 @@ impl View<'_> {
             let size = canvas.fit(line, Face::Text, 24.0 * u, (w - 56.0) * u);
             canvas.text(line, grid.at(inset, 192.0 + k as f32 * 55.0), Face::Text, size, 0.0, if k == 0 { soft } else { white });
         }
+    }
+
+    fn championship(&self, canvas: &mut Canvas, season: &Championship, grid: Grid, tint: Colour) {
+        let u = grid.unit;
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        let (w, high) = (440.0, 36.0);
+        let left = grid.from_right(MARGIN + w * 2.0 + 20.0);
+        let right = left + w + 20.0;
+        let drivers = season.drivers();
+        self.card(canvas, grid.area(left, 72.0, w, 40.0 + drivers.len() as f32 * high));
+        for (k, (seat, points)) in drivers.into_iter().enumerate() {
+            let y = 117.0 + k as f32 * high;
+            self.arrive(canvas, 2 + k / 2);
+            let driver = &self.season.teams[seat / 2].drivers[seat % 2];
+            if seat == season.own() {
+                canvas.fill(grid.area(left, y - 27.0, w, high), hex(WHITE, 0.12));
+            }
+            canvas.text(&(k + 1).to_string(), grid.at(left + 58.0, y), Face::Number, 27.0 * u, 1.0, if k == 0 { clear(tint) } else { white });
+            canvas.picture(grid.area(left + 72.0, y - 20.0, 44.0, 22.0), logos::dark(seat / 2), 1.0);
+            let size = canvas.fit(&driver.name, Face::Text, 22.0 * u, 220.0 * u);
+            canvas.text(&driver.name, grid.at(left + 130.0, y - 1.0), Face::Text, size, 0.0, white);
+            canvas.text(&points.to_string(), grid.at(left + w - 28.0, y), Face::Number, 27.0 * u, 1.0, white);
+        }
+        let teams = season.teams();
+        let tall = 40.0 + teams.len() as f32 * high;
+        self.arrive(canvas, 3);
+        self.card(canvas, grid.area(right, 72.0, w, tall));
+        for (k, (team, points)) in teams.into_iter().enumerate() {
+            let y = 117.0 + k as f32 * high;
+            canvas.text(&(k + 1).to_string(), grid.at(right + 58.0, y), Face::Number, 27.0 * u, 1.0, white);
+            canvas.picture(grid.area(right + 72.0, y - 20.0, 44.0, 22.0), logos::dark(team), 1.0);
+            canvas.text(&self.season.teams[team].short, grid.at(right + 130.0, y - 1.0), Face::Text, 22.0 * u, 0.0, white);
+            canvas.text(&points.to_string(), grid.at(right + w - 28.0, y), Face::Number, 27.0 * u, 1.0, white);
+        }
+        self.arrive(canvas, 5);
+        let top = 72.0 + tall + 20.0;
+        let fits = (((ROOM - top - 40.0) / high) as usize).min(season.circuits.len());
+        let first = (season.done() + 1).saturating_sub(fits / 2 + 1).min(season.circuits.len() - fits);
+        self.card(canvas, grid.area(right, top, w, 40.0 + fits as f32 * high));
+        for (row, k) in (first..first + fits).enumerate() {
+            let y = top + 45.0 + row as f32 * high;
+            let next = k == season.done();
+            if next {
+                canvas.fill(grid.area(right, y - 27.0, w, high), tint);
+            }
+            let colour = if next { ink(tint) } else if k < season.done() { white } else { soft };
+            let place = circuits().iter().find(|circuit| circuit.id == season.circuits[k]).map_or("", |circuit| circuit.place);
+            canvas.text(&(k + 1).to_string(), grid.at(right + 58.0, y), Face::Number, 27.0 * u, 1.0, colour);
+            let size = canvas.fit(place, Face::Text, 22.0 * u, 250.0 * u);
+            canvas.text(place, grid.at(right + 76.0, y - 1.0), Face::Text, size, 0.0, colour);
+            let words = if next { "다음".to_string() } else { season.place(k).map_or(String::new(), |place| format!("P{place}")) };
+            let (face, tall) = if next { (Face::Text, 22.0) } else { (Face::Number, 27.0) };
+            canvas.text(&words, grid.at(right + w - 28.0, y), face, tall * u, 1.0, colour);
+        }
+        canvas.rest();
     }
 
     fn records(&self, canvas: &mut Canvas, grid: Grid, tint: Colour) {

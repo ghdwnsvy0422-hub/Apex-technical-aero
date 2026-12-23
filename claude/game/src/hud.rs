@@ -155,6 +155,7 @@ pub struct Row {
     pub time: Option<f32>,
     pub pitting: bool,
     pub penalty: f32,
+    pub out: bool,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -181,6 +182,7 @@ pub struct Board {
     pub done: bool,
     pub free: bool,
     pub flag: Option<Flag>,
+    pub allowed: Option<f32>,
     pub level: f32,
     pub pit_key: &'static str,
 }
@@ -363,7 +365,7 @@ impl Hud {
             self.start(board);
             let below = self.session(board);
             let below = self.pit_call(&board.pit, below);
-            let below = self.flag(board.flag, below);
+            let below = self.flag(board.flag, board.allowed, below);
             self.verdict(board, below);
             self.tyres(status.car);
         }
@@ -567,7 +569,7 @@ impl Hud {
             if entry.penalty > 0.0 {
                 self.text(&format!("+{:.0}S", entry.penalty), x + 194.0 * u, base, 0, 17.0 * u, 1.0, if entry.player { soft } else { AMBER });
             }
-            let gap = if board.qualifying { entry.time.map_or("-".to_string(), |time| if k == 0 { clock(time) } else { format!("+{:.3}", entry.gap) }) } else if entry.pitting { "PIT".to_string() } else if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else if entry.lapped > 0 { format!("+{} LAP", entry.lapped) } else { format!("+{:.1}", entry.gap) };
+            let gap = if board.qualifying { entry.time.map_or("-".to_string(), |time| if k == 0 { clock(time) } else { format!("+{:.3}", entry.gap) }) } else if entry.out { "OUT".to_string() } else if entry.pitting { "PIT".to_string() } else if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else if entry.lapped > 0 { format!("+{} LAP", entry.lapped) } else { format!("+{:.1}", entry.gap) };
             self.text(&gap, x + 286.0 * u, base, 0, 20.0 * u, 1.0, if entry.player { main } else if entry.finished { GREEN } else { soft });
         }
     }
@@ -650,8 +652,13 @@ impl Hud {
         self.banner("session", top, colour, &title, Some(&note))
     }
 
-    fn flag(&mut self, flag: Option<Flag>, top: f32) -> f32 {
+    fn flag(&mut self, flag: Option<Flag>, allowed: Option<f32>, top: f32) -> f32 {
         match flag {
+            Some(Flag::Virtual) => {
+                let (scale, unit) = if self.miles { (MILES, "MPH") } else { (1.0, "KM/H") };
+                let note = allowed.map(|limit| format!("{:.0} {unit} 아래로 달리세요. 추월 금지", limit * 3.6 * scale));
+                self.banner("virtual", top, YELLOW, "가상 세이프티카", note.as_deref())
+            }
             Some(Flag::Yellow) => self.banner("yellow", top, YELLOW, "황색기", Some("앞에 느린 차가 있습니다. 추월 금지")),
             Some(Flag::Blue) => self.banner("blue", top, BLUE, "청색기", Some("한 바퀴 앞선 차에 길을 내주세요")),
             None => top,
@@ -695,6 +702,7 @@ impl Hud {
             Some(Verdict::Gained(seconds)) => format!("코스를 가로질러 이득  +{seconds}초"),
             Some(Verdict::CausedCollision(seconds)) => format!("충돌 유발  +{seconds}초"),
             Some(Verdict::PassedUnderYellow) => "황색기 추월  +5초".to_string(),
+            Some(Verdict::TooFast) => "세이프티카 속도 위반  +5초".to_string(),
             Some(Verdict::OneCompound) => "타이어 한 종류만 사용  +30초".to_string(),
             None => return,
         };
@@ -808,7 +816,7 @@ impl Hud {
             };
             self.arc(middle, radius, 11.0 * u, at(k as f32 + 0.10), at(k as f32 + 0.90), colour);
         }
-        self.text(&format!("{}", car.gear + 1), middle.x, middle.y + 10.0 * u, 2, 92.0 * u, 0.5, if flash { BLUE } else { WHITE });
+        self.text(&car.gear_name(), middle.x, middle.y + 10.0 * u, 2, 92.0 * u, 0.5, if flash { BLUE } else { WHITE });
         let (speed, unit) = self.speed(car);
         self.text(&speed, middle.x, middle.y + 58.0 * u, 1, 44.0 * u, 0.5, WHITE);
         self.text(unit, middle.x, middle.y + 82.0 * u, 0, 16.0 * u, 0.5, MUTED);

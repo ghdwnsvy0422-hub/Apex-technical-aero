@@ -1,4 +1,5 @@
 use apex::canvas::Canvas;
+use apex::championship::Championship;
 use apex::course::BUNDLED;
 use apex::flow::Flow;
 use apex::game::Game;
@@ -20,8 +21,8 @@ use apex::tyres::Compound;
 use glam::{Mat4, Vec2, Vec3};
 use serde_json::json;
 
-const PAGES: [Page; 16] = [
-    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits, Page::Keys, Page::School,
+const PAGES: [Page; 18] = [
+    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits, Page::Keys, Page::School, Page::Season, Page::Founding,
 ];
 const SIZES: [(f32, f32); 7] = [(1280.0, 720.0), (1920.0, 1080.0), (3840.0, 2160.0), (3440.0, 1440.0), (5120.0, 1440.0), (1024.0, 768.0), (800.0, 1200.0)];
 
@@ -56,6 +57,11 @@ fn raced() -> Profile {
         }
     }
     profile.rating.value = 2088.0;
+    let mut season = Championship::new(3, 1, 22, 24);
+    while let Some(circuit) = season.next().map(String::from) {
+        season.score(&circuit, &(0..22).collect::<Vec<_>>(), 22);
+    }
+    profile.championship = Some(season);
     profile
 }
 
@@ -76,7 +82,7 @@ fn summary() -> Summary {
 fn a_fresh_menu_starts_a_race_or_a_free_drive() {
     let mut menu = menu();
     assert_eq!(menu.page(), Some(Page::Main));
-    assert_eq!(menu.items(), [Item::Ranked, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit]);
+    assert_eq!(menu.items(), [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit]);
     assert_eq!(choose(&mut menu, Item::Race), None);
     assert_eq!(menu.page(), Some(Page::Race));
     assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(Mode::Race)));

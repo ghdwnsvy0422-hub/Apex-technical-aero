@@ -127,3 +127,20 @@ fn a_driver_who_is_stuck_hears_how_to_get_back() {
     let words = heard(&mut radio, &game, 2.0);
     assert!(words.len() == 1 && words[0].contains("F5"), "{words:?}");
 }
+
+#[test]
+fn the_engineer_announces_a_neutral_race_and_its_end() {
+    let (mut game, player) = racing_on(Track::named("bahrain").unwrap());
+    let length = game.track.length;
+    game.race.as_mut().unwrap().break_down((player + 1) % 6, length * 0.2);
+    let mut radio = Radio::default();
+    let mut words = Vec::new();
+    for _ in 0..(110.0 / FRAME) as usize {
+        game.advance(Default::default(), FRAME);
+        if radio.listen(&game, FRAME) {
+            words.push(radio.message().unwrap().text.clone());
+        }
+    }
+    let at = |part: &str| words.iter().position(|word| word.contains(part)).unwrap_or_else(|| panic!("no {part} in {words:?}"));
+    assert!(at("세이프티카") < at("재개"));
+}

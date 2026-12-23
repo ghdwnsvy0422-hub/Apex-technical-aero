@@ -14,6 +14,8 @@ const LOST: f32 = 3.0;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Call {
     Stuck,
+    Neutral,
+    Racing,
     Damaged,
     WornTyres,
     FlatBattery,
@@ -77,7 +79,7 @@ impl Radio {
             let place = done.and_then(|race| race.order().iter().position(|k| Some(*k) == race.player));
             let news = place.filter(|_| self.place.is_some()).map(|at| Message { text: format!("완주했습니다. P{}, 수고했습니다", at + 1), age: 0.0 });
             let rung = news.is_some();
-            *self = Radio { current: news.or(self.current.take()), armed: [true; CALLS], ..Default::default() };
+            *self = Radio { current: news.or(self.current.take()), armed: std::array::from_fn(|call| call != Call::Racing as usize), ..Default::default() };
             return rung;
         };
         let own = &race.racers[player];
@@ -89,6 +91,10 @@ impl Radio {
 
         self.still = if working && own.car.velocity.length() < STILL { self.still + dt } else { 0.0 };
         self.call(Call::Stuck, self.still > LOST, || format!("차가 멈춰 있습니다. {} 키를 누르면 트랙으로 돌아갑니다", game.reset_key));
+        let slowed = race.neutral().is_some();
+        let owing = race.needs_two_compounds() && own.used.iter().all(|compound| *compound == own.used[0]) && lap < race.laps;
+        self.call(Call::Racing, !slowed, || "재개됐습니다. 전력으로 달리세요".into());
+        self.call(Call::Neutral, slowed, || if owing { "가상 세이프티카입니다. 지금 멈추면 피트 손해가 적습니다" } else { "가상 세이프티카입니다. 속도를 줄이세요" }.into());
         let damage = own.car.damage;
         self.call(Call::Damaged, damage.is_serious(), || "차가 파손됐습니다. 피트에서 고치세요".into());
         let left = race.laps.saturating_sub(lap);

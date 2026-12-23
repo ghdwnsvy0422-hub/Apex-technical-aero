@@ -31,7 +31,7 @@ fn beginner(name: &str, aids: Aids) -> Run {
         let key = if seen.abs() < 0.015 { 0.0 } else { seen.signum() };
         steer += (key - steer).clamp(-3.0 * TICK, 3.0 * TICK);
         let wanted = Controls { throttle: 1.0, steer, device: Device::Stick, ..Default::default() };
-        car.controls = help(&car, &track, &ladder, &aids, wanted);
+        car.controls = help(&car, &track, &ladder, &aids, wanted, None);
         car.step(&track);
         run.hardest = run.hardest.max(car.impact);
         run.outside += if track.is_outside(&place) { TICK } else { 0.0 };
@@ -71,7 +71,7 @@ fn without_aids_the_controls_pass_through() {
     let ladder = Ladder::new(&track);
     let car = Car::on_grid(&track, 100.0, 0.0);
     let wanted = Controls { throttle: 0.7, brake: 0.2, steer: -0.4, boost: true, ..Default::default() };
-    let given = help(&car, &track, &ladder, &Aids::none(), wanted);
+    let given = help(&car, &track, &ladder, &Aids::none(), wanted, None);
     assert_eq!((given.throttle, given.brake, given.steer, given.boost), (0.7, 0.2, -0.4, true));
 }
 
@@ -81,7 +81,7 @@ fn the_brake_aid_never_brakes_less_than_the_driver() {
     let ladder = Ladder::new(&track);
     let mut car = Car::on_grid(&track, 300.0, 0.0);
     car.roll(40.0);
-    let given = help(&car, &track, &ladder, &Aids::all(), Controls { brake: 0.6, ..Default::default() });
+    let given = help(&car, &track, &ladder, &Aids::all(), Controls { brake: 0.6, ..Default::default() }, None);
     assert!(given.brake >= 0.6);
 }
 

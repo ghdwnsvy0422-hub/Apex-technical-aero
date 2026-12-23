@@ -21,3 +21,5 @@
 모나코는 `python3 tools/survey.py monaco`, 나머지는 `python3 tools/circuits.py 이름`으로 다시 만든다. 시가지는 `python3 tools/city.py 이름`, 전원 서킷의 주변은 `python3 tools/scene.py 이름`, 관중석은 `python3 tools/stands.py 이름`으로 만든다. `assets_raw/osm/이름/`에 받아 둔 지도가 있어야 한다.
 
 팀 로고는 `python3 tools/logos.py`로 다시 받는다.
+
+드라이버별 빠르기(`teams.json`의 `rank`)는 [Crash.net의 2026 시즌 최종 순위](https://crash.net/f1/results/1112212/1/formula-1-2026-final-world-championship-standings)를 따랐다.

@@ -363,6 +363,10 @@ impl Car {
         self.velocity.length() * 3.6
     }
 
+    pub fn gear_name(&self) -> String {
+        if self.backing() { "R".into() } else { (self.gear + 1).to_string() }
+    }
+
     pub fn backing(&self) -> bool {
         self.controls.back
     }

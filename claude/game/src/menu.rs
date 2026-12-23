@@ -1,5 +1,6 @@
 use crate::course::{Course, BUNDLED, SPACING};
 use crate::assist::Aids;
+use crate::championship::{Championship, LENGTHS};
 use crate::cockpit::FIELD;
 use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{CIRCUIT, LESSONS};
@@ -104,6 +105,7 @@ pub struct Settings {
     pub tyre: usize,
     pub cars: usize,
     pub laps: u32,
+    pub rounds: u32,
     pub time: String,
     pub quality: String,
     pub qualifying: bool,
@@ -139,6 +141,7 @@ impl Default for Settings {
             tyre: 0,
             cars: 8,
             laps: 5,
+            rounds: LENGTHS[1],
             time: "day".into(),
             quality: "high".into(),
             qualifying: true,
@@ -267,6 +270,7 @@ pub enum Mode {
     Ranked,
     Race,
     Free,
+    Season,
     School(usize),
 }
 
@@ -294,11 +298,13 @@ pub enum Page {
     Credits,
     Keys,
     School,
+    Season,
+    Founding,
 }
 
 impl Page {
     pub fn is_indoors(self) -> bool {
-        !matches!(self, Page::Race | Page::Free | Page::Prepare | Page::Pause | Page::Result)
+        !matches!(self, Page::Race | Page::Free | Page::Prepare | Page::Pause | Page::Result | Page::Season)
     }
 
     pub fn named(name: &str) -> Result<Page, String> {
@@ -319,7 +325,9 @@ impl Page {
             "credits" => Ok(Page::Credits),
             "keys" => Ok(Page::Keys),
             "school" => Ok(Page::School),
-            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits, keys, school")),
+            "season" => Ok(Page::Season),
+            "founding" => Ok(Page::Founding),
+            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits, keys, school, season, founding")),
         }
     }
 
@@ -328,10 +336,14 @@ impl Page {
             Page::Pause if mode == Mode::Ranked => &[Item::Resume, Item::Settings, Item::Leave],
             Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Leave],
             Page::Pause if matches!(mode, Mode::School(_)) => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
+            Page::Pause if mode == Mode::Season => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
+            Page::Result if mode == Mode::Season => &[Item::Season, Item::Leave],
+            Page::Season => &[Item::Level, Item::Laps, Item::Qualifying, Item::Tyre, Item::Garage, Item::Go, Item::Fresh, Item::Back],
+            Page::Founding => &[Item::Team, Item::Driver, Item::Cars, Item::Rounds, Item::Go, Item::Back],
             Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Leave],
             Page::School => &[Item::Lesson(0), Item::Lesson(1), Item::Lesson(2), Item::Lesson(LESSONS), Item::Back],
             Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Ready, Item::Back],
-            Page::Main => &[Item::Ranked, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit],
+            Page::Main => &[Item::Ranked, Item::Season, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit],
             Page::Shop => &[Item::Kind, Item::Goods, Item::Deal, Item::Credits, Item::Back],
             Page::Confirm => &[Item::Back, Item::Pay],
             Page::Credits => &[Item::Pack, Item::Order, Item::Back],
@@ -427,6 +439,9 @@ pub enum Item {
     Force,
     Flipped,
     Wheel,
+    Season,
+    Rounds,
+    Fresh,
 }
 
 const KEY_ROWS: [Item; Action::ALL.len() + 2] = {
@@ -460,19 +475,20 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Full | Field | Force | Flipped | Wheel
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds
         )
     }
 
     fn is_option(self) -> bool {
         use Item::*;
-        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Qualifying | Kind | Goods | Pack)
+        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Qualifying | Kind | Goods | Pack | Rounds)
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Act {
     Match,
+    Found,
     Deal(&'static str),
     Buy(&'static str),
     Order(&'static str),
@@ -495,6 +511,7 @@ pub struct Menu {
     pack: usize,
     asking: Option<Action>,
     said: Option<String>,
+    season: Option<String>,
 }
 
 #[derive(Clone)]
@@ -525,11 +542,11 @@ fn stepped(value: usize, by: i32, (low, high): (usize, usize)) -> usize {
 
 impl Menu {
     pub fn new(settings: Settings) -> Menu {
-        Menu { settings, mode: Mode::Race, pages: vec![(Page::Main, 0)], advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None }
+        Menu { mode: Mode::Race, pages: vec![(Page::Main, 0)], ..Menu::driving(settings, Mode::Race) }
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None }
+        Menu { settings, mode, pages: Vec::new(), advice: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, season: None }
     }
 
     pub fn depth(&self) -> usize {
@@ -595,6 +612,20 @@ impl Menu {
         self.mode = Mode::Ranked;
         self.open(Page::Main);
         self.open(Page::Prepare);
+    }
+
+    pub fn follow(&mut self, season: Option<&Championship>) {
+        self.season = season.and_then(Championship::next).map(String::from);
+    }
+
+    pub fn show_season(&mut self) {
+        self.open(Page::Main);
+        self.point(Item::Season);
+        let Some(circuit) = self.season.clone() else { return self.open(Page::Founding) };
+        self.matched = Some(Match { circuit, left: PREPARING });
+        self.mode = Mode::Season;
+        self.open(Page::Season);
+        self.point(Item::Go);
     }
 
     pub fn left(&self) -> Option<f32> {
@@ -672,7 +703,7 @@ impl Menu {
     pub fn turns(&self, press: Press) -> bool {
         let mut ahead = self.clone();
         let act = ahead.press(press);
-        act == Some(Act::Match) || (ahead.page() != self.page() && act != Some(Act::Resume))
+        matches!(act, Some(Act::Match | Act::Found)) || (ahead.page() != self.page() && act != Some(Act::Resume))
     }
 
     pub fn press(&mut self, press: Press) -> Option<Act> {
@@ -700,7 +731,7 @@ impl Menu {
             Page::Main => self.point(Item::Quit),
             Page::Pause | Page::Result => return self.close(Act::Resume),
             page => {
-                if page == Page::Prepare {
+                if matches!(page, Page::Prepare | Page::Season) {
                     self.matched = None;
                 }
                 self.pages.pop();
@@ -721,6 +752,12 @@ impl Menu {
         match item {
             Item::Race => self.open(Page::Race),
             Item::Free => self.open(Page::Free),
+            Item::Season => {
+                let over = self.page() == Some(Page::Result);
+                self.show_season();
+                return over.then_some(Act::Leave);
+            }
+            Item::Fresh => self.open(Page::Founding),
             Item::Settings => self.open(Page::Settings),
             Item::Change => self.open(if self.mode == Mode::Free { Page::Free } else { Page::Race }),
             Item::Back => return self.back(),
@@ -767,6 +804,8 @@ impl Menu {
                 self.open(Page::Main);
                 return Some(Act::Leave);
             }
+            Item::Go if self.page() == Some(Page::Founding) => return Some(Act::Found),
+            Item::Go if self.page() == Some(Page::Season) => return self.close(Act::Start(Mode::Season)),
             Item::Go => {
                 self.matched = None;
                 self.mode = if self.page() == Some(Page::Free) { Mode::Free } else { Mode::Race };
@@ -785,6 +824,7 @@ impl Menu {
             Item::Pack => self.pack = turned(self.pack, catalogue().packs.len(), by),
             _ => {}
         }
+        let longest = self.circuit().laps;
         let chosen = &mut self.settings;
         let louder = |value: &mut u32| *value = stepped(*value as usize, by * STEP as i32, (0, LOUDEST as usize)) as u32;
         let part = |value: &mut usize| *value = turned(*value, 3, by);
@@ -802,7 +842,7 @@ impl Menu {
             Item::Tyre => chosen.tyre = turned(chosen.tyre, TYRES, by),
             Item::Level => chosen.level = (chosen.level + by as f32 * STEP).clamp(0.0, HARDEST),
             Item::Cars => chosen.cars = stepped(chosen.cars, by, CARS),
-            Item::Laps => chosen.laps = stepped(chosen.laps as usize, by, (1, chosen.circuit().laps as usize)) as u32,
+            Item::Laps => chosen.laps = stepped(chosen.laps as usize, by, (1, longest as usize)) as u32,
             Item::Time => {
                 let all = times();
                 let at = all.iter().position(|t| t.name == chosen.time).unwrap_or(0);
@@ -818,6 +858,7 @@ impl Menu {
             Item::Others => louder(&mut chosen.others),
             Item::Effects => louder(&mut chosen.effects),
             Item::Crowd => louder(&mut chosen.crowd),
+            Item::Rounds => chosen.rounds = LENGTHS[turned(LENGTHS.iter().position(|known| *known == chosen.rounds).unwrap_or(0), LENGTHS.len(), by)],
             Item::Qualifying => chosen.qualifying = !chosen.qualifying,
             Item::Slot => chosen.slot = turned(chosen.slot, chosen.kit.setups.len(), by),
             Item::Aero => part(&mut chosen.kit.setups[chosen.slot].aero),

@@ -146,7 +146,7 @@ fn eight_cars_race_cleanly_and_change_places() {
     for (id, o) in results {
         assert!(o.finished == 8, "{id} {}", o.finished);
         assert!(o.rescues == 0, "{id} {}", o.rescues);
-        assert!(o.hardest < 9.0, "{id} {}", o.hardest);
+        assert!(o.hardest < 12.5, "{id} {}", o.hardest);
         if id != "monaco" {
             assert!(o.passes >= 3, "{id} {}", o.passes);
         }

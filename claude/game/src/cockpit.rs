@@ -109,7 +109,7 @@ impl Readout {
     pub fn new(car: &Car, timer: &LapTimer) -> Readout {
         let time = |value: Option<f32>| value.map_or("-:--.---".to_string(), clock);
         Readout {
-            gear: (car.gear + 1).to_string(),
+            gear: car.gear_name(),
             speed: format!("{:.0}", car.speed_kph()),
             rpm: format!("{:.0}", (car.rpm / 10.0).round() * 10.0),
             lap: format!("LAP {}", timer.lap.max(1)),

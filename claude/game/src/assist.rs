@@ -6,6 +6,7 @@ use crate::track::{mix, smoothstep, Track};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
+const UNDER: f32 = 0.98;
 const CAUTION: f32 = 0.60;
 const MARKED: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
@@ -44,7 +45,7 @@ impl Aids {
     }
 }
 
-pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Controls) -> Controls {
+pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Controls, limit: Option<f32>) -> Controls {
     let mut given = wanted;
     if !aids.brake && !aids.steer {
         return given;
@@ -58,7 +59,7 @@ pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Cont
     }
     if aids.brake {
         let grip = car.pace() * CAUTION;
-        let safe = [0.10, 0.30].map(|ahead| ladder.speed(place.s + speed * ahead, grip)).into_iter().fold(f32::MAX, f32::min);
+        let safe = [0.10, 0.30].map(|ahead| ladder.speed(place.s + speed * ahead, grip)).into_iter().fold(limit.unwrap_or(f32::MAX) * UNDER, f32::min);
         let over = speed - safe;
         if over > 0.0 {
             given.throttle = 0.0;

@@ -12,6 +12,7 @@ use apex::light::{Effects, Time};
 use apex::menu::{Asked, Menu, Mode, Page, Press, Settings};
 use apex::flow::Flow;
 use apex::overlay::Overlay;
+use apex::championship::Championship;
 use apex::profile::{Profile, Summary};
 use apex::assist::Aids;
 use apex::probe::STAGES;
@@ -226,6 +227,18 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
     Ok(())
 }
 
+fn sample(options: &Options) -> Championship {
+    let mut season = Championship::new(options.asked.team.unwrap_or(0), options.asked.driver.unwrap_or(0), 22, 24);
+    let mut order = vec![3, 4, 2, 0, 7, 6, 1, 5, 10, 18, 11, 19, 15, 17, 16, 9, 14, 12, 8, 13, 21, 20];
+    for lead in [0, 2, 1, 4] {
+        order.swap(0, lead);
+        order.swap(5, lead + 7);
+        let circuit = season.next().unwrap_or_default().to_string();
+        season.score(&circuit, &order, 21);
+    }
+    season
+}
+
 struct Shown {
     menu: Menu,
     canvas: Canvas,
@@ -240,6 +253,10 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
     let mut menu = Menu::driving(settings, if options.cars.is_some_and(|cars| cars < 2) { Mode::Free } else { Mode::Race });
     menu.open(Page::Main);
     menu.open(Page::named(name)?);
+    if menu.page() == Some(Page::Season) {
+        menu.follow(Some(&sample(options)));
+        menu.show_season();
+    }
     let overlay = Overlay::new(renderer.device(), renderer.queue(), FORMAT)?;
     let size = Vec2::new(options.size.0 as f32, options.size.1 as f32);
     let mut flow = Flow::settled();
@@ -382,7 +399,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             canvas.begin();
             let standing = Standing::of(&game);
             let summary = Summary::of(&game, Some(12.0), 108, false);
-            let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile::default(), summary: summary.as_ref(), flow };
+            let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile { championship: Some(sample(options)), ..Default::default() }, summary: summary.as_ref(), flow };
             pages.draw(canvas, menu);
             if let Some((phase, side)) = flow.wipe() {
                 pages.wipe(canvas, menu, phase, side);

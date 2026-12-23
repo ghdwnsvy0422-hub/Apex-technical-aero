@@ -1,0 +1,163 @@
+use apex::championship::{Championship, LENGTHS, POINTS};
+use apex::course::BUNDLED;
+use apex::game::Game;
+use apex::menu::{Act, Item, Menu, Mode, Page, Press, Settings};
+use apex::profile::Profile;
+use apex::store::Store;
+use apex::teams::Season;
+use apex::track::Track;
+
+fn field() -> Vec<usize> {
+    (0..22).collect()
+}
+
+#[test]
+fn a_season_visits_real_circuits_in_calendar_order() {
+    for length in LENGTHS {
+        let season = Championship::new(3, 1, 20, length);
+        assert_eq!(season.circuits.len(), length as usize);
+        let at: Vec<usize> = season.circuits.iter().map(|id| BUNDLED.iter().position(|(known, _)| known == id).unwrap()).collect();
+        assert!(at.windows(2).all(|pair| pair[0] < pair[1]) && at[0] >= 1, "{at:?}");
+    }
+    assert_eq!(Championship::new(0, 0, 20, 24).circuits[0], "melbourne");
+    assert_eq!(Championship::new(0, 0, 20, 5).circuits.last().unwrap(), "yas_marina");
+}
+
+#[test]
+fn places_pay_the_real_points_and_a_car_that_is_out_gets_none() {
+    let mut season = Championship::new(0, 0, 22, 5);
+    let first = season.next().unwrap().to_string();
+    assert!(season.score(&first, &field(), 9));
+    let points = season.drivers();
+    assert_eq!(points[0], (0, POINTS[0]));
+    assert_eq!(points.iter().map(|(_, points)| points).sum::<u32>(), POINTS[..9].iter().sum::<u32>());
+    assert_eq!(season.teams()[0], (0, POINTS[0] + POINTS[1]));
+    assert_eq!(season.done(), 1);
+}
+
+#[test]
+fn a_race_counts_once_and_only_on_its_own_circuit() {
+    let mut season = Championship::new(0, 0, 22, 5);
+    let first = season.next().unwrap().to_string();
+    assert!(!season.score("aurora_speedway", &field(), 22));
+    assert!(season.score(&first, &field(), 22));
+    assert!(!season.score(&first, &field(), 22));
+    assert_eq!(season.done(), 1);
+}
+
+#[test]
+fn equal_points_are_split_by_better_places() {
+    let mut season = Championship::new(0, 0, 22, 5);
+    for order in [vec![5, 1, 2, 7, 3], vec![1, 5, 2, 7, 3], vec![2, 9, 5, 1, 3]] {
+        let circuit = season.next().unwrap().to_string();
+        season.score(&circuit, &order, order.len());
+    }
+    let order: Vec<usize> = season.drivers().iter().map(|(seat, _)| *seat).collect();
+    assert_eq!(&order[..3], &[5, 1, 2], "{:?}", &season.drivers()[..4]);
+}
+
+#[test]
+fn a_finished_season_has_a_champion_and_no_next_race() {
+    let mut season = Championship::new(2, 0, 22, 5);
+    assert_eq!(season.standing(), 1);
+    while let Some(circuit) = season.next().map(String::from) {
+        season.score(&circuit, &[4, 5, 6], 3);
+    }
+    assert_eq!((season.done(), season.standing()), (5, 1));
+    assert!(season.is_over());
+}
+
+#[test]
+fn a_season_is_kept_with_the_profile() {
+    let folder = std::env::temp_dir().join(format!("apex_season_{}", std::process::id()));
+    let store = Store::at(folder.clone());
+    let mut profile = Profile::default();
+    let mut season = Championship::new(3, 1, 18, 12);
+    let first = season.next().unwrap().to_string();
+    season.score(&first, &field()[..18], 17);
+    profile.championship = Some(season);
+    profile.save(&store).unwrap();
+    assert_eq!(Profile::load(&store), profile);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn the_stronger_cars_of_the_real_season_are_faster_in_the_game() {
+    let teams = Season::load().unwrap().teams;
+    let mut ranks: Vec<u32> = teams.iter().flat_map(|team| team.drivers.iter().map(|driver| driver.rank)).collect();
+    ranks.sort();
+    assert_eq!(ranks, (1..=22).collect::<Vec<_>>());
+    let place = |code: &str| teams.iter().flat_map(|team| &team.drivers).find(|driver| driver.code == code).unwrap().rank;
+    assert!(place("ANT") < place("VER") && place("VER") < place("HAD") && place("HAD") < place("BOT"));
+    let mut game = Game::on(Track::aurora(), None);
+    (game.team, game.driver, game.formed) = (10, 0, true);
+    game.begin(22, 60.0, 5, 1, false);
+    let race = game.race.as_ref().unwrap();
+    let pace = |seat: (usize, usize)| (0..21).find(|k| game.seat(*k) == seat).map(|k| race.racers[k].rival.as_ref().unwrap().pace.difficulty).unwrap();
+    assert!(pace((1, 1)) > pace((2, 1)) && pace((2, 0)) > pace((6, 1)), "{} {} {} {}", pace((1, 1)), pace((2, 1)), pace((2, 0)), pace((6, 1)));
+}
+
+#[test]
+fn the_form_changes_a_little_from_race_to_race() {
+    let leader = |seed: u32| {
+        let mut game = Game::on(Track::aurora(), None);
+        game.formed = true;
+        (game.team, game.driver) = (10, 0);
+        game.begin(22, 60.0, 5, seed, false);
+        let race = game.race.as_ref().unwrap();
+        let best = (0..21).max_by(|a, b| race.racers[*a].rival.as_ref().unwrap().pace.difficulty.total_cmp(&race.racers[*b].rival.as_ref().unwrap().pace.difficulty)).unwrap();
+        game.seat(best)
+    };
+    let leaders: std::collections::HashSet<(usize, usize)> = (0..12).map(leader).collect();
+    assert!((2..8).contains(&leaders.len()), "{leaders:?}");
+}
+
+#[test]
+fn a_result_names_the_seats_that_finished() {
+    let mut game = Game::on(Track::aurora(), None);
+    (game.team, game.driver) = (3, 1);
+    game.begin(6, 60.0, 4, 1, false);
+    let race = game.race.as_mut().unwrap();
+    race.racers[0].retired = true;
+    let (order, finished) = game.seats();
+    assert_eq!((order.len(), finished), (6, 5));
+    assert!(order.contains(&7) && order.iter().collect::<std::collections::HashSet<_>>().len() == 6);
+}
+
+fn to(menu: &mut Menu, item: Item) {
+    for _ in 0..30 {
+        if menu.item() == Some(item) {
+            return;
+        }
+        menu.press(Press::Down);
+    }
+    panic!("{item:?} is not on {:?}", menu.page());
+}
+
+#[test]
+fn the_menu_founds_a_season_then_leads_to_each_race() {
+    let mut menu = Menu::new(Settings::default());
+    to(&mut menu, Item::Season);
+    assert_eq!(menu.press(Press::Accept), None);
+    assert_eq!(menu.page(), Some(Page::Founding));
+    let before = menu.settings.rounds;
+    to(&mut menu, Item::Rounds);
+    menu.press(Press::Right);
+    assert_ne!(menu.settings.rounds, before);
+    to(&mut menu, Item::Go);
+    assert_eq!(menu.press(Press::Accept), Some(Act::Found));
+    let season = Championship::new(0, 0, 8, 5);
+    menu.follow(Some(&season));
+    menu.show_season();
+    assert_eq!(menu.page(), Some(Page::Season));
+    assert_eq!(menu.circuit().id, season.circuits[0]);
+    to(&mut menu, Item::Go);
+    assert_eq!(menu.press(Press::Accept), Some(Act::Start(Mode::Season)));
+    assert_eq!(menu.circuit().id, season.circuits[0]);
+    menu.open(Page::Result);
+    assert_eq!(menu.press(Press::Accept), Some(Act::Leave));
+    assert_eq!(menu.page(), Some(Page::Season));
+    menu.press(Press::Back);
+    assert_eq!(menu.page(), Some(Page::Main));
+    assert_eq!(menu.circuit().id, menu.settings.circuit);
+}

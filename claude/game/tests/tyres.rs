@@ -5,7 +5,7 @@ use apex::track::Track;
 use apex::tyres::{warmth, Compound, Law, Tyres};
 use std::sync::Arc;
 
-const TABLE: [(Compound, f32, f32); 3] = [(Compound::Soft, 0.0, 2.4), (Compound::Medium, 1.75, 1.27), (Compound::Hard, 2.6, 0.86)];
+const TABLE: [(Compound, f32, f32); 3] = [(Compound::Soft, 0.0, 2.4), (Compound::Medium, 1.3, 1.1), (Compound::Hard, 1.9, 0.5)];
 
 #[test]
 fn a_five_lap_race_loses_what_the_design_says() {
@@ -28,18 +28,26 @@ fn total(law: &Law, compound: Compound, stints: &[u32]) -> f32 {
 }
 
 #[test]
-fn stopping_once_pays_for_the_traffic_it_meets_at_any_distance() {
+fn several_plans_are_close_enough_to_choose_between_at_any_distance() {
     let ladder = Ladder::new(&Track::named("monza").unwrap());
     for (laps, stop) in [(5, 10.0), (5, 16.0), (10, 20.0), (25, 20.0), (53, 22.0)] {
         let law = Law::new(&ladder, laps, stop);
-        let soft = total(&law, Compound::Soft, &[laps / 2, laps - laps / 2]) + stop;
-        let medium = total(&law, Compound::Medium, &[laps]);
-        let hard = total(&law, Compound::Hard, &[laps]);
-        let wrong = total(&law, Compound::Soft, &[laps]);
-        println!("{laps} laps stop {stop} soft {soft:.1} medium {medium:.1} hard {hard:.1} never stopping on soft {wrong:.1}");
-        let traffic = stop * 0.02..stop * 0.40;
-        assert!(traffic.contains(&(medium - soft)) && traffic.contains(&(hard - soft)) && (hard - medium).abs() < stop * 0.08);
-        assert!(wrong > if laps == 5 { medium + stop * 0.15 } else { soft * 0.99 });
+        let mut plans = Vec::new();
+        for start in Compound::ALL {
+            for next in Compound::ALL.into_iter().filter(|next| *next != start) {
+                let costs = (1..laps).map(|at| (total(&law, start, &[at]) + total(&law, next, &[laps - at]), at));
+                let (cost, at) = costs.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+                plans.push((cost, start, next, at));
+            }
+        }
+        plans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        println!("{laps} laps stop {stop} {plans:.1?}");
+        let (best, worst) = (plans[0].0, plans[5].0);
+        assert!(worst - best < stop * 0.20, "{laps} {stop} {plans:.1?}");
+        let early = total(&law, Compound::Soft, &[(laps / 5).max(1)]) + total(&law, Compound::Hard, &[laps - (laps / 5).max(1)]);
+        assert!(early - best < stop * 0.13, "{laps} {stop} an early stop costs {:.1}", early - best);
+        let greedy = total(&law, Compound::Soft, &[laps - 1]) + total(&law, Compound::Medium, &[1]);
+        assert!(greedy - best > stop * 0.3, "{laps} {stop} {:.1}", greedy - best);
     }
 }
 
@@ -106,7 +114,7 @@ fn worn_tyres_cost_real_laps_about_what_the_plan_says() {
                 let mean = car.tyres.used.iter().sum::<f32>() / 4.0;
                 assert!((mean - 1.0).abs() < 0.15, "{id} {mean}");
                 assert!(heat[0] > 70.0 && heat[1] < 135.0, "{id} {heat:?}");
-                for (compound, used, wanted) in [(Compound::Medium, 1.0, 2.8), (Compound::Hard, 3.0, 4.75), (Compound::Soft, 2.0, 4.8)] {
+                for (compound, used, wanted) in [(Compound::Medium, 1.0, 1.95), (Compound::Hard, 3.0, 3.25), (Compound::Soft, 2.0, 4.8)] {
                     let mut worn = Tyres::new(compound, law.clone());
                     worn.used = [used; 4];
                     let (lap, ..) = lap_on(&track, &ladder, Some(worn));

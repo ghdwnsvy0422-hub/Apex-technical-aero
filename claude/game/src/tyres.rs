@@ -6,10 +6,8 @@ use std::sync::Arc;
 const FEWEST: f32 = 4.0;
 const NEVER_STOPPING: f32 = 5.0;
 const USUAL_STOP: f32 = 10.0;
-const FRESH: [f32; 3] = [0.0, 1.75, 2.6];
-const FADING: [f32; 2] = [1.27, 0.86];
-const ONE_STOP: f32 = 19.6;
-const NO_STOP: f32 = 20.6;
+const FRESH: [f32; 3] = [0.0, 1.3, 1.9];
+const FADING: [f32; 3] = [2.4, 1.1, 0.5];
 const LEAST_GRIP: f32 = 0.55;
 const WORN_OUT: f32 = 0.66;
 const STEPS: usize = 17;
@@ -61,17 +59,13 @@ impl Law {
         let laps = (laps as f32).max(FEWEST);
         let stretch = NEVER_STOPPING / laps;
         let pairs = |n: f32| n * (n - 1.0) * 0.5;
-        let half = (laps * 0.5).floor();
         let single = pairs(NEVER_STOPPING) / pairs(laps);
-        let split = pairs(half) + pairs(laps - half);
-        let worst = FRESH[1] * stretch + FADING[0] * single * (laps - 0.5);
+        let worst = FRESH[1] * stretch + FADING[1] * single * (laps - 0.5);
         let scale = (stop / USUAL_STOP).min((ladder.lap(WORN_OUT) - ladder.lap(1.0)) / worst);
-        let spare = ONE_STOP - stop / scale;
-        let soft = spare.max((NO_STOP * split / pairs(laps)).min(ONE_STOP - USUAL_STOP)) / split;
         let best = ladder.lap(1.0);
         Law {
             fresh: FRESH.map(|loss| loss * scale * stretch),
-            fading: [soft, FADING[0] * single, FADING[1] * single].map(|loss| loss * scale),
+            fading: FADING.map(|loss| loss * single * scale),
             lost: std::array::from_fn(|k| ladder.lap(share(k)) - best),
             length: ladder.length,
         }

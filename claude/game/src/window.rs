@@ -1,4 +1,5 @@
 use crate::canvas::Canvas;
+use crate::championship::Championship;
 use crate::course::Course;
 use crate::desktop;
 use crate::driver::autopilot;
@@ -93,6 +94,7 @@ impl Launch {
         game.shake = chosen.shake;
         game.field = chosen.field as f32;
         game.free = mode == Mode::Race;
+        game.formed = mode == Mode::Season;
         (game.pit_key, game.reset_key) = (chosen.keys.name(Action::Pit), chosen.keys.name(Action::Reset));
         if !mode.is_alone() && self.start.is_none() {
             let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
@@ -258,6 +260,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         error: None,
     };
     app.collect();
+    app.menu.follow(app.profile.championship.as_ref());
     app.recall();
     app.tune();
     events.run_app(&mut app).map_err(|e| e.to_string())?;
@@ -639,6 +642,13 @@ impl App {
                 }
             }
             Some(Act::Match) => self.find_match(),
+            Some(Act::Found) => {
+                let chosen = &self.menu.settings;
+                self.profile.championship = Some(Championship::new(chosen.team, chosen.driver, chosen.cars, chosen.rounds));
+                self.keep_profile();
+                self.menu.follow(self.profile.championship.as_ref());
+                self.menu.show_season();
+            }
             Some(Act::Quit) => self.over = true,
             Some(Act::Resume) | None => {}
         }
@@ -695,6 +705,11 @@ impl App {
         let chosen = Settings { circuit: self.menu.circuit().id.clone(), ..self.menu.settings.clone() };
         match mode {
             Mode::Ranked => Settings { cars: RIVALS + 1, level: self.profile.level(), qualifying: true, ..chosen },
+            Mode::Season => {
+                let laps = chosen.laps.min(self.menu.circuit().laps);
+                let season = self.profile.championship.clone().unwrap_or_default();
+                Settings { team: season.team, driver: season.driver, cars: season.cars.max(2), laps, ..chosen }
+            }
             Mode::School(number) => {
                 let plan = Lesson::new(number).plan();
                 Settings { cars: plan.cars, laps: plan.laps, level: plan.level, qualifying: plan.qualifying, aids: plan.aids, ..chosen }
@@ -819,6 +834,15 @@ impl App {
             let ranked = self.menu.mode() == Mode::Ranked;
             let gained = self.profile.finish(&outcome, ranked);
             self.keep_profile();
+            if let (Mode::Season, Some(season)) = (self.menu.mode(), &mut self.profile.championship) {
+                let (order, finished) = self.game.seats();
+                if season.score(&self.game.track.id, &order, finished) {
+                    let prize = season.prize();
+                    self.profile.wallet.earn(prize);
+                    self.menu.follow(self.profile.championship.as_ref());
+                    self.keep_profile();
+                }
+            }
             self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked), self.record);
             self.ended = Some(0.0);
         }
@@ -934,6 +958,7 @@ impl App {
         let ranked = self.menu.mode() == Mode::Ranked;
         match command {
             Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if ranked => self.say("경쟁전에서는 쓸 수 없습니다"),
+            Command::NextTrack | Command::NewRace if self.menu.mode() == Mode::Season && self.game.race.is_some() => self.say("시즌에서는 쓸 수 없습니다"),
             Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if self.lesson.is_some() => self.say("연습 중에는 쓸 수 없습니다"),
             Command::NextTrack | Command::NewRace if self.is_racing() && !self.confirm.agrees(command, self.waited) => {
                 self.say(if command == Command::NewRace { "한 번 더 누르면 이 레이스를 버리고 새로 시작합니다" } else { "한 번 더 누르면 이 레이스를 버리고 서킷을 바꿉니다" });

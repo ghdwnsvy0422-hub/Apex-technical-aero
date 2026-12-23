@@ -325,6 +325,20 @@ impl Rival {
         controls
     }
 
+    pub fn park(&mut self, car: &Car, track: &Track, beyond: f32, clear: f32, brake: f32) -> Controls {
+        let located = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+        let side = if located.d < 0.0 { 0 } else { 1 };
+        let edge = |s: f32| {
+            let sample = track.at(s);
+            (track.half_width + beyond).min(sample.barrier[side] - clear) * if side == 0 { -1.0 } else { 1.0 }
+        };
+        let near = (located.d.abs() > track.half_width - WIDTH) as u8 as f32;
+        let mut controls = steer_towards(car, track, &located, 0.0, |s| located.d + (edge(s) - located.d) * 0.5);
+        controls.throttle = 0.0;
+        controls.brake = brake + near * 0.4 + if car.velocity.length() < 12.0 { 0.3 } else { 0.0 };
+        controls
+    }
+
     fn remember(&mut self, place: &Located, track: &Track, speed: f32) -> f32 {
         let count = (track.length / STRETCH).ceil() as usize;
         self.lessons.resize(count, f32::MAX);
