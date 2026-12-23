@@ -396,6 +396,7 @@ impl Devices {
                     steer: (-QUARTER_TURN * self.reach * binding.left.share(read(&binding.left))).clamp(-1.0, 1.0),
                     device: if wheel { Device::Wheel } else { Device::Stick },
                     boost: self.connected.values().any(|c| binding.uses(&c.key) && c.boost.is_some()),
+                    back: false,
                 });
             }
         }

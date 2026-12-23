@@ -28,6 +28,9 @@ const LONGEST_LEAN: f32 = 0.03;
 const CHOOSING: f32 = 15.0;
 const READING: f32 = 9.0;
 const SECTOR_SECONDS: f32 = 3.5;
+const HURRIED: usize = 480;
+const HOLDING: f32 = 0.6;
+const STANDING: f32 = 0.8;
 const LONGEST_FRAME: f32 = 0.1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -88,6 +91,9 @@ pub struct Game {
     post: Cell<Option<(usize, Vec3)>>,
     safe: f32,
     smoother: Smoother,
+    hurry: bool,
+    held: f32,
+    back: bool,
     leftover: f32,
     heading: Vec3,
     lag: Vec3,
@@ -97,6 +103,7 @@ pub struct Game {
     pub shake: bool,
     pub field: f32,
     pub pit_key: &'static str,
+    pub reset_key: &'static str,
     pub free: bool,
 }
 
@@ -140,6 +147,9 @@ impl Game {
             view: View::Chase,
             time: 0.0,
             smoother: Smoother::default(),
+            hurry: false,
+            held: 0.0,
+            back: false,
             leftover: 0.0,
             spray: Spray::default(),
             skids: Skids::default(),
@@ -147,6 +157,7 @@ impl Game {
             shake: true,
             field: cockpit::FIELD,
             pit_key: "P",
+            reset_key: "R",
             free: true,
         }
     }
@@ -173,7 +184,7 @@ impl Game {
         let Some(race) = &mut self.race else { return };
         if race.kind == Kind::Race {
             race.skip();
-            race.conclude(&self.track);
+            self.hurry = race.is_done();
         } else if race.phase() == Phase::Over {
             if let Some(laps) = self.after.take() {
                 let mut next = race.grid(&self.track, laps);
@@ -285,11 +296,12 @@ impl Game {
         if race.kind == Kind::Qualifying {
             return None;
         }
-        let next = match race.racers[race.player?].call {
-            None => Some(Compound::Soft),
-            Some(Compound::Soft) => Some(Compound::Medium),
-            Some(Compound::Medium) => Some(Compound::Hard),
-            Some(Compound::Hard) => None,
+        let player = race.player?;
+        let first = race.advised(player);
+        let turn = std::iter::once(first).chain(Compound::ALL.into_iter().filter(|compound| *compound != first));
+        let next = match race.racers[player].call {
+            None => Some(first),
+            Some(now) => turn.skip_while(|compound| *compound != now).nth(1),
         };
         race.call(next);
         next
@@ -305,6 +317,7 @@ impl Game {
             race.fit(player, Compound::nth(self.tyre));
         }
         self.rest = 0.0;
+        self.hurry = false;
         self.counted = false;
         self.fastest = None;
         race.tune(player, self.setup.tune());
@@ -359,7 +372,7 @@ impl Game {
                     _ => (first.distance - racer.distance).max(0.0) / racer.car.velocity.length().max(25.0),
                 };
                 let pitting = self.track.lane.is_some_and(|lane| lane.encloses(racer.s, racer.d));
-                Row { nemesis: race.kind == Kind::Race && race.nemesis() == Some(k), code, team, colour, gap, compound: Some(racer.car.tyres.compound).filter(|_| Some(k) == race.player || race.phase() != Phase::Grid), time: racer.finish.map(|time| time + racer.conduct.penalty), penalty: racer.conduct.penalty, pitting, place: Vec2::new(racer.car.position.x, racer.car.position.z), player: Some(k) == race.player, finished: racer.finish.is_some() }
+                Row { nemesis: race.kind == Kind::Race && race.nemesis() == Some(k), code, team, colour, gap, lapped: if racer.finish.is_some() { racer.lapped } else { 0 }, compound: Some(racer.car.tyres.compound).filter(|_| Some(k) == race.player || race.phase() != Phase::Grid), time: racer.finish.map(|time| time + racer.conduct.penalty), penalty: racer.conduct.penalty, pitting, place: Vec2::new(racer.car.position.x, racer.car.position.z), player: Some(k) == race.player, finished: racer.finish.is_some() }
             })
             .collect::<Vec<_>>();
         let mut held = 0.0f32;
@@ -418,6 +431,15 @@ impl Game {
                 self.proceed();
             }
         }
+        if let Some(race) = self.race.as_mut().filter(|_| self.hurry) {
+            for _ in 0..HURRIED {
+                if race.phase() == Phase::Over {
+                    break;
+                }
+                race.step(&self.track, Controls::default());
+            }
+            self.car = race.racers[race.player.unwrap_or(0)].car.clone();
+        }
         self.leftover += dt;
         let mut before = None;
         while self.leftover >= TICK {
@@ -430,7 +452,12 @@ impl Game {
                 autopilot(&self.car, &self.track)
             } else {
                 let wanted = self.smoother.advance(wanted, TICK);
-                self.ladder.as_ref().map_or(wanted, |ladder| help(&self.car, &self.track, ladder, &self.aids, wanted))
+                self.choose_direction(&wanted);
+                match &self.ladder {
+                    _ if self.back => Controls { throttle: wanted.brake, brake: wanted.throttle, back: true, ..wanted },
+                    Some(ladder) => help(&self.car, &self.track, ladder, &self.aids, wanted),
+                    None => wanted,
+                }
             };
             if let Some(race) = &mut self.race {
                 if self.leftover < TICK {
@@ -490,6 +517,13 @@ impl Game {
         };
         self.heading = self.heading.lerp(along, 1.0 - (-dt * 7.5).exp()).normalize();
         self.lag = self.lag.lerp(self.car.acceleration * 0.011, 1.0 - (-dt * 5.0).exp());
+    }
+
+    fn choose_direction(&mut self, wanted: &Controls) {
+        let racing = self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid && race.racers[race.player.unwrap_or(0)].service.is_none());
+        let asked = racing && wanted.brake > 0.5 && wanted.throttle < 0.05;
+        self.held = if asked && self.car.velocity.length() < STANDING { self.held + TICK } else { 0.0 };
+        self.back = racing && wanted.throttle < 0.05 && wanted.brake > 0.05 && (self.back || self.held > HOLDING);
     }
 
     pub fn alter(&mut self, change: impl Fn(&mut Car)) {

@@ -55,7 +55,10 @@ fn a_beginner_gets_around_with_the_aids_and_not_without() {
                 println!("{name} helped {:?} outside {:.1} hardest {:.1} | alone {:?} outside {:.1} hardest {:.1} | quick {quick:.1}", helped.lap, helped.outside, helped.hardest, alone.lap, alone.outside, alone.hardest);
                 let lap = helped.lap.expect("a lap with the aids");
                 assert!(helped.hardest < 3.0 && helped.outside < 2.0);
-                assert!(lap > quick * 1.03 && lap < quick * 1.45, "{lap} {quick}");
+                let ladder = std::sync::Arc::new(Ladder::new(&Track::named(name).unwrap()));
+                let (easiest, easy) = (ladder.pace(0.0).lap, ladder.pace(12.0).lap);
+                println!("{name} aided {lap:.1} level 0 {easiest:.1} level 12 {easy:.1}");
+                assert!(lap > easy && lap < easiest * 1.12, "{lap} {easy} {easiest}");
                 assert!(alone.hardest > 8.0 || alone.outside > 5.0 || alone.lap.is_none());
             });
         }

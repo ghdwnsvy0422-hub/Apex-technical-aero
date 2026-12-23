@@ -37,7 +37,7 @@ fn nothing_on_the_hud_overlaps_or_leaves_the_screen() {
             for row in &mut board.rows {
                 (row.penalty, row.gap) = (10.0, 88.8);
             }
-            for verdict in [None, Some(Verdict::Warned(2)), Some(Verdict::CausedCollision)] {
+            for verdict in [None, Some(Verdict::Warned(2)), Some(Verdict::CausedCollision(5))] {
                 board.verdict = verdict;
                 board.flag = verdict.map(|_| Flag::Yellow);
                 board.lights = 0.0;
@@ -166,7 +166,7 @@ fn korean_words_on_the_hud_have_letters_and_fit_their_panels() {
     canvas.begin();
     let mut hud = hud();
     let mut seen = 0;
-    let verdicts = [Verdict::Warned(2), Verdict::Penalised(5), Verdict::WrongWay, Verdict::CausedCollision, Verdict::JumpStart, Verdict::PassedUnderYellow, Verdict::OneCompound];
+    let verdicts = [Verdict::Warned(2), Verdict::Penalised(5), Verdict::WrongWay, Verdict::CausedCollision(10), Verdict::Gained(5), Verdict::JumpStart, Verdict::PassedUnderYellow, Verdict::OneCompound];
     let mut board = board(8);
     for (k, verdict) in verdicts.into_iter().enumerate() {
         board.verdict = Some(verdict);

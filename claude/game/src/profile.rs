@@ -100,6 +100,7 @@ impl Summary {
             colour: row.colour,
             time: match row.time.filter(|_| k == 0) {
                 Some(time) => clock(time),
+                None if row.lapped > 0 => format!("+{}바퀴", row.lapped),
                 None => format!("+{:.3}", row.gap),
             },
             player: row.player,
@@ -116,7 +117,7 @@ impl Summary {
 
 impl Profile {
     pub fn load(store: &Store) -> Profile {
-        store.load(FILE).unwrap_or_else(|error| {
+        store.mended(FILE).unwrap_or_else(|error| {
             eprintln!("기록을 읽을 수 없어 새로 시작합니다: {error}");
             None
         }).unwrap_or_default()

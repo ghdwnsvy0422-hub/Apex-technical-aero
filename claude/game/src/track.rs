@@ -8,7 +8,8 @@ use std::sync::Arc;
 pub use crate::course::KERB_WIDTH;
 
 const OVER: f32 = 1.35;
-const BESIDE: f32 = 60.0;
+const LEAVING: f32 = 20.0;
+const LANE_ROOM: f32 = 5.0;
 const PIT_GAP: f32 = 3.7;
 const STREET_PIT_GAP: f32 = 2.4;
 const BANK_SLOPE: f32 = 1.5;
@@ -559,7 +560,10 @@ impl Track {
     }
 
     pub fn is_outside(&self, place: &Located) -> bool {
-        let beside = self.lane.is_some_and(|lane| (-BESIDE..lane.end + BESIDE).contains(&lane.along(place.s)) && place.d * lane.sign() > 0.0);
+        let beside = self.lane.is_some_and(|lane| {
+            let along = lane.along(place.s);
+            lane.encloses(place.s, place.d) || (-LEAVING..lane.end + LEAVING).contains(&along) && (place.d - lane.path(along, 0.0, self.half_width, None)).abs() < LANE_ROOM
+        });
         !beside && place.d.abs() > self.half_width + OVER
     }
 
@@ -698,6 +702,11 @@ impl Track {
         let x = s.rem_euclid(self.length) / self.step;
         let index = (x as usize).min(self.samples.len() - 1);
         (index, (x - index as f32).clamp(0.0, 1.0))
+    }
+
+    pub fn closing(&self, index: usize, side: usize) -> f32 {
+        let next = &self.samples[(index + 1) % self.samples.len()];
+        ((next.barrier[side] - self.samples[index].barrier[side]) / self.step).min(0.0) * -1.0
     }
 
     pub fn interpolated(&self, index: usize, t: f32) -> Sample {

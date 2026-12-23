@@ -113,11 +113,12 @@ fn the_report_finds_the_corner_that_costs_the_most() {
     let slow = &corners(&track)[2];
     let (from, to) = (slow.from, slow.to);
     race.player = Some(1);
+    race.racers[0].rival = Some(apex::rival::Rival::new(std::sync::Arc::new(race.ladder.pace(96.0)), 9));
     while race.phase() != Phase::Over {
         let inside = (race.racers[1].s - from).rem_euclid(track.length) < (to - from).rem_euclid(track.length);
         race.step(&track, Controls::default());
         if inside {
-            race.racers[1].car.velocity *= 1.0 - 0.10 * TICK;
+            race.racers[1].car.velocity *= 1.0 - 0.17 * TICK;
         }
         assert!(race.clock < 400.0);
     }

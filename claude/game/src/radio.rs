@@ -8,9 +8,12 @@ const EMPTY: f32 = 0.12;
 const CLOSE: f32 = 1.0;
 const APART: f32 = 2.0;
 const HURRY: f32 = 25.0;
+const STILL: f32 = 2.0;
+const LOST: f32 = 3.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Call {
+    Stuck,
     Damaged,
     WornTyres,
     FlatBattery,
@@ -37,6 +40,7 @@ pub struct Radio {
     waiting: Vec<(Call, String)>,
     current: Option<Message>,
     quiet: f32,
+    still: f32,
     armed: [bool; CALLS],
     place: Option<usize>,
     best: Option<f32>,
@@ -83,12 +87,14 @@ impl Radio {
         let lap = own.lap(game.track.length);
         let working = own.service.is_none() && !own.pitting;
 
+        self.still = if working && own.car.velocity.length() < STILL { self.still + dt } else { 0.0 };
+        self.call(Call::Stuck, self.still > LOST, || format!("차가 멈춰 있습니다. {} 키를 누르면 트랙으로 돌아갑니다", game.reset_key));
         let damage = own.car.damage;
         self.call(Call::Damaged, damage.is_serious(), || "차가 파손됐습니다. 피트에서 고치세요".into());
         let left = race.laps.saturating_sub(lap);
         self.call(Call::WornTyres, own.car.tyres.life() < WORN && left > 0, || "타이어가 다 닳았습니다. 피트로 들어오세요".into());
         self.call(Call::FlatBattery, own.car.charge < EMPTY, || "배터리가 비었습니다. 일찍 떼서 충전하세요".into());
-        let same = own.used.iter().all(|compound| *compound == own.used[0]) && own.call.is_none();
+        let same = own.used.iter().all(|compound| *compound == own.used[0]) && own.call.is_none_or(|compound| compound == own.used[0]);
         self.call(Call::OneCompound, race.needs_two_compounds() && same && working && left > 0 && left <= 2 && lap > 1, || "다른 종류 타이어로 바꿔야 합니다. 안 바꾸면 30초 벌칙입니다".into());
         self.call(Call::LastLap, lap == race.laps && race.laps > 1, || "마지막 바퀴입니다. 전부 쓰세요".into());
         let ahead = place.checked_sub(1).map(|at| (at, gap(&race.racers[order[at]], own)));

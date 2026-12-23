@@ -131,12 +131,13 @@ fn leaving_the_track_warns_first_and_then_costs_time() {
     for k in 0..WARNINGS + 2 {
         let s = 900.0 + k as f32 * 40.0;
         race.racers[0].put(&track, s, track.half_width + 3.2);
-        race.racers[0].car.velocity = race.racers[0].car.forward() * 40.0;
+        race.racers[0].s = s;
+        race.racers[0].car.velocity = race.racers[0].car.forward() * 20.0;
         for _ in 0..120 {
             race.step(&track, Controls::default());
         }
         race.racers[0].put(&track, s, 0.0);
-        race.racers[0].car.velocity = race.racers[0].car.forward() * 40.0;
+        race.racers[0].car.velocity = race.racers[0].car.forward() * 20.0;
         for _ in 0..240 {
             race.step(&track, Controls::default());
         }

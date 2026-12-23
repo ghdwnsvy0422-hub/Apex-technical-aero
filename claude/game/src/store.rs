@@ -1,4 +1,5 @@
 use serde::{de::DeserializeOwned, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,24 @@ impl Store {
             let _ = fs::rename(&path, self.folder.join(format!("{name}.broken")));
             format!("{}: {error}", path.display())
         })
+    }
+
+    pub fn mended<T: DeserializeOwned + Default + Serialize>(&self, name: &str) -> Result<Option<T>, String> {
+        let Some(Value::Object(known)) = self.load::<Value>(name)? else { return Ok(None) };
+        if let Ok(whole) = serde_json::from_value(Value::Object(known.clone())) {
+            return Ok(Some(whole));
+        }
+        let _ = fs::copy(self.folder.join(name), self.folder.join(format!("{name}.broken")));
+        let mut sound = serde_json::to_value(T::default()).map_err(|error| error.to_string())?;
+        for (key, value) in known {
+            let before = sound[&key].take();
+            sound[&key] = value;
+            if serde_json::from_value::<T>(sound.clone()).is_err() {
+                eprintln!("{name}: {key} 값을 읽을 수 없어 처음 값으로 둡니다");
+                sound[&key] = before;
+            }
+        }
+        serde_json::from_value(sound).map(Some).map_err(|error| error.to_string())
     }
 
     pub fn save<T: Serialize>(&self, name: &str, value: &T) -> Result<(), String> {

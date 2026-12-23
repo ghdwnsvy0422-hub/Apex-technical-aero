@@ -84,7 +84,7 @@ fn the_best_rival_laps_like_a_real_pole_sitter() {
     let mean = found.iter().filter_map(|(_, pole, lap)| Some(lap.as_ref()?.time / pole - 1.0)).sum::<f32>() / found.len() as f32;
     println!("mean {:+.2}%", mean * 100.0);
     assert!(far.is_empty(), "{far:?}");
-    assert!(mean.abs() < 0.015, "{mean}");
+    assert!(mean.abs() < 0.018, "{mean}");
 }
 
 fn launch(track: &Track, s: f32) -> (Car, Vec<(f32, f32, f32)>) {

@@ -113,3 +113,39 @@ fn weaker_rivals_make_more_mistakes() {
     let spread = together(jobs.into());
     assert!(spread[0] > 0.005 && spread[1] > spread[0] * 2.0, "{spread:?}");
 }
+
+#[test]
+fn the_best_rivals_race_without_penalties_for_running_wide() {
+    let jobs = ["spa", "suzuka", "interlagos", "madrid"].map(|id| {
+        Box::new(move || {
+            let track = Track::named(id).unwrap();
+            let mut race = apex::race::Race::new(&track, 6, None, 100.0, 5, 22);
+            while race.phase() != apex::race::Phase::Over {
+                race.step(&track, Controls::default());
+            }
+            let warnings: Vec<u32> = race.racers.iter().map(|racer| racer.conduct.warnings).collect();
+            println!("{id} {warnings:?}");
+            assert!(warnings.iter().all(|count| *count <= apex::rules::WARNINGS), "{id} {warnings:?}");
+            assert!(warnings.iter().sum::<u32>() <= 10, "{id} {warnings:?}");
+        }) as Box<dyn Fn() + Send + Sync>
+    });
+    together(jobs.into());
+}
+
+#[test]
+fn a_much_faster_rival_comes_through_the_field() {
+    let jobs = [("monza", 1), ("bahrain", 1), ("silverstone", 1), ("spa", 1), ("monza", 2), ("bahrain", 2), ("silverstone", 2), ("spa", 2)].map(|(id, seed)| {
+        Box::new(move || {
+            let track = Track::named(id).unwrap();
+            let mut race = apex::race::Race::new(&track, 8, None, 60.0, 5, seed);
+            race.racers[7].rival = Some(Rival::new(Arc::new(race.ladder.pace(90.0)), 36));
+            while race.phase() != apex::race::Phase::Over {
+                race.step(&track, Controls::default());
+            }
+            race.order().iter().position(|k| *k == 7).unwrap() + 1
+        }) as Box<dyn Fn() -> usize + Send + Sync>
+    });
+    let places = together(jobs.into());
+    println!("{places:?}");
+    assert!(places.iter().sum::<usize>() <= 26 && places.iter().filter(|place| **place == 1).count() >= 3, "{places:?}");
+}

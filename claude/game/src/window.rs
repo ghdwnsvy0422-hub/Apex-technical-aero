@@ -93,7 +93,7 @@ impl Launch {
         game.shake = chosen.shake;
         game.field = chosen.field as f32;
         game.free = mode == Mode::Race;
-        game.pit_key = chosen.keys.name(Action::Pit);
+        (game.pit_key, game.reset_key) = (chosen.keys.name(Action::Pit), chosen.keys.name(Action::Reset));
         if !mode.is_alone() && self.start.is_none() {
             let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
             game.begin(chosen.cars, chosen.level, chosen.laps, seed, chosen.qualifying);
@@ -784,7 +784,8 @@ impl App {
         self.devices.reach = self.menu.settings.wheel as f32 / 100.0;
         self.game.field = self.menu.settings.field as f32;
         self.stretch();
-        self.game.pit_key = self.menu.settings.keys.name(Action::Pit);
+        let name = |action| self.menu.settings.keys.name(action);
+        (self.game.pit_key, self.game.reset_key) = (name(Action::Pit), name(Action::Reset));
         self.keyboard.keys = self.menu.settings.keys.clone();
         if self.sound.is_muted() != self.menu.settings.muted {
             self.sound.toggle_mute();

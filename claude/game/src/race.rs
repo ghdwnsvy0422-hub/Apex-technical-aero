@@ -15,7 +15,11 @@ const LINE_AHEAD: f32 = 0.55;
 const BOX_HALF_WIDTH: f32 = 1.40;
 const BOXES: usize = 22;
 const LIGHTS: f32 = 5.0;
-const LAST_CALL: f32 = 60.0;
+const LAST_CALL: f32 = 200.0;
+const CHEQUERED: f32 = 60.0;
+const STRIDES: [usize; 3] = [5, 7, 9];
+const CAR: f32 = 5.3;
+const LEAP: f32 = 100.0;
 const SPREAD: f32 = 0.8;
 const TOW_REACH: f32 = 70.0;
 const STUCK_SECONDS: f32 = 4.0;
@@ -58,7 +62,6 @@ const LAPPING: f32 = 0.5;
 const SOON: f32 = 1.5;
 const JUMP: f32 = 0.35;
 const REVVED: f32 = 5.0;
-const CRAWL: f32 = 20.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Kind {
@@ -85,6 +88,8 @@ pub struct Racer {
     pub rival: Option<Rival>,
     pub distance: f32,
     pub finish: Option<f32>,
+    pub lapped: u32,
+    rank: usize,
     pub rescues: usize,
     pub s: f32,
     pub d: f32,
@@ -121,7 +126,7 @@ impl Racer {
         (self.distance / length).max(0.0) as u32 + 1
     }
 
-    fn attend(&mut self, lane: &Lane, clear: bool) {
+    fn attend(&mut self, lane: &Lane, clear: bool, advised: impl Fn(&Racer) -> Compound) {
         let along = lane.along(self.s);
         if !lane.holds(self.s, self.d) {
             self.served = false;
@@ -134,10 +139,10 @@ impl Racer {
         if !self.served && self.service.is_none() && speed < 0.6 && miss < REACH && ((self.d - d).abs() < ASTRAY || self.rival.is_some()) {
             self.service = Some(SERVICE + self.car.damage.repair() + (miss - TOLERANCE).max(0.0) * CARELESS);
         }
-        if let Some(left) = &mut self.service {
-            *left -= TICK;
-            if *left <= 0.0 && !self.served {
-                let wanted = self.call.take().or(self.plan.first().map(|(_, compound)| *compound)).unwrap_or(self.car.tyres.compound);
+        if let Some(left) = self.service.map(|left| left - TICK) {
+            self.service = Some(left);
+            if left <= 0.0 && !self.served {
+                let wanted = self.call.take().or(self.plan.first().map(|(_, compound)| *compound)).unwrap_or_else(|| advised(self));
                 self.car.tyres = self.car.tyres.swapped(wanted);
                 self.car.damage = Damage::default();
                 self.stops += 1;
@@ -147,7 +152,7 @@ impl Racer {
                     self.plan.remove(0);
                 }
             }
-            if *left <= 0.0 && (clear || *left < -PATIENCE) {
+            if left <= 0.0 && (clear || left < -PATIENCE) {
                 self.service = None;
             }
         }
@@ -228,6 +233,18 @@ fn paces(ladder: &Arc<Ladder>, difficulty: f32, count: usize) -> Vec<Arc<Pace>> 
     (0..count).map(|k| Arc::new(ladder.pace(difficulty - k as f32 * SPREAD))).collect()
 }
 
+fn shared(a: usize, b: usize) -> usize {
+    if b == 0 { a } else { shared(b, a % b) }
+}
+
+fn suited(law: &Law, racer: &Racer, laps: u32, two: bool, length: f32) -> Compound {
+    let left = laps.saturating_sub(racer.lap(length)).max(1);
+    let bound = two && racer.used.iter().all(|compound| *compound == racer.used[0]);
+    let cost = |compound: &Compound| (0..left).map(|lap| law.loss(*compound, lap as f32 + 0.5)).sum::<f32>();
+    let legal = Compound::ALL.into_iter().filter(|compound| !bound || *compound != racer.used[0]);
+    legal.min_by(|a, b| cost(a).total_cmp(&cost(b))).unwrap_or_default()
+}
+
 fn strategy(law: &Law, laps: u32, stop: f32, seed: u32) -> (Compound, Vec<(u32, Compound)>) {
     let mut random = seed;
     let mut taste = |reach: f32| {
@@ -259,6 +276,7 @@ impl Race {
         let ladder = Arc::new(course.ladder(&tune));
         let stop = pits::loss(track, &ladder);
         let law = Arc::new(Law::new(&ladder, laps, stop));
+        let stride = STRIDES.into_iter().find(|stride| shared(*stride, count) == 1).unwrap_or(1);
         let mut racers: Vec<Racer> = (0..count)
             .map(|place| {
                 let (s, d) = slot(track, place);
@@ -267,6 +285,8 @@ impl Race {
                     rival: None,
                     distance: s - track.length,
                     finish: None,
+                    lapped: 0,
+                    rank: (place * stride + seed as usize * 3 + 2) % count,
                     rescues: 0,
                     s,
                     d,
@@ -304,8 +324,7 @@ impl Race {
                 racer.car.tyres = Tyres::new(compound, law.clone());
                 racer.used = vec![compound];
                 racer.plan = plan;
-                let rank = (place * 5 + seed as usize * 3 + 2) % count;
-                racer.rival = Some(Rival::new(paces[rank].clone(), seed.wrapping_mul(977) + place as u32));
+                racer.rival = Some(Rival::new(paces[racer.rank].clone(), seed.wrapping_mul(977) + place as u32));
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
@@ -394,9 +413,8 @@ impl Race {
         if self.kind == Kind::Qualifying || !self.is_done() {
             return;
         }
-        let (now, goal, stop) = (self.green(), track.length * self.laps as f32, pits::loss(track, &self.ladder));
-        for racer in self.racers.iter_mut().filter(|racer| racer.finish.is_none()) {
-            racer.finish = Some(now + racer.plan.len() as f32 * stop + (goal - racer.distance) / (racer.distance / now).max(CRAWL));
+        while self.phase() != Phase::Over {
+            self.step(track, Controls::default());
         }
     }
 
@@ -427,6 +445,10 @@ impl Race {
         }
     }
 
+    pub fn advised(&self, k: usize) -> Compound {
+        suited(&self.law, &self.racers[k], self.laps, self.needs_two_compounds(), self.ladder.length)
+    }
+
     pub fn nemesis(&self) -> Option<usize> {
         self.player?;
         let away = |racer: &Racer| racer.rival.as_ref().map(|rival| (rival.pace.difficulty - self.difficulty).abs());
@@ -446,16 +468,17 @@ impl Race {
     pub fn set_difficulty(&mut self, difficulty: f32) {
         self.difficulty = difficulty;
         let paces = paces(&self.ladder, difficulty, self.racers.len());
-        let rivals = self.racers.iter_mut().filter_map(|r| r.rival.as_mut());
-        for (rival, pace) in rivals.zip(paces) {
-            rival.pace = pace;
+        for racer in &mut self.racers {
+            if let Some(rival) = &mut racer.rival {
+                rival.pace = paces[racer.rank].clone();
+            }
         }
     }
 
     pub fn phase(&self) -> Phase {
         match self.ended {
             _ if self.clock < self.hold => Phase::Grid,
-            Some(since) if self.clock > since + LAST_CALL || self.racers.iter().all(|r| r.finish.is_some()) => Phase::Over,
+            Some(since) if self.clock > since + if self.kind == Kind::Qualifying { CHEQUERED } else { LAST_CALL } || self.racers.iter().all(|r| r.finish.is_some()) => Phase::Over,
             _ => Phase::Green,
         }
     }
@@ -469,7 +492,7 @@ impl Race {
         order.sort_by(|&a, &b| {
             let (a, b) = (&self.racers[a], &self.racers[b]);
             match (a.finish, b.finish) {
-                (Some(x), Some(y)) => (x + a.conduct.penalty).total_cmp(&(y + b.conduct.penalty)),
+                (Some(x), Some(y)) => a.lapped.cmp(&b.lapped).then((x + a.conduct.penalty).total_cmp(&(y + b.conduct.penalty))),
                 (Some(_), None) => std::cmp::Ordering::Less,
                 (None, Some(_)) => std::cmp::Ordering::Greater,
                 (None, None) => b.distance.total_cmp(&a.distance),
@@ -509,6 +532,7 @@ impl Race {
             .collect();
         let length = track.length;
         let lit = self.lights() > 0.0;
+        let two = self.needs_two_compounds();
         let racing = !qualifying && !grid && self.green() > SETTLING;
         let away = |s: f32, d: f32| track.lane.is_some_and(|lane| lane.holds(s, d));
         let hazards: Vec<f32> = self.racers.iter().filter(|racer| racing && racer.stray > STRAYED).map(|racer| racer.s).collect();
@@ -561,7 +585,7 @@ impl Race {
                     let gap = along - lane.along(other.s);
                     !lane.holds(other.s, other.d) || other.speed < 3.0 || !(-6.0..other.speed * 1.4 + 6.0).contains(&gap)
                 });
-                racer.attend(lane, clear);
+                racer.attend(lane, clear, |racer| suited(&self.law, racer, self.laps, two, length));
             }
             racer.car.step(track);
         }
@@ -572,15 +596,16 @@ impl Race {
             for other in before.iter_mut().filter(|other| solid && other.ghost <= 0.0 && (other.distance - own).abs() < track.length * LAPPED) {
                 let hit = collide(&mut other.car, &mut rest[0].car);
                 self.bump = self.bump.max(hit);
-                if hit > 0.0 && other.finish.is_none() && rest[0].finish.is_none() {
+                if hit > 0.0 && !away(other.s, other.d) && other.finish.is_none() && rest[0].finish.is_none() {
                     let (behind, ahead) = if other.distance < own { (other, &mut rest[0]) } else { (&mut rest[0], other) };
                     let speed = ahead.car.velocity.length();
                     behind.shy = SHY;
-                    behind.conduct.rammed(hit, behind.car.controls.brake, speed);
+                    let overlap = 1.0 - ((ahead.distance - behind.distance) / CAR).clamp(0.0, 1.0);
+                    behind.conduct.rammed(hit, behind.car.controls.brake, speed, overlap);
                 }
             }
         }
-        let (goal, two) = (length * self.laps as f32, self.needs_two_compounds());
+        let goal = length * self.laps as f32;
         for (k, racer) in self.racers.iter_mut().enumerate() {
             let place = track.locate(racer.car.position.x, racer.car.position.z, Some(racer.car.track_index()));
             let moved = (place.s - racer.s + length * 1.5).rem_euclid(length) - length * 0.5;
@@ -617,8 +642,10 @@ impl Race {
             }
             racer.drift += ((place.d - racer.d) / TICK - racer.drift) * 0.05;
             (racer.s, racer.d) = (place.s, place.d);
-            if racer.distance >= goal && racer.finish.is_none() {
-                let late = (racer.distance - goal) / racer.car.velocity.length().max(1.0);
+            let flagged = !qualifying && self.ended.is_some() && laps >= 0.0 && (racer.distance / length).floor() > laps;
+            if (racer.distance >= goal || flagged) && racer.finish.is_none() {
+                racer.lapped = ((goal - racer.distance) / length).ceil().max(0.0) as u32;
+                let late = (racer.distance - goal).rem_euclid(length) / racer.car.velocity.length().max(1.0);
                 racer.finish = Some(if qualifying { racer.splits.iter().flatten().sum() } else { self.clock - self.hold - late });
                 if two && racer.used.iter().all(|compound| *compound == racer.used[0]) {
                     racer.conduct.unchanged();
@@ -634,7 +661,9 @@ impl Race {
             racer.stray = if astray { racer.stray + TICK } else { 0.0 };
             let outside = free && racer.finish.is_none() && track.is_outside(&place);
             racer.clean &= !outside;
-            let turned = racer.conduct.advance(outside, racer.car.velocity.length(), racer.car.velocity.dot(sample.tangent));
+            let usual = if free && moved < LEAP { moved.max(0.0) / self.ladder.fastest(place.s).max(1.0) } else { 0.0 };
+            let along = if racer.car.backing() { 0.0 } else { racer.car.velocity.dot(sample.tangent) };
+            let turned = racer.conduct.advance(outside, racer.car.velocity.length(), along, usual);
             racer.slow = if grid || racer.rival.is_none() || racer.service.is_some() || racer.car.velocity.length() > 3.0 { 0.0 } else { racer.slow + TICK };
             if turned || racer.car.needs_rescue() || racer.slow > STUCK_SECONDS * if racer.pitting { 2.5 } else { 1.0 } {
                 racer.put(track, racer.s, track.at(racer.s).line);

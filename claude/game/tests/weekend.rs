@@ -317,6 +317,7 @@ fn crossing_the_line_ends_the_race_for_the_player() {
     assert!(game.car.velocity.length() > 15.0, "{}", game.car.velocity.length());
     assert!(game.race.as_ref().unwrap().racers[player].d.abs() < game.track.half_width + 1.0);
     game.proceed();
+    run(&mut game, 2.0);
     assert_eq!(game.race.as_ref().unwrap().phase(), Phase::Over);
     assert!(game.outcome().is_some());
 }

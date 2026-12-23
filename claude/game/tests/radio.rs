@@ -103,4 +103,27 @@ fn the_engineer_reminds_about_the_second_compound() {
     game.race.as_mut().unwrap().racers[player].distance = length * 2.5;
     let words = heard(&mut radio, &game, 30.0);
     assert!(words.iter().any(|text| text.contains("다른 종류")), "{words:?}");
+    let race = game.race.as_mut().unwrap();
+    let same = race.racers[player].used[0];
+    race.racers[player].used = vec![same, apex::tyres::Compound::nth((same.index() + 1) % 3)];
+    let mut radio = Radio::default();
+    heard(&mut radio, &game, 1.0);
+    let race = game.race.as_mut().unwrap();
+    race.racers[player].used = vec![same];
+    race.racers[player].call = Some(same);
+    let words = heard(&mut radio, &game, 30.0);
+    assert!(words.iter().any(|text| text.contains("다른 종류")), "{words:?}");
+}
+
+#[test]
+fn a_driver_who_is_stuck_hears_how_to_get_back() {
+    let (mut game, player) = racing();
+    spread(&mut game);
+    game.reset_key = "F5";
+    let mut radio = Radio::default();
+    assert!(heard(&mut radio, &game, 5.0).is_empty());
+    game.race.as_mut().unwrap().racers[player].car.velocity = glam::Vec3::ZERO;
+    assert!(heard(&mut radio, &game, 2.0).is_empty());
+    let words = heard(&mut radio, &game, 2.0);
+    assert!(words.len() == 1 && words[0].contains("F5"), "{words:?}");
 }

@@ -14,6 +14,7 @@ pub const FRONT_AXLE_Z: f32 = -WHEELBASE * 0.54;
 pub const REAR_AXLE_Z: f32 = WHEELBASE * 0.46;
 pub const GEARS: usize = 8;
 const MASS: f32 = 780.0;
+const LIGHTEST: f32 = 2.0;
 const GRAVITY: f32 = 9.81;
 const REST_LENGTH: f32 = 0.12;
 const TRAVEL: f32 = 0.10;
@@ -84,6 +85,16 @@ const REACH_UP: f32 = 1.1;
 const REACH_ALONG: f32 = 36.0;
 const BOUNCE: f32 = 0.15;
 const SCRAPE: f32 = 0.25;
+const REBOUND: f32 = 1.10;
+const GRAZE: f32 = 0.25;
+const MOST_TURN: f32 = 6.0;
+const MOST_TUMBLE: f32 = 12.0;
+const DEEPEST: f32 = 0.5;
+const UPRIGHT: f32 = 0.35;
+const RESTING: f32 = 0.30;
+const HEAVIEST: f32 = 60_000.0;
+const REVERSING: f32 = 6.0;
+const REVERSE_PUSH: f32 = 3200.0;
 const HULL: [(f32, f32); 4] = [(-0.95, -2.75), (0.95, -2.75), (-0.95, 2.35), (0.95, 2.35)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -101,6 +112,7 @@ pub struct Controls {
     pub steer: f32,
     pub device: Device,
     pub boost: bool,
+    pub back: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -230,9 +242,13 @@ fn motor_torque(rpm: f32, speed: f32, boosted: bool) -> f32 {
 }
 
 pub fn cornering(speed: f32, tune: &Tune) -> f32 {
+    cornering_over(speed, tune, 0.0)
+}
+
+pub fn cornering_over(speed: f32, tune: &Tune, heave: f32) -> f32 {
     let down = 0.5 * AIR * speed * speed * DOWNFORCE_AREA * tune.downforce;
     let axle = |balance: f32, weight: f32| {
-        let load = (MASS * GRAVITY * weight + down * balance) * 0.5;
+        let load = (MASS * (GRAVITY + heave).max(LIGHTEST) * weight + down * balance) * 0.5;
         2.0 * TYRE_FRICTION * REFERENCE_LOAD * (load / REFERENCE_LOAD).powf(LOAD_SENSITIVITY)
     };
     let front = axle(AERO_BALANCE, 0.46) / 0.46;
@@ -347,6 +363,10 @@ impl Car {
         self.velocity.length() * 3.6
     }
 
+    pub fn backing(&self) -> bool {
+        self.controls.back
+    }
+
     pub fn track_index(&self) -> usize {
         self.hint
     }
@@ -415,10 +435,11 @@ impl Car {
         );
         let local_spin = self.rotation.inverse() * self.spin;
         let local_torque = self.rotation.inverse() * torque - local_spin.cross(inertia * local_spin);
-        self.spin += self.rotation * (local_torque / inertia) * TICK;
+        self.spin = (self.spin + self.rotation * (local_torque / inertia) * TICK).clamp_length_max(MOST_TUMBLE);
         self.position += self.velocity * TICK;
         self.rotation = (Quat::from_scaled_axis(self.spin * TICK) * self.rotation).normalize();
         self.resolve_barriers(track);
+        self.rest_on_the_ground(track);
         self.acceleration = self
             .acceleration
             .lerp((self.velocity - before) / TICK, 1.0 - (-TICK * 12.0f32).exp());
@@ -447,13 +468,26 @@ impl Car {
         }
     }
 
+    fn rest_on_the_ground(&mut self, track: &Track) {
+        if self.up().y >= UPRIGHT {
+            return;
+        }
+        let ground = track.ground(self.position.x, self.position.z, Some(self.hint)).0;
+        if self.position.y < ground + RESTING {
+            self.position.y = ground + RESTING;
+            self.velocity.y = self.velocity.y.max(0.0);
+            self.velocity *= 1.0 - 3.0 * TICK;
+            self.spin *= 1.0 - 3.0 * TICK;
+        }
+    }
+
     pub fn lean(&self) -> Vec3 {
         (self.rotation.inverse() * -self.acceleration).clamp_length_max(MOST_LEAN)
     }
 
     pub fn needs_rescue(&self) -> bool {
         let finite = self.position.is_finite() && self.velocity.is_finite() && self.spin.is_finite() && self.rotation.is_finite();
-        !finite || self.up().y < 0.35
+        !finite || self.up().y < UPRIGHT
     }
 
     pub fn towards(&self, next: &Car, share: f32) -> Car {
@@ -490,6 +524,12 @@ impl Car {
     }
 
     fn powertrain(&mut self) -> f32 {
+        if self.controls.back {
+            self.gear = 0;
+            let retreat = -self.velocity.dot(self.forward());
+            self.rpm = IDLE_RPM + (REV_LIMIT - IDLE_RPM) * 0.5 * (retreat / REVERSING).clamp(0.0, 1.0);
+            return -REVERSE_PUSH * WHEEL_RADIUS * 0.5 * self.controls.throttle.clamp(0.0, 1.0) * ((REVERSING - retreat) * 0.5).clamp(0.0, 1.0);
+        }
         let to_rpm = 60.0 / std::f32::consts::TAU;
         let ratio = RATIOS[self.gear] * FINAL_DRIVE * self.tune.gearing;
         let driven = (self.wheels[2].spin + self.wheels[3].spin) * 0.5;
@@ -568,7 +608,7 @@ impl Car {
         wheel.angle = (wheel.angle + wheel.spin * TICK).rem_euclid(std::f32::consts::TAU);
         wheel.surface = surface;
 
-        if distance > CONTACT_DEPTH {
+        if distance > CONTACT_DEPTH || up.dot(normal) < UPRIGHT {
             wheel.grounded = false;
             wheel.compression = (wheel.compression - TICK * 2.0).max(0.0);
             wheel.load = 0.0;
@@ -588,7 +628,7 @@ impl Car {
         let damping = if axis_speed < 0.0 { DAMPING_COMPRESSION } else { DAMPING_REBOUND } * self.tune.springs;
         let spring = STIFFNESS * squash + BUMP_STOP * (squash - TRAVEL).max(0.0);
         let spring = spring + STIFFNESS * (self.tune.springs - 1.0) * (squash - STATIC_COMPRESSION);
-        let load = (spring - damping * axis_speed).max(0.0);
+        let load = (spring - damping * axis_speed).clamp(0.0, HEAVIEST);
         wheel.load = load;
 
         let heading = Quat::from_axis_angle(up, -wheel.steer) * forward_axis;
@@ -634,32 +674,50 @@ impl Car {
 
     fn resolve_barriers(&mut self, track: &Track) {
         let centre = track.locate(self.position.x, self.position.z, Some(self.hint)).d;
+        let (mut deepest, mut facing, mut touched, mut share) = (0.0f32, Vec3::ZERO, Vec3::ZERO, 0.0f32);
+        let mut heading = Vec3::ZERO;
         for (x, z) in HULL {
-            let arm = self.rotation * Vec3::new(x, 0.0, z);
-            let point = self.position + arm;
+            let local = Vec3::new(x, 0.0, z);
+            let point = self.position + self.rotation * local;
             let located = track.locate(point.x, point.z, Some(self.hint));
             let sample = track.interpolated(located.index, located.blend);
             let (low, high) = track.bounds_from(&sample, located.s, centre);
-            let (depth, normal) = if located.d > (low + high) * 0.5 { (located.d - high, -sample.right) } else { (low - located.d, sample.right) };
-            if depth <= 0.0 {
+            let side = (located.d > (low + high) * 0.5) as usize;
+            let (inside, inward) = if side == 1 { (located.d - high, -sample.right) } else { (low - located.d, sample.right) };
+            if inside <= 0.0 {
                 continue;
             }
-            self.position += normal * depth;
-            let closing = (self.velocity + self.spin.cross(arm)).dot(normal);
-            if closing >= 0.0 {
-                continue;
-            }
-            let yaw_inertia = MASS / 12.0 * 24.04;
-            let lever = arm.cross(normal).y;
-            let effective = 1.0 / (1.0 / MASS + lever * lever / yaw_inertia);
-            let push = -closing * 1.2 * effective;
-            let along = sample.tangent * self.velocity.dot(sample.tangent).signum();
-            let impulse = normal * push - along * push * 0.25;
-            self.velocity += impulse / MASS;
-            self.spin.y += arm.cross(impulse).y / yaw_inertia;
-            self.impact = self.impact.max(-closing);
-            self.damage.hit(x, z, -closing / self.toughness);
+            let edge = if side == 1 { high } else { -low };
+            let slope = if edge == sample.barrier[side] { track.closing(located.index, side) } else { 0.0 };
+            let across = inward - sample.tangent * slope;
+            let steep = across.length();
+            let (depth, normal) = (inside / steep, across / steep);
+            deepest = deepest.max(depth);
+            facing += normal * depth;
+            touched += local * depth;
+            share += depth;
+            heading = sample.tangent;
         }
+        let normal = facing.with_y(0.0).normalize_or_zero();
+        if share <= 0.0 || normal == Vec3::ZERO {
+            return;
+        }
+        let local = touched / share;
+        let arm = self.rotation * local;
+        self.position += normal * deepest.min(DEEPEST);
+        let closing = -(self.velocity + self.spin.cross(arm)).dot(normal);
+        if closing <= 0.0 {
+            return;
+        }
+        let yaw_inertia = MASS / 12.0 * 24.04;
+        let lever = arm.cross(normal).y;
+        let push = closing * REBOUND / (1.0 / MASS + lever * lever / yaw_inertia);
+        let along = (heading - normal * heading.dot(normal)) * self.velocity.dot(heading).signum();
+        let impulse = normal * push - along * push * GRAZE;
+        self.velocity += impulse / MASS;
+        self.spin.y = (self.spin.y + arm.cross(impulse).y / yaw_inertia).clamp(-MOST_TURN, MOST_TURN);
+        self.impact = self.impact.max(closing);
+        self.damage.hit(local.x, local.z, closing / self.toughness);
     }
 
     pub fn pace(&self) -> f32 {

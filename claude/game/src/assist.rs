@@ -6,7 +6,8 @@ use crate::track::{mix, smoothstep, Track};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
-const CAUTION: f32 = 0.78;
+const CAUTION: f32 = 0.60;
+const MARKED: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
 const EASING: f32 = 0.35;
 pub const GUIDES: usize = 96;
@@ -84,7 +85,7 @@ pub fn guide(track: &Track, ladder: &Ladder, s: f32, speed: f32) -> Vec<Mark> {
             let away = from - s;
             let ((a, left), (b, right)) = (spot(from), spot(from + DASH));
             let shown = smoothstep(sight, sight * 0.6, away) * smoothstep(NEAREST - 1.0, NEAREST + 8.0, away) * 0.85;
-            let over = speed - ladder.speed(from, crate::rival::LIMIT * CAUTION);
+            let over = speed - ladder.speed(from, crate::rival::LIMIT * MARKED);
             Mark {
                 from: a.into(),
                 kind: Print::Guide as u32 as f32,

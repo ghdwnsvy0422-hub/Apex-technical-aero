@@ -146,6 +146,7 @@ pub struct Row {
     pub team: usize,
     pub colour: [f32; 3],
     pub gap: f32,
+    pub lapped: u32,
     pub place: Vec2,
     pub player: bool,
     pub nemesis: bool,
@@ -566,7 +567,7 @@ impl Hud {
             if entry.penalty > 0.0 {
                 self.text(&format!("+{:.0}S", entry.penalty), x + 194.0 * u, base, 0, 17.0 * u, 1.0, if entry.player { soft } else { AMBER });
             }
-            let gap = if board.qualifying { entry.time.map_or("-".to_string(), |time| if k == 0 { clock(time) } else { format!("+{:.3}", entry.gap) }) } else if entry.pitting { "PIT".to_string() } else if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else { format!("+{:.1}", entry.gap) };
+            let gap = if board.qualifying { entry.time.map_or("-".to_string(), |time| if k == 0 { clock(time) } else { format!("+{:.3}", entry.gap) }) } else if entry.pitting { "PIT".to_string() } else if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else if entry.lapped > 0 { format!("+{} LAP", entry.lapped) } else { format!("+{:.1}", entry.gap) };
             self.text(&gap, x + 286.0 * u, base, 0, 20.0 * u, 1.0, if entry.player { main } else if entry.finished { GREEN } else { soft });
         }
     }
@@ -691,7 +692,8 @@ impl Hud {
             Some(Verdict::Penalised(seconds)) => format!("트랙 이탈  +{seconds}초"),
             Some(Verdict::WrongWay) => "역주행".to_string(),
             Some(Verdict::JumpStart) => "부정 출발  +5초".to_string(),
-            Some(Verdict::CausedCollision) => "충돌 유발  +5초".to_string(),
+            Some(Verdict::Gained(seconds)) => format!("코스를 가로질러 이득  +{seconds}초"),
+            Some(Verdict::CausedCollision(seconds)) => format!("충돌 유발  +{seconds}초"),
             Some(Verdict::PassedUnderYellow) => "황색기 추월  +5초".to_string(),
             Some(Verdict::OneCompound) => "타이어 한 종류만 사용  +30초".to_string(),
             None => return,
