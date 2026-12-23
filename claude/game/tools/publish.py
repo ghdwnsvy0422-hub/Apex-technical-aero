@@ -30,12 +30,13 @@ def main():
     built = json.loads((FOLDER / "assets/parts.json").read_text(encoding="utf-8"))
     base_file = SHELF / "base.json"
     if found.whole:
-        base = {"whole": found.whole, "shas": {part["path"]: part["sha"] for part in built["parts"]}}
+        base = {"whole": found.whole, **built}
         base_file.write_text(json.dumps(base, ensure_ascii=False, indent=1), encoding="utf-8")
     base = json.loads(base_file.read_text(encoding="utf-8"))
+    shas = {part["path"]: part["sha"] for part in base["parts"]}
     closed = []
     for part in built["parts"]:
-        if base["shas"].get(part["path"]) == part["sha"]:
+        if shas.get(part["path"]) == part["sha"]:
             continue
         name = pack(part)
         if name:
