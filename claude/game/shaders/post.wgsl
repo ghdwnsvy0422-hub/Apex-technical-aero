@@ -18,6 +18,7 @@ const GRAIN: u32 = 32u;
 const FOCUS: u32 = 64u;
 const ADAPT: u32 = 128u;
 const GREY: f32 = 0.42;
+const TOE: f32 = 1.18;
 const BRIGHTEST: f32 = 60000.0;
 
 @group(0) @binding(0) var<uniform> post: Post;
@@ -350,8 +351,9 @@ fn film(colour: vec3f) -> vec3f {
   v = clamp(log2(max(v, vec3f(1e-10))), vec3f(-12.47393), vec3f(4.026069));
   v = agx_curve((v + 12.47393) / 16.5);
   let luma = dot(v, vec3f(0.2126, 0.7152, 0.0722));
-  v = pow(max(v, vec3f(0.0)), vec3f(1.32));
-  v = max(mix(vec3f(pow(luma, 1.32)), v, mix(0.92, 1.38, smoothstep(0.04, 0.34, luma))), vec3f(0.0));
+  let steep = mix(TOE, 1.32, smoothstep(0.0, 0.42, luma));
+  v = pow(max(v, vec3f(0.0)), vec3f(steep));
+  v = max(mix(vec3f(pow(max(luma, 0.0), steep)), v, mix(0.92, 1.38, smoothstep(0.04, 0.34, luma))), vec3f(0.0));
   return pow(clamp(out * v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
 }
 
@@ -419,7 +421,7 @@ fn ghosts(uv: vec2f) -> vec3f {
   if (has(ADAPT) && post.focus.w <= 0.0) { gain *= pow(clamp(GREY / exp2(textureLoad(earlier, vec2i(0), 0).r), 0.2, 5.0), 0.55); }
   colour = film(colour * gain);
   colour = mix(vec3f(luminance(colour)), colour, post.grade.y);
-  colour = max(mix(vec3f(0.18), colour, post.grade.x), vec3f(0.0));
+  colour = select(contrast(colour, 0.18, post.grade.x), max(mix(vec3f(0.18), colour, post.grade.x), vec3f(0.0)), colour > vec3f(0.18));
   if (post.cut.w > 0.0) {
     let shade = luminance(colour);
     let stark = mix(vec3f(shade), colour, 0.35) * vec3f(0.94, 0.99, 1.08);
