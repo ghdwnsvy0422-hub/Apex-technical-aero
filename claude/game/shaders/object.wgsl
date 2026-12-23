@@ -1944,7 +1944,7 @@ struct Covered {
   if (shaded.alpha <= 0.0) { discard; }
   let colour = haze(shade(shaded.surface, in.world, in.clip.xy), in.world);
   var mask = 15u;
-  if (shaded.alpha < 0.95) {
+  if (shaded.alpha < 0.95 || object.soil.w > 0.5) {
     let checker = (u32(in.clip.x) + u32(in.clip.y)) % 2u;
     mask = select(9u, 6u, checker == 0u);
   }

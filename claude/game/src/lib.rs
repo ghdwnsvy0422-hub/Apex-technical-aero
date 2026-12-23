@@ -34,6 +34,7 @@ pub mod overpass;
 pub mod pads;
 pub mod pages;
 pub mod people;
+pub mod phantom;
 pub mod pits;
 pub mod plugs;
 pub mod probe;

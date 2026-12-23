@@ -145,6 +145,7 @@ pub struct Camera {
 
 #[derive(Clone, Copy)]
 pub struct CarView {
+    pub ghost: bool,
     pub body: Mat4,
     pub wheels: [Mat4; 4],
     pub spin: f32,
@@ -186,6 +187,7 @@ struct Draw {
     offset: u32,
     bounds: Bounds,
     own: bool,
+    ghost: bool,
 }
 
 struct Span {
@@ -1593,7 +1595,7 @@ impl Renderer {
             let paint = (car.team * 2 + car.driver) as f32 + if first { 100.0 } else { 0.0 };
             let own = first && scene.own;
             let live = if first && scene.mirrors { 1.0 } else { 0.0 };
-            let soil = Vec4::new(car.soil.dust, car.soil.mud, (car.team * 2 + car.driver) as f32, 0.0);
+            let soil = Vec4::new(car.soil.dust, car.soil.mud, (car.team * 2 + car.driver) as f32, car.ghost as u8 as f32);
             let pose = [Vec4::new(car.wing, car.broken, car.lean.x, car.lean.z), Vec4::new((car.speed / TOP_SPEED).powi(2), car.lean.y, 1.0, 0.0)];
             let back = old_body * car.body.inverse();
             let level = if first { 0 } else { detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness, scene.camera.fov) * SIMPLER };
@@ -1602,7 +1604,7 @@ impl Renderer {
                 write(slot, model, back * model, params, soil, pose);
                 matrices.push(model);
                 if shown {
-                    draws.push(Draw { part, offset: (slot as u64 * OBJECT_STRIDE) as u32, bounds, own });
+                    draws.push(Draw { part, offset: (slot as u64 * OBJECT_STRIDE) as u32, bounds, own, ghost: car.ghost });
                 }
             };
             place(4 + car.team + level, car.body, Vec4::new(live, 0.0, car.braking, paint), pose, true);
@@ -1642,7 +1644,7 @@ impl Renderer {
 
     fn draw_cars<'a>(&'a self, pass: &mut RenderPass<'a>, draws: &[Draw], matrix: &Mat4, inside: bool) {
         for draw in draws {
-            if !draw.bounds.touches(matrix) {
+            if !draw.bounds.touches(matrix) || draw.ghost && !inside {
                 continue;
             }
             let span = &self.car_spans[&draw.part];

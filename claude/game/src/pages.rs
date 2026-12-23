@@ -1009,7 +1009,7 @@ impl View<'_> {
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
         let report = &summary.report;
         let full = grid.from_right(0.0) > FULL_TABLE;
-        let (w, table) = if full { (420.0, 576.0) } else { (500.0, 420.0) };
+        let (w, table) = if full { (372.0, 560.0) } else { (500.0, 420.0) };
         let x = grid.from_right(MARGIN + table);
         let high = 38.0;
         self.card(canvas, grid.area(x, 72.0, table, 36.0 + summary.rows.len() as f32 * high));
@@ -1032,9 +1032,9 @@ impl View<'_> {
             }
             let best = row.best.map_or("-".into(), clock);
             let colour = if row.quickest { hex(FASTEST, 1.0) } else { soft };
-            canvas.text(&best, grid.at(x + 360.0, y), Face::Number, 25.0 * u, 1.0, colour);
+            canvas.text(&best, grid.at(x + 346.0, y), Face::Number, 25.0 * u, 1.0, colour);
             if row.penalty > 0.0 {
-                canvas.text(&format!("+{:.0}s", row.penalty), grid.at(x + 416.0, y), Face::Number, 24.0 * u, 1.0, hex(BAD, 1.0));
+                canvas.text(&format!("+{:.0}s", row.penalty), grid.at(x + 400.0, y), Face::Number, 24.0 * u, 1.0, hex(BAD, 1.0));
             }
         }
         self.arrive(canvas, 3);
