@@ -236,6 +236,7 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
         } else {
             shot(&mut renderer, &track, options, &clock)?;
         }
+        println!("memory textures and buffers {:?} MB", renderer.memory().map(|bytes| bytes >> 20));
     }
     Ok(())
 }

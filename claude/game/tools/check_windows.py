@@ -26,6 +26,8 @@ RECORDS = {
     },
 }
 
+FALLEN = {"settings.json": {"quality": "high"}, "start.json": {"step": 1, "unfinished": True}}
+
 
 class Windows(Session):
     def __init__(self, archive, options, clicked, bare, records):
@@ -108,6 +110,17 @@ def upgraded(session, pictures, limit):
     print("records ok")
 
 
+def fallen(session, pictures, limit):
+    session.appear(limit)
+    session.wait(lambda: not json.loads((session.settings() / "start.json").read_text(encoding="utf-8"))["unfinished"], limit, "the start to count as finished")
+    session.picture(Path(pictures) / "fallen.png")
+    print(session.record().rstrip())
+    settings = json.loads((session.settings() / "settings.json").read_text(encoding="utf-8"))
+    if settings["quality"] != "low" or "Vulkan" not in session.record():
+        raise SystemExit("the game did not come back in a lighter way")
+    print("fallen ok")
+
+
 def lost(session, pictures):
     session.wait(lambda: "Apex" in session.titles(), 60, "the message box")
     time.sleep(2)
@@ -135,7 +148,7 @@ def driven(session, pictures, limit):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("check", choices=["clicked", "driven", "lost", "upgraded"])
+    parser.add_argument("check", choices=["clicked", "driven", "lost", "upgraded", "fallen"])
     parser.add_argument("--archive", default=GAME / "dist/apex-windows.zip")
     parser.add_argument("--pictures", default=".")
     parser.add_argument("--limit", type=float, default=600)
@@ -143,12 +156,14 @@ def main():
     found = parser.parse_args()
     if found.check == "driven" and not found.options:
         found.options = DRIVEN
-    session = Windows(found.archive, found.options, found.check != "driven", found.check == "lost", RECORDS if found.check == "upgraded" else None)
+    session = Windows(found.archive, found.options, found.check != "driven", found.check == "lost", {"upgraded": RECORDS, "fallen": FALLEN}.get(found.check))
     try:
         if found.check == "clicked":
             clicked(session, found.pictures, found.limit)
         elif found.check == "upgraded":
             upgraded(session, found.pictures, found.limit)
+        elif found.check == "fallen":
+            fallen(session, found.pictures, found.limit)
         elif found.check == "lost":
             lost(session, found.pictures)
         else:

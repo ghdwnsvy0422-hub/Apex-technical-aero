@@ -41,6 +41,9 @@ const LEAP: f32 = 8.0;
 const PARTS_PER_CAR: usize = 10;
 const COCKPIT: usize = 1000;
 const SIMPLER: usize = 10000;
+const FULL: usize = 1000;
+const FULL_KEPT: usize = 2;
+const STAGED: u64 = 48 << 20;
 const COCKPIT_DISTANCE: f32 = 40.0;
 const PANEL_LEVELS: u32 = 4;
 const MAX_PARTICLES: u64 = 4096;
@@ -68,16 +71,18 @@ pub struct Quality {
     pub bare: bool,
     pub body_cell: f32,
     pub plainness: f32,
+    pub skip: u32,
+    pub sparing: bool,
 }
 
 impl Quality {
     pub fn named(name: &str) -> Quality {
         match name {
-            "draft" => Quality { shadow_size: 256, mirror_size: 96, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, tree_distance: 0.0, bare: true, body_cell: 0.05, plainness: 1.0 },
-            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, tree_distance: 35.0, bare: false, body_cell: 0.0075, plainness: 2.2 },
-            "medium" => Quality { shadow_size: 2048, mirror_size: 360, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, tree_distance: 70.0, bare: false, body_cell: 0.0075, plainness: 1.5 },
-            "ultra" => Quality { shadow_size: 4096, mirror_size: 800, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 150.0, bare: false, body_cell: 0.0075, plainness: 0.7 },
-            _ => Quality { shadow_size: 2048, mirror_size: 560, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 110.0, bare: false, body_cell: 0.0075, plainness: 1.0 },
+            "draft" => Quality { shadow_size: 256, mirror_size: 96, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, tree_distance: 0.0, bare: true, body_cell: 0.05, plainness: 1.0, skip: 0, sparing: false },
+            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, tree_distance: 35.0, bare: false, body_cell: 0.0075, plainness: 2.2, skip: 1, sparing: true },
+            "medium" => Quality { shadow_size: 2048, mirror_size: 360, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, tree_distance: 70.0, bare: false, body_cell: 0.0075, plainness: 1.5, skip: 0, sparing: false },
+            "ultra" => Quality { shadow_size: 4096, mirror_size: 800, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 150.0, bare: false, body_cell: 0.0075, plainness: 0.7, skip: 0, sparing: false },
+            _ => Quality { shadow_size: 2048, mirror_size: 560, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 110.0, bare: false, body_cell: 0.0075, plainness: 1.0, skip: 0, sparing: false },
         }
     }
 }
@@ -362,6 +367,7 @@ pub struct Renderer {
     workshop: Workshop<Vec<(usize, Span)>>,
     bays: Vec<CarView>,
     spoiled: Vec<usize>,
+    whole: Vec<usize>,
     season: Season,
     trees: Plants,
     grass_plants: Plants,
@@ -421,6 +427,16 @@ pub(crate) fn upload(device: &Device, queue: &Queue, pixels: &Pixels, format: Te
         write_level(queue, &target, level as u32, 0, w, h, 4, data);
     }
     target.create_view(&Default::default())
+}
+
+pub(crate) fn settle(device: &Device, queue: &Queue) {
+    queue.submit([]);
+    let _ = device.poll(PollType::Wait);
+}
+
+fn halved(mut pixels: Pixels, times: u32) -> Pixels {
+    pixels.levels.drain(..times as usize);
+    Pixels { width: pixels.width >> times, height: pixels.height >> times, ..pixels }
 }
 
 fn upload_ink(device: &Device, queue: &Queue, ink: &Ink) -> TextureView {
@@ -548,13 +564,27 @@ fn ground_span(device: &Device, chunk: &Chunk<GroundVertex>) -> Span {
     span(device, bytemuck::cast_slice(&chunk.vertices), &chunk.indices, chunk.indices.len() as u32, chunk.bounds)
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Slim {
+    pos: [f32; 3],
+    normal: [i16; 4],
+    uv: [f32; 2],
+    material: u32,
+}
+
+fn slim(vertices: &[Vertex]) -> Vec<Slim> {
+    let short = |x: f32| (x.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16;
+    vertices.iter().map(|v| Slim { pos: v.pos, normal: [short(v.normal[0]), short(v.normal[1]), short(v.normal[2]), 0], uv: v.uv, material: v.material }).collect()
+}
+
 fn car_span(device: &Device, mesh: &Mesh) -> Span {
     let helmet = |t: &&[u32]| mesh.vertices[t[0] as usize].material & 255 == material::HELMET;
     let mut ordered: Vec<u32> = mesh.indices.chunks(3).filter(|t| !helmet(t)).flatten().copied().collect();
     let solid = ordered.len() as u32;
     ordered.extend(mesh.indices.chunks(3).filter(helmet).flatten());
     let bounds = Bounds::around(mesh.vertices.iter().map(|v| &v.pos));
-    span(device, bytemuck::cast_slice(&mesh.vertices), &ordered, solid, bounds)
+    span(device, bytemuck::cast_slice(&slim(&mesh.vertices)), &ordered, solid, bounds)
 }
 
 fn mesh_span(device: &Device, mesh: &Mesh) -> Span {
@@ -566,7 +596,7 @@ fn object_span(device: &Device, vertices: &[Vertex], indices: &[u32], bounds: Bo
     let mut ordered: Vec<u32> = indices.chunks(3).filter(|t| !see_through(t)).flatten().copied().collect();
     let solid = ordered.len() as u32;
     ordered.extend(indices.chunks(3).filter(see_through).flatten());
-    span(device, bytemuck::cast_slice(vertices), &ordered, solid, bounds)
+    span(device, bytemuck::cast_slice(&slim(vertices)), &ordered, solid, bounds)
 }
 
 fn plants(device: &Device, patches: &[PlantPatch]) -> Plants {
@@ -615,7 +645,7 @@ fn near_trees(device: &Device, patches: &[PlantPatch]) -> Result<NearTrees, Stri
 const GROUND_ATTRIBUTES: [VertexAttribute; 4] =
     vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x4];
 const OBJECT_ATTRIBUTES: [VertexAttribute; 4] =
-    vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32];
+    vertex_attr_array![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2, 3 => Uint32];
 const PLANT_ATTRIBUTES: [VertexAttribute; 3] = vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x4];
 const LEAF_ATTRIBUTES: [VertexAttribute; 4] = vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2];
 const ROOT_ATTRIBUTES: [VertexAttribute; 3] = vertex_attr_array![4 => Float32x3, 5 => Float32, 6 => Float32x4];
@@ -641,9 +671,14 @@ struct Recipe<'a> {
     cutout: bool,
     mirrored: bool,
     bias: (i32, f32),
+    turn: Option<&'a std::sync::Mutex<()>>,
 }
 
 fn pipeline(device: &Device, recipe: Recipe) -> RenderPipeline {
+    let _alone = recipe.turn.map(|turn| turn.lock());
+    if cfg!(windows) {
+        println!("shader {} {} x{}", recipe.vertex, recipe.fragment.unwrap_or("-"), recipe.samples);
+    }
     let targets = [recipe.target.map(|format| ColorTargetState { format, blend: recipe.blend, write_mask: ColorWrites::ALL })];
     device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(recipe.vertex),
@@ -815,15 +850,28 @@ fn draw_to(encoder: &mut CommandEncoder, target: &TextureView, pipeline: &Render
     pass.draw(0..3, 0..1);
 }
 
-fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout, time: &Time, title: &str, street: bool) -> Result<(Vec<TextureView>, Sky), String> {
-    let mut surfaces = Vec::new();
+fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layout, time: &Time, title: &str, street: bool, skip: u32) -> Result<(Vec<TextureView>, Sky), String> {
+    let mut surfaces: Result<(), String> = Ok(());
     let mut trees: Result<_, String> = Err(String::new());
     let (mut sky, mut logos) = (Err(String::new()), Err(String::new()));
     let packed = coat_packed(device);
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let work = || {
-        let turn = || next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::iter::from_fn(|| assets::SURFACES.get(turn()).map(|name| (*name, assets::surface(name, packed)))).collect::<Vec<_>>()
+    let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    let covering = |wide: TextureFormat, plain: TextureFormat| {
+        let (format, size) = (if packed { wide } else { plain }, assets::SURFACE_SIZE >> skip);
+        texture(device, size, size, assets::SURFACES.len() as u32, assets::SURFACE_LEVELS - skip, 1, format, usage)
+    };
+    let colours = covering(TextureFormat::Bc3RgbaUnormSrgb, TextureFormat::Rgba8UnormSrgb);
+    let normals = covering(TextureFormat::Bc5RgUnorm, TextureFormat::Rgba8Unorm);
+    let work = || -> Result<(), String> {
+        loop {
+            let layer = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(name) = assets::SURFACES.get(layer) else { return Ok(()) };
+            let made = assets::surface(name, packed)?;
+            write_coat(queue, &colours, layer as u32, &made.colour, skip);
+            write_coat(queue, &normals, layer as u32, &made.normal, skip);
+            settle(device, queue);
+        }
     };
     std::thread::scope(|scope| {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -834,24 +882,12 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
         });
         let sky_job = scope.spawn(|| Sky::load(time, street));
         let logo_job = scope.spawn(crate::logos::sheet);
-        surfaces = jobs.into_iter().flat_map(|job| job.join().unwrap()).collect();
+        surfaces = jobs.into_iter().try_for_each(|job| job.join().unwrap());
         trees = tree_job.join().unwrap();
         sky = sky_job.join().unwrap();
         logos = logo_job.join().unwrap();
     });
-    let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
-    let covering = |wide: TextureFormat, plain: TextureFormat| {
-        let format = if packed { wide } else { plain };
-        texture(device, assets::SURFACE_SIZE, assets::SURFACE_SIZE, assets::SURFACES.len() as u32, assets::SURFACE_LEVELS, 1, format, usage)
-    };
-    let colours = covering(TextureFormat::Bc3RgbaUnormSrgb, TextureFormat::Rgba8UnormSrgb);
-    let normals = covering(TextureFormat::Bc5RgUnorm, TextureFormat::Rgba8Unorm);
-    for (name, made) in surfaces {
-        let layer = assets::SURFACES.iter().position(|known| *known == name).unwrap() as u32;
-        let made = made?;
-        write_coat(queue, &colours, layer, &made.colour);
-        write_coat(queue, &normals, layer, &made.normal);
-    }
+    surfaces?;
     let layered = |whole: &Texture| whole.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
     let ((tree_colour, tree_normal), (leaf_colour, leaf_normal)) = trees?;
     let sky = sky?;
@@ -862,14 +898,14 @@ fn load_textures(device: &Device, queue: &Queue, paint_ink: &Ink, layout: &Layou
             layered(&colours),
             layered(&normals),
             upload_ink(device, queue, &assets::decals(title)?),
-            upload(device, queue, &tree_colour, TextureFormat::Rgba8UnormSrgb),
-            upload(device, queue, &tree_normal, TextureFormat::Rgba8Unorm),
+            upload(device, queue, &halved(tree_colour, skip), TextureFormat::Rgba8UnormSrgb),
+            upload(device, queue, &halved(tree_normal, skip), TextureFormat::Rgba8Unorm),
             sky_map.create_view(&Default::default()),
             upload_ink(device, queue, paint_ink),
             upload(device, queue, &layout.legend()?, TextureFormat::Rgba8UnormSrgb),
-            upload(device, queue, &leaf_colour, TextureFormat::Rgba8UnormSrgb),
-            upload(device, queue, &leaf_normal, TextureFormat::Rgba8Unorm),
-            upload(device, queue, &logos?, TextureFormat::Rgba8UnormSrgb),
+            upload(device, queue, &halved(leaf_colour, skip), TextureFormat::Rgba8UnormSrgb),
+            upload(device, queue, &halved(leaf_normal, skip), TextureFormat::Rgba8Unorm),
+            upload(device, queue, &halved(logos?, skip), TextureFormat::Rgba8UnormSrgb),
         ],
         sky,
     ))
@@ -887,7 +923,7 @@ fn coat_array(device: &Device, width: u32, height: u32, layers: u32, levels: u32
     (target, view)
 }
 
-pub(crate) fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &assets::Sheet) {
+pub(crate) fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &assets::Sheet, skip: u32) {
     let block = target.format().block_dimensions().0;
     let bytes = target.format().block_copy_size(None).unwrap();
     let mut at = 0;
@@ -895,8 +931,12 @@ pub(crate) fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &as
         let blocks = |size: u32| (size >> level).max(1).div_ceil(block);
         let (columns, rows) = (blocks(sheet.width), blocks(sheet.height));
         let size = (columns * rows * bytes) as usize;
+        if level < skip {
+            at += size;
+            continue;
+        }
         queue.write_texture(
-            TexelCopyTextureInfo { texture: target, mip_level: level, origin: Origin3d { x: 0, y: 0, z: layer }, aspect: TextureAspect::All },
+            TexelCopyTextureInfo { texture: target, mip_level: level - skip, origin: Origin3d { x: 0, y: 0, z: layer }, aspect: TextureAspect::All },
             &sheet.data[at..at + size],
             TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(columns * bytes), rows_per_image: Some(rows) },
             Extent3d { width: columns * block, height: rows * block, depth_or_array_layers: 1 },
@@ -922,22 +962,32 @@ fn load_coat(device: &Device, queue: &Queue, coats: &[Texture; 2], team: usize, 
             if (sheet.width, sheet.height) != size {
                 return Err(format!("livery {name}: expected {size:?}"));
             }
-            write_coat(queue, &coats[kind], (team * 2 + side) as u32, &sheet);
+            write_coat(queue, &coats[kind], (team * 2 + side) as u32, &sheet, 0);
         }
         Ok(())
     })
 }
 
-fn body_workshop(device: Device, queue: Queue, coats: [Texture; 2], teams: Vec<Team>, wheels: Vec<Mesh>, cell: f32) -> Workshop<Vec<(usize, Span)>> {
-    Workshop::new(move |team| {
+fn body_workshop(device: Device, queue: Queue, coats: [Texture; 2], teams: Vec<Team>, wheels: Vec<Mesh>, cell: f32, sparing: bool) -> Workshop<Vec<(usize, Span)>> {
+    Workshop::new(move |wanted| {
         let folder = assets::folder().join("cache");
+        let team = wanted % FULL;
         let (shape, slot) = (&teams[team].shape, 4 + team);
-        let body = Mesh::body(&folder, shape, cell, &wheels);
-        let simpler = detail::cached(&folder, &detail::name(shape, cell), &body);
+        let whole = || Mesh::body(&folder, shape, cell, &wheels);
+        if wanted >= FULL {
+            let made = vec![(slot, car_span(&device, &whole()))];
+            settle(&device, &queue);
+            return made;
+        }
+        let body = (!sparing).then(whole);
+        let simpler = detail::cached_from(&folder, &detail::name(shape, cell), || body.clone().unwrap_or_else(whole));
         if let Err(error) = load_coat(&device, &queue, &coats, team, &teams[team].sheet) {
             eprintln!("{error}");
         }
-        std::iter::once(&body).chain(&simpler).enumerate().map(|(level, mesh)| (slot + level * SIMPLER, car_span(&device, mesh))).collect()
+        let first = body.is_none() as usize;
+        let made = body.iter().chain(&simpler).enumerate().map(|(k, mesh)| (slot + (k + first) * SIMPLER, car_span(&device, mesh))).collect();
+        settle(&device, &queue);
+        made
     })
 }
 
@@ -950,7 +1000,7 @@ impl Renderer {
         let season = Season::load()?;
         let panel_layout = Layout::load()?;
         let paintwork = Paintwork::build(&season)?;
-        let (textures, sky) = load_textures(&device, &queue, &paintwork.ink, &panel_layout, time, &track.name, track.street)?;
+        let (textures, sky) = load_textures(&device, &queue, &paintwork.ink, &panel_layout, time, &track.name, track.street, quality.skip)?;
         let paint = device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("paint"),
             contents: bytemuck::cast_slice(&paintwork.data),
@@ -1104,7 +1154,7 @@ impl Renderer {
             vertex_layout::<Person>(&crate::troupe::PERSON, VertexStepMode::Instance),
         ];
         let ground_buffers = [vertex_layout::<GroundVertex>(&GROUND_ATTRIBUTES, VertexStepMode::Vertex)];
-        let object_buffers = [vertex_layout::<Vertex>(&OBJECT_ATTRIBUTES, VertexStepMode::Vertex)];
+        let object_buffers = [vertex_layout::<Slim>(&OBJECT_ATTRIBUTES, VertexStepMode::Vertex)];
         let plant_buffers = [vertex_layout::<Plant>(&PLANT_ATTRIBUTES, VertexStepMode::Instance)];
         let leaf_buffers = [
             vertex_layout::<[f32; 10]>(&LEAF_ATTRIBUTES, VertexStepMode::Vertex),
@@ -1113,6 +1163,7 @@ impl Renderer {
         let puff_buffers = [vertex_layout::<Particle>(&PUFF_ATTRIBUTES, VertexStepMode::Instance)];
         let skid_buffers = [vertex_layout::<Mark>(&SKID_ATTRIBUTES, VertexStepMode::Instance)];
         let hud_buffers = [vertex_layout::<HudVertex>(&HUD_ATTRIBUTES, VertexStepMode::Vertex)];
+        let turn = std::sync::Mutex::new(());
         let base = || Recipe {
             layout: Some(&pipeline_layout),
             module: &scene_module,
@@ -1126,6 +1177,7 @@ impl Renderer {
             cutout: false,
             mirrored: false,
             bias: (0, 0.0),
+            turn: quality.sparing.then_some(&turn),
         };
         let family = |samples: u32, mirrored: bool| {
             std::thread::scope(|scope| {
@@ -1281,8 +1333,21 @@ impl Renderer {
         }
         let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
         let coats = [shared.coats[0].0.clone(), shared.coats[1].0.clone()];
-        let workshop = body_workshop(device.clone(), queue.clone(), coats, season.teams.clone(), wheels, quality.body_cell);
+        let workshop = body_workshop(device.clone(), queue.clone(), coats, season.teams.clone(), wheels, quality.body_cell, quality.sparing);
         let capture_depth = texture(&device, quality.capture_size, quality.capture_size, 1, 1, 1, DEPTH, drawn);
+        settle(&device, &queue);
+        let staged = std::cell::Cell::new(0);
+        let eased = |span: Span| {
+            staged.set(staged.get() + span.vertices.size() + span.indices.size());
+            if staged.get() > STAGED {
+                settle(&device, &queue);
+                staged.set(0);
+            }
+            span
+        };
+        let ground_spans = world.ground.iter().map(|chunk| eased(ground_span(&device, chunk))).collect();
+        let prop_spans = world.props.iter().chain([&world.hall.0]).filter(|_| !quality.bare).map(|c| eased(Span { from: c.from, reach: c.reach, ..object_span(&device, &c.vertices, &c.indices, c.bounds) })).collect();
+        settle(&device, &queue);
         let renderer = Renderer {
             thin_ground: thin("ground_vertex", "ground_thin", &ground_buffers),
             thin_object: thin("object_vertex", "object_thin", &object_buffers),
@@ -1290,7 +1355,7 @@ impl Renderer {
             thin_near_tree: thin("near_tree_vertex", "near_tree_thin", &leaf_buffers),
             thin_people: pipeline(&device, Recipe { fragment: Some("person_thin"), ..person(1, false) }),
             shadow_people: pipeline(&device, Recipe { vertex: "person_shadow_vertex", fragment: None, target: None, depth: Some((CompareFunction::LessEqual, true)), bias: (2, 1.6), ..person(1, false) }),
-            troupe: Troupe::new(&device, &queue, &people_layout, if quality.bare { &[] } else { &world.people })?,
+            troupe: Troupe::new(&device, &queue, &people_layout, if quality.bare { &[] } else { &world.people }, quality.skip)?,
             people,
             people_captured,
             near_tree,
@@ -1357,12 +1422,13 @@ impl Renderer {
             shrink_cube,
             soften_cube,
             post_buffer: uniform(&device, std::mem::size_of::<PostData>() as u64),
-            ground_spans: world.ground.iter().map(|chunk| ground_span(&device, chunk)).collect(),
-            prop_spans: world.props.iter().chain([&world.hall.0]).filter(|_| !quality.bare).map(|c| Span { from: c.from, reach: c.reach, ..object_span(&device, &c.vertices, &c.indices, c.bounds) }).collect(),
+            ground_spans,
+            prop_spans,
             car_spans,
             bays: world.bays.clone(),
             workshop,
             spoiled: Vec::new(),
+            whole: Vec::new(),
             season,
             trees: plants(&device, &world.trees),
             near_trees: near_trees(&device, &world.trees)?,
@@ -1418,6 +1484,7 @@ impl Renderer {
             near_cube,
         };
         renderer.pour_sky();
+        settle(&renderer.device, &renderer.queue);
         Ok(renderer)
     }
 
@@ -1576,8 +1643,13 @@ impl Renderer {
         (matrices, texels)
     }
 
+    pub fn memory(&self) -> [isize; 2] {
+        let counted = self.device.get_internal_counters().hal;
+        [counted.texture_memory.read(), counted.buffer_memory.read()]
+    }
+
     pub fn has_bodies(&self, cars: &[CarView]) -> bool {
-        self.quality.bare || cars.iter().all(|car| self.car_spans.contains_key(&(4 + car.team)))
+        self.quality.bare || cars.iter().all(|car| self.car_spans.contains_key(&(4 + car.team + if self.quality.sparing { SIMPLER } else { 0 })))
     }
 
     pub fn parked(&self, out: &[CarView], eye: Vec3) -> Vec<CarView> {
@@ -1585,6 +1657,14 @@ impl Renderer {
     }
 
     pub fn load_bodies(&mut self, cars: &[CarView]) {
+        self.load_missing(cars);
+        if let Some(wanted) = self.lacking(cars) {
+            let made = self.workshop.make(wanted);
+            self.adopt(wanted, made);
+        }
+    }
+
+    fn load_missing(&mut self, cars: &[CarView]) {
         for car in cars {
             if !self.has_bodies(&[*car]) {
                 self.car_spans.extend(self.workshop.make(car.team));
@@ -1592,10 +1672,26 @@ impl Renderer {
         }
     }
 
+    fn lacking(&self, cars: &[CarView]) -> Option<usize> {
+        let first = cars.first().filter(|car| self.quality.sparing && !self.car_spans.contains_key(&(4 + car.team)))?;
+        Some(FULL + first.team).filter(|wanted| !self.spoiled.contains(wanted))
+    }
+
+    fn adopt(&mut self, wanted: usize, made: Vec<(usize, Span)>) {
+        self.car_spans.extend(made);
+        if wanted >= FULL {
+            self.whole.push(wanted - FULL);
+            if self.whole.len() > FULL_KEPT {
+                let oldest = self.whole.remove(0);
+                self.car_spans.remove(&(4 + oldest));
+            }
+        }
+    }
+
     pub fn fetch_bodies(&mut self, cars: &[CarView]) {
         match self.workshop.take() {
-            Some((_, Some(spans))) => self.car_spans.extend(spans),
-            Some((team, None)) => self.spoiled.push(team),
+            Some((wanted, Some(made))) => self.adopt(wanted, made),
+            Some((wanted, None)) => self.spoiled.push(wanted),
             None => {}
         }
         if let Some(car) = cars.iter().find(|car| !self.has_bodies(&[**car]) && !self.spoiled.contains(&car.team)) {
@@ -1648,7 +1744,8 @@ impl Renderer {
                     draws.push(Draw { part, offset: (slot as u64 * OBJECT_STRIDE) as u32, bounds, own, ghost: car.ghost });
                 }
             };
-            place(4 + car.team + level, car.body, Vec4::new(live, 0.0, car.braking, paint), pose, true);
+            let level_of_body = if self.car_spans.contains_key(&(4 + car.team + level)) { level } else { SIMPLER };
+            place(4 + car.team + level_of_body, car.body, Vec4::new(live, 0.0, car.braking, paint), pose, true);
             for (k, wheel) in car.wheels.iter().enumerate() {
                 let spin = if car.spin > 45.0 { 1.0 } else { 0.0 };
                 let hand = wheel.x_axis.dot(car.body.x_axis).signum();
@@ -1838,7 +1935,10 @@ impl Renderer {
         self.queue.write_buffer(&self.overlay_buffer, 0, bytemuck::cast_slice(&self.hud.vertices[..hud_count]));
         let canvas = [size.0 as f32, size.1 as f32, 0.0, 0.0];
         self.queue.write_buffer(&self.overlay_uniform, 0, bytemuck::cast_slice(&canvas));
-        self.load_bodies(scene.cars);
+        self.load_missing(scene.cars);
+        if let Some(wanted) = self.lacking(scene.cars) {
+            self.workshop.ask(wanted);
+        }
         self.choose_near_trees(&view_proj, camera.eye);
         self.troupe.gather(&self.queue, &self.quality, &view_proj, camera.eye, camera.fov);
         let cars = if self.quality.bare { &[] } else { scene.cars };

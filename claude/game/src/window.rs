@@ -1,4 +1,5 @@
 use crate::canvas::Canvas;
+use crate::care::{fitting, Start};
 use crate::championship::{Championship, Terms};
 use crate::course::Course;
 use crate::desktop;
@@ -133,6 +134,7 @@ struct Screen {
     device: Device,
     queue: Queue,
     lost: Arc<AtomicBool>,
+    kind: DeviceType,
     overlay: Overlay,
 }
 
@@ -190,6 +192,7 @@ struct App {
     rate: Rate,
     steady: u32,
     failures: u32,
+    care: Start,
     error: Option<String>,
 }
 
@@ -197,6 +200,8 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.set_control_flow(ControlFlow::Wait);
     let store = Store::open();
+    let care = Start::begin(&store);
+    println!("start {:?}", care.step());
     shelf::open(shelf::usual(store.folder()));
     let kept = Settings::load(&store);
     let usual = Settings::default();
@@ -267,6 +272,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         rate: Rate { since: Instant::now(), frames: 0, shown: None },
         steady: 0,
         failures: 0,
+        care,
         error: None,
     };
     app.collect();
@@ -274,6 +280,9 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     app.recall();
     app.tune();
     events.run_app(&mut app).map_err(|e| e.to_string())?;
+    if app.error.is_none() {
+        app.care.settle(&app.store);
+    }
     app.error.map_or(Ok(()), Err)
 }
 
@@ -290,8 +299,9 @@ impl Rate {
 }
 
 impl Screen {
-    fn open(window: &Arc<Window>) -> Result<Screen, String> {
-        let instance = Instance::new(&InstanceDescriptor::from_env_or_default());
+    fn open(window: &Arc<Window>, backend: Option<Backend>) -> Result<Screen, String> {
+        let usual = InstanceDescriptor::from_env_or_default();
+        let instance = Instance::new(&InstanceDescriptor { backends: backend.map_or(usual.backends, Backends::from), ..usual });
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let gpu = Gpu::open(&instance, Some(&surface))?;
         let formats = surface.get_capabilities(&gpu.adapter).formats;
@@ -315,7 +325,7 @@ impl Screen {
         };
         surface.configure(&gpu.device, &config);
         let overlay = Overlay::new(&gpu.device, &gpu.queue, format)?;
-        Ok(Screen { surface, config, limit, device: gpu.device, queue: gpu.queue, lost: gpu.lost, overlay })
+        Ok(Screen { surface, config, limit, device: gpu.device, queue: gpu.queue, lost: gpu.lost, kind: gpu.kind, overlay })
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -345,13 +355,48 @@ impl App {
         let window = self.window.as_ref().expect("window");
         self.renderer = None;
         self.screen = None;
-        self.screen = Some(Screen::open(window)?);
+        let screen = Screen::open(window, self.care.step().backend)?;
+        self.fit(screen.kind);
+        self.screen = Some(screen);
         self.canvas.stale = true;
         self.load();
         Ok(())
     }
 
+    fn fit(&mut self, kind: DeviceType) {
+        if self.launch.asked.quality.is_some() {
+            return;
+        }
+        let light = self.care.fell();
+        let wanted = fitting(kind).filter(|_| !self.menu.settings.fitted).or(light.then_some("low"));
+        if let Some(quality) = wanted {
+            println!("the picture is {quality} for a {kind:?}");
+            self.menu.settings.quality = quality.into();
+            self.kept.quality = quality.into();
+        }
+        (self.menu.settings.fitted, self.kept.fitted) = (true, true);
+        self.keep();
+        if light && self.menu.is_open() {
+            self.menu.tell("지난번에 게임이 켜지다가 꺼져서, 화질을 낮춰 다시 열었습니다. 설정에서 바꿀 수 있습니다.".into());
+        }
+    }
+
+    fn lighten(&mut self, reason: String) -> Result<(), String> {
+        eprintln!("{:?} failed: {reason}", self.care.step());
+        let mut last = reason;
+        while self.care.next(&self.store) {
+            println!("start {:?}", self.care.step());
+            self.failures = 0;
+            match self.open() {
+                Ok(()) => return Ok(()),
+                Err(reason) => last = reason,
+            }
+        }
+        Err(last)
+    }
+
     fn load(&mut self) {
+        self.care.risk(&self.store);
         let Some(screen) = &self.screen else { return };
         self.renderer = None;
         self.dawn = None;
@@ -363,6 +408,7 @@ impl App {
         thread::spawn(move || {
             let world = World::build(&track);
             let made = Renderer::new(device, queue, format, &world, &track, quality, &time).map(|mut renderer| {
+                drop(world);
                 renderer.load_bodies(&cars);
                 renderer
             });
@@ -379,6 +425,8 @@ impl App {
             return;
         }
         let Some(mut renderer) = self.renderer.take() else { return };
+        self.care.risk(&self.store);
+        self.steady = 0;
         let (send, receive) = channel();
         thread::spawn(move || {
             renderer.load_bodies(&cars);
@@ -398,7 +446,11 @@ impl App {
             Err(TryRecvError::Disconnected) => Err("트랙과 차를 불러오다가 멈췄습니다".into()),
         };
         self.loading = None;
-        let mut renderer = made?;
+        let mut renderer = match made {
+            Ok(renderer) => renderer,
+            Err(reason) => return self.lighten(reason),
+        };
+        println!("loaded {} {}, graphics memory {:?} MB", self.game.track.id, self.quality, renderer.memory().map(|bytes| bytes >> 20));
         let screen = self.screen.as_ref().expect("screen");
         renderer.effects = self.launch.effects;
         self.governor = Governor::default();
@@ -419,7 +471,7 @@ impl App {
         if lost {
             self.failures += 1;
             if self.failures > MOST_FAILURES {
-                return Err("그래픽 카드가 자꾸 멈춥니다. 그래픽 드라이버를 최신으로 바꿔 보세요.".into());
+                return self.lighten("그래픽 카드가 자꾸 멈춥니다. 그래픽 드라이버를 최신으로 바꿔 보세요.".into());
             }
             println!("reopening the graphics device");
             self.open()?;
@@ -623,6 +675,7 @@ impl App {
         self.steady += 1;
         if self.steady > STEADY_FRAMES {
             self.failures = 0;
+            self.care.settle(&self.store);
         }
         if self.launch.trace {
             self.report();
@@ -1217,7 +1270,7 @@ impl ApplicationHandler for App {
             .with_min_inner_size(PhysicalSize::new(320, 180));
         let result = events.create_window(attributes).map_err(|e| e.to_string()).and_then(|window| {
             self.window = Some(Arc::new(window));
-            self.open()
+            self.open().or_else(|reason| self.lighten(reason))
         });
         self.stop(events, result);
     }

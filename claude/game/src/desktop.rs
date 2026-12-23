@@ -13,11 +13,42 @@ mod system {
     pub const ERROR_ICON: u32 = 0x10;
     pub const FOREGROUND: u32 = 0x1_0000;
 
+    #[repr(C)]
+    pub struct Exception {
+        pub code: u32,
+        pub flags: u32,
+        pub next: *const Exception,
+        pub address: *const c_void,
+    }
+
+    #[repr(C)]
+    pub struct Fault {
+        pub exception: *const Exception,
+        pub context: *const c_void,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct Memory {
+        pub length: u32,
+        pub load: u32,
+        pub total: u64,
+        pub free: u64,
+        pub total_paged: u64,
+        pub free_paged: u64,
+        pub total_virtual: u64,
+        pub free_virtual: u64,
+        pub extended: u64,
+    }
+
     #[link(name = "kernel32")]
     extern "system" {
         pub fn GetStdHandle(which: u32) -> *mut c_void;
         pub fn SetStdHandle(which: u32, handle: *mut c_void) -> i32;
         pub fn GetFileType(handle: *mut c_void) -> u32;
+        pub fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        pub fn SetUnhandledExceptionFilter(filter: extern "system" fn(*const Fault) -> i32) -> *mut c_void;
+        pub fn GlobalMemoryStatusEx(memory: *mut Memory) -> i32;
     }
 
     #[link(name = "user32")]
@@ -29,6 +60,7 @@ mod system {
 pub fn record(folder: &Path) -> std::io::Result<(File, PathBuf)> {
     fs::create_dir_all(folder)?;
     let path = folder.join("log.txt");
+    let _ = fs::rename(&path, folder.join("log-before.txt"));
     Ok((File::create(&path)?, path))
 }
 
@@ -53,6 +85,11 @@ pub fn begin(folder: &Path) {
         system::SetStdHandle(*which, handle as _);
     });
     let _ = RECORD.set(path);
+    unsafe { system::SetUnhandledExceptionFilter(broken) };
+    let mut memory = system::Memory { length: std::mem::size_of::<system::Memory>() as u32, ..Default::default() };
+    if unsafe { system::GlobalMemoryStatusEx(&mut memory) } != 0 {
+        println!("memory {} MB, free {} MB, free with the page file {} MB", memory.total >> 20, memory.free >> 20, memory.free_paged >> 20);
+    }
     let main = std::thread::current().id();
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |details| {
@@ -61,6 +98,15 @@ pub fn begin(folder: &Path) {
             show("예상하지 못한 오류가 났습니다. 아래 기록 파일에 자세한 내용이 있습니다.");
         }
     }));
+}
+
+#[cfg(windows)]
+extern "system" fn broken(fault: *const system::Fault) -> i32 {
+    let (code, address) = unsafe { ((*(*fault).exception).code, (*(*fault).exception).address as usize) };
+    let base = unsafe { system::GetModuleHandleW(std::ptr::null()) } as usize;
+    eprintln!("broken {code:#010x} at {address:#x}, {:#x} from the start of the game", address.wrapping_sub(base));
+    show(&format!("게임이나 그래픽 드라이버가 갑자기 멈췄습니다 ({code:#010x}). 다시 켜면 더 가벼운 방법으로 엽니다."));
+    1
 }
 
 #[cfg(not(windows))]

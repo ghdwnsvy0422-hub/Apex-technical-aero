@@ -1,6 +1,6 @@
 use crate::crowd::{extra, Crowd, Order, View, EXTRAS, LEVELS};
 use crate::people::{self, Cast, Person, Shape, Skinned, FRAMES, SHEET, SHEET_LEVELS, SLOTS};
-use crate::render::{coat_packed, texture, write_coat, write_level, Quality};
+use crate::render::{coat_packed, settle, texture, write_coat, write_level, Quality};
 use crate::{assets, detail, wear};
 use glam::{Mat4, Vec3};
 use std::ops::Range;
@@ -51,22 +51,25 @@ pub fn layout(device: &Device) -> BindGroupLayout {
     })
 }
 
-fn sheets(device: &Device, queue: &Queue, stamp: u64) -> Result<[TextureView; 2], String> {
+fn sheets(device: &Device, queue: &Queue, stamp: u64, skip: u32) -> Result<[TextureView; 2], String> {
     let packed = coat_packed(device);
     let data = people::clothes(stamp, packed)?;
     let formats = if packed { [TextureFormat::Bc3RgbaUnormSrgb, TextureFormat::Bc5RgUnorm] } else { [TextureFormat::Rgba8UnormSrgb, TextureFormat::Rgba8Unorm] };
     let layers = people::table().figures.len() as u32;
-    let targets = formats.map(|format| texture(device, SHEET.0, SHEET.1, layers, SHEET_LEVELS, 1, format, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST));
+    let targets = formats.map(|format| texture(device, SHEET.0 >> skip, SHEET.1 >> skip, layers, SHEET_LEVELS - skip, 1, format, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST));
     let each = data.len() / (layers as usize * 2);
     for (k, part) in data.chunks(each).enumerate() {
         let sheet = assets::Sheet { width: SHEET.0, height: SHEET.1, levels: SHEET_LEVELS, data: part.to_vec() };
-        write_coat(queue, &targets[k % 2], k as u32 / 2, &sheet);
+        write_coat(queue, &targets[k % 2], k as u32 / 2, &sheet, skip);
+        if k % 8 == 7 {
+            settle(device, queue);
+        }
     }
     Ok(targets.map(|target| target.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() })))
 }
 
 impl Troupe {
-    pub fn new(device: &Device, queue: &Queue, layout: &BindGroupLayout, people: &[Person]) -> Result<Troupe, String> {
+    pub fn new(device: &Device, queue: &Queue, layout: &BindGroupLayout, people: &[Person], skip: u32) -> Result<Troupe, String> {
         let cast = Cast::load()?;
         let extras = wear::shapes();
         assert_eq!((extra(0, false), extras.len()), (cast.figures.len() * LEVELS, EXTRAS * 2));
@@ -85,7 +88,7 @@ impl Troupe {
         let rows = (moves.len() / (across * 4)) as u32;
         let palette = texture(device, across as u32, rows, 1, 1, 1, TextureFormat::Rgba16Float, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
         write_level(queue, &palette, 0, 0, across as u32, rows, 8, bytemuck::cast_slice(&moves));
-        let [colour, relief] = sheets(device, queue, cast.stamp)?;
+        let [colour, relief] = sheets(device, queue, cast.stamp, skip)?;
         let palette = palette.create_view(&Default::default());
         let views = [&colour, &relief, &palette];
         let entries: Vec<BindGroupEntry> = views.iter().enumerate().map(|(k, view)| BindGroupEntry { binding: k as u32, resource: BindingResource::TextureView(view) }).collect();

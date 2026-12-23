@@ -30,8 +30,12 @@ pub fn name(shape: &Shape, cell: f32) -> String {
 }
 
 pub fn cached(folder: &Path, name: &str, full: &Mesh) -> Vec<Mesh> {
+    cached_from(folder, name, || full.clone())
+}
+
+pub fn cached_from(folder: &Path, name: &str, full: impl FnOnce() -> Mesh) -> Vec<Mesh> {
     let cells: Vec<String> = LEVELS.iter().map(|level| format!("{:.0}", level.cell * 1000.0)).collect();
-    Mesh::cached(folder, &format!("{name}_{}", cells.join("_")), || levels(full))
+    Mesh::cached(folder, &format!("{name}_{}", cells.join("_")), || levels(&full()))
 }
 
 pub fn levels(full: &Mesh) -> Vec<Mesh> {

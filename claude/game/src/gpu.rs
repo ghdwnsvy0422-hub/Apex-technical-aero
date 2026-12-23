@@ -8,6 +8,7 @@ pub struct Gpu {
     pub device: Device,
     pub queue: Queue,
     pub lost: Arc<AtomicBool>,
+    pub kind: DeviceType,
 }
 
 const RANKS: [DeviceType; 4] = [DeviceType::DiscreteGpu, DeviceType::IntegratedGpu, DeviceType::VirtualGpu, DeviceType::Other];
@@ -49,6 +50,7 @@ impl Gpu {
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             required_limits: Limits { max_sampled_textures_per_shader_stage: 24, ..Default::default() },
             required_features: adapter.features() & (Features::TEXTURE_COMPRESSION_BC | probe::NEEDS),
+            memory_hints: MemoryHints::MemoryUsage,
             ..Default::default()
         }))
         .map_err(|error| {
@@ -70,6 +72,6 @@ impl Gpu {
                 panic!("{error}");
             }
         }));
-        Ok(Gpu { adapter, device, queue, lost })
+        Ok(Gpu { adapter, device, queue, lost, kind: card.device_type })
     }
 }

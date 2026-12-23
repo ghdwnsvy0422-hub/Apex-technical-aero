@@ -4,6 +4,7 @@ pub mod badges;
 pub mod broadcast;
 pub mod bustle;
 pub mod canvas;
+pub mod care;
 pub mod championship;
 pub mod city;
 pub mod cockpit;
