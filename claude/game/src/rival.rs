@@ -16,6 +16,9 @@ const LENGTH: f32 = 5.3;
 const WIDTH: f32 = 1.95;
 const BESIDE: f32 = 2.7;
 const APART: f32 = 2.35;
+const OUTSIDE: f32 = 0.5;
+const COMING: f32 = 0.6;
+const GENTLY: f32 = 0.3;
 const ENOUGH: f32 = 2.3;
 const ROOM: f32 = 1.3;
 const TIGHTEST: f32 = 0.6;
@@ -402,7 +405,14 @@ impl Rival {
         let plan = |s: f32| if free { pace.most(s, tyres) } else { pace.with(s, tyres) };
         let target = (plan(located.s + speed * 0.12) * self.nerve * care * off_pace).min(limit);
         let soon = (plan(located.s + speed * 0.30) * self.nerve * care * off_pace).min(limit);
-        let mut controls = steer_along(car, track, &located, self.shift);
+        let outside = located.d.abs() > track.half_width + OUTSIDE && speed > REJOINING;
+        let mut controls = if outside {
+            let busy = near.iter().enumerate().any(|(k, other)| k != me && other.d.abs() < track.half_width + WIDTH && (-speed * COMING..LENGTH * 2.0).contains(&((other.s - located.s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5)));
+            let back = if busy { 0.0 } else { GENTLY };
+            steer_towards(car, track, &located, 0.0, |s| located.d + (track.at(s).line - located.d) * back)
+        } else {
+            steer_along(car, track, &located, self.shift)
+        };
         self.burning = if self.burning { car.charge > SPENT } else { car.charge > self.thrift };
         let slip = (car.wheels[0].slip_angle + car.wheels[1].slip_angle).abs() * 0.5;
         if speed - target > 0.4 {
