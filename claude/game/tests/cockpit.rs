@@ -139,3 +139,11 @@ fn mirrors_show_what_is_behind_on_their_own_side() {
         assert!(!inside(side, Vec3::new(side * 5.0, 0.5, -30.0)));
     }
 }
+
+#[test]
+fn an_arm_never_crosses_in_front_of_the_display() {
+    for steer in [-MAX_STEER, MAX_STEER] {
+        let turn = cockpit::turn(steer).abs();
+        assert!((1.4..1.8).contains(&turn), "{turn}");
+    }
+}

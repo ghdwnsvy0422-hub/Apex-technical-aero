@@ -18,7 +18,7 @@ const SHOULDER: Vec3 = Vec3::new(0.178, 0.500, -0.165);
 const ELBOW_AWAY: Vec3 = Vec3::new(0.22, -1.0, -0.10);
 const COLUMN: Vec3 = Vec3::new(0.0, 0.575, -0.680);
 const TILT: f32 = 0.33;
-const FULL_TURN: f32 = 2.27;
+const FULL_TURN: f32 = 1.72;
 const FIRST_LIGHT: f32 = 7000.0;
 const LAST_LIGHT: f32 = 12_400.0;
 const MIRROR_BULGE: f32 = 0.42;
@@ -41,7 +41,7 @@ pub fn wrist() -> Vec3 {
 
 pub fn turn(steer: f32) -> f32 {
     let share = (steer / MAX_STEER).clamp(-1.0, 1.0);
-    share * (2.0 - share.abs()) * FULL_TURN
+    share.signum() * (1.0 - (1.0 - share.abs()).powf(2.6)) * FULL_TURN
 }
 
 fn limb(from: Vec3, to: Vec3) -> Mat4 {

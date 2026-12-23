@@ -255,3 +255,18 @@ fn seats_keep_their_spacing_on_the_outside_of_a_bend() {
     }
     assert!(wide > 0);
 }
+
+#[test]
+fn the_ardennes_are_a_closed_forest() {
+    let track = Track::named("spa").unwrap();
+    let world = World::build(&track);
+    let tall = world.trees.iter().flat_map(|patch| &patch.plants).filter(|plant| plant.kind < 6.0);
+    let mut near = 0;
+    for plant in tall {
+        let place = glam::Vec2::new(plant.pos[0], plant.pos[2]);
+        let away = track.samples.iter().step_by(8).map(|s| glam::Vec2::new(s.pos.x, s.pos.z).distance(place)).fold(f32::MAX, f32::min);
+        near += (away < 450.0) as usize;
+    }
+    let area = track.length * 860.0;
+    assert!(near as f32 / area > 1.0 / 260.0, "{near} trees, one per {:.0} m2", area / near as f32);
+}

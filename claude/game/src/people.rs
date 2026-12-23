@@ -195,12 +195,12 @@ fn loft(mesh: &mut Mesh, frame: Frame, rings: &[Ring], sides: u32, uv: Vec2) {
             let away = p - ring.centre;
             let end = if i == 0 { -axis } else if i + 1 == rings.len() { axis } else { Vec3::ZERO };
             let slope = around.cross(along).try_normalize().unwrap_or(end);
-            let slope = if slope.dot(away) < 0.0 { -slope } else { slope };
-            let normal = if away.length() < 0.006 { end } else { slope }.normalize_or(Vec3::Y);
+            let normal = if away.length() < 0.0006 { end } else { slope }.normalize_or(Vec3::Y);
             mesh.vertices.push(Vertex { pos: frame.at(p).into(), normal: frame.turn(normal).into(), uv: uv.into(), material: m::PERSON });
         }
     }
-    let flat = |ring: &Ring| ring.u.length() + ring.v.length() < 0.004;
+    let (first, inner, mut volume) = (mesh.indices.len(), frame.at(rings[rings.len() / 2].centre), 0.0);
+    let flat = |ring: &Ring| ring.u.length() + ring.v.length() < 0.0012;
     let at = |mesh: &Mesh, i: u32| (Vec3::from(mesh.vertices[i as usize].pos), Vec3::from(mesh.vertices[i as usize].normal));
     for i in 0..rings.len() as u32 - 1 {
         for k in 0..sides {
@@ -209,9 +209,19 @@ fn loft(mesh: &mut Mesh, frame: Frame, rings: &[Ring], sides: u32, uv: Vec2) {
             for (t, empty) in [([a, a + 1, up], flat(&rings[i as usize])), ([a + 1, up + 1, up], flat(&rings[i as usize + 1]))] {
                 if !empty {
                     let [p, q, r] = t.map(|i| at(mesh, i));
-                    let lit = (q.0 - p.0).cross(r.0 - p.0).dot(p.1 + q.1 + r.1) >= 0.0;
-                    mesh.indices.extend(if lit { t } else { [t[0], t[2], t[1]] });
+                    volume += (p.0 - inner).dot((q.0 - inner).cross(r.0 - inner));
+                    mesh.indices.extend(t);
                 }
+            }
+        }
+    }
+    if volume < 0.0 {
+        mesh.indices[first..].chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+        for i in 0..mesh.vertices.len() - base as usize {
+            let ring = &rings[i / (sides as usize + 1)];
+            if point(ring, i as u32 % (sides + 1)).distance(ring.centre) >= 0.0006 {
+                let vertex = &mut mesh.vertices[base as usize + i];
+                vertex.normal = (-Vec3::from(vertex.normal)).into();
             }
         }
     }
@@ -268,6 +278,20 @@ pub fn figure(mesh: &mut Mesh, frame: Frame, who: &Who, pose: &Pose) {
             let (sin, cos) = turn.sin_cos();
             a.centre.lerp(b.centre, share) + a.u.lerp(b.u, share) * cos * out + a.v.lerp(b.v, share) * sin * out
         };
+        let layer = |k: f32, out: f32| {
+            let at = torso.iter().position(|ring| (ring.centre - pose.hips).dot(spine) > k).unwrap_or(1).max(1);
+            let (a, b) = (&torso[at - 1], &torso[at]);
+            let (from, to) = ((a.centre - pose.hips).dot(spine), (b.centre - pose.hips).dot(spine));
+            let share = (k - from) / (to - from);
+            Ring { centre: a.centre.lerp(b.centre, share), u: a.u.lerp(b.u, share) * out, v: a.v.lerp(b.v, share) * out }
+        };
+        let sides = who.sides(10);
+        let yoke = [layer(0.435, 0.0), layer(0.435, 1.035), layer(0.460, 1.045), layer(0.486, 1.045), layer(0.505, 1.03), layer(0.505, 0.0)];
+        loft(mesh, frame, &yoke, sides, who.uv(Part::Legs));
+        let collar = [slab(0.495, 0.0, 0.0, 0.0), slab(0.495, 0.074, 0.084, -0.004), slab(0.548, 0.064, 0.066, 0.002), slab(0.548, 0.0, 0.0, 0.0)];
+        loft(mesh, frame, &collar, sides, who.uv(Part::Glove));
+        let pack = |k: f32, deep: f32, wide: f32| Ring { centre: along(k) - front * 0.128 + Vec3::Z * 0.075, u: front * deep, v: Vec3::Z * wide };
+        loft(mesh, frame, &[pack(-0.005, 0.0, 0.0), pack(-0.004, 0.022, 0.036), pack(0.105, 0.022, 0.036), pack(0.106, 0.0, 0.0)], 8, who.uv(Part::Dark));
         for (turn, wide, from, tall) in [(PI, 0.66, 0.24, 0.15), (0.42, 0.34, 0.35, 0.075)] {
             let grid: Vec<Vec<(Vec3, Vec3)>> = (0..=4)
                 .map(|j| {
@@ -300,13 +324,16 @@ pub fn figure(mesh: &mut Mesh, frame: Frame, who: &Who, pose: &Pose) {
         let toe = v(-1.0, 0.0, side * 0.16).normalize();
         let across = v(-toe.z, 0.0, toe.x);
         let sole = |k: f32, tall: f32, wide: f32| Ring { centre: v(ankle.x, ankle.y - ANKLE, ankle.z) + toe * k + Vec3::Y * tall * 0.5, u: Vec3::Y * tall * 0.5, v: across * wide };
-        loft(mesh, frame, &[sole(-0.075, 0.06, 0.0), sole(-0.07, 0.10, 0.034), sole(0.02, 0.11, 0.042), sole(0.12, 0.068, 0.047), sole(0.19, 0.045, 0.034), sole(0.20, 0.03, 0.0)], who.sides(7).max(4), who.uv(Part::Shoe));
+        loft(mesh, frame, &[sole(-0.075, 0.06, 0.012), sole(-0.07, 0.10, 0.034), sole(0.02, 0.11, 0.042), sole(0.12, 0.068, 0.047), sole(0.19, 0.045, 0.034), sole(0.20, 0.03, 0.010)], who.sides(7).max(4), who.uv(Part::Shoe));
 
         let shoulder = along(0.432) + Vec3::Z * side * 0.180;
         let [elbow, wrist] = reach(shoulder, pose.hands[i], UPPER, LOWER, pose.elbows + Vec3::Z * side * 0.45);
         let bare = !crew && who.shade > 0.35;
         limb(mesh, frame, shoulder, elbow, [0.060, 0.051, 0.042], who.sides(7).max(4), who.uv(Part::Shirt));
         limb(mesh, frame, elbow, wrist, [0.042, 0.040, 0.029], who.sides(7).max(4), who.uv(if bare { Part::Skin } else { Part::Shirt }));
+        if crew && who.fine {
+            limb(mesh, frame, elbow.lerp(wrist, 0.86), elbow.lerp(wrist, 0.98), [0.034, 0.034, 0.033], who.sides(7), who.uv(Part::Legs));
+        }
         let way = (wrist - elbow).normalize_or(-Vec3::Y);
         let flat = way.cross(Vec3::Z).normalize_or(Vec3::X);
         let palm = way.cross(flat);
@@ -340,7 +367,7 @@ fn fingers(mesh: &mut Mesh, frame: Frame, wrist: Vec3, [way, flat, palm]: [Vec3;
 }
 
 const FEATURES: [[f32; 5]; 13] = [
-    [0.0, -0.030, 0.0125, 0.0100, 0.0230],
+    [0.0, -0.030, 0.0145, 0.0115, 0.0185],
     [0.0, -0.012, 0.0085, 0.0160, 0.0130],
     [0.0, 0.010, 0.0080, 0.0130, 0.0060],
     [0.012, -0.034, 0.0060, 0.0070, 0.0060],
@@ -379,9 +406,9 @@ struct Skull {
 impl Skull {
     const RINGS: [[f32; 4]; 9] = [
         [-0.119, 0.034, 0.010, 0.008],
-        [-0.112, 0.030, 0.044, 0.032],
-        [-0.088, 0.020, 0.071, 0.050],
-        [-0.050, 0.008, 0.086, 0.064],
+        [-0.112, 0.029, 0.045, 0.037],
+        [-0.088, 0.019, 0.071, 0.057],
+        [-0.050, 0.008, 0.086, 0.068],
         [0.000, 0.0, 0.094, 0.073],
         [0.045, -0.004, 0.098, 0.077],
         [0.080, -0.007, 0.084, 0.067],
@@ -568,7 +595,7 @@ pub fn fan(mesh: &mut Mesh, frame: Frame, who: &Who, pose: f32) {
     loft(mesh, frame, &[ring(0.0, 0.0, 0.125, 0.175), ring(0.0, 0.32, 0.115, 0.165), ring(0.0, 0.49, 0.085, 0.205), ring(0.0, 0.57, 0.0, 0.0)], 6, who.uv(Part::Shirt));
     loft(mesh, frame, &[ring(-0.02, 0.56, 0.05, 0.045), ring(-0.03, 0.655, 0.100, 0.074), ring(-0.02, 0.74, 0.094, 0.074), ring(-0.02, 0.79, 0.0, 0.0)], 6, who.uv(Part::Skin));
     let top = if who.head == Head::Cap { Part::Accent } else { Part::Hair };
-    loft(mesh, frame, &[ring(0.022, 0.67, 0.082, 0.084), ring(0.0, 0.755, 0.100, 0.080), ring(-0.01, 0.815, 0.0, 0.0)], 6, who.uv(top));
+    loft(mesh, frame, &[ring(0.022, 0.67, 0.082, 0.084), ring(0.0, 0.755, 0.100, 0.080), ring(-0.004, 0.796, 0.066, 0.054), ring(-0.01, 0.812, 0.0, 0.0)], 6, who.uv(top));
     let across = |x: f32, y: f32, tall: f32, wide: f32| Ring { centre: v(x, y, 0.0), u: Vec3::Y * tall, v: Vec3::Z * wide };
     loft(mesh, frame, &[across(0.05, 0.08, 0.09, 0.17), across(-0.44, 0.08, 0.075, 0.19), across(-0.50, 0.04, 0.0, 0.0)], 6, who.uv(Part::Legs));
     let cheers = pose > 0.84;

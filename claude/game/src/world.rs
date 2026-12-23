@@ -246,7 +246,7 @@ fn terrain(track: &Track) -> Vec<Chunk<GroundVertex>> {
                     if let Some(floor) = track.garage_floor(x, z, room) {
                         height = height.min(floor - 0.04);
                     }
-                    let shaded = smoothstep(0.44, 0.60, woodland(track, x, z)) * smoothstep(26.0, 60.0, distance);
+                    let shaded = smoothstep(0.44, 0.60, canopy(track, x, z)) * smoothstep(26.0, 60.0, distance);
                     *cell = (Vec3::new(x, height, z), shaded, distance < COVERED || distance < STRIP - 1.0 && track.under_strip(x, z, 1.5));
                 }
             });
@@ -335,6 +335,8 @@ pub(crate) fn open_ground(track: &Track, x: f32, z: f32, room: f32) -> Option<(f
 }
 
 const FRINGE: f32 = 110.0;
+const HILLSIDE: f32 = 430.0;
+const ROOM: f32 = 110.0;
 
 fn woodland(track: &Track, x: f32, z: f32) -> f32 {
     let patchy = value_noise(x * 0.008 + 9.0, z * 0.008) * 0.7 + value_noise(x * 0.03, z * 0.03) * 0.3;
@@ -345,7 +347,11 @@ fn woodland(track: &Track, x: f32, z: f32) -> f32 {
     }
 }
 
-fn tree(place: [f32; 3], firs: f32, random: &mut Random) -> Plant {
+fn canopy(track: &Track, x: f32, z: f32) -> f32 {
+    woodland(track, x, z) + track.surroundings.forest.max(0.0) * 0.34
+}
+
+fn tree(place: [f32; 3], firs: f32, old: f32, random: &mut Random) -> Plant {
     let conifer = value_noise(place[0] * 0.005 + 50.0, place[2] * 0.005) < firs;
     let pick = random.next();
     let (kind, size) = if conifer && pick < 0.85 {
@@ -357,7 +363,7 @@ fn tree(place: [f32; 3], firs: f32, random: &mut Random) -> Plant {
     } else {
         (5.0, random.range(1.2, 2.2))
     };
-    planted(place, kind, size, random)
+    planted(place, kind, size * (1.0 + 0.5 * old), random)
 }
 
 fn trees(track: &Track) -> Vec<PlantPatch> {
@@ -366,14 +372,16 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
     let area = Bounds::around(track.samples.iter().map(|s| s.pos.as_ref()));
     let woods = ((13_000.0 - 12_950.0 * track.sand()) * (1.0 + track.surroundings.forest.min(0.0))) as usize;
     let (forest, firs) = (track.surroundings.forest, track.surroundings.firs.unwrap_or(0.5));
-    for _ in 0..(track.length * 2.0 * FRINGE / 120.0 * forest) as usize {
+    let fringe = (track.length * 2.0 * FRINGE / 120.0 * forest) as usize;
+    let hillside = (track.length * 2.0 * HILLSIDE / ROOM * forest) as usize;
+    for k in 0..fringe + hillside {
         let sample = track.at(random.next() * track.length);
         let side = (random.next() > 0.5) as usize;
-        let away = sample.barrier[side] + 9.0 + random.next().powf(1.25) * FRINGE;
+        let away = sample.barrier[side] + if k < fringe { 9.0 + random.next().powf(1.25) * FRINGE } else { FRINGE * 0.5 + random.next() * (HILLSIDE - FRINGE * 0.5) };
         let p = sample.pos + sample.right * if side == 0 { -away } else { away };
         let Some((height, _)) = open_ground(track, p.x, p.z, 9.0) else { continue };
-        if woodland(track, p.x, p.z) + forest * 0.34 >= 0.50 {
-            plants.push(tree([p.x, height - 0.15, p.z], firs, &mut random));
+        if canopy(track, p.x, p.z) >= 0.50 {
+            plants.push(tree([p.x, height - 0.15, p.z], firs, forest.max(0.0), &mut random));
         }
     }
     let woods = woods + plants.len();
@@ -388,7 +396,7 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
         if woodland(track, x, z) + edge * 0.16 + forest * 0.12 < 0.50 {
             continue;
         }
-        plants.push(tree([x, height - 0.15, z], firs, &mut random));
+        plants.push(tree([x, height - 0.15, z], firs, forest.max(0.0), &mut random));
     }
     let sparse = if track.sand() > 0.5 { 20 } else { 1 };
     for p in track.scene.iter().flat_map(|scene| &scene.trees).step_by(sparse) {

@@ -112,3 +112,16 @@ fn a_mechanic_wears_the_team_logo_on_chest_and_back() {
     }
     assert!(logo.iter().all(|v| apex::logos::read(v.uv).0 == 3));
 }
+
+#[test]
+fn neighbouring_faces_of_a_person_never_turn_opposite_ways() {
+    for head in [Head::Bare, Head::Cap, Head::Headset, Head::Helmet] {
+        for pose in [Pose::standing(0.3), Pose::working(0.6), Pose::crouching()] {
+            let who = Who { head, ..Who::crew(0.4, 2.0).close() };
+            let (mesh, _, _) = of(&pose, &who);
+            let mut seen = std::collections::HashSet::new();
+            let torn = mesh.indices.chunks(3).flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).filter(|edge| !seen.insert(*edge)).count();
+            assert_eq!(torn, 0, "{head:?}");
+        }
+    }
+}

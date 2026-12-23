@@ -226,6 +226,14 @@ fn box_shade(p: vec3f, ray: vec3f, centre: vec3f, half_size: vec3f) -> f32 {
   return smoothstep(-soft, soft, enter - leave);
 }
 
+fn wheel_shade(p: vec3f, ray: vec3f, centre: vec3f, half_size: vec3f) -> f32 {
+  let q = (centre - p) / half_size;
+  let r = ray / half_size;
+  let along = max(dot(q, r) / dot(r, r), 0.0);
+  let soft = 0.14 + along * 0.35;
+  return smoothstep(1.0 - soft, 1.0 + soft, length(q - r * along));
+}
+
 fn car_shade(world: vec3f, lamp: vec3f) -> f32 {
   var clear = 1.0;
   for (var i = 0; i < i32(frame.blob.y); i++) {
@@ -241,11 +249,15 @@ fn car_shade(world: vec3f, lamp: vec3f) -> f32 {
     for (var k = 0; k < 4; k++) {
       let side = f32(k & 1) * 2.0 - 1.0;
       let back = f32(k >> 1);
-      own = min(own, box_shade(p, ray, vec3f(side * 0.80, 0.36, mix(-1.72, 1.68, back)), vec3f(mix(0.14, 0.18, back), 0.35, 0.34)));
+      own = min(own, wheel_shade(p, ray, vec3f(side * 0.80, 0.36, mix(-1.72, 1.68, back)), vec3f(mix(0.17, 0.22, back), 0.36, 0.36)));
     }
     clear *= own;
   }
-  return clear;
+  return mix(0.15, 1.0, clear);
+}
+
+fn after_dark() -> f32 {
+  return smoothstep(0.6, 2.0, frame.lens.w);
 }
 
 fn lamp_light(s: Surface, world: vec3f, v: vec3f, f0: vec3f, diffuse_colour: vec3f, a: f32) -> vec3f {

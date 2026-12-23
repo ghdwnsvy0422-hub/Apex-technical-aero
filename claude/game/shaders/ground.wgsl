@@ -93,7 +93,12 @@ fn grass_surface(world: vec3f, normal: vec3f, near: f32, mown: f32, path: vec2f,
   if (floor_share > 0.0) {
     var litter = soil(xz * 0.8, normal, near, 8);
     litter.albedo *= vec3f(0.62, 0.58, 0.50) * mix(0.7, 1.2, noise(xz * 0.4));
-    s = lay(s, litter, smoothstep(0.25, 0.75, floor_share + (noise(xz * 0.35) - 0.5) * 0.5) * 0.85);
+    let undergrowth = mix(vec3f(0.005, 0.009, 0.004), vec3f(0.014, 0.021, 0.008), layered_noise(xz * 0.21));
+    let fern = smoothstep(0.42, 0.62, layered_noise(xz * 0.63 + 5.0)) * 0.8;
+    litter.albedo = mix(undergrowth, mix(litter.albedo * 0.22, undergrowth, fern), near);
+    litter.occlusion = 0.35;
+    litter.roughness = 1.0;
+    s = lay(s, litter, smoothstep(0.25, 0.75, floor_share + (noise(xz * 0.35) - 0.5) * 0.5) * 0.97);
   }
   return s;
 }

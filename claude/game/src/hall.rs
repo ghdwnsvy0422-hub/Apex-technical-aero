@@ -115,7 +115,7 @@ pub fn build(track: &Track) -> (Chunk<crate::mesh::Vertex>, Vec<Lamp>) {
     for [from, to] in [[b(x1, 0.0, z1), b(x0, 0.0, z1)], [b(x0, 0.0, z0), b(x1, 0.0, z0)], [b(x1, 0.0, z0), b(x1, 0.0, z1)], [b(x0, 0.0, z1), b(x0, 0.0, z0)]] {
         mesh.panel([from, to, to + Vec3::Y * h, from + Vec3::Y * h].map(|c| frame.at(c)), m::DARK);
     }
-    mesh.panel([b(x0 + 1.4, 0.4, z0 + 0.02), b(x1 - 1.4, 0.4, z0 + 0.02), b(x1 - 1.4, 2.6, z0 + 0.02), b(x0 + 1.4, 2.6, z0 + 0.02)].map(|c| frame.at(c)), m::TUBE);
+    mesh.panel([b(x0 + 1.4, 0.4, z0 + 0.02), b(x1 - 1.4, 0.4, z0 + 0.02), b(x1 - 1.4, 2.6, z0 + 0.02), b(x0 + 1.4, 2.6, z0 + 0.02)].map(|c| frame.at(c)), m::ROOF);
     mesh.slab(frame, b(x0, 3.5, z0), b(x1, h, z0 + 0.3), Ground::Wall, OWN_TEAM);
     for x in [-3.2, 4.6, 8.4] {
         mesh.block(frame, b(x - 0.12, h - 0.35, z0), b(x + 0.12, h, z1), m::DARK);

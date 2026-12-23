@@ -79,10 +79,10 @@ fn repairs(uv: vec2f, pw: vec2f) -> Repair {
 }
 
 fn cracks(uv: vec2f, pw: f32) -> vec2f {
-  let wobble = vec2f(noise(uv * 1.7), noise(uv * 1.7 + 40.0)) * 0.55 + vec2f(noise(uv * 6.0), noise(uv * 6.0 + 9.0)) * 0.10;
-  let q = uv * vec2f(0.15, 0.045) + wobble * 0.07;
-  let ridge = abs(noise(q) * 0.65 + noise(q * 2.7 + 13.0) * 0.35 - 0.5);
-  let zone = smoothstep(0.80, 0.86, noise(uv * vec2f(0.05, 0.009) + 70.0));
+  let wobble = vec2f(noise(uv * 0.9), noise(uv * 0.9 + 40.0)) * 0.55 + vec2f(noise(uv * 6.0), noise(uv * 6.0 + 9.0)) * 0.10;
+  let q = uv * vec2f(0.21, 0.022) + wobble * 0.035;
+  let ridge = abs(noise(q) - 0.5);
+  let zone = smoothstep(0.84, 0.90, noise(uv * vec2f(0.05, 0.009) + 70.0));
   let sealed = (1.0 - smoothstep(0.002, 0.0045 + pw * 0.05, ridge)) * zone;
   let fine_ridge = abs(noise(uv * vec2f(0.9, 0.6) + wobble) * 0.6 + noise(uv * 2.3 + wobble * 2.0) * 0.4 - 0.5);
   let fine_zone = smoothstep(0.86, 0.94, noise(uv * vec2f(0.16, 0.04) + 20.0));
@@ -144,10 +144,12 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   let lane_tone = hash21(vec2f(paver, floor(uv.y / 260.0) + 50.0));
   let fix = repairs(uv, pw);
 
-  var base = mix(0.060, 0.098, old) * mix(0.90, 1.10, lane_tone) * fix.shade;
+  var base = mix(0.050, 0.080, old) * mix(0.90, 1.10, lane_tone) * fix.shade;
   base *= mix(1.0, wide, 0.85) * mix(1.0, middle, 0.55);
   base *= mix(0.86, 1.14, layered_noise(vec2f(uv.x * 0.6, uv.y * 0.09)));
-  var colour = vec3f(1.0, 0.978, 0.945) * base * clamp(mix(1.0, grain, 0.45 * near + 0.02), 0.55, 1.32);
+  var colour = vec3f(1.0, 0.978, 0.945) * base * clamp(mix(1.0, grain, 0.58 * near + 0.06), 0.50, 1.40);
+  let speck = noise(uv * 47.0) * 0.55 + noise(uv * 21.0 + 7.0) * 0.45 - 0.5;
+  colour *= 1.0 + speck * 0.62 * (1.0 - smoothstep(0.008, 0.045, soft));
   var rough = mix(0.78, 0.93, stone.colour.a);
   var relief = 0.62;
 
@@ -156,8 +158,8 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   let seam = max((1.0 - smoothstep(0.006, 0.016 + pw.x, lateral)) * 0.012 / (0.012 + pw.x), (1.0 - smoothstep(0.02, 0.04 + pw.y, joint)) * 0.05 / (0.05 + pw.y)) * is_road;
   let broken = cracks(uv, soft);
   let tar = clamp(max(fix.seal, broken.x * (1.0 - fix.fresh)) + seam * 0.8, 0.0, 1.0);
-  colour = mix(colour, vec3f(0.013, 0.013, 0.014), tar * 0.90);
-  rough = mix(rough, 0.36, tar);
+  colour = mix(colour, vec3f(0.013, 0.013, 0.014), tar * 0.78);
+  rough = mix(rough, 0.62, tar);
   relief = mix(relief, 0.25, tar);
   colour *= 1.0 - broken.y * 0.75 * (1.0 - fix.fresh);
 
@@ -173,7 +175,7 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
 
   let gripping = clamp(worn.x * mix(1.0, 0.62 + 0.5 * grain, near), 0.0, 1.0);
   colour = mix(colour, vec3f(0.0135, 0.0132, 0.0138) * mix(1.0, grain, 0.45 * near), gripping * 0.93);
-  rough = mix(rough, 0.47, gripping * 0.85);
+  rough = mix(rough, mix(0.47, 0.40, after_dark()), gripping * 0.85);
   relief *= 1.0 - gripping * 0.55;
 
   let settled = clamp(worn.y * mix(1.35, 0.75, clamp(grain * 0.5, 0.0, 1.0)) + (1.0 - is_road) * 0.18, 0.0, 1.0) * (1.0 - paint * 0.5);
