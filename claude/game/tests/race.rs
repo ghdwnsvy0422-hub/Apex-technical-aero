@@ -327,3 +327,15 @@ fn a_blocked_road_clears_itself() {
     println!("{places:?} rescues {:?} deepest {deepest}", race.racers.iter().map(|r| r.rescues).collect::<Vec<_>>());
     assert!(race.racers.iter().all(|r| r.car.velocity.length() > 5.0 && r.rescues <= 2));
 }
+
+#[test]
+fn a_car_that_touches_another_backs_off_instead_of_turning_it_round() {
+    std::thread::scope(|scope| {
+        for (id, difficulty, seed) in [("monza", 40.0, 2), ("monaco", 60.0, 9), ("silverstone", 60.0, 7)] {
+            scope.spawn(move || {
+                let o = hold(&Track::named(id).unwrap(), difficulty, 8, 3, seed);
+                assert_eq!((o.finished, o.rescues), (8, 0), "{id}");
+            });
+        }
+    });
+}

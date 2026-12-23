@@ -217,7 +217,7 @@
   ],
   "surroundings": {
     "kind": "street",
-    "dry": 1,
+    "dry": 1, "neon": true,
     "stands": [
       {"at_m": 0, "length_m": 210, "gap_m": 4.0, "rows": 20, "side": "right"},
       {"at_m": 228, "length_m": 192, "gap_m": 4.0, "rows": 16, "side": "right"},

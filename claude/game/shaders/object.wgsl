@@ -263,14 +263,21 @@ fn coat_sample(px: vec2f, side: f32, inked: f32, lying: f32, dx: vec2f, dy: vec2
   let light = dot(plain.rgb, vec3f(0.3, 0.6, 0.1));
   let ground = mix(plain.rgb, finish.rgb * (0.86 + 0.28 * smoothstep(0.02, 0.45, light)), finish.w);
   var most = 0.10;
+  var inks: array<vec3f, 8>;
+  var low = plain.rgb;
+  var high = plain.rgb;
   for (var k = 0; k < 8; k++) {
-    let at = (px + vec2f(cos(f32(k) * 0.7854), sin(f32(k) * 0.7854)) * max(3.0, max(length(dx), length(dy)) * shrink * 1.5)) / COAT_SIZE;
+    let at = (px + vec2f(cos(f32(k) * 0.7854), sin(f32(k) * 0.7854)) * max(5.0, max(length(dx), length(dy)) * shrink * 1.5)) / COAT_SIZE;
     let ink = textureSampleGrad(coats, clamped, at, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE).rgb;
     let under = textureSampleGrad(grounds, clamped, at, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE).rgb;
-    most = max(most, distance(ink, under));
+    inks[k] = ink;
+    low = min(low, under);
+    high = max(high, under);
   }
-  let mark = clamp(distance(full.rgb, plain.rgb) / most * 1.08, 0.0, 1.0);
-  let painted = max(full.rgb + (ground - plain.rgb) * (1.0 - mark), vec3f(0.0));
+  for (var k = 0; k < 8; k++) { most = max(most, distance(inks[k], clamp(inks[k], low, high))); }
+  let nearest = clamp(full.rgb, low, high);
+  let mark = clamp(distance(full.rgb, nearest) / most * 1.08, 0.0, 1.0);
+  let painted = max(full.rgb + (ground - nearest) * (1.0 - mark), vec3f(0.0));
   return vec4f(mix(ground, painted, inked), mix(plain.a, full.a, inked));
 }
 
@@ -919,6 +926,48 @@ fn shutter_tone(seed: f32) -> vec3f {
   return array<vec3f, 6>(vec3f(0.045, 0.13, 0.085), vec3f(0.11, 0.18, 0.21), vec3f(0.20, 0.115, 0.065), vec3f(0.36, 0.35, 0.32), vec3f(0.05, 0.09, 0.055), vec3f(0.16, 0.20, 0.19))[u32(seed) % 6u];
 }
 
+fn neon(s: ptr<function, Surface>, uv: vec2f) {
+  let code = floor(uv.x / 64.0);
+  let bay = uv.x - code * 64.0;
+  let seed = floor(code / 4.0);
+  let floors = floor(uv.y / 128.0);
+  let level = uv.y - floors * 128.0 - 8.0;
+  if (seed > 63.5 || level < 0.0) { return; }
+  let pw = max(vec2f(fwidth(uv.x), fwidth(uv.y)), vec2f(0.002));
+  let hues = array<vec3f, 7>(vec3f(1.0, 0.05, 0.42), vec3f(0.03, 0.55, 1.0), vec3f(1.0, 0.46, 0.05), vec3f(0.42, 0.07, 1.0), vec3f(1.0, 0.05, 0.03), vec3f(0.04, 0.95, 0.55), vec3f(1.0, 0.72, 0.30));
+  let first = hues[u32(seed) % 7u];
+  let other = hues[(u32(seed) * 3u + 2u) % 7u];
+  let glazing = array<vec3f, 4>(vec3f(0.090, 0.058, 0.026), vec3f(0.030, 0.034, 0.042), vec3f(0.075, 0.030, 0.022), vec3f(0.034, 0.050, 0.060));
+  (*s).albedo = mix((*s).albedo, glazing[u32(seed * 1.7) % 4u], 0.72);
+  (*s).emission *= vec3f(0.55, 0.46, 0.36);
+  let power = 0.12 + frame.lens.w * 0.55;
+  let time = frame.options.z;
+  let gap = 5.0 + f32(u32(seed) % 4u) * 2.0;
+  let fin = band(fract(bay / gap) * gap, 0.0, 0.10, pw.x) * 0.10 / max(0.10, pw.x);
+  let run = 0.45 + 0.55 * smoothstep(0.2, 0.8, sin(level * 0.35 - time * 1.6 + seed) * 0.5 + 0.5);
+  var glow = first * fin * run * step(1.0, level);
+  let crown = max(band(level, floors - 0.40, floors - 0.16, pw.y), band(level, floors - 1.30, floors - 1.18, pw.y) * 0.7);
+  glow += other * crown * 1.3;
+  let block = floor(bay / 6.0);
+  let place = vec2f(fract(bay / 6.0) * 6.0, level);
+  if (hash21(vec2f(block, seed + 3.0)) > 0.45) {
+    let tall = min(1.6 + floor(hash21(vec2f(block, seed + 5.0)) * 4.0), floors - 1.5);
+    let inside = band(place.x, 0.5, 5.5, pw.x) * band(place.y, 1.05, 1.05 + tall, pw.y);
+    let rim = inside - band(place.x, 0.62, 5.38, pw.x) * band(place.y, 1.15, 0.95 + tall, pw.y);
+    let at = vec2f((place.x - 3.0) / 2.5, (place.y - 1.05) / tall * 2.0 - 1.0);
+    let pick = hash21(vec2f(block, floor(time / 6.0) + seed));
+    let ring = 0.5 + 0.5 * sin(length(at * vec2f(1.6, 1.0)) * 9.0 - time * 3.0);
+    let bars = step(0.35, fract((at.x + at.y * 0.6) * 1.4 - time * 0.35));
+    let wash = 0.5 + 0.5 * sin(at.y * 2.4 + time * 0.8 + pick * 6.0);
+    let art = select(select(mix(first, other, wash), mix(other, first, bars), pick > 0.35), mix(first * 0.25, other, ring), pick > 0.70);
+    (*s).albedo = mix((*s).albedo, vec3f(0.012), inside);
+    (*s).emission *= 1.0 - inside;
+    (*s).coat *= 1.0 - inside * 0.7;
+    glow = mix(glow, art * mix(0.10, 0.42, smoothstep(0.2, 0.9, wash)), inside) + vec3f(1.0, 0.86, 0.62) * max(rim, 0.0) * step(0.4, fract((place.x + place.y) * 2.0 - time * 1.5));
+  }
+  (*s).emission += glow * power;
+}
+
 fn window_glass(s: ptr<function, Surface>, cell: vec2f, seed: f32, at: vec2f, n: vec3f) {
   let pick = hash21(cell + seed * 7.0);
   let curtain = step(0.45, pick) * smoothstep(0.10 + pick * 0.25, 0.13 + pick * 0.25, abs(at.x - 0.5) * 2.0);
@@ -930,7 +979,7 @@ fn window_glass(s: ptr<function, Surface>, cell: vec2f, seed: f32, at: vec2f, n:
   let lean = (vec3f(hash21(cell + 1.0), hash21(cell + 2.0), hash21(cell + 3.0)) - 0.5) * 0.012;
   (*s).normal = normalize(n + lean);
   let warm = mix(vec3f(1.0, 0.62, 0.30), vec3f(0.95, 0.85, 0.70), hash21(cell + 6.0));
-  (*s).emission = warm * lit * frame.lens.w * mix(0.20, 0.95, hash21(cell + 8.0)) * mix(1.0, 0.55, curtain);
+  (*s).emission = warm * lit * frame.lens.w * mix(0.10, 0.55, hash21(cell + 8.0)) * mix(1.0, 0.55, curtain);
 }
 
 fn terraced(s: ptr<function, Surface>, cell: vec2f, at: vec2f, seed: f32, wall: vec3f, n: vec3f, pw: vec2f, slide: vec2f, detail: f32) {
@@ -1178,7 +1227,7 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   if (shop) {
     let goods = hash21(floor(vec2f(bay * 9.0, level * 7.0)) + seed);
     glass.albedo = mix(vec3f(0.03), vec3f(0.16, 0.12, 0.09), step(0.7, goods) * step(span.y, 0.5));
-    glass.emission = vec3f(1.0, 0.82, 0.58) * mix(0.04, 0.80, step(0.25, hash21(vec2f(cell.x * 0.5, seed)))) * frame.lens.w * mix(0.5, 1.0, span.y);
+    glass.emission = vec3f(1.0, 0.82, 0.58) * mix(0.04, 0.55, step(0.25, hash21(vec2f(cell.x * 0.5, seed)))) * frame.lens.w * mix(0.5, 1.0, span.y);
   }
   let frame_tone = select(select(vec3f(0.58, 0.57, 0.54), vec3f(0.045, 0.047, 0.05), style > 0.5), vec3f(0.05, 0.045, 0.04), shop);
   glass.albedo = mix(glass.albedo, frame_tone, bars);
@@ -1526,7 +1575,9 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let knit = woven(p, ln, 0.0013);
       let suede = noise(planar(p, ln) * 1500.0);
       let trim = paint_slot(4u).rgb;
-      let base = mix(vec3f(0.016, 0.0165, 0.018), vec3f(0.024), suede * near);
+      let suit = paint_slot(6u).rgb;
+      let cloth_tone = select(vec3f(0.20, 0.205, 0.215), suit * 0.62, dot(suit, vec3f(0.2126, 0.7152, 0.0722)) > 0.05);
+      let base = cloth_tone * mix(1.0, mix(0.82, 1.08, suede), near);
       s.albedo = mix(base, trim * mix(0.86, 1.06, 0.5 + 0.5 * knit * near), concealed);
       s.roughness = mix(0.86, 0.60, concealed);
       let away = -hidden;
@@ -1650,6 +1701,13 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = 0.04;
       s.coat = 1.0;
       alpha = 0.62;
+      if (in.uv.x > 90.0) {
+        let look = hash21(vec2f(floor(in.uv.x / 16.0), 3.0));
+        let drop = select(3.5, mix(0.6, 2.9, fract(look * 17.3)), look < 0.45);
+        let blind = smoothstep(drop - 0.01, drop + 0.01, in.uv.y);
+        s.albedo = mix(mix(vec3f(0.016, 0.022, 0.026), vec3f(0.020, 0.034, 0.036), look), vec3f(0.42, 0.42, 0.41) * mix(0.85, 1.0, smoothstep(0.3, 0.6, abs(fract(in.uv.y * 14.0) - 0.5) * 2.0)), blind);
+        alpha = max(mix(0.80, 0.50, min(frame.lens.w, 1.0)), blind * 0.97);
+      }
     }
     case 39u: {
       let row = floor(in.world.y * 0.6);
@@ -1699,7 +1757,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = 0.2;
       s.emission = mix(vec3f(0.05, 0.4, 1.1), vec3f(0.9, 0.8, 0.5), hash21(cell)) * step(0.3, hash21(cell + 9.0)) * 0.9;
       if (indoors(in.world) || in.uv.x >= 8.0) {
-        s.emission = select(0.8, 2.6, indoors(in.world)) * monitor(vec2f(in.uv.x - floor(in.uv.x / 8.0) * 8.0, in.uv.y), u32(in.uv.x / 8.0) % 4u, hash21(floor(in.world.xz * 0.4)));
+        s.emission = select(0.8, 5.0, indoors(in.world)) * monitor(vec2f(in.uv.x - floor(in.uv.x / 8.0) * 8.0, in.uv.y), u32(in.uv.x / 8.0) % 4u, hash21(floor(in.world.xz * 0.4)));
       }
     }
     case 46u: { s.albedo = vec3f(0.66, 0.67, 0.68) * mix(1.0, 0.86, noise(in.uv * 2.0)); s.roughness = 0.42; }
@@ -1714,7 +1772,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo = mix(s.albedo, vec3f(0.11, 0.10, 0.08), stains(in.world, 0.7) * 0.35);
       s.roughness = 0.4;
     }
-    case 50u: { s.albedo = vec3f(0.5); s.emission = vec3f(1.15, 1.17, 1.2) * (1.0 + frame.lens.w * 0.35) * step(0.72, fract(in.uv.x * 0.7)) * step(0.3, fract(in.uv.y * 0.45)); }
+    case 50u: { s.albedo = vec3f(0.5); s.emission = vec3f(0.95, 0.97, 1.0) * mix(step(0.78, hash21(floor(in.world.xz * 0.18))), 1.0, min(frame.lens.w, 1.0)) * (1.0 + frame.lens.w * 0.35) * step(0.72, fract(in.uv.x * 0.7)) * step(0.3, fract(in.uv.y * 0.45)); }
     case 51u: {
       let team = select(floor(in.uv.y + 0.0005), frame.viewport.w, in.uv.y > 89.5);
       let tones = team_tones(u32(team));
@@ -1784,7 +1842,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = 0.15;
       s.emission = vec3f(1.0, 0.97, 0.91) * bead * frame.lens.w * 34.0;
     }
-    case 58u: { facade(&s, in, n); }
+    case 58u: { facade(&s, in, n); if (frame.runoff.w > 0.5) { neon(&s, in.uv); } }
     case 59u: {
       let kind = in.uv.y;
       let dirt = stains(in.world, 0.9);

@@ -364,7 +364,7 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
     let mut random = Random::new(3);
     let mut plants = Vec::new();
     let area = Bounds::around(track.samples.iter().map(|s| s.pos.as_ref()));
-    let woods = 13_000 - (12_950.0 * track.sand()) as usize;
+    let woods = ((13_000.0 - 12_950.0 * track.sand()) * (1.0 + track.surroundings.forest.min(0.0))) as usize;
     let (forest, firs) = (track.surroundings.forest, track.surroundings.firs.unwrap_or(0.5));
     for _ in 0..(track.length * 2.0 * FRINGE / 120.0 * forest) as usize {
         let sample = track.at(random.next() * track.length);
@@ -399,7 +399,8 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
     }
     let mut attempts = 0;
     let mut bushes = 0;
-    while bushes < 5_000 && attempts < 60_000 {
+    let dunes = (-track.surroundings.forest).max(0.0);
+    while bushes < 5_000 + (5_000.0 * dunes) as usize && attempts < 60_000 + (90_000.0 * dunes) as usize {
         attempts += 1;
         let s = random.next() * track.length;
         let sample = track.at(s);
@@ -409,11 +410,13 @@ fn trees(track: &Track) -> Vec<PlantPatch> {
         let p = sample.pos + sample.right * sign * away;
         let Some((height, beyond)) = open_ground(track, p.x, p.z, 5.0) else { continue };
         let thicket = value_noise(p.x * 0.06, p.z * 0.06 + 20.0);
-        if woodland(track, p.x, p.z) * 0.6 + thicket * 0.5 < 0.52 {
+        if woodland(track, p.x, p.z) * 0.6 + thicket * 0.5 + dunes * 0.18 < 0.52 {
             continue;
         }
         let (kind, size) = if track.sand() > 0.5 {
             (7.0, random.range(0.25, 0.70))
+        } else if dunes > 0.0 {
+            (7.0, random.range(0.25, 0.85))
         } else if random.next() < 0.45 {
             (6.0, random.range(0.40, 0.85) * mix(0.7, 1.1, smoothstep(0.0, 15.0, beyond)))
         } else {

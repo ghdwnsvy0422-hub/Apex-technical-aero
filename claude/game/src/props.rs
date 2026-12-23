@@ -340,10 +340,14 @@ impl Props<'_> {
                     place(z[0], x[0], y[0]), place(z[0], x[1], y[0]), place(z[0], x[1], y[1]), place(z[0], x[0], y[1]),
                 ], material);
             };
+            let width = (place(s, depth * 0.5, 0.0) - place(e, depth * 0.5, 0.0)).with_y(0.0).length();
+            let (seats, unit) = (seats(width), bay / width);
+            let aisle = seats / 2;
+            let steps = (0.30 + aisle as f32 * 0.54) * unit;
             let mut people = Vec::new();
             for row in 0..rows {
-                for seat in 0..11 {
-                    if self.random.next() < 0.86 && seat != 5 {
+                for seat in 0..seats {
+                    if self.random.next() < 0.86 && seat != aisle {
                         people.push((row, seat, self.random.next(), self.random.next(), self.random.next()));
                     }
                 }
@@ -366,11 +370,11 @@ impl Props<'_> {
                 let x = row as f32 * 0.82;
                 let y = front + row as f32 * rise;
                 slab(mesh, [x, x + 0.86], [y - 0.5, y], [s, e], m::CONCRETE);
-                for (z0, z1) in [(0.09, 2.79), (3.33, bay - 0.05)] {
+                for (z0, z1) in [(0.09, steps - 0.27 * unit), (steps + 0.27 * unit, bay - 0.05)] {
                     slab(mesh, [x + 0.42, x + 0.80], [y + 0.38, y + 0.43], [s + z0, s + z1], m::SEAT);
                     slab(mesh, [x + 0.79, x + 0.83], [y + 0.40, y + 0.78], [s + z0, s + z1], m::SEAT);
                 }
-                slab(mesh, [x + 0.02, x + 0.41], [y, y + rise * 0.5], [s + 2.82, s + 3.30], m::CONCRETE);
+                slab(mesh, [x + 0.02, x + 0.41], [y, y + rise * 0.5], [s + steps - 0.24 * unit, s + steps + 0.24 * unit], m::CONCRETE);
             }
             for x in [0.3, depth * 0.55] {
                 let y = front + x / 0.82 * rise;
@@ -378,7 +382,7 @@ impl Props<'_> {
                 mesh.rod(place(s + 3.06, x, y + 1.0), place(s + 3.06, x + depth * 0.4, y + 1.0 + depth * 0.4 / 0.82 * rise), 0.025, 6, m::STEEL);
             }
             for (row, seat, colour, tone, pose) in people {
-                let z = 0.30 + seat as f32 * 0.54;
+                let z = (0.30 + seat as f32 * 0.54) * unit;
                 let seat_place = place(s + z, row as f32 * 0.82 + 0.60, front + row as f32 * rise + 0.43);
                 let frame = Frame { origin: seat_place, right: sample.right * sign, back: -sample.tangent };
                 spectator(mesh, frame, colour, tone, pose);
@@ -527,6 +531,19 @@ impl Props<'_> {
                 let y = GROUND_FLOOR + level as f32 * STOREY;
                 mesh.block(frame, b(-2.4, y - 0.25, -half), b(13.9, y, half), m::CONCRETE);
                 mesh.panel([b(0.4, y, half), b(0.4, y, -half), b(0.4, y + 3.45, -half), b(0.4, y + 3.45, half)].map(|c| frame.at(c)), m::GLASS);
+                let glazed = mesh.vertices.len() - 4;
+                let look = 100.0 + ((i / 2 * 7 + level as usize * 5) % 16) as f32 * 16.0;
+                mesh.vertices[glazed..].iter_mut().for_each(|vertex| vertex.uv[0] += look);
+                mesh.panel([b(-2.38, y - 0.262, -half), b(0.4, y - 0.262, -half), b(0.4, y - 0.262, half), b(-2.38, y - 0.262, half)].map(|c| frame.at(c)), m::WHITE);
+                mesh.block(frame, b(-2.46, y - 0.30, -half), b(-2.40, y + 0.06, half), m::WHITE);
+                for z in [-0.28, 0.16] {
+                    mesh.block(frame, b(1.7, y + 0.70, z * bay - 0.5), b(2.5, y + 0.75, z * bay + 0.5), m::WHITE);
+                    mesh.block(frame, b(2.05, y, z * bay - 0.05), b(2.15, y + 0.70, z * bay + 0.05), m::DARK);
+                    mesh.block(frame, b(3.6, y, z * bay - 0.8), b(4.3, y + 0.45, z * bay + 0.8), m::DARK);
+                }
+                if let Some(team) = team.filter(|_| level == 0 && slot == 1) {
+                    mesh.emblem([b(-2.42, y + 0.14, -bay * 0.42), b(-2.42, y + 0.14, bay * 0.42), b(-2.42, y + 0.96, bay * 0.42), b(-2.42, y + 0.96, -bay * 0.42)].map(|c| frame.at(c)), Ground::Wall, team as f32, 0.86);
+                }
                 mesh.panel([b(5.0, y, half), b(5.0, y, -half), b(5.0, y + 3.45, -half), b(5.0, y + 3.45, half)].map(|c| frame.at(c)), m::INTERIOR);
                 mesh.panel([b(0.5, y + 3.40, half), b(5.0, y + 3.40, half), b(5.0, y + 3.40, -half), b(0.5, y + 3.40, -half)].map(|c| frame.at(c)), m::LAMP);
                 for k in 0..3 {
@@ -749,11 +766,31 @@ impl Props<'_> {
         }
     }
 
+    fn stand_lamps(&self) -> Vec<Lamp> {
+        let track = self.track;
+        let mut lamps = Vec::new();
+        for stand in track.surroundings.stands.iter().filter(|stand| !stand.open) {
+            let side = stand.side.index();
+            let sign = if side == 0 { -1.0 } else { 1.0 };
+            let reach = stand_reach(track, stand.at_m, stand.length_m, side, stand.gap_m);
+            let count = (stand.length_m / 20.0).ceil();
+            for k in 0..count as usize {
+                let sample = track.at(stand.at_m + (k as f32 + 0.5) * stand.length_m / count);
+                let floor = track.profile(&sample, sign * reach).0;
+                let spot = |x: f32, y: f32| (sample.pos + sample.right * sign * (reach + x)).with_y(floor + y);
+                let rows = stand.rows as f32;
+                let target = spot(rows * 0.82 * 0.6, 2.6 + rows * 0.44 * 0.6);
+                lamps.push(Lamp::new(spot(0.8, stand_roof(stand.rows) + 1.0), target, 34.0, Vec3::new(1.0, 0.97, 0.90), 0.30));
+            }
+        }
+        lamps
+    }
+
     fn floodlights(&mut self) -> Vec<Lamp> {
         let track = self.track;
         let count = (track.length / POST_GAP).round() as usize;
         let gap = track.length / count as f32;
-        let mut lamps = Vec::new();
+        let mut lamps = self.stand_lamps();
         for i in 0..count {
             let s = self.lamp_place((i as f32 + 0.5) * gap);
             let sample = track.at(s);
@@ -1091,7 +1128,11 @@ fn pit_roof(mesh: &mut Mesh, frame: Frame, house: House, top: f32, half: f32, sh
     }
 }
 
-fn stand_reach(track: &Track, start: f32, length: f32, side: usize, gap: f32) -> f32 {
+pub fn seats(width: f32) -> usize {
+    ((width - 0.5) / 0.54).round().clamp(5.0, 60.0) as usize
+}
+
+pub fn stand_reach(track: &Track, start: f32, length: f32, side: usize, gap: f32) -> f32 {
     let probes = 40;
     let wall = (0..=probes).map(|k| track.at(start + length * k as f32 / probes as f32).barrier[side]).fold(0.0, f32::max);
     wall + gap

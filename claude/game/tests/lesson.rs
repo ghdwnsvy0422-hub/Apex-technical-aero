@@ -88,3 +88,14 @@ fn the_race_lessons_speak_to_the_moment() {
     lesson.watch(&game, FRAME);
     assert!(lesson.is_over());
 }
+
+#[test]
+fn words_about_a_controller_read_as_korean() {
+    use apex::lesson::{object, with};
+    assert_eq!([object("오른쪽 트리거"), object("A 버튼"), object("W 키")], ["오른쪽 트리거를", "A 버튼을", "W 키를"]);
+    assert_eq!([with("왼쪽 트리거"), with("X 버튼"), with("연필")], ["왼쪽 트리거로", "X 버튼으로", "연필로"]);
+    let game = Game::on(Track::named(CIRCUIT).unwrap(), None);
+    let lesson = Lesson::new(0);
+    assert_eq!(lesson.words(&game, &Keys::default(), true).unwrap(), "오른쪽 트리거를 길게 눌러 출발하세요.");
+    assert_eq!(words(&lesson, &game), "W 키를 길게 눌러 출발하세요.");
+}

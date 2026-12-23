@@ -5,7 +5,7 @@ use crate::driver::{autopilot, LapTimer, Smoother};
 use crate::hud::{Board, PitCall, Row};
 use crate::mesh::{update_particles, Particle};
 use crate::profile::Outcome;
-use crate::phantom::Phantom;
+use crate::phantom::{Phantom, Reference};
 use crate::race::{Kind, Phase, Race};
 use crate::setup::Setup;
 use crate::rival::Ladder;
@@ -63,6 +63,7 @@ pub struct Game {
     pub car: Car,
     pub timer: LapTimer,
     phantom: Phantom,
+    fresh: bool,
     pub particles: Vec<Particle>,
     pub autopilot: bool,
     pub team: usize,
@@ -110,6 +111,7 @@ impl Game {
         Game {
             timer: LapTimer::new(s.rem_euclid(track.length)),
             phantom: Phantom::default(),
+            fresh: false,
             heading: car.forward(),
             lag: Vec3::ZERO,
             race: None,
@@ -204,6 +206,19 @@ impl Game {
         let best = self.timer.best.filter(|best| self.fastest.is_none_or(|before| *best < before))?;
         self.fastest = Some(best);
         Some(best)
+    }
+
+    pub fn recall(&mut self, reference: Reference) {
+        if (reference.length - self.track.length).abs() < 1.0 && reference.marks.iter().chain(reference.trail.iter().flatten()).all(|value| value.is_finite()) {
+            self.timer.recall(reference.marks);
+            self.phantom.recall(&reference.trail, &reference.wheels, portrait(&self.car, (self.team, self.driver), self.tyre));
+        }
+    }
+
+    pub fn fresh_reference(&mut self) -> Option<Reference> {
+        let fresh = std::mem::take(&mut self.fresh) && !self.autopilot;
+        let (trail, wheels) = self.phantom.saved();
+        fresh.then(|| Reference { length: self.track.length, marks: self.timer.marks().to_vec(), trail, wheels })
     }
 
     pub fn guide(&self) -> Vec<Mark> {
@@ -302,7 +317,10 @@ impl Game {
         let racer = &race.racers[race.player.unwrap_or(0)];
         self.car = racer.car.clone();
         self.safe = racer.s;
+        let marks = self.timer.marks().to_vec();
         self.timer = LapTimer::new(racer.s);
+        self.timer.recall(marks);
+        self.phantom.finish(false);
         self.skids = Skids::default();
         self.smoother = Smoother::default();
         self.others = race.racers.iter().map(|r| r.car.clone()).collect();
@@ -434,13 +452,17 @@ impl Game {
             let located = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
             self.safe = located.s;
             if self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid) {
-                let (lap, best) = (self.timer.lap, self.timer.best);
+                let (lap, goal) = (self.timer.lap, self.timer.goal());
                 self.timer.advance(located.s, self.track.length, TICK);
-                if self.race.is_none() && self.timer.lap != lap {
-                    self.car.boost = 1.0;
-                    self.phantom.finish(self.timer.best != best);
+                if self.timer.lap != lap {
+                    let better = self.timer.goal() != goal;
+                    self.phantom.finish(better);
+                    self.fresh |= better;
+                    if self.race.is_none() {
+                        self.car.boost = 1.0;
+                    }
                 }
-                if self.race.is_none() && self.timer.lap > 0 && self.phantom.due(self.timer.current) {
+                if self.timer.lap > 0 && self.phantom.due(self.timer.current) {
                     self.phantom.note(portrait(&self.car, (self.team, self.driver), self.tyre));
                 }
                 if self.track.is_outside(&located) {
@@ -480,12 +502,12 @@ impl Game {
 
     pub fn views(&self) -> Vec<CarView> {
         let mut cars = vec![self.car_view()];
-        let Some(race) = &self.race else {
+        if self.race.as_ref().is_none_or(|race| race.kind == Kind::Qualifying && race.phase() == Phase::Green) {
             let away = |ghost: &CarView| ghost.body.w_axis.distance(cars[0].body.w_axis) > PASSING;
             let ghost = self.phantom.at(self.timer.current).filter(|ghost| self.timer.lap > 0 && away(ghost));
             cars.extend(ghost);
-            return cars;
-        };
+        }
+        let Some(race) = &self.race else { return cars };
         let share = self.leftover / TICK;
         for (k, (racer, before)) in race.racers.iter().zip(&self.others).enumerate() {
             if Some(k) != race.player {

@@ -60,3 +60,11 @@ fn spa_runs_through_a_forest_of_firs_and_open_circuits_do_not() {
     assert!(spa > 900.0 && firs > 0.55, "{spa} per km, {firs}");
     assert!(silverstone < 500.0, "{silverstone} per km");
 }
+
+#[test]
+fn zandvoort_lies_in_dunes_with_scrub_and_few_trees() {
+    let track = Track::named("zandvoort").unwrap();
+    let world = World::build(&track);
+    let scrub = world.trees.iter().flat_map(|p| &p.plants).filter(|p| p.kind >= 6.0).count();
+    assert!(trees(&world) < 1500 && scrub > 6_000, "{} trees, {scrub} bushes", trees(&world));
+}

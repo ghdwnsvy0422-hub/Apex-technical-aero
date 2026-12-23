@@ -1,6 +1,6 @@
 use crate::probe::STAGES;
 use crate::radio::Message;
-use crate::canvas::Area;
+use crate::canvas::{Area, Canvas, Face};
 use crate::cockpit::{lights, Readout};
 use crate::flow::ease;
 use crate::assets::{Glyph, GLYPH_SIZES};
@@ -32,6 +32,7 @@ pub struct Hud {
     pub miles: bool,
     pub tint: [f32; 3],
     pub written: Vec<(Area, String)>,
+    pub captions: Vec<Caption>,
     tables: Vec<Vec<Glyph>>,
     size: Vec2,
     unit: f32,
@@ -41,6 +42,16 @@ pub struct Hud {
     step: f32,
     rows: HashMap<String, Runner>,
     notes: HashMap<&'static str, (f32, bool)>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Caption {
+    pub text: String,
+    pub at: Vec2,
+    pub height: f32,
+    pub align: f32,
+    pub title: bool,
+    pub colour: [f32; 4],
 }
 
 #[derive(Clone, Copy)]
@@ -81,12 +92,20 @@ const GREEN: [f32; 4] = [0.05, 0.62, 0.20, 1.0];
 const AMBER: [f32; 4] = [0.85, 0.42, 0.02, 1.0];
 const PURPLE: [f32; 4] = [0.55, 0.16, 0.95, 1.0];
 const YELLOW: [f32; 4] = [0.95, 0.75, 0.02, 1.0];
-const GRANTED: f32 = 0.55;
 const SLOWER: f32 = 1.5;
 const BLUE: [f32; 4] = [0.08, 0.20, 0.90, 1.0];
 
+fn breadth(letter: char) -> f32 {
+    match letter {
+        ' ' => 0.235,
+        '.' | ',' | ':' | '/' | 'I' => 0.32,
+        c if c.is_ascii() => 0.65,
+        _ => 0.864,
+    }
+}
+
 fn signs(car: &Car) -> [(&'static str, bool); 2] {
-    [("WING", car.wing > 0.5), ("OVERTAKE", car.boost > GRANTED * car.tune.recovery)]
+    [("WING", car.wing > 0.5), ("OVERTAKE", car.chasing && car.boost > 0.0)]
 }
 
 pub fn clock(seconds: f32) -> String {
@@ -180,6 +199,7 @@ impl Hud {
             miles: false,
             tint: [0.85, 0.07, 0.02],
             written: Vec::new(),
+            captions: Vec::new(),
             tables,
             size: Vec2::ONE,
             unit: 1.0,
@@ -276,6 +296,9 @@ impl Hud {
     }
 
     fn width(&self, text: &str, face: usize, height: f32) -> f32 {
+        if !text.is_ascii() {
+            return text.chars().map(|c| breadth(c) * height).sum();
+        }
         let scale = height / GLYPH_SIZES[face];
         text.bytes().map(|c| self.tables[face][(c.clamp(32, 126) - 32) as usize].advance * scale).sum()
     }
@@ -286,6 +309,10 @@ impl Hud {
         let mut pen = Vec2::new(x - wide * align, baseline);
         let tall = height * 0.72;
         self.written.push((Area::new(pen.x, baseline - tall, wide, tall), text.into()));
+        if !text.is_ascii() {
+            self.captions.push(Caption { text: text.into(), at: Vec2::new(x, baseline), height, align, title: face > 0, colour: fade(colour, self.seen) });
+            return;
+        }
         for c in text.bytes() {
             let glyph = self.tables[face][(c.clamp(32, 126) - 32) as usize];
             let low = pen + glyph.offset * scale;
@@ -298,9 +325,21 @@ impl Hud {
         }
     }
 
-    pub fn build(&mut self, size: Vec2, status: &Status) {
+    pub fn clear(&mut self) {
         self.vertices.clear();
         self.written.clear();
+        self.captions.clear();
+    }
+
+    pub fn caption(&self, canvas: &mut Canvas) {
+        for caption in &self.captions {
+            let face = if caption.title { Face::Title } else { Face::Text };
+            canvas.text(&caption.text, caption.at, face, caption.height, caption.align, caption.colour);
+        }
+    }
+
+    pub fn build(&mut self, size: Vec2, status: &Status) {
+        self.clear();
         self.size = size;
         self.unit = (size / Vec2::new(1500.0, 1080.0)).min_element();
         let gone = self.time.map_or(0.0, |time| status.seconds - time);
@@ -407,12 +446,12 @@ impl Hud {
         self.rect(0.0, 0.0, self.size.x, self.size.y, [0.0, 0.0, 0.0, 0.45]);
         self.rect(x, y, w, h, [0.004, 0.006, 0.010, 0.94]);
         self.rect(x, y, w, 4.0 * u, SIGNAL);
-        self.text(&format!("CONTROLLER SETUP   {} / {}", prompt.step, prompt.steps), middle, y + 48.0 * u, 0, 26.0 * u, 0.5, MUTED);
+        self.text(&format!("조작 장치 설정   {} / {}", prompt.step, prompt.steps), middle, y + 48.0 * u, 0, 26.0 * u, 0.5, MUTED);
         let height = fit(self.width(prompt.text, 1, 42.0 * u), 42.0 * u);
         self.text(prompt.text, middle, y + 116.0 * u, 1, height, 0.5, WHITE);
         self.rect(x + 40.0 * u, y + 146.0 * u, w - 80.0 * u, 12.0 * u, [0.05, 0.055, 0.065, 1.0]);
         self.rect(x + 40.0 * u, y + 146.0 * u, (w - 80.0 * u) * prompt.held, 12.0 * u, GREEN);
-        self.text("ESC  CANCEL     F2  START AGAIN     ENTER  SKIP A BUTTON", middle, y + 204.0 * u, 0, 22.0 * u, 0.5, MUTED);
+        self.text("Esc 취소     F2 처음부터     Enter 이 버튼 건너뛰기", middle, y + 204.0 * u, 0, 22.0 * u, 0.5, MUTED);
     }
 
     fn timing(&mut self, status: &Status) {
@@ -461,7 +500,7 @@ impl Hud {
             let tall = (10.0 + 26.0 * (message.age * (7.0 + k as f32 * 1.7) + k as f32 * 1.9).sin().abs() * (1.0 - message.age * 0.22).max(0.12)) * u;
             self.slant(x + (13.0 + k as f32 * 7.0) * u, y + 38.0 * u - tall * 0.5, 4.0 * u, tall, ink);
         }
-        self.text("ENGINEER", x + 72.0 * u, y + 27.0 * u, 0, 17.0 * u, 0.0, MUTED);
+        self.text("엔지니어", x + 72.0 * u, y + 27.0 * u, 0, 17.0 * u, 0.0, MUTED);
         self.text(&message.text, x + 68.0 * u, y + 59.0 * u, 1, height, 0.0, WHITE);
     }
 
@@ -562,12 +601,12 @@ impl Hud {
             self.slant(x, y, 236.0 * u, 128.0 * u, own);
             self.lean = LEAN;
             self.text(&format!("P{place}"), x + 122.0 * u, y + 101.0 * u, 2, 104.0 * u, 0.5, ink);
-            self.text("FINISHED", x + 280.0 * u, y + 72.0 * u, 1, 60.0 * u, 0.0, WHITE);
+            self.text("완주", x + 280.0 * u, y + 72.0 * u, 1, 60.0 * u, 0.0, WHITE);
             self.lean = 0.0;
             let next = match (board.over, board.free) {
-                (false, _) => "ENTER  SKIP TO THE RESULTS",
-                (true, true) => "ENTER  RESULTS     N  NEW RACE",
-                (true, false) => "ENTER  RESULTS",
+                (false, _) => "Enter 결과로 건너뛰기",
+                (true, true) => "Enter 결과 보기     N 새 레이스",
+                (true, false) => "Enter 결과 보기",
             };
             self.text(next, x + 272.0 * u, y + 108.0 * u, 0, 24.0 * u, 0.0, MUTED);
             self.seen = 1.0;
@@ -597,13 +636,13 @@ impl Hud {
         let own = board.rows.iter().position(|row| row.player);
         let (title, colour, note) = if let Some(left) = board.waiting {
             let compound = own.and_then(|k| board.rows[k].compound).unwrap_or_default();
-            let name = ["SOFT", "MEDIUM", "HARD"][compound.index()];
-            (format!("GRID P{}   START ON {name}", own.unwrap_or(0) + 1), rubber(compound), format!("{}  CHANGE TYRES     ENTER  START NOW     {left:.0}", board.pit_key))
+            let name = ["소프트", "미디엄", "하드"][compound.index()];
+            (format!("그리드 P{}   {name} 타이어", own.unwrap_or(0) + 1), rubber(compound), format!("{} 타이어 바꾸기     Enter 바로 출발     {left:.0}초", board.pit_key))
         } else if board.qualifying && board.over {
-            (format!("QUALIFIED P{}", own.unwrap_or(0) + 1), GREEN, "ENTER  TO THE GRID".to_string())
+            (format!("예선 P{}", own.unwrap_or(0) + 1), GREEN, "Enter 그리드로".to_string())
         } else if let Some(sector) = board.sector {
-            let gap = if sector.place == 1 { "FASTEST".to_string() } else { format!("+{:.3}", sector.gap) };
-            (format!("SECTOR {}   P{}", sector.number, sector.place), if sector.place == 1 { PURPLE } else { AMBER }, gap)
+            let gap = if sector.place == 1 { "가장 빠름".to_string() } else { format!("+{:.3}", sector.gap) };
+            (format!("{}구간   P{}", sector.number, sector.place), if sector.place == 1 { PURPLE } else { AMBER }, gap)
         } else {
             return top;
         };
@@ -612,8 +651,8 @@ impl Hud {
 
     fn flag(&mut self, flag: Option<Flag>, top: f32) -> f32 {
         match flag {
-            Some(Flag::Yellow) => self.banner("yellow", top, YELLOW, "YELLOW FLAG", Some("SLOW CAR AHEAD")),
-            Some(Flag::Blue) => self.banner("blue", top, BLUE, "BLUE FLAG", Some("LET THE FASTER CAR BY")),
+            Some(Flag::Yellow) => self.banner("yellow", top, YELLOW, "황색기", Some("앞에 느린 차가 있습니다. 추월 금지")),
+            Some(Flag::Blue) => self.banner("blue", top, BLUE, "청색기", Some("한 바퀴 앞선 차에 길을 내주세요")),
             None => top,
         }
     }
@@ -648,11 +687,13 @@ impl Hud {
 
     fn verdict(&mut self, board: &Board, top: f32) {
         let text = match board.verdict {
-            Some(Verdict::Warned(count)) => format!("TRACK LIMITS  {count} / {WARNINGS}"),
-            Some(Verdict::Penalised(seconds)) => format!("TRACK LIMITS  +{seconds} SECONDS"),
-            Some(Verdict::WrongWay) => "WRONG WAY".to_string(),
-            Some(Verdict::JumpStart) => "JUMP START  +5 SECONDS".to_string(),
-            Some(Verdict::CausedCollision) => "CAUSING A COLLISION  +5 SECONDS".to_string(),
+            Some(Verdict::Warned(count)) => format!("트랙 이탈 경고 {count} / {WARNINGS}"),
+            Some(Verdict::Penalised(seconds)) => format!("트랙 이탈  +{seconds}초"),
+            Some(Verdict::WrongWay) => "역주행".to_string(),
+            Some(Verdict::JumpStart) => "부정 출발  +5초".to_string(),
+            Some(Verdict::CausedCollision) => "충돌 유발  +5초".to_string(),
+            Some(Verdict::PassedUnderYellow) => "황색기 추월  +5초".to_string(),
+            Some(Verdict::OneCompound) => "타이어 한 종류만 사용  +30초".to_string(),
             None => return,
         };
         let colour = if matches!(board.verdict, Some(Verdict::Warned(_))) { AMBER } else { SIGNAL };
@@ -671,10 +712,10 @@ impl Hud {
         self.slant(x, y, w, h, PANEL);
         self.slant(x - 10.0 * u, y, 14.0 * u, h, if pit.limited { BLUE } else { AMBER });
         let title = match (pit.service, pit.limited) {
-            (Some(_), _) => "STOPPED",
-            (None, true) => "PIT LIMITER",
-            _ if pit.call.is_none() => "PIT LANE",
-            _ => "BOX THIS LAP",
+            (Some(_), _) => "정지",
+            (None, true) => "피트 속도 제한",
+            _ if pit.call.is_none() => "피트 길",
+            _ => "이번 바퀴에 피트",
         };
         self.text(title, x + 30.0 * u, y + 37.0 * u, 1, 31.0 * u, 0.0, WHITE);
         if let Some(compound) = pit.call {
@@ -686,7 +727,7 @@ impl Hud {
         match (pit.service, pit.away) {
             (Some(left), _) => self.text(&format!("{:.1}", left.max(0.0)), x + 24.0 * u, y + 73.0 * u, 1, 32.0 * u, 0.0, GREEN),
             (None, Some(away)) => {
-                self.text(&format!("BOX {away:.0} M"), x + 24.0 * u, y + 71.0 * u, 0, 26.0 * u, 0.0, if away < 40.0 { GREEN } else { MUTED });
+                self.text(&format!("{away:.0} M"), x + 24.0 * u, y + 71.0 * u, 0, 26.0 * u, 0.0, if away < 40.0 { GREEN } else { MUTED });
                 self.slant(x + 158.0 * u, y + 58.0 * u, 160.0 * u, 12.0 * u, TRACK);
                 self.slant(x + 158.0 * u, y + 58.0 * u, 160.0 * u * (1.0 - away / 150.0).clamp(0.0, 1.0), 12.0 * u, GREEN);
             }

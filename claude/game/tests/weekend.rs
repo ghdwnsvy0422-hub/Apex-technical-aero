@@ -239,14 +239,17 @@ fn a_ranked_match_lasts_ten_minutes_on_average() {
 }
 
 #[test]
-fn a_four_lap_race_still_leaves_a_choice_about_stopping() {
+fn a_four_lap_race_still_leaves_a_choice_about_the_stop() {
     let track = Track::named("bahrain").unwrap();
-    let plans: Vec<bool> = (0..8)
-        .flat_map(|seed| apex::race::Race::new(&track, 8, None, 60.0, 4, seed).racers.iter().map(|r| r.plan.is_empty()).collect::<Vec<_>>())
-        .collect();
-    let never = plans.iter().filter(|p| **p).count();
-    println!("{never} of {}", plans.len());
-    assert!(never * 5 > plans.len() && never * 5 < plans.len() * 4);
+    let mut plans = std::collections::BTreeMap::new();
+    for seed in 0..8 {
+        for racer in &apex::race::Race::new(&track, 8, None, 60.0, 4, seed).racers {
+            let (lap, next) = racer.plan[0];
+            *plans.entry((racer.car.tyres.compound.index(), next.index(), lap)).or_insert(0) += 1;
+        }
+    }
+    println!("{plans:?}");
+    assert!(plans.len() >= 3 && plans.values().all(|count| *count < 40));
 }
 
 #[test]

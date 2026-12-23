@@ -114,7 +114,8 @@ fn sky_irradiance(n: vec3f) -> vec3f {
   var e = c[0].rgb + c[1].rgb * n.y + c[2].rgb * n.z + c[3].rgb * n.x;
   e += c[4].rgb * n.x * n.y + c[5].rgb * n.y * n.z + c[6].rgb * (3.0 * n.z * n.z - 1.0);
   e += c[7].rgb * n.x * n.z + c[8].rgb * (n.x * n.x - n.y * n.y);
-  return max(e, vec3f(0.0));
+  e = max(e, vec3f(0.0));
+  return mix(e, vec3f(dot(e, vec3f(0.3333))), smoothstep(-0.4, -0.95, n.y) * 0.75);
 }
 
 fn sun_visibility(world: vec3f, normal: vec3f, pixel: vec2f) -> f32 {

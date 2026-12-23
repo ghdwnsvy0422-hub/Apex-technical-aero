@@ -15,6 +15,7 @@ pub enum Call {
     WornTyres,
     FlatBattery,
     LastLap,
+    OneCompound,
     Attack,
     Defend,
     Gained,
@@ -70,7 +71,7 @@ impl Radio {
         let Some((race, player)) = race.and_then(|race| Some((race, race.player?))).filter(|(race, player)| race.racers[*player].finish.is_none()) else {
             let done = game.race.as_ref().filter(|race| race.kind == Kind::Race && race.is_done());
             let place = done.and_then(|race| race.order().iter().position(|k| Some(*k) == race.player));
-            let news = place.filter(|_| self.place.is_some()).map(|at| Message { text: format!("THAT IS THE FLAG   P{}   WELL DONE", at + 1), age: 0.0 });
+            let news = place.filter(|_| self.place.is_some()).map(|at| Message { text: format!("완주했습니다. P{}, 수고했습니다", at + 1), age: 0.0 });
             let rung = news.is_some();
             *self = Radio { current: news.or(self.current.take()), armed: [true; CALLS], ..Default::default() };
             return rung;
@@ -83,19 +84,21 @@ impl Radio {
         let working = own.service.is_none() && !own.pitting;
 
         let damage = own.car.damage;
-        self.call(Call::Damaged, damage.is_serious(), || "CAR IS DAMAGED   BOX FOR REPAIRS".into());
+        self.call(Call::Damaged, damage.is_serious(), || "차가 파손됐습니다. 피트에서 고치세요".into());
         let left = race.laps.saturating_sub(lap);
-        self.call(Call::WornTyres, own.car.tyres.life() < WORN && left > 0, || "TYRES ARE GONE   BOX WHEN YOU CAN".into());
-        self.call(Call::FlatBattery, own.car.charge < EMPTY, || "BATTERY IS EMPTY   LIFT EARLY TO CHARGE".into());
-        self.call(Call::LastLap, lap == race.laps && race.laps > 1, || "LAST LAP   EVERYTHING YOU HAVE".into());
+        self.call(Call::WornTyres, own.car.tyres.life() < WORN && left > 0, || "타이어가 다 닳았습니다. 피트로 들어오세요".into());
+        self.call(Call::FlatBattery, own.car.charge < EMPTY, || "배터리가 비었습니다. 일찍 떼서 충전하세요".into());
+        let same = own.used.iter().all(|compound| *compound == own.used[0]) && own.call.is_none();
+        self.call(Call::OneCompound, race.needs_two_compounds() && same && working && left > 0 && left <= 2 && lap > 1, || "다른 종류 타이어로 바꿔야 합니다. 안 바꾸면 30초 벌칙입니다".into());
+        self.call(Call::LastLap, lap == race.laps && race.laps > 1, || "마지막 바퀴입니다. 전부 쓰세요".into());
         let ahead = place.checked_sub(1).map(|at| (at, gap(&race.racers[order[at]], own)));
         let behind = Some(place + 1).filter(|at| *at < order.len()).map(|at| (at, gap(own, &race.racers[order[at]])));
         if lap > 1 && working {
             for (call, near) in [(Call::Attack, ahead), (Call::Defend, behind)] {
                 match near {
                     Some((at, seconds)) if seconds < CLOSE => self.call(call, true, || match call {
-                        Call::Attack => format!("{} IS {seconds:.1} AHEAD   USE THE BOOST", name(at)),
-                        _ => format!("{} IS {seconds:.1} BEHIND   COVER THE INSIDE", name(at)),
+                        Call::Attack => format!("앞차 {} {seconds:.1}초. 부스트를 쓰세요", name(at)),
+                        _ => format!("뒤차 {} {seconds:.1}초. 안쪽을 막으세요", name(at)),
                     }),
                     Some((_, seconds)) if seconds < APART => {}
                     _ => self.call(call, false, String::new),
@@ -110,14 +113,14 @@ impl Radio {
             let call = if better { Call::Gained } else { Call::Lost };
             self.armed[call as usize] = true;
             if lap > 1 {
-                self.call(call, true, || if better { format!("GOOD MOVE   P{}", place + 1) } else { format!("WE ARE P{}   GET IT BACK", place + 1) });
+                self.call(call, true, || if better { format!("좋습니다. P{}", place + 1) } else { format!("P{} 밀렸습니다. 되찾으세요", place + 1) });
             }
             self.place = Some(place);
         }
         if own.best != self.best {
             let fastest = own.best.is_some_and(|best| race.racers.iter().enumerate().all(|(k, racer)| k == player || racer.best.is_none_or(|other| other > best)));
             self.armed[Call::Fastest as usize] = true;
-            self.call(Call::Fastest, fastest && self.best.is_some(), || "FASTEST LAP OF THE RACE".into());
+            self.call(Call::Fastest, fastest && self.best.is_some(), || "이번 레이스에서 가장 빠른 바퀴입니다".into());
             self.best = own.best;
         }
         if self.current.is_some() || self.quiet > 0.0 || self.waiting.is_empty() {

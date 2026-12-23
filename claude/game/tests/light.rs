@@ -122,3 +122,19 @@ fn the_t_key_moves_the_time_on() {
     use winit::keyboard::KeyCode;
     assert_eq!(Keyboard::default().press(KeyCode::KeyT), Some(Command::NextTime));
 }
+
+#[test]
+fn a_roofed_stand_is_lit_at_night() {
+    let track = Track::named("bahrain").unwrap();
+    let world = World::build(&track);
+    for stand in track.surroundings.stands.iter().filter(|stand| !stand.open) {
+        let s = stand.at_m + stand.length_m * 0.5;
+        let sample = track.at(s);
+        let sign = if stand.side.index() == 0 { -1.0 } else { 1.0 };
+        let row = stand.rows as f32 * 0.6;
+        let reach = apex::props::stand_reach(&track, stand.at_m, stand.length_m, stand.side.index(), stand.gap_m);
+        let spot = (sample.pos + sample.right * sign * (reach + row * 0.82)).with_y(track.profile(&sample, sign * reach).0 + 3.0 + row * 0.44);
+        let light: f32 = world.lamps.iter().map(|lamp| lamp.light(spot, Vec3::Y).x).sum();
+        assert!(light > 0.12, "stand at {}: {light}", stand.at_m);
+    }
+}

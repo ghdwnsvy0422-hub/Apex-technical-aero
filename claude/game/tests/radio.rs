@@ -5,7 +5,11 @@ use apex::track::Track;
 const FRAME: f32 = 1.0 / 60.0;
 
 fn racing() -> (Game, usize) {
-    let mut game = Game::on(Track::aurora(), None);
+    racing_on(Track::aurora())
+}
+
+fn racing_on(track: Track) -> (Game, usize) {
+    let mut game = Game::on(track, None);
     game.autopilot = true;
     game.begin(6, 40.0, 5, 3, false);
     game.proceed();
@@ -33,7 +37,7 @@ fn the_engineer_speaks_once_about_each_problem() {
     game.race.as_mut().unwrap().racers[player].car.charge = 0.05;
     let words = heard(&mut radio, &game, 30.0);
     assert_eq!(words.len(), 1, "{words:?}");
-    assert!(words[0].contains("BATTERY"));
+    assert!(words[0].contains("배터리"));
     game.race.as_mut().unwrap().racers[player].car.charge = 0.8;
     assert!(heard(&mut radio, &game, 5.0).is_empty());
     game.race.as_mut().unwrap().racers[player].car.charge = 0.05;
@@ -50,10 +54,10 @@ fn damage_comes_before_everything_else_and_messages_do_not_overlap() {
     racer.car.charge = 0.05;
     racer.car.damage.wing = 2;
     assert!(radio.listen(&game, FRAME));
-    assert!(radio.message().unwrap().text.contains("DAMAGED"));
+    assert!(radio.message().unwrap().text.contains("파손"));
     assert!(heard(&mut radio, &game, 5.0).is_empty());
     let next = heard(&mut radio, &game, 10.0);
-    assert!(next.len() == 1 && next[0].contains("BATTERY"), "{next:?}");
+    assert!(next.len() == 1 && next[0].contains("배터리"), "{next:?}");
 }
 
 #[test]
@@ -66,8 +70,8 @@ fn a_close_car_is_named_and_places_are_reported() {
     let race = game.race.as_mut().unwrap();
     race.racers[player].distance = length * 1.5 + 990.0;
     let words = heard(&mut radio, &game, 40.0);
-    assert!(words.iter().any(|text| text.contains("AHEAD")), "{words:?}");
-    assert!(words.iter().any(|text| text.contains("WE ARE P")), "{words:?}");
+    assert!(words.iter().any(|text| text.contains("앞차")), "{words:?}");
+    assert!(words.iter().any(|text| text.contains("밀렸습니다")), "{words:?}");
 }
 
 #[test]
@@ -85,5 +89,18 @@ fn the_engineer_gives_the_result_at_the_flag() {
     heard(&mut radio, &game, 1.0);
     game.race.as_mut().unwrap().racers[player].finish = Some(300.0);
     let words = heard(&mut radio, &game, 20.0);
-    assert_eq!(words, ["THAT IS THE FLAG   P1   WELL DONE"]);
+    assert_eq!(words, ["완주했습니다. P1, 수고했습니다"]);
+}
+
+#[test]
+fn the_engineer_reminds_about_the_second_compound() {
+    let (mut game, player) = racing_on(Track::named("spielberg").unwrap());
+    spread(&mut game);
+    let mut radio = Radio::default();
+    let length = game.track.length;
+    game.race.as_mut().unwrap().racers[player].distance = length * 1.2;
+    heard(&mut radio, &game, 1.0);
+    game.race.as_mut().unwrap().racers[player].distance = length * 2.5;
+    let words = heard(&mut radio, &game, 30.0);
+    assert!(words.iter().any(|text| text.contains("다른 종류")), "{words:?}");
 }

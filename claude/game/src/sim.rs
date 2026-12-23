@@ -183,6 +183,7 @@ pub struct Car {
     pub damage: Damage,
     pub toughness: f32,
     pub boost: f32,
+    pub chasing: bool,
     pub tune: Tune,
     pub aided: bool,
     pub manual: bool,
@@ -308,6 +309,7 @@ impl Car {
             damage: Damage::default(),
             toughness: 1.0,
             boost: 0.5,
+            chasing: false,
             tune: Tune::default(),
             aided: false,
             manual: false,
@@ -329,8 +331,8 @@ impl Car {
     }
 
     pub fn placed(&self, track: &Track, s: f32, d: f32) -> Car {
-        let Car { tyres, damage, soil, boost, charge, tune, aided, manual, .. } = self.clone();
-        Car { tyres, damage, soil, boost, charge, tune, aided, manual, ..Car::on_grid(track, s, d) }
+        let Car { tyres, damage, soil, boost, chasing, charge, tune, aided, manual, .. } = self.clone();
+        Car { tyres, damage, soil, boost, chasing, charge, tune, aided, manual, ..Car::on_grid(track, s, d) }
     }
 
     pub fn forward(&self) -> Vec3 {

@@ -41,6 +41,18 @@ pub struct Lesson {
     lap: u32,
 }
 
+fn ending(word: &str) -> Option<u32> {
+    word.chars().last().map(|c| c as u32).filter(|c| (0xAC00..0xD7A4).contains(c)).map(|c| (c - 0xAC00) % 28)
+}
+
+pub fn object(word: &str) -> String {
+    format!("{word}{}", if ending(word).is_some_and(|end| end > 0) { "을" } else { "를" })
+}
+
+pub fn with(word: &str) -> String {
+    format!("{word}{}", if ending(word).is_some_and(|end| end > 0 && end != 8) { "으로" } else { "로" })
+}
+
 impl Lesson {
     pub fn new(number: usize) -> Lesson {
         Lesson { number, step: Step::Go, amount: 0.0, lap: 0 }
@@ -101,22 +113,22 @@ impl Lesson {
 
     pub fn words(&self, game: &Game, keys: &Keys, pad: bool) -> Option<String> {
         let key = |action: Action| match action {
-            Action::Throttle if pad => "오른쪽 트리거",
-            Action::Brake if pad => "왼쪽 트리거",
-            Action::Boost if pad => "A 버튼",
-            Action::Pit if pad => "X 버튼",
-            _ => keys.name(action),
+            Action::Throttle if pad => "오른쪽 트리거".to_string(),
+            Action::Brake if pad => "왼쪽 트리거".to_string(),
+            Action::Boost if pad => "A 버튼".to_string(),
+            Action::Pit if pad => "X 버튼".to_string(),
+            _ => format!("{} 키", keys.name(action)),
         };
         if self.number > 0 {
-            return self.moment(game, key(Action::Boost), key(Action::Pit));
+            return self.moment(game, &key(Action::Boost), &key(Action::Pit));
         }
         Some(match self.step {
-            Step::Go => format!("{} 키를 길게 눌러 출발하세요.", key(Action::Throttle)),
+            Step::Go => format!("{} 길게 눌러 출발하세요.", object(&key(Action::Throttle))),
             Step::Follow if pad => "왼쪽 스틱으로 도로 위의 초록 줄을 따라가세요.".into(),
             Step::Follow => format!("{} 키와 {} 키로 도로 위의 초록 줄을 따라가세요.", keys.name(Action::Left), keys.name(Action::Right)),
-            Step::Slow => format!("줄이 빨갛게 바뀌면 {} 키로 속도를 줄이세요.", key(Action::Brake)),
+            Step::Slow => format!("줄이 빨갛게 바뀌면 {} 속도를 줄이세요.", with(&key(Action::Brake))),
             Step::Corner => "코너 안쪽을 스치듯 지나 도로 밖으로 나가지 말고 도세요.".into(),
-            Step::Boost => format!("곧은 길에서 가속하면서 {} 키를 눌러 부스트를 쓰세요.", key(Action::Boost)),
+            Step::Boost => format!("곧은 길에서 가속하면서 {} 눌러 부스트를 쓰세요.", object(&key(Action::Boost))),
             Step::Lap => "이제 배운 대로 출발선까지 한 바퀴를 달리세요.".into(),
             Step::Done => "첫 연습을 마쳤습니다. 더 달려도 되고, 메뉴에서 다음 연습으로 가도 됩니다.".into(),
         })
@@ -131,7 +143,7 @@ impl Lesson {
         }
         if race.phase() == Phase::Grid {
             return Some(match race.waiting() {
-                Some(_) if self.number > 1 => format!("{pit} 키로 시작 타이어를 고르세요. 소프트는 빠르고, 하드는 오래갑니다."),
+                Some(_) if self.number > 1 => format!("{} 시작 타이어를 고르세요. 소프트는 빠르고, 하드는 오래갑니다.", with(pit)),
                 _ => "빨간 불 다섯 개가 모두 꺼지면 출발합니다.".into(),
             });
         }
@@ -143,7 +155,7 @@ impl Lesson {
             return match (racer.stops, racer.call) {
                 _ if inside && racer.stops == 0 => Some("속도는 자동으로 줄어듭니다. 내 팀 자리에 멈추면 타이어를 바꿉니다.".into()),
                 (0, Some(_)) => Some("도로 옆으로 갈라지는 피트 길로 들어가세요.".into()),
-                (0, None) if lap > 1 && lap < race.laps => Some(format!("{pit} 키로 피트를 부르세요. 누를 때마다 바꿀 타이어가 달라집니다.")),
+                (0, None) if lap > 1 && lap < race.laps => Some(format!("{} 피트를 부르세요. 누를 때마다 바꿀 타이어가 달라집니다.", with(pit))),
                 (0, None) if lap == 1 => Some("타이어는 달릴수록 느려집니다. 두 번째 바퀴에 바꿔 보겠습니다.".into()),
                 _ if lap == race.laps => Some("마지막 바퀴입니다.".into()),
                 _ => None,
@@ -151,7 +163,7 @@ impl Lesson {
         }
         match race.clock - race.hold() {
             since if since < OPENING => Some("왼쪽 위가 순위표입니다. 노란 줄은 나와 실력이 가장 비슷한 라이벌입니다.".into()),
-            since if since < CHASING => Some(format!("앞차 바로 뒤에 붙으면 곧은 길에서 빨라집니다. {boost} 키로 부스트를 더해 앞지르세요.")),
+            since if since < CHASING => Some(format!("앞차 바로 뒤에 붙으면 곧은 길에서 빨라집니다. {} 부스트를 더해 앞지르세요.", with(boost))),
             _ if lap == race.laps => Some("마지막 바퀴입니다.".into()),
             _ => None,
         }

@@ -84,11 +84,11 @@ fn a_verdict_slides_in_and_settles() {
     board.verdict = Some(Verdict::WrongWay);
     let seen = |hud: &Hud| hud.vertices.iter().map(|v| v.pos[0]).fold(f32::MIN, f32::max);
     draw(&mut hud, size, &game, Some(&board), 1.02, None);
-    let early = top(&hud, "WRONG WAY");
+    let early = top(&hud, "역주행");
     for k in 0..40 {
         draw(&mut hud, size, &game, Some(&board), 1.05 + k as f32 / 60.0, None);
     }
-    assert!((top(&hud, "WRONG WAY") - early).abs() > 5.0);
+    assert!((top(&hud, "역주행") - early).abs() > 5.0);
     assert!(seen(&hud).is_finite());
 }
 
@@ -118,16 +118,16 @@ fn the_flag_is_shown_as_soon_as_the_player_crosses_the_line() {
     let size = Vec2::new(1920.0, 1080.0);
     let mut hud = hud();
     draw(&mut hud, size, &game, Some(&board), 1.0, None);
-    assert!(!says(&hud, "FINISHED"));
+    assert!(!says(&hud, "완주"));
     board.done = true;
     draw(&mut hud, size, &game, Some(&board), 1.1, None);
-    assert!(says(&hud, "FINISHED") && says(&hud, "SKIP") && !says(&hud, "NEW RACE"));
+    assert!(says(&hud, "완주") && says(&hud, "건너뛰기") && !says(&hud, "새 레이스"));
     (board.over, board.free) = (true, true);
     draw(&mut hud, size, &game, Some(&board), 1.2, None);
-    assert!(says(&hud, "RESULTS") && says(&hud, "NEW RACE"));
+    assert!(says(&hud, "결과 보기") && says(&hud, "새 레이스"));
     board.free = false;
     draw(&mut hud, size, &game, Some(&board), 1.3, None);
-    assert!(says(&hud, "RESULTS") && !says(&hud, "NEW RACE"));
+    assert!(says(&hud, "결과 보기") && !says(&hud, "새 레이스"));
 }
 
 #[test]
@@ -155,4 +155,36 @@ fn the_gap_to_the_best_lap_is_shown_once_there_is_one() {
     draw(&mut hud, size, &game, None, 1.1, None);
     assert!(hud.written.iter().any(|(_, text)| text.starts_with("+")), "{:?}", hud.written);
     assert!(says(&hud, "S1"));
+}
+
+#[test]
+fn korean_words_on_the_hud_have_letters_and_fit_their_panels() {
+    use apex::canvas::{Canvas, Face};
+    use apex::pads::Prompt;
+    let game = Game::on(Track::aurora(), None);
+    let mut canvas = Canvas::new().unwrap();
+    canvas.begin();
+    let mut hud = hud();
+    let mut seen = 0;
+    let verdicts = [Verdict::Warned(2), Verdict::Penalised(5), Verdict::WrongWay, Verdict::CausedCollision, Verdict::JumpStart, Verdict::PassedUnderYellow, Verdict::OneCompound];
+    let mut board = board(8);
+    for (k, verdict) in verdicts.into_iter().enumerate() {
+        board.verdict = Some(verdict);
+        board.flag = Some([Flag::Yellow, Flag::Blue][k % 2]);
+        (board.over, board.waiting) = (k > 4, (k == 2).then_some(12.0));
+        let prompt = Prompt { step: 1, steps: 13, text: "휠을 왼쪽으로 90도 돌린 채 기다리세요", held: 0.5 };
+        let radio = Message { text: "타이어가 다 닳았습니다. 피트로 들어오세요".into(), age: 1.0 };
+        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: Some("한 번 더 누르면 이 레이스를 버리고 새로 시작합니다"), radio: Some(&radio), prompt: Some(&prompt), inside: false, board: Some(&board), seconds: k as f32 };
+        hud.build(Vec2::new(1280.0, 720.0), &status);
+        hud.caption(&mut canvas);
+        for caption in &hud.captions {
+            let (area, _) = hud.written.iter().find(|(_, text)| *text == caption.text).unwrap();
+            let wide = canvas.width(&caption.text, if caption.title { Face::Title } else { Face::Text }, caption.height);
+            assert!((wide / area.w - 1.0).abs() < 0.10, "{} {wide} {}", caption.text, area.w);
+            seen += 1;
+        }
+    }
+    assert!(seen > 30 && canvas.missing.is_empty(), "{seen} {:?}", canvas.missing);
+    hud.clear();
+    assert!(hud.captions.is_empty());
 }

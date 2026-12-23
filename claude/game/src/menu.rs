@@ -112,6 +112,7 @@ pub struct Settings {
     pub aids: Aids,
     pub force: u32,
     pub flipped: bool,
+    pub wheel: u32,
     pub volume: u32,
     pub engine: u32,
     pub others: u32,
@@ -146,6 +147,7 @@ impl Default for Settings {
             aids: Aids::default(),
             force: 60,
             flipped: false,
+            wheel: 100,
             volume: 80,
             engine: LOUDEST,
             others: LOUDEST,
@@ -345,7 +347,7 @@ impl Page {
                 Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Back,
             ],
             Page::Sound => &[Item::Volume, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
-            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Gears, Item::Force, Item::Flipped, Item::Back],
+            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
             Page::Records => &[Item::Back],
             Page::Result => &[Item::Again, Item::Change, Item::Leave],
         }
@@ -424,6 +426,7 @@ pub enum Item {
     Field,
     Force,
     Flipped,
+    Wheel,
 }
 
 const KEY_ROWS: [Item; Action::ALL.len() + 2] = {
@@ -457,7 +460,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Full | Field | Force | Flipped
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Scale | Detail | Full | Field | Force | Flipped | Wheel
         )
     }
 
@@ -844,6 +847,7 @@ impl Menu {
             Item::Detail => chosen.detail = !chosen.detail,
             Item::Force => chosen.force = (chosen.force as i32 + by * 20).clamp(0, 100) as u32,
             Item::Flipped => chosen.flipped = !chosen.flipped,
+            Item::Wheel => chosen.wheel = (chosen.wheel as i32 + by * 25).clamp(50, 300) as u32,
             Item::Scale => chosen.scale = SCALES[turned(SCALES.iter().position(|known| *known == chosen.scale).unwrap_or(0), SCALES.len(), by)],
             _ => {}
         }

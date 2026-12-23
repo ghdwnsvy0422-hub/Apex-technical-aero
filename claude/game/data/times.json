@@ -9,6 +9,6 @@
   },
   {
     "name": "night", "sky": "sky_night.hdr", "scale": 0.05, "tint": [0.62, 0.76, 1.0], "balance": 1.0, "ceiling": 1.0,
-    "disc": 0.0, "exposure": 2.4, "lamps": 3.0, "shimmer": 0.0, "haze": 1.2, "contrast": 1.12, "saturation": 1.0
+    "disc": 0.0, "exposure": 1.75, "lamps": 3.0, "shimmer": 0.0, "haze": 1.2, "contrast": 1.12, "saturation": 1.0
   }
 ]

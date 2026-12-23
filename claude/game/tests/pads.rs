@@ -51,7 +51,7 @@ fn set_up(pedals: usize) -> Devices {
     sweep(&mut devices, pedals, 5, -1.0, 1.0);
     sweep(&mut devices, pedals, 6, 1.0, -0.8);
     sweep(&mut devices, pedals, 6, -0.8, 1.0);
-    for code in [40, 41] {
+    for code in 40..47 {
         button(&mut devices, WHEEL, code, true, Part::Other);
         button(&mut devices, WHEEL, code, false, Part::Other);
     }
@@ -198,8 +198,7 @@ fn pedals_sharing_one_axis_are_told_apart() {
     sweep(&mut devices, WHEEL, 1, -1.0, 0.0);
     sweep(&mut devices, WHEEL, 1, 0.0, 1.0);
     sweep(&mut devices, WHEEL, 1, 1.0, 0.0);
-    devices.skip();
-    devices.skip();
+    (0..7).for_each(|_| devices.skip());
     axis(&mut devices, WHEEL, 1, -1.0, Part::Other);
     let controls = devices.controls().expect("set up");
     assert_eq!((controls.throttle, controls.brake), (1.0, 0.0));
@@ -338,4 +337,37 @@ fn setup_keys_are_commands() {
     let mut keyboard = Keyboard::default();
     assert_eq!(keyboard.press(KeyCode::F2), Some(Command::Setup));
     assert_eq!(keyboard.press(KeyCode::Enter), Some(Command::Skip));
+}
+
+#[test]
+fn a_wheel_has_a_button_for_everything_a_race_needs() {
+    let mut devices = set_up(WHEEL);
+    let mut pressed = |code: u32| button(&mut devices, WHEEL, code, true, Part::Other);
+    let commands = [40, 41, 43, 44, 45, 46].map(&mut pressed);
+    assert_eq!(commands, [Command::NextView, Command::Reset, Command::Pit, Command::Pause, Command::ShiftUp, Command::ShiftDown].map(Some));
+    assert!(!devices.controls().unwrap().boost);
+    button(&mut devices, WHEEL, 42, true, Part::Other);
+    assert!(devices.controls().unwrap().boost);
+    button(&mut devices, WHEEL, 42, false, Part::Other);
+    assert!(!devices.controls().unwrap().boost);
+}
+
+#[test]
+fn the_wheel_can_be_made_quicker() {
+    let mut devices = set_up(WHEEL);
+    axis(&mut devices, WHEEL, 0, -0.05, Part::Other);
+    let usual = devices.controls().unwrap().steer;
+    devices.reach = 2.0;
+    assert!((devices.controls().unwrap().steer - usual * 2.0).abs() < 1e-4 && usual.abs() > 0.05);
+}
+
+#[test]
+fn a_binding_saved_before_the_new_buttons_still_loads() {
+    let old = set_up(WHEEL).binding().cloned().unwrap();
+    let mut value = serde_json::to_value(&old).unwrap();
+    for name in ["boost", "pit", "pause", "up", "down"] {
+        value.as_object_mut().unwrap().remove(name);
+    }
+    let read: Binding = serde_json::from_value(value).unwrap();
+    assert_eq!(read, Binding { boost: None, pit: None, pause: None, up: None, down: None, ..old });
 }

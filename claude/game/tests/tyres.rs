@@ -5,7 +5,7 @@ use apex::track::Track;
 use apex::tyres::{warmth, Compound, Law, Tyres};
 use std::sync::Arc;
 
-const TABLE: [(Compound, f32, f32); 3] = [(Compound::Soft, 0.0, 2.4), (Compound::Medium, 1.75, 1.27), (Compound::Hard, 3.2, 0.56)];
+const TABLE: [(Compound, f32, f32); 3] = [(Compound::Soft, 0.0, 2.4), (Compound::Medium, 1.75, 1.27), (Compound::Hard, 2.6, 0.86)];
 
 #[test]
 fn a_five_lap_race_loses_what_the_design_says() {
@@ -106,7 +106,7 @@ fn worn_tyres_cost_real_laps_about_what_the_plan_says() {
                 let mean = car.tyres.used.iter().sum::<f32>() / 4.0;
                 assert!((mean - 1.0).abs() < 0.15, "{id} {mean}");
                 assert!(heat[0] > 70.0 && heat[1] < 135.0, "{id} {heat:?}");
-                for (compound, used, wanted) in [(Compound::Medium, 1.0, 2.8), (Compound::Hard, 3.0, 4.5), (Compound::Soft, 2.0, 4.8)] {
+                for (compound, used, wanted) in [(Compound::Medium, 1.0, 2.8), (Compound::Hard, 3.0, 4.75), (Compound::Soft, 2.0, 4.8)] {
                     let mut worn = Tyres::new(compound, law.clone());
                     worn.used = [used; 4];
                     let (lap, ..) = lap_on(&track, &ladder, Some(worn));

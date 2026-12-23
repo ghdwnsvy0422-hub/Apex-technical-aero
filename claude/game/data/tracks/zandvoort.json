@@ -153,7 +153,7 @@
   ],
   "surroundings": {
     "kind": "countryside",
-    "dry": -0.1, "forest": 0.15, "firs": 0.8,
+    "dry": 0.35, "forest": -0.93, "firs": 0.8,
     "stands": [
       {"at_m": 251, "length_m": 132, "gap_m": 6.0, "rows": 18, "side": "left"},
       {"at_m": 1646, "length_m": 132, "gap_m": 6.0, "rows": 18, "side": "left"},

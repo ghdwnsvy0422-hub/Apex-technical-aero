@@ -138,6 +138,18 @@ impl LapTimer {
         }
     }
 
+    pub fn marks(&self) -> &[f32] {
+        &self.record
+    }
+
+    pub fn recall(&mut self, marks: Vec<f32>) {
+        self.record = marks;
+    }
+
+    pub fn goal(&self) -> Option<f32> {
+        self.record.last().copied()
+    }
+
     pub fn delta(&self) -> Option<f32> {
         let place = (self.progress / MARK).max(0.0);
         let k = place as usize;
@@ -189,7 +201,7 @@ impl LapTimer {
                 self.split(SECTORS - 1);
             }
             self.entered = 0.0;
-            if self.valid && self.best.is_none_or(|best| self.current < best) && self.progress > length * 0.95 {
+            if self.valid && self.goal().is_none_or(|goal| self.current < goal) && self.progress > length * 0.95 {
                 self.marks.push(self.current);
                 self.record = std::mem::take(&mut self.marks);
             }

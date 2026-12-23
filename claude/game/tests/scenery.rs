@@ -234,3 +234,24 @@ fn round_shapes_waste_no_triangles_at_their_poles() {
     let thin = mesh.indices.chunks(3).filter(|t| (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length() < 1e-5).count();
     assert_eq!((thin, mesh.indices.len() / 3), (0, 24));
 }
+
+#[test]
+fn seats_keep_their_spacing_on_the_outside_of_a_bend() {
+    let track = Track::named("suzuka").unwrap();
+    let mut wide = 0;
+    for stand in track.surroundings.stands.iter().filter(|stand| !stand.open) {
+        let side = stand.side.index();
+        let reach = apex::props::stand_reach(&track, stand.at_m, stand.length_m, side, stand.gap_m);
+        let deep = (reach + stand.rows as f32 * 0.41) * if side == 0 { -1.0 } else { 1.0 };
+        let at = |s: f32| { let p = track.at(s); p.pos + p.right * deep };
+        let bays = (stand.length_m / 6.0).round();
+        for k in 0..bays as usize {
+            let s = stand.at_m + k as f32 * stand.length_m / bays;
+            let width = at(s).distance(at(s + stand.length_m / bays));
+            let pitch = width / apex::props::seats(width) as f32;
+            assert!((0.45..0.68).contains(&pitch), "{} m wide, a seat each {pitch}", width);
+            wide += (width > 8.0) as usize;
+        }
+    }
+    assert!(wide > 0);
+}

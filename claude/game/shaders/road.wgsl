@@ -23,6 +23,12 @@ fn untiled(uv: vec2f, layer: i32, blend_scale: f32) -> Sampled {
   return Sampled(mix(ca, cb, f), unpack_normal(mix(na, nb, f)));
 }
 
+fn broad(uv: vec2f, layer: i32) -> f32 {
+  let size = f32(textureDimensions(surface_colour).x);
+  let level = max(log2(max(length(dpdx(uv)), length(dpdy(uv))) * size), log2(size) - 5.0);
+  return grey(textureSampleLevel(surface_colour, tiled, uv, layer, level).rgb) / grey(mean_colour(layer));
+}
+
 fn mean_colour(layer: i32) -> vec3f {
   return textureSampleLevel(surface_colour, tiled, vec2f(0.5), layer, 11.0).rgb;
 }
@@ -131,9 +137,9 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   let stone = untiled(uv * 1.35, base_layer, 0.08);
   let grain = grey(stone.colour.rgb) / max(grey(mean_colour(base_layer)), 1e-3);
   let macro_uv = uv / 30.0;
-  let wide = grey(textureSample(surface_colour, tiled, macro_uv, 6).rgb) / grey(mean_colour(6));
+  let wide = broad(macro_uv, 6);
   let turned = mat2x2f(0.8, 0.6, -0.6, 0.8) * uv / 11.0;
-  let middle = grey(textureSample(surface_colour, tiled, turned, 6).rgb) / grey(mean_colour(6));
+  let middle = broad(turned, 6);
   let paver = floor((uv.x + frame.blob.x) / 3.75);
   let lane_tone = hash21(vec2f(paver, floor(uv.y / 260.0) + 50.0));
   let fix = repairs(uv, pw);
@@ -141,7 +147,7 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   var base = mix(0.060, 0.098, old) * mix(0.90, 1.10, lane_tone) * fix.shade;
   base *= mix(1.0, wide, 0.85) * mix(1.0, middle, 0.55);
   base *= mix(0.86, 1.14, layered_noise(vec2f(uv.x * 0.6, uv.y * 0.09)));
-  var colour = vec3f(1.0, 0.978, 0.945) * base * clamp(mix(1.0, grain, 0.22 * near + 0.02), 0.55, 1.32);
+  var colour = vec3f(1.0, 0.978, 0.945) * base * clamp(mix(1.0, grain, 0.45 * near + 0.02), 0.55, 1.32);
   var rough = mix(0.78, 0.93, stone.colour.a);
   var relief = 0.62;
 

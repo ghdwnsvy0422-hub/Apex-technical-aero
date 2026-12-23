@@ -44,15 +44,16 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Fullscreen, Window, WindowId};
 
-const PAD_HELP: &str = "TRIGGERS AND LEFT STICK   A  BOOST   X  PIT STOP   LB RB  GEARS   Y  VIEW   BACK  RESET   START  MENU";
-const UNKNOWN: &str = "NEW CONTROLLER   PRESS F2 TO SET IT UP";
-const UNPLUGGED: &str = "CONTROLLER UNPLUGGED   KEYBOARD READY";
+const PAD_HELP: &str = "트리거와 왼쪽 스틱 운전   A 부스트   X 피트   LB RB 기어   Y 시점   Back 되돌리기   Start 메뉴";
+const UNKNOWN: &str = "새 조작 장치를 찾았습니다. F2를 눌러 설정하세요";
+const UNPLUGGED: &str = "조작 장치가 빠졌습니다. 키보드로 조작하세요";
 const CURTAIN_SECONDS: f32 = 0.55;
 const SLOWEST: f32 = 0.1;
-const NOTHING: &str = "NO CONTROLLER FOUND";
-const READY: &str = "CONTROLLER READY";
-const SOUND: [&str; 2] = ["SOUND ON", "SOUND OFF"];
+const NOTHING: &str = "연결된 조작 장치가 없습니다";
+const READY: &str = "조작 장치 준비 완료";
+const SOUND: [&str; 2] = ["소리 켬", "소리 끔"];
 const BINDING: &str = "controller.json";
+const WITHHELD: &str = "경쟁전으로 잡힌 서킷입니다. 경쟁전을 마친 뒤에 연습할 수 있습니다.";
 const LEVEL_STEP: f32 = 5.0;
 const NOTICE_SECONDS: f32 = 6.0;
 const CALM_SECONDS: f32 = 0.35;
@@ -101,11 +102,15 @@ impl Launch {
     }
 }
 
+fn trace_file(circuit: &str) -> String {
+    format!("lap_{circuit}.json")
+}
+
 fn help(keys: &Keys) -> String {
     let name = |action| keys.name(action);
     let [ahead, back, left, right] = [Action::Throttle, Action::Brake, Action::Left, Action::Right].map(name);
     let [boost, pit, down, up, view, reset] = [Action::Boost, Action::Pit, Action::GearDown, Action::GearUp, Action::View, Action::Reset].map(name);
-    format!("{ahead} {back} {left} {right}   {boost}  BOOST   {pit}  PIT STOP   {down} {up}  GEARS   {view}  VIEW   {reset}  RESET   T  TIME   M  TRACK   N  NEW RACE   - +  AI LEVEL   K  SOUND   ESC  MENU")
+    format!("{ahead} {back} {left} {right} 운전   {boost} 부스트   {pit} 피트   {down} {up} 기어   {view} 시점   {reset} 되돌리기   T 시간대   M 서킷   N 새 레이스   - + 난이도   K 소리   Esc 메뉴")
 }
 
 fn share(chosen: &Settings, governor: &Governor) -> f32 {
@@ -253,6 +258,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         error: None,
     };
     app.collect();
+    app.recall();
     app.tune();
     events.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)
@@ -388,6 +394,9 @@ impl App {
         self.renderer = Some(renderer);
         self.last = Instant::now();
         self.window.as_ref().expect("window").set_title("Apex");
+        if !self.focused {
+            self.rest();
+        }
         self.dress();
         Ok(())
     }
@@ -468,7 +477,7 @@ impl App {
             }
             renderer.probing = self.menu.settings.detail;
             let costs = renderer.costs().copied();
-            renderer.hud.vertices.clear();
+            renderer.hud.clear();
             renderer.hud.miles = self.menu.settings.miles;
             if self.launch.hud && !open {
                 let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
@@ -527,6 +536,10 @@ impl App {
         } else if self.renderer.is_none() {
             pages.loading(&mut self.canvas, &self.menu, self.waited);
         }
+        let worded = !open && self.renderer.as_ref().is_some_and(|renderer| !renderer.hud.captions.is_empty());
+        if let Some(renderer) = self.renderer.as_ref().filter(|_| worded) {
+            renderer.hud.caption(&mut self.canvas);
+        }
         let taught = self.lesson.as_ref().filter(|_| !open && self.renderer.is_some()).and_then(|lesson| lesson.words(game, &self.keyboard.keys, self.devices.controls().is_some()));
         if let Some(words) = &taught {
             pages.teach(&mut self.canvas, words);
@@ -539,7 +552,7 @@ impl App {
         if let Some((phase, side)) = wiping {
             pages.wipe(&mut self.canvas, &self.menu, phase, side);
         }
-        if open || self.renderer.is_none() || taught.is_some() || lifting || wiping.is_some() {
+        if open || self.renderer.is_none() || worded || taught.is_some() || lifting || wiping.is_some() {
             screen.overlay.draw(&target, size, &mut self.canvas, self.renderer.is_none());
         }
         self.window.as_ref().expect("window").pre_present_notify();
@@ -599,6 +612,7 @@ impl App {
                 let view = self.game.view;
                 self.game = self.launch.game(self.game.track.clone(), &self.raced(), Mode::Free);
                 self.game.view = view;
+                self.recall();
                 self.tune();
             }
             Some(Act::Leave) => {
@@ -651,8 +665,8 @@ impl App {
 
     fn withdraw(&mut self) {
         if self.profile.staked.is_some() {
-            let lost = self.game.abandoned(RIVALS + 1);
-            self.profile.forfeit(&lost);
+            let done = self.game.race.as_ref().is_some_and(|race| race.kind == Kind::Race && race.is_done());
+            self.profile.leave(&self.game.abandoned(RIVALS + 1), done);
             self.keep_profile();
         }
     }
@@ -689,7 +703,22 @@ impl App {
         }
     }
 
+    fn recall(&mut self) {
+        let known = self.store.load(&trace_file(&self.game.track.id)).unwrap_or_else(|error| {
+            eprintln!("{error}");
+            None
+        });
+        if let Some(reference) = known {
+            self.game.recall(reference);
+        }
+    }
+
     fn go_to(&mut self, mode: Mode) {
+        if matches!(mode, Mode::Free | Mode::Race) && !self.menu.is_open() && self.profile.withholds(&self.agreed(mode).circuit) {
+            self.menu.open(Page::Main);
+            self.menu.tell(WITHHELD.into());
+            return;
+        }
         self.forget();
         self.lifted = 0.0;
         let mut agreed = self.agreed(mode);
@@ -703,6 +732,7 @@ impl App {
                 self.launch.view = self.game.view;
                 self.launch.start = None;
                 self.game = self.launch.game(track, &agreed, mode);
+                self.recall();
                 if mode == Mode::Ranked {
                     self.profile.stake(&agreed.circuit, agreed.level, agreed.cars);
                     self.keep_profile();
@@ -751,6 +781,7 @@ impl App {
         self.sound.set_mix(Mix { master: part(chosen.volume), engine: part(chosen.engine), others: part(chosen.others), effects: part(chosen.effects), crowd: part(chosen.crowd) });
         self.game.set_aids(self.agreed(self.menu.mode()).aids);
         self.game.shake = self.menu.settings.shake;
+        self.devices.reach = self.menu.settings.wheel as f32 / 100.0;
         self.game.field = self.menu.settings.field as f32;
         self.stretch();
         self.game.pit_key = self.menu.settings.keys.name(Action::Pit);
@@ -777,6 +808,11 @@ impl App {
         if let Some(best) = self.game.fresh_best() {
             self.record |= self.profile.lap(&self.game.track.id, best);
             self.keep_profile();
+        }
+        if let Some(reference) = self.game.fresh_reference() {
+            if let Err(error) = self.store.save(&trace_file(&self.game.track.id), &reference) {
+                eprintln!("{error}");
+            }
         }
         if let Some(outcome) = self.game.outcome() {
             let ranked = self.menu.mode() == Mode::Ranked;
@@ -896,10 +932,10 @@ impl App {
         }
         let ranked = self.menu.mode() == Mode::Ranked;
         match command {
-            Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if ranked => self.say("NOT IN A RANKED RACE"),
-            Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if self.lesson.is_some() => self.say("NOT DURING A LESSON"),
+            Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if ranked => self.say("경쟁전에서는 쓸 수 없습니다"),
+            Command::NextTrack | Command::NewRace | Command::Easier | Command::Harder if self.lesson.is_some() => self.say("연습 중에는 쓸 수 없습니다"),
             Command::NextTrack | Command::NewRace if self.is_racing() && !self.confirm.agrees(command, self.waited) => {
-                self.say(if command == Command::NewRace { "PRESS AGAIN TO DROP THIS RACE AND START OVER" } else { "PRESS AGAIN TO DROP THIS RACE AND CHANGE TRACK" });
+                self.say(if command == Command::NewRace { "한 번 더 누르면 이 레이스를 버리고 새로 시작합니다" } else { "한 번 더 누르면 이 레이스를 버리고 서킷을 바꿉니다" });
             }
             Command::Press(Press::Accept) if self.devices.prompt().is_none() => self.go_on(),
             Command::Press(_) => {}
@@ -912,12 +948,13 @@ impl App {
                 self.menu.settings.time = self.time.next().name;
                 self.light();
             }
-            Command::NextTrack => match Track::named(Course::after(&self.game.track.id)) {
+            Command::NextTrack => match Track::named(self.following()) {
                 Ok(track) => {
                     self.launch.view = self.game.view;
                     self.launch.start = None;
                     self.menu.settings.circuit = track.id.clone();
                     self.game = self.launch.game(track, &self.raced(), self.menu.mode());
+                    self.recall();
                     self.forget();
                     self.say(&self.game.track.name.to_uppercase());
                     self.load();
@@ -960,12 +997,17 @@ impl App {
         }
     }
 
+    fn following(&self) -> &'static str {
+        let next = Course::after(&self.game.track.id);
+        if self.profile.withholds(next) { Course::after(next) } else { next }
+    }
+
     fn change_level(&mut self, by: f32) {
         let level = (self.game.level + by).clamp(0.0, HARDEST);
         self.game.set_level(level);
         (self.menu.settings.level, self.kept.level) = (level, level);
         self.keep();
-        self.say(&format!("AI LEVEL {level:.0} / {HARDEST:.0}"));
+        self.say(&format!("AI 난이도 {level:.0} / {HARDEST:.0}"));
     }
 
     fn report(&self) {
@@ -1001,7 +1043,7 @@ impl App {
     }
 
     fn rest(&mut self) {
-        if !self.menu.is_open() && self.renderer.is_some() && self.devices.prompt().is_none() && self.game.race.is_some() {
+        if !self.menu.is_open() && self.renderer.is_some() && self.devices.prompt().is_none() {
             self.pause();
         }
     }

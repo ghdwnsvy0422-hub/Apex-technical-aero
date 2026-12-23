@@ -349,7 +349,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             };
             let guide = game.guide();
             renderer.hud.display(&game.car, &game.timer);
-            renderer.hud.vertices.clear();
+            renderer.hud.clear();
             if options.hud && shown.is_none() {
                 let board = game.board();
                 let status = Status { board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit, seconds: game.time };
@@ -371,6 +371,12 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 refresh_reflections: pass == 0 && game.time == started,
                 glass: if staged || options.orbit.is_some() { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
             });
+        }
+        if !renderer.hud.captions.is_empty() {
+            let mut canvas = Canvas::new()?;
+            canvas.begin();
+            renderer.hud.caption(&mut canvas);
+            Overlay::new(renderer.device(), renderer.queue(), FORMAT)?.draw(&view, options.size, &mut canvas, false);
         }
         if let Some(Shown { menu, canvas, overlay, season, flow }) = shown.as_mut().filter(|_| options.hud) {
             canvas.begin();

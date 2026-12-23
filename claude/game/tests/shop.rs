@@ -141,3 +141,22 @@ fn goods_change_only_the_looks_of_the_players_car() {
         assert_ne!(dressed(&paint, 3, &dress), plain, "{}", goods.id);
     }
 }
+
+#[test]
+fn leaving_after_the_flag_still_pays_and_leaving_before_does_not() {
+    let mut profile = Profile::default();
+    profile.leave(&outcome(3), true);
+    let paid = profile.wallet.credits;
+    assert!(paid > 0);
+    profile.leave(&outcome(8), false);
+    assert_eq!((profile.wallet.credits, profile.races), (paid, 2));
+}
+
+#[test]
+fn the_drawn_circuit_cannot_be_practised() {
+    let mut profile = Profile::default();
+    let circuit = profile.matched(0.4);
+    assert!(profile.withholds(&circuit) && !profile.withholds("somewhere"));
+    profile.finish(&outcome(3), true);
+    assert!(!profile.withholds(&circuit));
+}

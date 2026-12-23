@@ -44,3 +44,56 @@ fn a_race_has_no_ghost() {
     game.advance(Default::default(), FRAME);
     assert!(game.views().iter().all(|view| !view.ghost) && game.views().len() == 4);
 }
+
+#[test]
+fn the_best_lap_is_kept_for_the_next_session_and_for_qualifying() {
+    let track = Track::aurora();
+    let mut game = Game::on(track.clone(), None);
+    game.autopilot = true;
+    while game.timer.best.is_none() {
+        game.advance(Default::default(), FRAME);
+    }
+    game.autopilot = false;
+    let kept = game.fresh_reference().expect("a new best lap");
+    assert!(game.fresh_reference().is_none());
+    let text = serde_json::to_string(&kept).unwrap();
+    let kept: apex::phantom::Reference = serde_json::from_str(&text).unwrap();
+    let mut next = Game::on(track.clone(), None);
+    next.recall(kept.clone());
+    next.begin(3, 40.0, 3, 1, true);
+    next.autopilot = true;
+    let mut ghosts = 0;
+    while next.timer.lap == 0 || next.timer.current < 20.0 {
+        next.advance(Default::default(), FRAME);
+        ghosts += next.views().iter().filter(|view| view.ghost).count();
+    }
+    assert!(next.timer.delta().is_some_and(|delta| delta.abs() < 3.0), "{:?}", next.timer.delta());
+    println!("{ghosts}");
+    assert!(next.timer.best.is_none() && next.timer.goal() == kept.marks.last().copied());
+    next.begin(3, 40.0, 3, 1, false);
+    assert!(next.timer.goal().is_some() && next.views().iter().all(|view| !view.ghost));
+    let mut other = Game::on(Track::named("monza").unwrap(), None);
+    other.recall(kept);
+    assert!(other.timer.goal().is_none());
+}
+
+#[test]
+fn a_recalled_ghost_drives_the_recorded_line() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.autopilot = true;
+    while game.timer.best.is_none() {
+        game.advance(Default::default(), FRAME);
+    }
+    game.autopilot = false;
+    let kept = game.fresh_reference().unwrap();
+    for _ in 0..60 * 12 {
+        game.advance(Default::default(), FRAME);
+    }
+    let own = game.views()[1];
+    game.recall(kept);
+    let recalled = game.views()[1];
+    assert!(recalled.ghost && place(&own).distance(place(&recalled)) < 0.05);
+    for (a, b) in own.wheels.iter().zip(&recalled.wheels) {
+        assert!(a.transform_point3(Vec3::ZERO).distance(b.transform_point3(Vec3::ZERO)) < 0.2);
+    }
+}

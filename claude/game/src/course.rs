@@ -154,6 +154,8 @@ pub struct Surroundings {
     pub forest: f32,
     pub firs: Option<f32>,
     #[serde(default)]
+    pub neon: bool,
+    #[serde(default)]
     pub stands: Vec<Stand>,
     #[serde(default)]
     pub screens: Vec<BigScreen>,

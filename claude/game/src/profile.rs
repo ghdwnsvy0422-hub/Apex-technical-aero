@@ -184,6 +184,18 @@ impl Profile {
         self.count(outcome, ranked)
     }
 
+    pub fn withholds(&self, circuit: &str) -> bool {
+        self.drawn.as_deref() == Some(circuit)
+    }
+
+    pub fn leave(&mut self, outcome: &Outcome, done: bool) {
+        if done {
+            self.finish(outcome, true);
+        } else {
+            self.forfeit(outcome);
+        }
+    }
+
     pub fn forfeit(&mut self, outcome: &Outcome) {
         self.count(outcome, true);
     }

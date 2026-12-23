@@ -83,6 +83,16 @@ pub struct Binding {
     pub brake: Range,
     pub view: Option<Source>,
     pub reset: Option<Source>,
+    #[serde(default)]
+    pub boost: Option<Source>,
+    #[serde(default)]
+    pub pit: Option<Source>,
+    #[serde(default)]
+    pub pause: Option<Source>,
+    #[serde(default)]
+    pub up: Option<Source>,
+    #[serde(default)]
+    pub down: Option<Source>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -124,17 +134,23 @@ pub struct Devices {
     binding: Option<Binding>,
     setup: Option<Setup>,
     fresh: bool,
+    pub reach: f32,
 }
 
-const STEPS: [&str; 8] = [
-    "TURN THE WHEEL A QUARTER TURN LEFT AND HOLD",
-    "CENTRE THE WHEEL",
-    "PRESS THE THROTTLE FULLY AND HOLD",
-    "RELEASE THE THROTTLE",
-    "PRESS THE BRAKE FULLY AND HOLD",
-    "RELEASE THE BRAKE",
-    "PRESS A BUTTON FOR CHANGING THE VIEW",
-    "PRESS A BUTTON FOR RESETTING THE CAR",
+const STEPS: [&str; 13] = [
+    "휠을 왼쪽으로 90도 돌린 채 기다리세요",
+    "휠을 가운데로 되돌리세요",
+    "가속 페달을 끝까지 밟은 채 기다리세요",
+    "가속 페달에서 발을 떼세요",
+    "브레이크 페달을 끝까지 밟은 채 기다리세요",
+    "브레이크 페달에서 발을 떼세요",
+    "시점을 바꿀 버튼을 누르세요",
+    "차를 되돌릴 버튼을 누르세요",
+    "부스트로 쓸 버튼을 누르세요",
+    "피트를 부를 버튼을 누르세요",
+    "메뉴를 열 버튼을 누르세요",
+    "기어를 올릴 버튼을 누르세요",
+    "기어를 내릴 버튼을 누르세요",
 ];
 const FIRST_BUTTON: usize = 6;
 
@@ -233,7 +249,7 @@ impl Setup {
 
 impl Devices {
     pub fn new(binding: Option<Binding>) -> Devices {
-        Devices { connected: BTreeMap::new(), binding: binding.filter(Binding::usable), setup: None, fresh: false }
+        Devices { connected: BTreeMap::new(), binding: binding.filter(Binding::usable), setup: None, fresh: false, reach: 1.0 }
     }
 
     pub fn finished(&mut self) -> Option<Binding> {
@@ -285,10 +301,19 @@ impl Devices {
             return None;
         }
         if let Some(binding) = self.binding.as_ref().filter(|binding| binding.uses(&found.key)) {
-            if binding.view.as_ref() == Some(&source) {
-                return Some(Command::NextView);
-            } else if binding.reset.as_ref() == Some(&source) {
-                return Some(Command::Reset);
+            let chosen = [
+                (&binding.view, Command::NextView),
+                (&binding.reset, Command::Reset),
+                (&binding.pit, Command::Pit),
+                (&binding.pause, Command::Pause),
+                (&binding.up, Command::ShiftUp),
+                (&binding.down, Command::ShiftDown),
+            ];
+            if let Some((_, command)) = chosen.into_iter().find(|(known, _)| known.as_ref() == Some(&source)) {
+                return Some(command);
+            } else if binding.boost.as_ref() == Some(&source) {
+                found.boost = Some(code);
+                return None;
             } else if matches!(part, Part::View | Part::Reset) {
                 return None;
             }
@@ -347,7 +372,8 @@ impl Devices {
         let Some(setup) = self.setup.take_if(|setup| setup.step >= STEPS.len()) else { return };
         let [left, throttle, brake] = <[Range; 3]>::try_from(setup.ranges).expect("three ranges");
         let mut buttons = setup.buttons.into_iter();
-        let binding = Binding { left, throttle, brake, view: buttons.next().flatten(), reset: buttons.next().flatten() };
+        let [view, reset, boost, pit, pause, up, down] = std::array::from_fn(|_| buttons.next().flatten());
+        let binding = Binding { left, throttle, brake, view, reset, boost, pit, pause, up, down };
         self.fresh = true;
         self.binding = Some(binding);
     }
@@ -367,9 +393,9 @@ impl Devices {
                 result = Some(Controls {
                     throttle: binding.throttle.pedal(read(&binding.throttle)),
                     brake: binding.brake.pedal(read(&binding.brake)),
-                    steer: (-QUARTER_TURN * binding.left.share(read(&binding.left))).clamp(-1.0, 1.0),
+                    steer: (-QUARTER_TURN * self.reach * binding.left.share(read(&binding.left))).clamp(-1.0, 1.0),
                     device: if wheel { Device::Wheel } else { Device::Stick },
-                    boost: false,
+                    boost: self.connected.values().any(|c| binding.uses(&c.key) && c.boost.is_some()),
                 });
             }
         }

@@ -5,6 +5,7 @@ use apex::rival::{Ladder, Rival};
 use apex::rules::{Verdict, PENALTY, WARNINGS};
 use apex::sim::{collide, Car, Controls, Device, TICK, WHEEL_RADIUS};
 use apex::track::Track;
+use apex::tyres::Compound;
 use std::sync::Arc;
 
 fn rolling(track: &Track, s: f32, d: f32, speed: f32) -> Car {
@@ -383,14 +384,28 @@ fn a_stopped_car_ahead_brings_out_a_yellow_flag_and_a_lapping_car_a_blue_one() {
     };
     let mut race = green(&track, 3, Some(0), 5);
     race.clock += 30.0;
+    let watch = |race: &mut Race| {
+        for _ in 0..(1.4 / TICK) as usize {
+            let own = &race.racers[0].car;
+            let controls = apex::driver::autopilot(own, &track);
+            race.step(&track, controls);
+            race.racers[1].car.damage = Damage::default();
+        }
+        race.flag(&track)
+    };
     place(&mut race, 0, 1000.0, 60.0);
     place(&mut race, 1, 1600.0, 60.0);
     place(&mut race, 2, 800.0, 60.0);
-    assert_eq!(race.flag(&track), None);
-    place(&mut race, 1, 1200.0, 2.0);
-    assert_eq!(race.flag(&track), Some(Flag::Yellow));
+    assert_eq!(watch(&mut race), None);
+    place(&mut race, 0, 1000.0, 60.0);
+    place(&mut race, 1, 1300.0, 0.0);
+    race.racers[1].rival = None;
+    race.racers[1].car.controls = Controls { brake: 1.0, ..Default::default() };
+    assert_eq!(watch(&mut race), Some(Flag::Yellow));
+    place(&mut race, 0, 1000.0, 60.0);
     place(&mut race, 1, 1600.0, 60.0);
     place(&mut race, 2, track.length + 950.0, 65.0);
+    race.step(&track, Controls { throttle: 1.0, ..Default::default() });
     assert_eq!(race.flag(&track), Some(Flag::Blue));
     race.racers[0].finish = Some(400.0);
     assert_eq!(race.flag(&track), None);
@@ -419,4 +434,107 @@ fn an_expert_who_moves_before_the_lights_go_out_is_penalised() {
     let held = run(false, 1.0);
     assert_eq!(held.0, 0.0);
     assert!(held.2 > 9000.0 && run(false, 0.0).2 < 4500.0, "{held:?}");
+}
+
+#[test]
+fn a_slow_hairpin_is_not_a_yellow_flag() {
+    use apex::race::Flag;
+    let track = Track::named("monaco").unwrap();
+    let mut race = Race::new(&track, 8, Some(7), 60.0, 2, 4);
+    let mut shown = 0.0;
+    while race.clock < 130.0 {
+        let controls = apex::driver::autopilot(&race.racers[7].car, &track);
+        race.step(&track, controls);
+        let stuck = race.racers.iter().any(|racer| racer.rescues > 0);
+        shown += if race.flag(&track) == Some(Flag::Yellow) && !stuck { TICK } else { 0.0 };
+    }
+    assert!(shown < 1.0, "{shown} s of yellow flags");
+}
+
+#[test]
+fn passing_under_a_yellow_flag_is_penalised() {
+    let track = Track::named("monza").unwrap();
+    let run = |hazard: bool| {
+        let mut race = green(&track, 3, Some(0), 5);
+        race.clock += 30.0;
+        let mut put = |k: usize, s: f32, d: f32, speed: f32| {
+            race.racers[k].put(&track, s, d);
+            (race.racers[k].s, race.racers[k].d, race.racers[k].distance) = (s, d, s);
+            race.racers[k].car.roll(speed);
+            race.racers[k].ghost = 0.0;
+        };
+        put(0, 300.0, -3.0, 62.0);
+        put(1, 365.0, 3.0, 45.0);
+        put(2, if hazard { 760.0 } else { 3000.0 }, 5.5, 0.0);
+        race.racers[1].rival = None;
+        race.racers[2].rival = None;
+        for step in 0..(6.5 / TICK) as usize {
+            race.racers[0].put(&track, 300.0 + 62.0 * TICK * step as f32, -3.0);
+            race.racers[0].car.roll(62.0);
+            race.racers[1].put(&track, 365.0 + 45.0 * TICK * step as f32, 3.0);
+            race.racers[1].car.roll(45.0);
+            race.racers[2].car.roll(0.0);
+            race.step(&track, Controls::default());
+        }
+        assert!(race.racers[0].distance > race.racers[1].distance, "no pass");
+        (race.racers[0].conduct.penalty, race.racers[0].conduct.last.map(|(verdict, _)| verdict))
+    };
+    assert_eq!(run(false), (0.0, None));
+    assert_eq!(run(true), (PENALTY, Some(Verdict::PassedUnderYellow)));
+}
+
+#[test]
+fn a_jumped_start_gains_nothing_and_the_brake_allows_revving() {
+    let track = Track::named("monza").unwrap();
+    let run = |brake: f32| {
+        let mut race = Race::new(&track, 2, Some(0), 60.0, 3, 3);
+        (race.racers[0].car.aided, race.racers[0].car.manual) = (false, true);
+        let place = race.racers[0].car.position;
+        let mut revs = 0.0f32;
+        while race.phase() == Phase::Grid {
+            race.step(&track, Controls { throttle: 1.0, brake, ..Default::default() });
+            revs = revs.max(race.racers[0].car.rpm);
+        }
+        (race.racers[0].car.position.distance(place), race.racers[0].conduct.penalty, revs)
+    };
+    let (moved, penalty, _) = run(0.0);
+    assert!(moved < 3.0 && penalty == PENALTY, "{moved} m for {penalty} s");
+    let (moved, penalty, revs) = run(1.0);
+    assert!(moved < 0.2 && penalty == 0.0 && revs > 9000.0, "{moved} m, {penalty} s, {revs} rpm");
+}
+
+#[test]
+fn a_race_with_stops_asks_for_two_compounds() {
+    let mut picks = [0; 3];
+    for circuit in ["monza", "monaco", "silverstone", "suzuka"] {
+        let track = Track::named(circuit).unwrap();
+        for seed in 0..3 {
+            let race = Race::new(&track, 8, None, 60.0, 5, seed);
+            assert!(race.needs_two_compounds());
+            for racer in &race.racers {
+                let start = racer.car.tyres.compound;
+                assert!(racer.plan.len() == 1 && racer.plan[0].1 != start, "{start:?} {:?}", racer.plan);
+                picks[start.index()] += 1;
+                picks[racer.plan[0].1.index()] += 1;
+            }
+        }
+        assert!(!Race::new(&track, 2, None, 60.0, 3, 1).needs_two_compounds());
+        assert!(apex::pits::loss(&track, &Race::new(&track, 1, None, 60.0, 5, 1).ladder) < apex::rules::ONE_COMPOUND);
+    }
+    println!("{picks:?}");
+    assert!(picks.iter().all(|count| *count > 15), "{picks:?}");
+    let track = Track::named("spielberg").unwrap();
+    let end = |used: Vec<Compound>| {
+        let mut race = green(&track, 1, Some(0), 5);
+        race.racers[0].put(&track, track.length - 20.0, 0.0);
+        (race.racers[0].s, race.racers[0].distance) = (track.length - 20.0, track.length * 5.0 - 20.0);
+        race.racers[0].car.roll(60.0);
+        race.racers[0].used = used;
+        while race.racers[0].finish.is_none() {
+            race.step(&track, Controls::default());
+        }
+        race.racers[0].conduct.penalty
+    };
+    assert_eq!(end(vec![Compound::Soft, Compound::Soft]), apex::rules::ONE_COMPOUND);
+    assert_eq!(end(vec![Compound::Soft, Compound::Medium]), 0.0);
 }
