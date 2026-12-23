@@ -222,7 +222,7 @@ fn a_distant_crowd_is_drawn_plainly_and_does_not_vanish() {
         world.props.iter().filter(|c| (c.from..c.reach).contains(&away(c))).map(|c| c.indices.len() / 3).sum()
     };
     let most = (0..track.length as usize / 40).map(|k| drawn(track.at(k as f32 * 40.0).pos)).max().unwrap();
-    assert!(most < 2_900_000, "{most}");
+    assert!(most < 3_200_000, "{most}");
 }
 
 #[test]

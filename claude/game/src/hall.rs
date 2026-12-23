@@ -137,7 +137,7 @@ pub fn build(track: &Track) -> (Chunk<crate::mesh::Vertex>, Vec<Lamp>) {
         .into_iter()
         .map(|(x, z)| {
             let target = b(x * 0.25, 0.0, z * 0.25);
-            Lamp::new(frame.at(b(x, h - 0.3, z)), frame.at(target), 40.0, Vec3::new(1.0, 0.985, 0.96), 3.4).always()
+            Lamp::new(frame.at(b(x, h - 0.3, z)), frame.at(target), 40.0, Vec3::new(1.0, 0.985, 0.96), 4.6).always()
         })
         .collect();
     (part(&mesh, f32::MAX, |_| true), lamps)

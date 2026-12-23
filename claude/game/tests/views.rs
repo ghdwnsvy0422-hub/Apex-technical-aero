@@ -1,4 +1,4 @@
-use apex::broadcast::sees;
+use apex::broadcast::{post, segment, sees};
 use apex::game::{Game, View};
 use apex::track::Track;
 use glam::Vec3;
@@ -56,5 +56,29 @@ fn no_view_shakes_hides_the_car_or_leaves_the_circuit() {
             assert!(look.jolt < 0.03 && look.turn < if view == View::Trackside { 3.0 } else { 0.35 }, "{name} {view:?} {look:?}");
             assert!(look.hidden < 0.06, "{name} {view:?} {look:?}");
         }
+    }
+}
+
+#[test]
+fn every_television_camera_sees_the_wheels_of_the_cars() {
+    for name in ["spa", "silverstone", "spielberg", "suzuka", "austin", "monaco", "zandvoort", "budapest"] {
+        let track = Track::named(name).unwrap();
+        let posts = segment(&track, track.length - 50.0) + 1;
+        let (mut seen, mut asked, mut worst) = (0, 0, (0, 0));
+        for k in 0..posts {
+            let eye = post(&track, k);
+            let mut lost = 0;
+            for step in 0..34 {
+                let sample = track.at(k as f32 * 170.0 - 40.0 + step as f32 * 5.0);
+                let there = sample.pos + sample.right * sample.line + Vec3::Y * 0.25;
+                let clear = sees(&track, eye, there);
+                lost += !clear as usize;
+                seen += clear as usize;
+                asked += 1;
+            }
+            worst = worst.max((lost, k));
+        }
+        println!("{name} {:.3} worst {worst:?}", seen as f32 / asked as f32);
+        assert!(seen as f32 > asked as f32 * 0.96 && worst.0 < 8, "{name} {seen} of {asked}, worst {worst:?}");
     }
 }

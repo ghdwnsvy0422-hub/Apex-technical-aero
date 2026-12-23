@@ -7,6 +7,7 @@ use std::path::Path;
 const SMALL: f32 = 0.02;
 const FINER: f32 = 0.3;
 const LINES: f32 = 1080.0;
+const USUAL: f32 = 74.0 * std::f32::consts::PI / 180.0;
 
 pub struct Level {
     pub cell: f32,
@@ -18,6 +19,10 @@ pub const LEVELS: [Level; 2] = [Level { cell: 0.022, pixels: 1.35 }, Level { cel
 pub fn choose(distance: f32, fov: f32) -> usize {
     let pixel = 2.0 * distance * (fov * 0.5).tan() / LINES;
     LEVELS.iter().take_while(|level| pixel * level.pixels >= level.cell).count()
+}
+
+pub fn apparent(distance: f32, fov: f32) -> f32 {
+    distance * ((fov * 0.5).tan() / (USUAL * 0.5).tan()).min(1.0)
 }
 
 pub fn name(shape: &Shape, cell: f32) -> String {

@@ -128,7 +128,7 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   let stretch = hash21(vec2f(floor(uv.y / 260.0), 4.0));
   let old = clamp(step(0.55, stretch) * 0.45 + (1.0 - is_road), 0.0, 1.0);
   let base_layer = select(0, 4, old > 0.5);
-  let stone = untiled(uv * 0.5, base_layer, 0.21);
+  let stone = untiled(uv * 1.35, base_layer, 0.08);
   let grain = grey(stone.colour.rgb) / max(grey(mean_colour(base_layer)), 1e-3);
   let macro_uv = uv / 30.0;
   let wide = grey(textureSample(surface_colour, tiled, macro_uv, 6).rgb) / grey(mean_colour(6));
@@ -141,9 +141,9 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   var base = mix(0.060, 0.098, old) * mix(0.90, 1.10, lane_tone) * fix.shade;
   base *= mix(1.0, wide, 0.85) * mix(1.0, middle, 0.55);
   base *= mix(0.86, 1.14, layered_noise(vec2f(uv.x * 0.6, uv.y * 0.09)));
-  var colour = vec3f(1.0, 0.978, 0.945) * base * clamp(mix(1.0, grain, 0.50 * near + 0.03), 0.45, 1.42);
+  var colour = vec3f(1.0, 0.978, 0.945) * base * clamp(mix(1.0, grain, 0.22 * near + 0.02), 0.55, 1.32);
   var rough = mix(0.78, 0.93, stone.colour.a);
-  var relief = 1.1;
+  var relief = 0.62;
 
   let lateral = abs(fract((uv.x + frame.blob.x) / 3.75 + 0.5) - 0.5) * 3.75 + (noise(vec2f(uv.y * 0.7, paver)) - 0.5) * 0.03;
   let joint = abs(fract(uv.y / 260.0 + 0.5) - 0.5) * 260.0;

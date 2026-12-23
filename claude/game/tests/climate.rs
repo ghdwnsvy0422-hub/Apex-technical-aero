@@ -46,3 +46,17 @@ fn a_desert_has_palms_and_scrub_instead_of_a_forest() {
         assert!(found.d.abs() < lusail.at(found.s).barrier[side] + 0.5);
     }
 }
+
+#[test]
+fn spa_runs_through_a_forest_of_firs_and_open_circuits_do_not() {
+    let along = |id: &str| {
+        let track = Track::named(id).unwrap();
+        let world = World::build(&track);
+        let near: Vec<f32> = world.trees.iter().flat_map(|p| &p.plants).filter(|p| p.kind < 6.0).filter(|p| track.terrain_height(p.pos[0], p.pos[2]).1 < 140.0).map(|p| p.kind).collect();
+        let firs = near.iter().filter(|kind| **kind < 3.0).count() as f32 / near.len() as f32;
+        (near.len() as f32 / track.length * 1000.0, firs)
+    };
+    let ([spa, firs], [silverstone, _]) = (<[f32; 2]>::from(along("spa")), <[f32; 2]>::from(along("silverstone")));
+    assert!(spa > 900.0 && firs > 0.55, "{spa} per km, {firs}");
+    assert!(silverstone < 500.0, "{silverstone} per km");
+}

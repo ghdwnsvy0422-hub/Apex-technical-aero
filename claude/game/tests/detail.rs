@@ -1,4 +1,4 @@
-use apex::detail::{choose, levels, thinned, LEVELS};
+use apex::detail::{apparent, choose, levels, thinned, LEVELS};
 use apex::menu::QUALITIES;
 use apex::mesh::{Bounds, Mesh, Vertex};
 use apex::render::Quality;
@@ -130,4 +130,12 @@ fn a_lower_quality_turns_to_simpler_cars_sooner() {
     let steps = QUALITIES.map(first);
     println!("{steps:?}");
     assert!(steps[0] < steps[1] && steps[1] < steps[2] && steps[2] <= steps[3], "{steps:?}");
+}
+
+#[test]
+fn a_long_lens_brings_the_far_crowd_near() {
+    let wide = 74f32.to_radians();
+    assert!((apparent(100.0, wide) - 100.0).abs() < 0.5);
+    assert!(apparent(100.0, 15f32.to_radians()) < 20.0);
+    assert_eq!(apparent(100.0, 100f32.to_radians()), 100.0);
 }

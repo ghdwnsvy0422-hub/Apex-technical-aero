@@ -13,7 +13,7 @@ use std::f32::consts::FRAC_PI_2;
 
 const GROUND_FLOOR: f32 = 4.6;
 const STOREY: f32 = 3.7;
-pub const CROWD_PLAIN: f32 = 50.0;
+pub const CROWD_PLAIN: f32 = 42.0;
 pub const CROWD_REACH: f32 = 1100.0;
 const DROPPED: f32 = 1.2;
 const PARKED: f32 = 39.0;
@@ -609,32 +609,57 @@ impl Props<'_> {
         let tones: Vec<f32> = (0..5).map(|_| self.random.next()).collect();
         let mesh = self.bucket(s);
         let row = team.unwrap_or(0) as f32;
-        mesh.block(stand, b(-0.5, 0.0, -2.4), b(1.1, 0.35, 2.4), m::DARK);
-        mesh.block(stand, b(-0.55, 0.35, -2.4), b(-0.35, 1.45, 2.4), m::DARK);
-        mesh.block(stand, b(-0.35, 1.05, -2.2), b(0.10, 1.12, 2.2), m::STEEL);
+        let coloured = |mesh: &mut Mesh, low: Vec3, high: Vec3, ground: Ground| match team {
+            Some(_) => mesh.slab(stand, low, high, ground, row),
+            None => mesh.block(stand, low, high, m::CLADDING),
+        };
+        let sign = |mesh: &mut Mesh, corners: [Vec3; 4], share: f32| match team {
+            Some(_) => mesh.emblem(corners.map(|c| stand.at(c)), Ground::Wall, row, share),
+            None => mesh.panel(corners.map(|c| stand.at(c)), m::DARK),
+        };
+        mesh.block(stand, b(-0.5, 0.0, -2.45), b(1.15, 0.10, 2.45), m::DARK);
+        coloured(mesh, b(-0.46, 0.10, -2.40), b(1.10, 0.34, 2.40), Ground::Wall);
+        mesh.block(stand, b(-0.48, 0.34, -2.42), b(1.12, 0.37, 2.42), m::STEEL);
+        coloured(mesh, b(-0.56, 0.37, -2.40), b(-0.40, 1.92, 2.40), Ground::Dark);
+        coloured(mesh, b(-0.585, 1.88, -2.44), b(-0.36, 1.96, 2.44), Ground::Trim);
+        sign(mesh, [b(-0.567, 1.22, 2.36), b(-0.567, 1.22, -2.36), b(-0.567, 1.84, -2.36), b(-0.567, 1.84, 2.36)], 0.80);
+        mesh.block(stand, b(-0.40, 1.05, -2.30), b(0.14, 1.09, 2.30), m::DARK);
+        mesh.block(stand, b(0.10, 1.03, -2.31), b(0.17, 1.10, 2.31), m::STEEL);
+        let screen = |mesh: &mut Mesh, x: f32, y: [f32; 2], z: f32, half: f32, lean: f32, shown: usize| {
+            mesh.block(stand, b(x - 0.035, y[0], z - half), b(x - 0.012, y[1], z + half), m::DARK);
+            let first = mesh.vertices.len();
+            mesh.panel([b(x, y[0] + 0.02, z - half + 0.02), b(x, y[0] + 0.02, z + half - 0.02), b(x + lean, y[1] - 0.02, z + half - 0.02), b(x + lean, y[1] - 0.02, z - half + 0.02)].map(|c| stand.at(c)), m::SCREEN);
+            mesh.vertices[first..].iter_mut().for_each(|vertex| vertex.uv[0] += 8.0 * (shown % 4 + 4) as f32);
+        };
         for k in 0..5 {
             let z = -1.95 + k as f32 * 0.96;
-            mesh.block(stand, b(-0.36, 1.30, z - 0.42), b(-0.30, 1.82, z + 0.42), m::DARK);
-            mesh.panel([b(-0.283, 1.33, z + 0.40), b(-0.283, 1.33, z - 0.40), b(-0.283, 1.79, z - 0.40), b(-0.283, 1.79, z + 0.40)].map(|c| stand.at(c)), m::SCREEN);
-            mesh.rod(stand.at(b(0.55, 0.35, z)), stand.at(b(0.55, 1.02, z)), 0.03, 6, m::STEEL);
-            mesh.block(stand, b(0.38, 1.02, z - 0.17), b(0.72, 1.08, z + 0.17), m::DARK);
+            screen(mesh, -0.33, [1.30, 1.78], z, 0.43, 0.0, k);
+            screen(mesh, -0.08, [2.26, 2.62], z, 0.36, 0.04, k * 3 + 1);
+            mesh.block(stand, b(-0.22, 1.09, z - 0.20), b(-0.05, 1.105, z + 0.20), m::STEEL);
+            mesh.drum(stand.at(b(0.02, 1.09, z + 0.33)), stand.at(b(0.02, 1.28, z + 0.33)), 0.032, 8, m::WHITE);
+            mesh.drum(stand.at(b(0.55, 0.37, z)), stand.at(b(0.55, 0.40, z)), 0.20, 12, m::STEEL);
+            mesh.rod(stand.at(b(0.55, 0.40, z)), stand.at(b(0.55, 1.01, z)), 0.028, 6, m::STEEL);
+            mesh.drum(stand.at(b(0.55, 1.01, z)), stand.at(b(0.55, 1.08, z)), 0.19, 12, m::DARK);
         }
+        mesh.rod(stand.at(b(0.30, 0.66, -2.3)), stand.at(b(0.30, 0.66, 2.3)), 0.02, 6, m::STEEL);
         for (k, tone) in tones.into_iter().enumerate() {
             let seat = Frame { origin: stand.at(b(0.52, 1.08, -1.95 + k as f32 * 0.96)), ..stand };
             let who = if team.is_some() { Who::crew(tone * 0.69, row) } else { Who::public(tone, tone) };
             figure(mesh, seat, &who, &Pose::driving_desk());
         }
-        mesh.block(stand, b(-0.8, 2.75, -2.7), b(1.4, 2.95, 2.7), m::WHITE);
-        let banner = [b(1.42, 2.45, -2.7), b(1.42, 2.45, 2.7), b(1.42, 2.95, 2.7), b(1.42, 2.95, -2.7)].map(|c| stand.at(c));
-        match team {
-            Some(_) => mesh.emblem(banner, Ground::Wall, row, 0.90),
-            None => mesh.panel(banner, m::DARK),
-        }
+        coloured(mesh, b(-0.85, 2.74, -2.75), b(1.45, 2.98, 2.75), Ground::Wall);
+        coloured(mesh, b(-0.88, 2.70, -2.78), b(1.48, 2.74, 2.78), Ground::Trim);
+        mesh.block(stand, b(-0.80, 2.67, -2.70), b(1.40, 2.70, 2.70), m::WHITE);
+        sign(mesh, [b(1.457, 2.75, -2.7), b(1.457, 2.75, 2.7), b(1.457, 2.97, 2.7), b(1.457, 2.97, -2.7)], 0.86);
+        sign(mesh, [b(-0.857, 2.75, 2.7), b(-0.857, 2.75, -2.7), b(-0.857, 2.97, -2.7), b(-0.857, 2.97, 2.7)], 0.86);
         for z in [-2.55, 2.55] {
-            mesh.rod(stand.at(b(-0.5, 0.0, z)), stand.at(b(-0.5, 2.75, z)), 0.04, 6, m::DARK);
-            mesh.rod(stand.at(b(1.0, 0.0, z)), stand.at(b(1.0, 2.75, z)), 0.04, 6, m::DARK);
+            mesh.rod(stand.at(b(-0.5, 0.0, z)), stand.at(b(-0.5, 2.70, z)), 0.045, 8, m::STEEL);
+            mesh.rod(stand.at(b(1.0, 0.0, z)), stand.at(b(1.0, 2.70, z)), 0.045, 8, m::STEEL);
         }
-        mesh.rod(stand.at(b(0.2, 2.95, 2.0)), stand.at(b(0.2, 5.6, 2.0)), 0.03, 6, m::STEEL);
+        for (z, tall) in [(2.0, 5.6), (1.6, 4.4), (-1.9, 3.9)] {
+            mesh.rod(stand.at(b(0.2, 2.98, z)), stand.at(b(0.2, tall, z)), 0.02, 6, m::STEEL);
+        }
+        mesh.drum(stand.at(b(0.5, 2.98, -1.2)), stand.at(b(0.5, 3.12, -1.2)), 0.22, 12, m::WHITE);
     }
 
     fn lorry(&mut self, frame: Frame, s: f32, team: usize) {
@@ -964,7 +989,7 @@ impl Props<'_> {
                     mesh.rod(frame.at(b(x, 1.0, z)), frame.at(b(x, 3.1, z)), 0.035, 6, m::STEEL);
                 }
                 mesh.block(frame, b(0.5, 3.1, -1.4), b(3.1, 3.22, 1.4), m::RED);
-                bystander(mesh, turned(frame, b(1.35, 1.0, 0.1), 0.2), Vec2::new(0.07, 0.5), 0.3);
+                bystander(mesh, turned(frame, b(1.35, 1.0, 0.1), 0.2), Vec2::new(0.07, 0.5), [0.053, 0.419, 0.60, 0.723][(s / 160.0) as usize % 4]);
                 mesh.rod(frame.at(b(4.2, -0.5, 0.0)), frame.at(b(4.2, 13.0, 0.0)), 0.13, 8, m::STEEL);
                 mesh.block(frame, b(3.3, 12.8, -1.2), b(3.6, 13.6, 1.2), m::DARK);
                 mesh.block(frame, b(3.26, 12.9, -1.1), b(3.30, 13.5, 1.1), m::LAMP);

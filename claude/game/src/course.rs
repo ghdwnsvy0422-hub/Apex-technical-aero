@@ -151,6 +151,9 @@ pub struct Surroundings {
     #[serde(default)]
     pub watered: bool,
     #[serde(default)]
+    pub forest: f32,
+    pub firs: Option<f32>,
+    #[serde(default)]
     pub stands: Vec<Stand>,
     #[serde(default)]
     pub screens: Vec<BigScreen>,

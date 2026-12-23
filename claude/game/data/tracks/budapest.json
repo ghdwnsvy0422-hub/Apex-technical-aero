@@ -158,7 +158,7 @@
   "surroundings": {
     "kind": "countryside",
     "runoff": {"kerb": "red_white_green"},
-    "dry": 0.1,
+    "dry": 0.1, "forest": 0.2, "firs": 0.15,
     "stands": [
       {"at_m": 304, "length_m": 72, "gap_m": 6.0, "rows": 14, "side": "left"},
       {"at_m": 391, "length_m": 66, "gap_m": 6.0, "rows": 14, "side": "left"},

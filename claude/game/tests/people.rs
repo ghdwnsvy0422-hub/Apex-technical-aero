@@ -57,7 +57,9 @@ fn a_distant_person_is_as_tall_with_few_faces() {
     let mut mesh = Mesh::default();
     distant(&mut mesh, FRAME, &PUBLIC, false);
     let top = mesh.vertices.iter().map(|v| v.pos[1]).fold(0.0, f32::max);
-    assert!((1.70..1.86).contains(&top) && mesh.indices.len() / 3 < 30, "{top}");
+    assert!((1.70..1.86).contains(&top) && mesh.indices.len() / 3 < 60, "{top}");
+    let round = |part: usize| parts(&mesh, part).iter().map(|p| (p.z.atan2(p.x) * 100.0).round() as i32).collect::<std::collections::BTreeSet<_>>().len();
+    assert!(round(0) >= 7, "{}", round(0));
 }
 
 #[test]

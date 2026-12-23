@@ -211,7 +211,7 @@ fn lamp_strength(lamp: Lamp, toward: vec3f, distance: f32) -> vec3f {
   let near = distance / lamp.place.w;
   let window = max(1.0 - near * near * near * near, 0.0);
   let far = distance / 22.0;
-  return lamp.colour.rgb * max(frame.lens.w, lamp.aim.w) * beam * window * window / (1.0 + far * far);
+  return lamp.colour.rgb * mix(frame.lens.w, frame.forward.w, lamp.aim.w) * beam * window * window / (1.0 + far * far);
 }
 
 fn box_shade(p: vec3f, ray: vec3f, centre: vec3f, half_size: vec3f) -> f32 {
@@ -369,7 +369,7 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
     light += diffuse_colour * vec3f(1.10, 1.12, 0.50) * radiance * through * s.translucency * max(0.0, 0.62 - 0.45 * nl) * s.occlusion / PI;
   }
   let r = reflect(-v, n);
-  let around_light = select(sky_irradiance(n), vec3f(1.0, 0.99, 0.97) * (0.44 + 0.16 * n.y), room);
+  let around_light = select(sky_irradiance(n), vec3f(1.0, 0.99, 0.97) * (0.26 + 0.16 * n.y), room);
   let bounce = diffuse_colour * around_light / PI;
   let horizon = clamp(1.0 + 1.4 * dot(r, s.coat_normal), 0.0, 1.0);
   let specular_ao = clamp(pow(nv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);

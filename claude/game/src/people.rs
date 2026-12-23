@@ -549,13 +549,16 @@ fn head(mesh: &mut Mesh, frame: Frame, who: &Who, pose: &Pose, neck: Vec3, spine
 
 pub fn distant(mesh: &mut Mesh, frame: Frame, who: &Who, seated: bool) {
     let b = Vec3::new;
-    let mut blob = |centre: Vec3, radius: Vec3, columns: u32, part: Part| mesh.blob(frame, centre, radius, 2, columns, who.uv(part), m::PERSON);
-    let lift = if seated { -0.84 } else {
-        blob(b(0.0, 0.46, 0.0), b(0.11, 0.48, 0.19), 4, Part::Legs);
+    let mut blob = |centre: Vec3, radius: Vec3, rows: u32, columns: u32, part: Part| mesh.blob(frame, centre, radius, rows, columns, who.uv(part), m::PERSON);
+    let lift = if seated {
+        blob(b(-0.22, 0.09, 0.0), b(0.32, 0.12, 0.22), 2, 3, Part::Legs);
+        -0.84
+    } else {
+        blob(b(0.0, 0.46, 0.0), b(0.11, 0.48, 0.19), 2, 4, Part::Legs);
         0.0
     };
-    blob(b(-0.01, 1.18 + lift, 0.0), b(0.14, 0.36, 0.25), 4, Part::Shirt);
-    blob(b(-0.02, 1.645 + lift, 0.0), b(0.11, 0.14, 0.10), 3, if who.head == Head::Cap { Part::Accent } else { Part::Hair });
+    blob(b(-0.01, 1.18 + lift, 0.0), b(0.15, 0.36, 0.27), 2, 6, Part::Shirt);
+    blob(b(-0.02, 1.645 + lift, 0.0), b(0.11, 0.14, 0.10), 2, 4, if who.head == Head::Cap { Part::Accent } else { Part::Hair });
 }
 
 pub fn fan(mesh: &mut Mesh, frame: Frame, who: &Who, pose: f32) {

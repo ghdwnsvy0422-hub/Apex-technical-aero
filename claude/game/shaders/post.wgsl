@@ -230,11 +230,19 @@ fn shimmer(pixel: vec2i, uv: vec2f) -> vec2i {
   let own_depth = textureLoad(scene_depth, pixel, 0);
   let own = confusion(own_depth);
   let widest = 14.0 * f32(limit.y) / 1080.0;
-  let start = interleaved(in.clip.xy) * 6.28318;
+  var reach = own;
+  for (var i = 0; i < 12; i++) {
+    let angle = f32(i) * 2.399963;
+    let r = sqrt((f32(i) + 0.5) / 12.0) * widest;
+    let depth = textureLoad(scene_depth, clamp(pixel + vec2i(round(vec2f(cos(angle), sin(angle)) * r)), vec2i(0), limit), 0);
+    if (depth >= own_depth) { reach = max(reach, min(confusion(depth), widest)); }
+  }
+  if (reach < 0.75) { return vec4f(centre, 1.0); }
+  let start = interleaved(in.clip.xy) * 6.28318 / 7.0;
   var total = centre;
   var weight = 1.0;
-  for (var i = 0; i < 40; i++) {
-    let r = sqrt((f32(i) + 0.5) / 40.0) * widest;
+  for (var i = 0; i < 64; i++) {
+    let r = sqrt((f32(i) + 0.5) / 64.0) * max(reach, 1.5);
     let angle = start + f32(i) * 2.399963;
     let at = clamp(pixel + vec2i(round(vec2f(cos(angle), sin(angle)) * r)), vec2i(0), limit);
     let depth = textureLoad(scene_depth, at, 0);
@@ -382,7 +390,7 @@ fn ghosts(uv: vec2f) -> vec3f {
     colour *= 1.0 - 0.18 * smoothstep(0.25, 0.95, length(centred * vec2f(1.15, 1.0)) * 1.25);
   }
   var gain = post.look.y;
-  if (has(ADAPT)) { gain *= pow(clamp(GREY / exp2(textureLoad(earlier, vec2i(0), 0).r), 0.2, 5.0), 0.55); }
+  if (has(ADAPT) && post.focus.w <= 0.0) { gain *= pow(clamp(GREY / exp2(textureLoad(earlier, vec2i(0), 0).r), 0.2, 5.0), 0.55); }
   colour = film(colour * gain);
   colour = mix(vec3f(luminance(colour)), colour, post.grade.y);
   colour = max(mix(vec3f(0.18), colour, post.grade.x), vec3f(0.0));

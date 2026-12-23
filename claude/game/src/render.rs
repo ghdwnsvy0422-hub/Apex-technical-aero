@@ -46,7 +46,8 @@ const NEAR: f32 = 0.1;
 const MAX_NEAR_TREES: usize = 2048;
 const SHADED_CARS: usize = 4;
 const TOP_SPEED: f32 = 90.0;
-const INDOOR_EXPOSURE: f32 = 1.0;
+const INDOOR_EXPOSURE: f32 = 0.52;
+const USUAL_EXPOSURE: f32 = 0.95;
 const TALLEST: f32 = 28.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -311,6 +312,7 @@ pub struct Renderer {
     runoff: Vec4,
     hall: Vec4,
     pub share: f32,
+    lens: f32,
     pub probing: bool,
     probe: Option<Probe>,
     ao_pipeline: RenderPipeline,
@@ -1288,6 +1290,7 @@ impl Renderer {
             runoff: Vec4::new(track.surroundings.runoff.paved as u32 as f32, track.surroundings.runoff.coat as u32 as f32, track.surroundings.runoff.kerb as u32 as f32, 0.0),
             hall: hall::frame(track).origin.extend(track.surroundings.dry + if track.surroundings.watered { 4.0 } else { 0.0 }),
             share: 1.0,
+            lens: 1.0,
             probing: false,
             probe: Probe::new(&device, &queue),
             ao_pipeline: post("occlusion_fragment", ao_format),
@@ -1622,7 +1625,10 @@ impl Renderer {
     }
 
     fn draw_spans<'a>(&'a self, pass: &mut RenderPass<'a>, spans: &'a [Span], matrix: &Mat4, eye: Vec3, blended: bool) {
-        let near = |span: &Span| (span.from..self.quality.view_distance.min(span.reach)).contains(&eye.clamp(span.bounds.low, span.bounds.high).distance(eye));
+        let near = |span: &Span| {
+            let away = eye.clamp(span.bounds.low, span.bounds.high).distance(eye);
+            away < self.quality.view_distance && (span.from..span.reach).contains(&detail::apparent(away, self.lens))
+        };
         for span in spans.iter().filter(|span| near(span) && span.bounds.touches(matrix)) {
             let range = if blended { span.solid..span.count } else { 0..span.solid };
             if range.is_empty() {
@@ -1710,6 +1716,7 @@ impl Renderer {
         let forward = (camera.target - camera.eye).normalize();
         let project = Mat4::perspective_infinite_reverse_rh(camera.fov, aspect, NEAR);
         let still = project * Mat4::look_to_rh(camera.eye, forward, camera.up);
+        self.lens = camera.fov;
         if self.previous_view_proj == Mat4::ZERO {
             self.previous_view_proj = still;
         }
@@ -1726,6 +1733,9 @@ impl Renderer {
         }
         let car = scene.cars.first().map_or(camera.target, |car| car.body.transform_point3(Vec3::new(0.0, 0.45, -0.3)));
         let (cascades, texels) = self.cascades(&camera, aspect, car);
+        let indoors = camera.eye.y < hall::ROOF;
+        let exposure = if indoors { INDOOR_EXPOSURE } else { self.time.exposure };
+        let lit = if indoors { 1.0 } else { USUAL_EXPOSURE / self.time.exposure };
         let data = FrameData {
             view_proj,
             previous_view_proj: self.previous_view_proj,
@@ -1740,7 +1750,7 @@ impl Renderer {
             viewport: Vec4::new(width as f32, height as f32, self.quality.tree_distance, scene.cars.first().map_or(0.0, |car| car.team as f32)),
             options: Vec4::new(1.0, 1.0, scene.time, scene.start_lights),
             blob: Vec4::new(self.half_width, shade_count as f32, phase, self.grid_line),
-            forward: forward.extend(0.0),
+            forward: forward.extend(lit),
             marks: self.marks,
             lens: Vec4::new(nudge.x, nudge.y, self.shadow_depth(), self.time.lamps),
             shades,
@@ -1757,10 +1767,10 @@ impl Renderer {
             inverse_view_proj: view_proj.inverse(),
             view_proj: self.previous_view_proj,
             size: Vec4::new(width as f32, height as f32, nudge.x * 0.5, nudge.y * -0.5),
-            look: Vec4::new(scene.shutter, self.time.exposure * if camera.eye.y < hall::ROOF { INDOOR_EXPOSURE } else { 1.0 }, scene.time.fract(), scene.glass.flare),
+            look: Vec4::new(scene.shutter, exposure, scene.time.fract(), scene.glass.flare),
             extra: Vec4::new(height as f32 * 0.5 / (camera.fov * 0.5).tan(), 1.0 / (self.settled + 1) as f32, self.effects.bits() as f32, phase),
             grade: Vec4::new(self.time.contrast, self.time.saturation, self.time.shimmer, scene.time % 64.0),
-            focus: Vec4::new(scene.glass.distance, scene.glass.blur, 1.0 - (-(scene.time - self.clock).clamp(0.0, 0.1) * 2.2).exp(), 0.0),
+            focus: Vec4::new(scene.glass.distance, scene.glass.blur, 1.0 - (-(scene.time - self.clock).clamp(0.0, 0.1) * 2.2).exp(), indoors as u8 as f32),
         };
         self.queue.write_buffer(&self.post_buffer, 0, bytemuck::bytes_of(&post));
         let particles = &scene.particles[..scene.particles.len().min(MAX_PARTICLES as usize)];

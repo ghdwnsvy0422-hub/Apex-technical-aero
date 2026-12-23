@@ -3,10 +3,12 @@ use glam::Vec3;
 
 const SPACING: f32 = 170.0;
 const EARLY: f32 = 40.0;
-const PLACES: [f32; 5] = [70.0, 45.0, 95.0, 20.0, 120.0];
-const HEIGHTS: [f32; 2] = [1.9, 3.6];
+const PLACES: [f32; 9] = [70.0, 45.0, 95.0, 20.0, 120.0, 145.0, 0.0, 170.0, -25.0];
+const HEIGHTS: [f32; 4] = [1.9, 3.6, 6.0, 10.0];
+const WHEEL: f32 = 0.25;
+const BLADES: f32 = 0.12;
 const RAIL: f32 = 1.2;
-const STEPS: usize = 12;
+const STRIDE: f32 = 5.0;
 const LOOKS: usize = 14;
 const COMFORT: f32 = 7.0;
 
@@ -15,11 +17,12 @@ pub fn segment(track: &Track, s: f32) -> usize {
 }
 
 pub fn sees(track: &Track, eye: Vec3, target: Vec3) -> bool {
-    (1..STEPS).all(|step| {
-        let point = eye.lerp(target, step as f32 / STEPS as f32);
+    let steps = (eye.distance(target) / STRIDE).ceil() as usize;
+    (1..steps).all(|step| {
+        let point = eye.lerp(target, step as f32 / steps as f32);
         let (ground, _, _, at) = track.ground(point.x, point.z, None);
         let beyond = at.d.abs() > track.at(at.s).barrier[(at.d > 0.0) as usize];
-        point.y > ground && !(beyond && (track.street || point.y < ground + RAIL))
+        point.y > ground + BLADES && !(beyond && (track.street || point.y < ground + RAIL))
     })
 }
 
@@ -28,7 +31,7 @@ pub fn post(track: &Track, segment: usize) -> Vec3 {
     let cars: Vec<Vec3> = (0..LOOKS)
         .map(|k| {
             let sample = track.at(start + SPACING * (k as f32 + 0.5) / LOOKS as f32);
-            sample.pos + sample.right * sample.line + Vec3::Y * 0.6
+            sample.pos + sample.right * sample.line + Vec3::Y * WHEEL
         })
         .collect();
     let mut best = (f32::MAX, Vec3::ZERO);
@@ -44,7 +47,7 @@ pub fn post(track: &Track, segment: usize) -> Vec3 {
                 let eye = spot + Vec3::Y * height;
                 let near = cars.iter().map(|car| car.distance(eye)).fold(f32::MAX, f32::min);
                 let hidden = cars.iter().filter(|car| !sees(track, eye, **car)).count() as f32;
-                let cost = hidden * 2.0 + (COMFORT - near).max(0.0) + rank as f32 * 0.3 + (side != outside) as u8 as f32 * 0.5 + (height > 2.0) as u8 as f32 * 0.4;
+                let cost = hidden * 3.0 + (COMFORT - near).max(0.0) + rank as f32 * 0.3 + (side != outside) as u8 as f32 * 0.5 + (height - HEIGHTS[0]) * 0.25;
                 if cost < best.0 {
                     best = (cost, eye);
                 }

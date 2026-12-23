@@ -262,8 +262,16 @@ fn coat_sample(px: vec2f, side: f32, inked: f32, lying: f32, dx: vec2f, dy: vec2
   }
   let light = dot(plain.rgb, vec3f(0.3, 0.6, 0.1));
   let ground = mix(plain.rgb, finish.rgb * (0.86 + 0.28 * smoothstep(0.02, 0.45, light)), finish.w);
-  let mark = smoothstep(0.03, 0.12, distance(full.rgb, plain.rgb));
-  return vec4f(mix(ground, mix(ground, full.rgb, mark), inked), mix(plain.a, full.a, inked));
+  var most = 0.10;
+  for (var k = 0; k < 8; k++) {
+    let at = (px + vec2f(cos(f32(k) * 0.7854), sin(f32(k) * 0.7854)) * max(3.0, max(length(dx), length(dy)) * shrink * 1.5)) / COAT_SIZE;
+    let ink = textureSampleGrad(coats, clamped, at, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE).rgb;
+    let under = textureSampleGrad(grounds, clamped, at, layer, dx * shrink / COAT_SIZE, dy * shrink / COAT_SIZE).rgb;
+    most = max(most, distance(ink, under));
+  }
+  let mark = clamp(distance(full.rgb, plain.rgb) / most * 1.08, 0.0, 1.0);
+  let painted = max(full.rgb + (ground - plain.rgb) * (1.0 - mark), vec3f(0.0));
+  return vec4f(mix(ground, painted, inked), mix(plain.a, full.a, inked));
 }
 
 fn coat_strip(p: vec3f, box: vec4f, inner: f32, outer: f32, spin: f32, pw: f32) -> vec4f {
@@ -665,7 +673,7 @@ fn overall(s: ptr<function, Surface>, p: vec3f, n: vec3f, world: vec3f, pw: f32)
   let side = abs(p.x);
   var colour = paint_slot(6u).rgb * 0.85;
   colour = mix(colour, accent, band(side, 0.205, 0.222, pw));
-  let weave = woven(p, n, 0.0011);
+  let weave = woven(p, n, 0.0011) * (1.0 - smoothstep(0.00025, 0.0007, pw));
   let creased = layered_noise(vec2f(p.x * 14.0 + p.y * 9.0, p.z * 16.0 - p.y * 11.0));
   colour *= mix(0.72, 1.12, creased);
   (*s).roughness = 0.90;
@@ -1684,14 +1692,14 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo *= mix(0.72, 1.0, smoothstep(0.0, 0.16, abs(rib - 0.5) * 2.0));
     }
     case 43u: { s.albedo = vec3f(0.06, 0.004, 0.004); s.roughness = 0.2; s.coat = 0.8; s.emission = vec3f(24.0, 0.7, 0.3) * frame.options.w; }
-    case 44u: { s.albedo = vec3f(0.24, 0.25, 0.27); s.roughness = 0.7; s.emission = vec3f(0.13, 0.135, 0.145) * (1.0 + frame.lens.w * 1.6) * mix(0.35, 1.0, smoothstep(0.0, 3.0, in.uv.y)) * mix(0.7, 1.0, noise(in.uv * 1.3)); }
+    case 44u: { s.albedo = vec3f(0.24, 0.25, 0.27); s.roughness = 0.7; s.emission = vec3f(0.07, 0.073, 0.08) * mix(0.35, 1.5, hash21(floor(in.world.xz * 0.16))) * (1.0 + frame.lens.w * 1.6) * mix(0.35, 1.0, smoothstep(0.0, 3.0, in.uv.y)) * mix(0.7, 1.0, noise(in.uv * 1.3)); }
     case 45u: {
       let cell = floor(in.uv * vec2f(2.2, 5.0));
       s.albedo = vec3f(0.01);
       s.roughness = 0.2;
       s.emission = mix(vec3f(0.05, 0.4, 1.1), vec3f(0.9, 0.8, 0.5), hash21(cell)) * step(0.3, hash21(cell + 9.0)) * 0.9;
-      if (indoors(in.world)) {
-        s.emission = monitor(vec2f(in.uv.x - floor(in.uv.x / 8.0) * 8.0, in.uv.y), u32(in.uv.x / 8.0), hash21(floor(in.world.xz * 0.4)));
+      if (indoors(in.world) || in.uv.x >= 8.0) {
+        s.emission = select(0.8, 2.6, indoors(in.world)) * monitor(vec2f(in.uv.x - floor(in.uv.x / 8.0) * 8.0, in.uv.y), u32(in.uv.x / 8.0) % 4u, hash21(floor(in.world.xz * 0.4)));
       }
     }
     case 46u: { s.albedo = vec3f(0.66, 0.67, 0.68) * mix(1.0, 0.86, noise(in.uv * 2.0)); s.roughness = 0.42; }
@@ -1706,7 +1714,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo = mix(s.albedo, vec3f(0.11, 0.10, 0.08), stains(in.world, 0.7) * 0.35);
       s.roughness = 0.4;
     }
-    case 50u: { s.albedo = vec3f(0.5); s.emission = vec3f(3.2, 3.25, 3.3) * (1.0 + frame.lens.w * 0.8) * step(0.72, fract(in.uv.x * 0.7)) * step(0.3, fract(in.uv.y * 0.45)); }
+    case 50u: { s.albedo = vec3f(0.5); s.emission = vec3f(1.15, 1.17, 1.2) * (1.0 + frame.lens.w * 0.35) * step(0.72, fract(in.uv.x * 0.7)) * step(0.3, fract(in.uv.y * 0.45)); }
     case 51u: {
       let team = select(floor(in.uv.y + 0.0005), frame.viewport.w, in.uv.y > 89.5);
       let tones = team_tones(u32(team));
@@ -1895,7 +1903,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo *= mix(0.45, 1.0, smoothstep(0.02, 0.05 + fwidth(in.uv.x), joint));
       s.roughness = 0.72;
     }
-    case 66u: { s.albedo = vec3f(0.6); s.emission = vec3f(4.6, 4.2, 3.6) * step(n.y, -0.5) + vec3f(0.8, 0.74, 0.62); }
+    case 66u: { s.albedo = vec3f(0.6); s.emission = (vec3f(4.6, 4.2, 3.6) * step(n.y, -0.5) + vec3f(0.8, 0.74, 0.62)) * frame.forward.w; }
     case 67u: {
       let glazed = in.uv.y > 3.5;
       let y = in.uv.y - select(0.0, 4.0, glazed);
