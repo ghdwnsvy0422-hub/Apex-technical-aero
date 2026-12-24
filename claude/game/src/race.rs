@@ -53,7 +53,8 @@ const STUBBORN: f32 = 45.0;
 const POLITE: f32 = 0.8;
 const LETTING_IN: f32 = 9.0;
 const EASING_OFF: f32 = 5.0;
-const ROOM_TO_LET_IN: (f32, f32) = (28.0, 85.0);
+const ROOM_TO_LET_IN: (f32, f32) = (18.0, 85.0);
+const HELD_BACK: (f32, f32) = (8.0, 2.4);
 const CLASSIFIED: f32 = 0.9;
 const SHORTEST_WITH_STOPS: u32 = 4;
 const FULL_RACE: u32 = 5;
@@ -908,11 +909,12 @@ impl Race {
         self.clock - self.hold
     }
 
-    fn let_in(&mut self, track: &Track, near: &[Near]) -> Vec<bool> {
-        let Some(lane) = &track.lane else { return vec![false; self.racers.len()] };
+    fn let_in(&mut self, track: &Track, near: &[Near]) -> Vec<Option<f32>> {
+        let Some(lane) = &track.lane else { return vec![None; self.racers.len()] };
         let ready = |racer: &Racer| racer.service.is_some_and(|left| left < POLITE);
         for k in 0..self.racers.len() {
-            if !lane.holds(self.racers[k].s, self.racers[k].d) {
+            let unused = self.racers[k].guest.is_some_and(|guest| !ready(&self.racers[guest]) && near[k].speed > LETTING_IN * 2.0);
+            if unused || !lane.holds(self.racers[k].s, self.racers[k].d) {
                 self.racers[k].guest = None;
             }
         }
@@ -935,7 +937,14 @@ impl Race {
                 self.racers[j].guest = Some(k);
             }
         }
-        (0..self.racers.len()).map(|j| self.racers[j].guest.is_some_and(|k| ready(&self.racers[k]) && lane.along(self.racers[j].s) < lane.stall(self.racers[k].stall).0)).collect()
+        self.racers
+            .iter()
+            .map(|racer| {
+                let guest = &self.racers[racer.guest?];
+                let gap = lane.stall(guest.stall).0 - lane.along(racer.s);
+                (ready(guest) && gap > 0.0).then(|| ((gap - HELD_BACK.0) / HELD_BACK.1).clamp(5.5, LETTING_IN))
+            })
+            .collect()
     }
 
     pub fn step(&mut self, track: &Track, player: Controls) {
@@ -1033,8 +1042,8 @@ impl Race {
                     racer.car.controls.brake = racer.car.controls.brake.max(EASING);
                 }
             }
-            if letting_in[k] {
-                let over = racer.car.velocity.length() - LETTING_IN;
+            if let Some(most) = letting_in[k] {
+                let over = racer.car.velocity.length() - most;
                 racer.car.controls.throttle *= (-over).clamp(0.0, 1.0);
                 racer.car.controls.brake = racer.car.controls.brake.max((over * 0.2).clamp(0.0, 1.0));
             }
@@ -1061,7 +1070,7 @@ impl Race {
                 let place = lane.stall(racer.stall).0;
                 let clear = near.iter().enumerate().filter(|(j, _)| *j != k && halting[*j].is_none_or(|stop| stop > place)).all(|(j, other)| {
                     let gap = along - lane.along(other.s);
-                    let speed = if leaving[j] && !letting_in[j] && (other.speed >= 3.0 || gap < 0.0) { other.speed.max(lane.limit) } else { other.speed };
+                    let speed = if leaving[j] && letting_in[j].is_none() && (other.speed >= 3.0 || gap < 0.0) { other.speed.max(lane.limit) } else { other.speed };
                     !lane.holds(other.s, other.d) || speed < 3.0 || !(-6.0..speed * margin + 6.0).contains(&gap)
                 });
                 racer.attend(lane, clear, |racer| if let Some(wanted) = weathered[k] { wanted } else { suited(&self.law, racer, self.laps, two, length, toll) });

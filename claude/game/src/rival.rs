@@ -26,6 +26,7 @@ const ROOM: f32 = 1.3;
 const TIGHTEST: f32 = 0.6;
 const DRIFT: f32 = 3.0;
 const CHASING: f32 = 1.2;
+const LOST: (f32, f32) = (0.9, 3.0);
 const BOOSTING: f32 = 50.0;
 const STRAIGHT: f32 = 0.0022;
 const FRESH_MOTOR: f32 = 0.84;
@@ -377,11 +378,12 @@ pub struct Rival {
     slipped: f32,
     waited: f32,
     turning: bool,
+    lost: bool,
 }
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false }
+        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, lost: false }
     }
 
     pub fn aim_for(&mut self, difficulty: f32) {
@@ -406,9 +408,10 @@ impl Rival {
         let drift = (0.4 + speed * 0.10).min(DRIFT) * TICK;
         self.shift += (self.aim - self.shift).clamp(-drift, drift);
         let missed = located.d - track.at(located.s).line - self.shift;
-        let nearer = missed - missed.clamp(-CHASING, CHASING);
+        self.lost = missed.abs() > if self.lost { LOST.0 } else { LOST.1 };
+        let nearer = if self.lost { missed - missed.clamp(-CHASING, CHASING) } else { 0.0 };
         let making_room = near.iter().enumerate().any(|(k, other)| k != me && (other.distance - done(near, me)).abs() < LENGTH + 2.5 && (0.0..SQUEEZING).contains(&((other.d - located.d) * nearer.signum())));
-        if !making_room {
+        if self.lost && !making_room {
             self.shift += nearer;
         }
         let duel = self.duel(near, me, &located, track.length);
