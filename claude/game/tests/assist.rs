@@ -1,7 +1,8 @@
-use apex::assist::{guide, help, Aids, GUIDES};
+use apex::assist::{guide, help, slowing, trusted, Aids, GUIDES};
 use apex::skids::Mark;
 use apex::driver::LapTimer;
 use apex::rival::Ladder;
+use apex::setup::{proven, Setup};
 use apex::sim::{Car, Controls, Device, TICK};
 use apex::track::Track;
 
@@ -12,11 +13,16 @@ struct Run {
 }
 
 fn beginner(name: &str, aids: Aids) -> Run {
+    flat_out(name, aids, None)
+}
+
+fn flat_out(name: &str, aids: Aids, boosted: Option<Setup>) -> Run {
     let track = Track::named(name).unwrap();
     let ladder = Ladder::new(&track);
     let start = track.length - 200.0;
     let mut car = Car::on_grid(&track, start, 0.0);
     car.aided = aids.grip;
+    car.tune = boosted.unwrap_or_default().tune();
     let mut timer = LapTimer::new(start);
     let mut run = Run { lap: None, outside: 0.0, hardest: 0.0 };
     let mut steer = 0.0f32;
@@ -30,7 +36,8 @@ fn beginner(name: &str, aids: Aids) -> Run {
         let seen = late.pop_front().unwrap();
         let key = if seen.abs() < 0.015 { 0.0 } else { seen.signum() };
         steer += (key - steer).clamp(-3.0 * TICK, 3.0 * TICK);
-        let wanted = Controls { throttle: 1.0, steer, device: Device::Stick, ..Default::default() };
+        car.boost = if boosted.is_some() { 1.0 } else { car.boost };
+        let wanted = Controls { throttle: 1.0, steer, boost: boosted.is_some(), device: Device::Stick, ..Default::default() };
         car.controls = help(&car, &track, &ladder, &aids, wanted, None);
         car.step(&track);
         run.hardest = run.hardest.max(car.impact);
@@ -226,4 +233,49 @@ fn the_screen_calls_for_the_brake_before_the_game_has_to_step_in() {
     game.set_aids(Aids { auto: true, ..Aids::default() });
     game.advance(flat, 1.0 / 60.0);
     assert_eq!(game.slowing(), 0.0);
+}
+
+fn longest_straight(track: &Track) -> f32 {
+    let bent: Vec<f32> = (0..track.length as usize).map(|s| s as f32).filter(|s| track.at(*s).curvature.abs() > 0.002).collect();
+    let gap = |k: usize| (bent[(k + 1) % bent.len()] - bent[k]).rem_euclid(track.length);
+    bent[(0..bent.len()).max_by(|a, b| gap(*a).total_cmp(&gap(*b))).unwrap()]
+}
+
+#[test]
+fn the_brake_aid_leaves_the_boost_alone_on_a_straight() {
+    for name in ["monza", "mexico", "baku"] {
+        let track = Track::named(name).unwrap();
+        let ladder = Ladder::new(&track);
+        let from = longest_straight(&track) + 100.0;
+        let run = |aids: Aids| {
+            let mut car = Car::on_grid(&track, from, track.at(from).line);
+            (car.tune, car.aided) = (proven(name).unwrap().tune(), true);
+            car.roll(88.0);
+            for _ in 0..(4.5 / TICK) as usize {
+                let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+                (car.boost, car.tow) = (1.0, 0.6);
+                let wanted = Controls { throttle: 1.0, boost: true, device: Device::Stick, ..apex::driver::steer_along(&car, &track, &place, 0.0) };
+                car.controls = help(&car, &track, &ladder, &aids, wanted, None);
+                assert!(!aids.brake || slowing(&car, &ladder, &track, place.s, trusted(&car, &ladder, &aids)) == 0.0, "{name} calls for the brake on the straight");
+                car.step(&track);
+            }
+            car.speed_kph()
+        };
+        let (aided, alone) = (run(Aids::default()), run(Aids::none()));
+        println!("{name} aided {aided:.1} alone {alone:.1}");
+        assert!(aided > alone - 2.0, "{name} {aided} {alone}");
+    }
+}
+
+#[test]
+fn the_brake_aid_still_stops_a_quicker_car_for_every_corner() {
+    std::thread::scope(|scope| {
+        for name in ["monza", "mexico", "baku", "spielberg"] {
+            scope.spawn(move || {
+                let run = flat_out(name, Aids::all(), Some(proven(name).unwrap()));
+                println!("{name} {:?} outside {:.1} hardest {:.1}", run.lap, run.outside, run.hardest);
+                assert!(run.lap.is_some() && run.hardest < 3.0 && run.outside < 2.0, "{name} {:?} {} {}", run.lap, run.outside, run.hardest);
+            });
+        }
+    });
 }

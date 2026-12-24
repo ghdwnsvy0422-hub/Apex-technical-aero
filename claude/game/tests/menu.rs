@@ -17,7 +17,11 @@ use apex::shop::{catalogue, Kind, Wallet};
 use winit::keyboard::KeyCode;
 use apex::store::Store;
 use apex::teams::Season;
+use apex::race::ranked_laps;
+use apex::rival::Ladder;
+use apex::testing::Day;
 use apex::track::Track;
+use apex::weather::Sky;
 use apex::tyres::Compound;
 use glam::{Mat4, Vec2, Vec3};
 use serde_json::json;
@@ -270,9 +274,9 @@ fn an_old_settings_file_with_only_a_level_is_kept() {
 fn damaged_values_fall_back_one_by_one() {
     let read = Settings::read(&json!({
         "level": "fast", "circuit": "atlantis", "team": 99, "driver": -1, "tyre": 2, "cars": 500, "laps": 0,
-        "time": "noon", "quality": 7, "volume": 1e9, "muted": true, "extra": [],
+        "time": "noon", "quality": 7, "volume": 1e9, "muted": true, "wheel": 0, "extra": [],
     }));
-    assert_eq!(read, Settings { tyre: 2, cars: 22, laps: 1, volume: 100, muted: true, ..Default::default() });
+    assert_eq!(read, Settings { tyre: 2, cars: 22, laps: 1, volume: 100, muted: true, wheel: 50, ..Default::default() });
     for broken in [json!(null), json!([1, 2]), json!("x"), json!({ "level": 1e300 })] {
         let read = Settings::read(&broken);
         assert!((0.0..=100.0).contains(&read.level));
@@ -541,7 +545,7 @@ fn the_engineer_picks_a_setup_for_the_circuit() {
     let picked = |circuit: &str| {
         let mut menu = Menu::new(Settings::default());
         choose(&mut menu, Item::Ranked);
-        menu.reveal(circuit);
+        menu.reveal(circuit, 60.0);
         assert_eq!(menu.page(), Some(Page::Prepare));
         let kit = menu.settings.kit.clone();
         let advice = menu.advice().unwrap().clone();
@@ -615,7 +619,7 @@ fn a_damaged_kit_falls_back_to_one_that_works() {
 fn matched() -> Menu {
     let mut menu = menu();
     assert_eq!(choose(&mut menu, Item::Ranked), Some(Act::Match));
-    menu.reveal("monza");
+    menu.reveal("monza", 60.0);
     menu
 }
 
@@ -775,7 +779,7 @@ fn choosing_a_circuit_brings_the_hour_of_its_real_race() {
 fn a_ranked_match_runs_at_the_hour_of_its_circuit() {
     let mut menu = menu();
     choose(&mut menu, Item::Ranked);
-    menu.reveal("singapore");
+    menu.reveal("singapore", 60.0);
     assert_eq!((menu.hour(), menu.settings.time.as_str()), ("night", "day"));
     menu.press(Press::Back);
     let mut menu = matched();
@@ -945,4 +949,13 @@ fn a_new_season_is_founded_with_the_seat_on_the_screen() {
     assert_eq!((founded.team, founded.driver), (5, 1));
     menu.press(Press::Back);
     assert_eq!((menu.page(), menu.seat()), (Some(Page::Season), (3, 1)), "going back leaves the running season as it was");
+}
+
+#[test]
+fn the_preparation_advises_for_the_ranked_race() {
+    let mut menu = Menu::new(Settings { weather: Sky::Rain, laps: 40, level: 20.0, ..Settings::default() });
+    choose(&mut menu, Item::Ranked);
+    menu.reveal("monza", 75.0);
+    let laps = ranked_laps(&std::sync::Arc::new(Ladder::new(&Track::named("monza").unwrap())));
+    assert_eq!(menu.day(), Day { level: 75.0, laps, water: 0.0 });
 }

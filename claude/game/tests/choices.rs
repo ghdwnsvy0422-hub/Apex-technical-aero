@@ -240,3 +240,31 @@ fn the_garage_says_when_a_change_pays_off_only_over_the_race() {
     println!("{said}");
     assert!(said.contains("한 바퀴") && said.contains("레이스 평균은"), "{said}");
 }
+
+#[test]
+fn the_result_asks_again_after_the_garage_took_the_queue() {
+    let race = driven("spielberg", Setup::default(), 60.0);
+    let mut summary = Summary::of(&race, None, 0, false, None).unwrap();
+    let bench = Bench::default();
+    bench.want("spielberg", &summary.wishes(), &summary.day);
+    summary.learn(&bench);
+    bench.want("spielberg", &[Setup { aero: 2, wing: 2.0, ..Setup::default() }], &summary.day);
+    let since = std::time::Instant::now();
+    while summary.testing && since.elapsed().as_secs() < 90 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        summary.learn(&bench);
+    }
+    assert!(!summary.testing);
+}
+
+#[test]
+fn the_energy_part_and_the_brakes_also_tell_what_they_change() {
+    for item in [Item::Energy, Item::Balance] {
+        let mut menu = Menu::new(Settings { circuit: "monza".into(), slot: 0, ..Settings::default() });
+        menu.settings.kit.setups[0] = Setup::default();
+        menu.open(Page::Garage);
+        menu.point(item);
+        menu.press(Press::Right);
+        assert!(menu.said().is_some_and(|said| said.contains("한 바퀴")), "{item:?} {:?}", menu.said());
+    }
+}

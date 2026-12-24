@@ -188,3 +188,17 @@ fn the_chase_view_looks_over_the_crew() {
     }).collect();
     assert!(hidden.iter().all(|gap| *gap > 0.0), "{hidden:?}");
 }
+
+#[test]
+fn switching_the_automatic_stop_off_at_the_entry_gives_the_car_back() {
+    let mut game = called("monza", Aids::default());
+    let player = game.race.as_ref().unwrap().player.unwrap();
+    assert!(game.call_pit().is_some());
+    assert!(drive(&mut game, 60.0, |game| game.race.as_ref().unwrap().racers[player].pitting));
+    let lane = game.track.lane.unwrap();
+    let racer = &game.race.as_ref().unwrap().racers[player];
+    assert!(!lane.holds(racer.s, racer.d));
+    game.set_aids(Aids { pits: false, ..Aids::default() });
+    game.advance(HELD, 1.0 / 60.0);
+    assert!(!game.race.as_ref().unwrap().racers[player].pitting);
+}

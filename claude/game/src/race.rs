@@ -444,7 +444,7 @@ impl Race {
         for (place, racer) in racers.iter_mut().enumerate() {
             racer.car.tyres = Tyres::new(Compound::Medium, law.clone());
             if Some(place) != player {
-                racer.car.tune = Setup { energy: (place + seed as usize) % 3, ..right }.tune();
+                racer.car.fit(Setup { energy: (place + seed as usize) % 3, ..right }.tune());
                 let (compound, plan) = strategy(&law, laps, stop, seed.wrapping_mul(613).wrapping_add(place as u32 * 7919));
                 racer.car.tyres = Tyres::new(compound, law.clone());
                 racer.used = vec![compound];
@@ -703,7 +703,7 @@ impl Race {
     }
 
     pub fn tune(&mut self, racer: usize, tune: Tune) {
-        self.racers[racer].car.tune = tune;
+        self.racers[racer].car.fit(tune);
     }
 
     pub fn drive_itself(&mut self, itself: bool, ladder: impl FnOnce(&Tune) -> Arc<Ladder>) {
@@ -725,6 +725,7 @@ impl Race {
         let Some(player) = self.player.filter(|_| !self.driven) else { return };
         if (called || led) != self.usher.is_some() {
             self.usher = (called || led).then(|| Rival::new(Arc::new(self.ladder.pace(self.difficulty)), self.seed));
+            self.racers[player].pitting &= self.usher.is_some();
         }
         if led == self.led {
             return;

@@ -1,6 +1,8 @@
 use apex::damage::{Damage, WORST};
 use apex::pits::{self, SERVICE};
-use apex::race::{Phase, Race};
+use apex::game::Game;
+use apex::race::{Phase, Race, TANK};
+use apex::setup::Setup;
 use apex::rival::{Ladder, Rival};
 use apex::rules::{Verdict, PENALTY, WARNINGS};
 use apex::sim::{collide, Car, Controls, Device, TICK, WHEEL_RADIUS};
@@ -556,4 +558,35 @@ fn a_race_with_stops_asks_for_two_compounds() {
     };
     assert_eq!(end(vec![Compound::Soft, Compound::Soft]), apex::rules::ONE_COMPOUND);
     assert_eq!(end(vec![Compound::Soft, Compound::Medium]), 0.0);
+}
+
+#[test]
+fn the_energy_part_fills_the_boost_from_the_first_lap_in_every_session() {
+    let started = |energy: usize, begin: fn(&mut Game)| {
+        let mut game = Game::on(Track::aurora(), None);
+        game.set_setup(Setup { energy, ..Setup::default() });
+        begin(&mut game);
+        game.race.as_ref().map_or(&game.car, |race| &race.racers[race.player.unwrap()].car).boost
+    };
+    let sessions: [fn(&mut Game); 3] = [|game| game.line_up(4, 60.0, 3, 1), |game| game.begin(4, 60.0, 3, 1, true), |_| ()];
+    for begin in sessions {
+        let tanks = [0, 1, 2].map(|energy| started(energy, begin));
+        assert!((tanks[1] - TANK).abs() < 1e-4 && tanks[0] > tanks[1] + 0.2 && tanks[2] < tanks[1] - 0.1, "{tanks:?}");
+    }
+}
+
+#[test]
+fn a_practice_lap_refills_the_boost_the_race_would_give() {
+    for energy in 0..3 {
+        let track = Track::aurora();
+        let mut game = Game::on(track.clone(), Some(track.length - 60.0));
+        game.set_setup(Setup { energy, ..Setup::default() });
+        game.car.velocity = game.car.forward() * 50.0;
+        game.car.boost = 0.0;
+        for _ in 0..180 {
+            game.advance(Controls { throttle: 0.5, ..Default::default() }, 1.0 / 60.0);
+        }
+        let wanted = TANK * Setup { energy, ..Setup::default() }.tune().surge;
+        assert!((game.car.boost - wanted).abs() < 1e-4, "{energy} {} {wanted}", game.car.boost);
+    }
 }

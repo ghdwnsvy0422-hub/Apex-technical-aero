@@ -7,7 +7,7 @@ use crate::hud::{Board, PitCall, Row, Sign};
 use crate::mesh::{update_particles, Particle};
 use crate::profile::Outcome;
 use crate::phantom::{Phantom, Reference};
-use crate::race::{Kind, Phase, Race, Racer};
+use crate::race::{Kind, Phase, Race, Racer, TANK};
 use crate::setup::{Setup, Tune};
 use crate::rival::{Ladder, Rival};
 use crate::skids::{Mark, Skids};
@@ -296,7 +296,7 @@ impl Game {
         let racing = self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid && race.player.is_some_and(|own| !race.racers[own].pitting && race.racers[own].finish.is_none()));
         let Some(ladder) = self.ladder.as_ref().filter(|_| racing && self.aids.line && !self.autopilot && !self.back && !self.is_driven()) else { return 0.0 };
         let place = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
-        slowing(&self.car, ladder, place.s, trusted(&self.car, ladder, &self.aids))
+        slowing(&self.car, ladder, &self.track, place.s, trusted(&self.car, ladder, &self.aids))
     }
 
     pub fn guide(&self) -> Vec<Mark> {
@@ -383,7 +383,7 @@ impl Game {
 
     pub fn set_setup(&mut self, setup: Setup) {
         (self.setup, self.fitted) = (setup, setup);
-        self.car.tune = setup.tune();
+        self.car.fit(setup.tune());
         self.shown.tune = self.car.tune;
         if let Some(race) = &mut self.race {
             race.tune(race.player.unwrap_or(0), setup.tune());
@@ -598,7 +598,7 @@ impl Game {
             self.car = Car::on_grid(&self.track, self.safe, self.track.at(self.safe).line * 0.5);
             self.car.tyres.compound = compound;
         }
-        self.car.tune = self.fitted.tune();
+        self.car.fit(self.fitted.tune());
         let over = self.race.as_ref().is_some_and(|race| race.racers[race.player.unwrap_or(0)].finish.is_some());
         (self.car.aided, self.car.manual) = (self.aids.grip, !self.aids.gears && !self.aids.auto && !over);
         if let Some(race) = &mut self.race {
@@ -684,7 +684,7 @@ impl Game {
                     self.phantom.finish(better);
                     self.fresh |= better;
                     if self.race.is_none() {
-                        self.car.boost = 1.0;
+                        self.car.boost = TANK * self.car.tune.surge;
                     }
                 }
                 if self.timer.lap > 0 && self.phantom.due(self.timer.current) {

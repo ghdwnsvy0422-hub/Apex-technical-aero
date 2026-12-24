@@ -7,7 +7,8 @@ use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{CIRCUIT, LESSONS};
 use crate::light::hours;
 use crate::rival::{Course as Road, Forecast, HARDEST};
-use crate::setup::{advise, changes, choices, fit, outlook, proven, step, Advice, Kit, Setup};
+use crate::race::ranked_laps;
+use crate::setup::{advise, changes, choices, fit, outlook, proven, step, Advice, Kit, Setup, Tune};
 use crate::testing::{Bench, Day};
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
@@ -249,6 +250,7 @@ impl Settings {
         self.blur = self.blur.min(BLURS.len() as u32 - 1);
         self.scale = if SCALES.contains(&self.scale) { self.scale } else { usual.scale };
         self.force = self.force.min(100);
+        self.wheel = self.wheel.clamp(50, 300);
         self.field = stepped(self.field as usize, 0, FIELDS) as u32;
         self.slot = if self.slot < self.kit.setups.len() { self.slot } else { usual.slot };
         self.kit.setups = self.kit.setups.map(|setup| setup.sane());
@@ -575,6 +577,7 @@ pub struct Menu {
 struct Match {
     circuit: String,
     left: f32,
+    day: Option<Day>,
 }
 
 pub const PRESETS: [(&str, fn() -> Aids); 3] = [("입문", Aids::all), ("일반", Aids::default), ("숙련", Aids::none)];
@@ -693,8 +696,9 @@ impl Menu {
         dress
     }
 
-    pub fn reveal(&mut self, circuit: &str) {
-        self.matched = Some(Match { circuit: circuit.into(), left: PREPARING });
+    pub fn reveal(&mut self, circuit: &str, level: f32) {
+        let laps = survey(circuit).map_or(self.settings.laps, |road| ranked_laps(&Arc::new(road.ladder(&Tune::default()))));
+        self.matched = Some(Match { circuit: circuit.into(), left: PREPARING, day: Some(Day { level, laps, water: 0.0 }) });
         self.mode = Mode::Ranked;
         self.open(Page::Main);
         self.open(Page::Prepare);
@@ -716,7 +720,7 @@ impl Menu {
         self.open(Page::Main);
         self.point(Item::Season);
         let Some(circuit) = self.season.clone() else { return self.open(Page::Founding) };
-        self.matched = Some(Match { circuit, left: PREPARING });
+        self.matched = Some(Match { circuit, left: PREPARING, day: None });
         self.mode = Mode::Season;
         self.open(Page::Season);
         self.point(Item::Go);
@@ -744,11 +748,21 @@ impl Menu {
         }
     }
 
+    fn ranked(&self) -> Option<Day> {
+        self.matched.as_ref().and_then(|found| found.day)
+    }
+
     fn level(&self) -> f32 {
+        if let Some(day) = self.ranked() {
+            return day.level;
+        }
         self.terms.filter(|_| self.is_in_season()).map_or(self.settings.level, |terms| terms.level)
     }
 
     pub fn day(&self) -> Day {
+        if let Some(day) = self.ranked() {
+            return day;
+        }
         let settings = &self.settings;
         let water = if settings.weather == Sky::Rain && !self.is_in_season() { Weather::sample(Sky::Rain).water(0.0) } else { 0.0 };
         let laps = self.terms.filter(|_| self.is_in_season()).map_or(settings.laps, |terms| terms.laps(self.circuit().laps));
@@ -994,7 +1008,7 @@ impl Menu {
             Item::Ranked => return Some(Act::Match),
             Item::School => self.open(Page::School),
             Item::Lesson(number) if number < LESSONS => {
-                self.matched = Some(Match { circuit: CIRCUIT.into(), left: PREPARING });
+                self.matched = Some(Match { circuit: CIRCUIT.into(), left: PREPARING, day: None });
                 self.mode = Mode::School(number);
                 return self.close(Act::Start(self.mode));
             }
@@ -1130,8 +1144,7 @@ impl Menu {
         }
         let before = self.outlook.map(|(own, _)| own);
         match item {
-            Item::Energy | Item::Balance => return self.consult(),
-            Item::Aero | Item::Gearbox | Item::Suspension | Item::Slot | Item::Wing | Item::Ratio => self.weigh_against(was, before),
+            Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy | Item::Balance | Item::Slot | Item::Wing | Item::Ratio => self.weigh_against(was, before),
             _ => {}
         }
     }

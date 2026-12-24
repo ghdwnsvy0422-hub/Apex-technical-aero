@@ -990,7 +990,7 @@ impl App {
         let chance = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |t| t.subsec_nanos() as f32 / 1e9);
         let circuit = self.profile.matched(chance);
         self.keep_profile();
-        self.menu.reveal(&circuit);
+        self.menu.reveal(&circuit, self.profile.level());
         self.go_to(Mode::Free);
     }
 

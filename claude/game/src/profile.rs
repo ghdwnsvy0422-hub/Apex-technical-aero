@@ -178,6 +178,9 @@ impl Summary {
         let Some(now) = self.now else { return };
         let of = |setup: &Setup| bench.told(&self.circuit, setup, &self.day).map(|told| told.lap);
         self.testing = self.wishes().iter().any(|setup| !bench.has_tried(&self.circuit, setup, &self.day));
+        if self.testing && bench.is_idle() {
+            bench.want(&self.circuit, &self.wishes(), &self.day);
+        }
         let Some(told) = of(&now.setup).filter(|_| !self.testing) else { return };
         (self.told, self.step) = (told, bench.step(&self.circuit, &now.setup, &self.day));
         if let Some(before) = self.past.and_then(|past| of(&past.setup)) {

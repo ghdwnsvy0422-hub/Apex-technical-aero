@@ -444,7 +444,7 @@ impl Hud {
         let (speed, unit) = self.speed(car);
         self.text(&speed, 272.0, 184.0, 2, 118.0, 1.0, WHITE);
         self.text(unit, 272.0, 228.0, 1, 34.0, 1.0, MUTED);
-        for (k, (label, share, colour)) in [("BAT", car.charge, BLUE), ("BST", car.boost, PURPLE)].into_iter().enumerate() {
+        for (k, (label, share, colour)) in [("BAT", car.charge, BLUE), ("BST", car.boost / car.tune.surge, PURPLE)].into_iter().enumerate() {
             let (y, share) = (92.0 + k as f32 * 82.0, share.clamp(0.0, 1.0));
             let hot = k == 1 && car.controls.boost && share > 0.0;
             self.text(label, 560.0, y + 34.0, 1, 34.0, 0.0, if hot { WHITE } else { MUTED });
@@ -903,7 +903,7 @@ impl Hud {
         self.slant(centre + steer * (half - 5.0 * u) - 4.0 * u, y - 4.0 * u, 8.0 * u, 14.0 * u, WHITE);
         let right = middle.x + radius + 24.0 * u;
         self.signs(car, right, top - 32.0 * u);
-        for (k, (label, share, colour)) in [("BATTERY", car.charge, BLUE), ("BOOST", car.boost, PURPLE)].into_iter().enumerate() {
+        for (k, (label, share, colour)) in [("BATTERY", car.charge, BLUE), ("BOOST", car.boost / car.tune.surge, PURPLE)].into_iter().enumerate() {
             let y = top + (26.0 + k as f32 * 38.0) * u;
             let hot = k == 1 && car.controls.boost && car.boost > 0.0;
             self.text(label, right, y - 4.0 * u, 0, 16.0 * u, 0.0, if hot { WHITE } else { MUTED });

@@ -213,6 +213,11 @@ impl Bench {
         locked(&self.0).done.contains_key(&Wish::new(circuit, setup, day))
     }
 
+    pub fn is_idle(&self) -> bool {
+        let board = locked(&self.0);
+        board.waiting.is_empty() && board.driving.is_empty()
+    }
+
     pub fn tried(&self) -> usize {
         locked(&self.0).done.len()
     }

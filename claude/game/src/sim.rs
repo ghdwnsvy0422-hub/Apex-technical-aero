@@ -1,5 +1,6 @@
 use crate::track::{mix, smoothstep, Surface, Track};
 use crate::damage::Damage;
+use crate::race::TANK;
 use crate::setup::Tune;
 use crate::soil::Soil;
 use crate::tyres::Tyres;
@@ -326,7 +327,7 @@ impl Car {
             tyres: Tyres::default(),
             damage: Damage::default(),
             toughness: 1.0,
-            boost: 0.5,
+            boost: TANK,
             chasing: false,
             tune: Tune::default(),
             aided: false,
@@ -346,6 +347,11 @@ impl Car {
         }
         let rpm = |gear: usize| speed / WHEEL_RADIUS * RATIOS[gear] * FINAL_DRIVE * self.tune.gearing / TO_RADIANS;
         self.gear = (0..GEARS).find(|gear| rpm(*gear) < SHIFT_UP).unwrap_or(GEARS - 1);
+    }
+
+    pub fn fit(&mut self, tune: Tune) {
+        self.boost *= tune.surge / self.tune.surge;
+        self.tune = tune;
     }
 
     pub fn placed(&self, track: &Track, s: f32, d: f32) -> Car {

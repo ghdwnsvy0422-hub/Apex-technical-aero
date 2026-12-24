@@ -1,5 +1,5 @@
 use crate::driver::{steer_along, steer_for, steer_towards};
-use crate::rival::Ladder;
+use crate::rival::{Ladder, TOP_SPEED};
 use crate::sim::{useful_steer, Car, Controls, Device};
 use crate::skids::{Mark, Print};
 use crate::track::{mix, smoothstep, Track};
@@ -21,6 +21,7 @@ const SLIPPING: (f32, f32) = (0.05, 0.16);
 const EARLY: f32 = 1.2;
 const CALLED: (f32, f32) = (7.0, 22.0);
 const CREEPING: f32 = 12.0;
+const OPEN: (f32, f32) = (50.0, 0.002);
 const PRESSED: f32 = 0.08;
 pub const GUIDES: usize = 96;
 const DASH: f32 = 2.6;
@@ -64,12 +65,21 @@ pub fn trusted(car: &Car, ladder: &Ladder, aids: &Aids) -> f32 {
     car.pace() * share
 }
 
-pub fn slowing(car: &Car, ladder: &Ladder, s: f32, grip: f32) -> f32 {
+fn bound(track: &Track, ladder: &Ladder, s: f32, speed: f32, grip: f32) -> f32 {
+    let most = ladder.most(s, grip);
+    match speed > OPEN.0 {
+        true if most > TOP_SPEED - 0.5 => f32::MAX,
+        true if (0..5).all(|k| track.at(s + speed * 0.15 * k as f32).curvature.abs() < OPEN.1) => most,
+        _ => ladder.speed(s, grip),
+    }
+}
+
+pub fn slowing(car: &Car, ladder: &Ladder, track: &Track, s: f32, grip: f32) -> f32 {
     let speed = car.velocity.length();
     if speed < CREEPING || car.controls.brake > PRESSED {
         return 0.0;
     }
-    let over = [0.0, 0.5, 1.0].map(|share| speed - ladder.speed(s + speed * share * EARLY, grip)).into_iter().fold(0.0, f32::max);
+    let over = [0.0, 0.5, 1.0].map(|share| speed - bound(track, ladder, s + speed * share * EARLY, speed, grip)).into_iter().fold(0.0, f32::max);
     smoothstep(CALLED.0, CALLED.1, over)
 }
 
@@ -101,7 +111,7 @@ pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Cont
     }
     if aids.brake {
         let grip = trusted(car, ladder, aids);
-        let safe = [0.10, 0.30].map(|ahead| ladder.speed(place.s + speed * ahead, grip)).into_iter().fold(limit.unwrap_or(f32::MAX) * UNDER, f32::min);
+        let safe = [0.10, 0.30].map(|ahead| bound(track, ladder, place.s + speed * ahead, speed, grip)).into_iter().fold(limit.unwrap_or(f32::MAX) * UNDER, f32::min);
         let over = speed - safe;
         if over > 0.0 {
             given.throttle = 0.0;
@@ -128,7 +138,7 @@ pub fn guide(track: &Track, ladder: &Ladder, s: f32, speed: f32, grip: f32) -> V
             let away = from - s;
             let ((a, left), (b, right)) = (spot(from), spot(from + DASH));
             let shown = smoothstep(sight, sight * 0.6, away) * smoothstep(NEAREST - 1.0, NEAREST + 8.0, away) * 0.85;
-            let over = speed - ladder.speed(from, grip);
+            let over = speed - bound(track, ladder, from, speed, grip);
             Mark {
                 from: a.into(),
                 kind: Print::Guide as u32 as f32,
