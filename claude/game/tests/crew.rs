@@ -1,5 +1,5 @@
 use apex::assist::Aids;
-use apex::crew::{Works, EACH, MOST};
+use apex::crew::{Works, EACH, MOST, SEEN};
 use apex::game::Game;
 use apex::pits::TOLERANCE;
 use apex::race::Phase;
@@ -201,4 +201,68 @@ fn switching_the_automatic_stop_off_at_the_entry_gives_the_car_back() {
     game.set_aids(Aids { pits: false, ..Aids::default() });
     game.advance(HELD, 1.0 / 60.0);
     assert!(!game.race.as_ref().unwrap().racers[player].pitting);
+}
+
+#[test]
+fn the_second_stop_takes_away_the_tyres_the_car_came_in_on() {
+    let mut game = called("monza", Aids::default());
+    let player = game.race.as_ref().unwrap().player.unwrap();
+    for (now, next) in [(Compound::Medium, Compound::Soft), (Compound::Soft, Compound::Hard)] {
+        assert_eq!(game.race.as_ref().unwrap().racers[player].car.tyres.compound, now);
+        game.race.as_mut().unwrap().call(Some(next));
+        let mut wrong = Vec::new();
+        let done = drive(&mut game, 90.0, |game| {
+            let racer = &game.race.as_ref().unwrap().racers[player];
+            if racer.service.is_some_and(|left| left > 0.3) {
+                let works = game.works(game.shown().w_axis.truncate());
+                wrong.extend(works.wheels.iter().map(|wheel| wheel.2).filter(|shown| ![now, next].iter().any(|compound| compound.index() as f32 == *shown)));
+            }
+            racer.stops > 0 && racer.service.is_none() && racer.car.tyres.compound == next
+        });
+        assert!(done && wrong.is_empty(), "{now:?} to {next:?} showed {wrong:?}");
+        let track = game.track.clone();
+        let race = game.race.as_mut().unwrap();
+        let racer = &mut race.racers[player];
+        racer.put(&track, 1500.0, 0.0);
+        (racer.s, racer.d, racer.served, racer.pitting) = (1500.0, 0.0, false, false);
+        racer.distance = track.length + 1500.0;
+        game.advance(HELD, 1.0 / 60.0);
+        game.approach_the_pits();
+    }
+}
+
+#[test]
+fn a_car_on_its_jacks_gets_a_crew_before_an_empty_box_does() {
+    let track = Track::named("monza").unwrap();
+    let mut game = Game::on(track.clone(), None);
+    game.line_up(20, 60.0, 5, 1);
+    while game.race.as_ref().unwrap().phase() == Phase::Grid {
+        game.advance(Controls::default(), 0.1);
+    }
+    let race = game.race.as_mut().unwrap();
+    for racer in race.racers.iter_mut() {
+        racer.plan = vec![(1, Compound::Hard)];
+    }
+    let (mut frames, mut alone, mut spare) = (0, 0, 0);
+    let lane = track.lane.unwrap();
+    let eye = track.at(lane.at(lane.stall(5).0)).pos + Vec3::Y * 3.0;
+    for _ in 0..60 * 160 {
+        game.advance(HELD, 1.0 / 60.0);
+        let race = game.race.as_ref().unwrap();
+        let on_jacks: Vec<Vec3> = race.racers.iter().filter(|racer| racer.service.is_some()).map(|racer| {
+            let (along, d) = lane.stall(racer.stall);
+            let sample = track.at(lane.at(along));
+            sample.pos + sample.right * d
+        }).filter(|place| place.distance(eye) < SEEN - 5.0).collect();
+        if on_jacks.is_empty() {
+            continue;
+        }
+        let works = game.works(eye);
+        let manned = on_jacks.iter().filter(|box_at| works.people.iter().filter(|person| person.spot().distance(**box_at) < 13.0).count() >= 10).count();
+        frames += on_jacks.len();
+        spare += on_jacks.len().saturating_sub(MOST);
+        alone += on_jacks.len().min(MOST) - manned.min(MOST);
+    }
+    println!("{frames} cars on jacks, {alone} without a crew, {spare} more than there are crews");
+    assert!(frames > 500 && alone == 0, "{alone} of {frames}");
 }

@@ -401,3 +401,42 @@ fn nobody_is_kept_long_in_the_first_box_of_a_busy_lane() {
         assert!(longest < 5.0, "seed {seed}: {longest:.1} s after the wheels were on");
     }
 }
+
+#[test]
+fn an_early_stop_makes_a_new_plan_for_the_laps_that_are_left() {
+    let track = Track::named("spielberg").unwrap();
+    std::thread::scope(|scope| {
+        for (laps, start, plan, called) in [
+            (30, Compound::Medium, vec![(12, Compound::Soft), (20, Compound::Medium)], None),
+            (6, Compound::Medium, vec![(3, Compound::Soft)], Some(Compound::Medium)),
+        ] {
+            let track = &track;
+            scope.spawn(move || {
+                let mut race = Race::new(track, 2, Some(1), 60.0, laps, 3);
+                race.drive_itself(true, |tune| std::sync::Arc::new(apex::rival::Course::new(track).ladder(tune)));
+                race.fit(1, start);
+                race.racers[1].plan = plan;
+                let (mut longest, mut since, mut asked) = (0, (0, 0), false);
+                for _ in 0..(laps as f32 * 110.0 / TICK) as usize {
+                    if !asked && race.racers[1].distance > track.length {
+                        asked = true;
+                        race.call(Some(called.unwrap_or(Compound::Soft)));
+                    }
+                    race.step(track, Controls::default());
+                    if race.racers[1].finish.is_some() {
+                        break;
+                    }
+                    let racer = &race.racers[1];
+                    if racer.stops != since.0 {
+                        since = (racer.stops, racer.lap(track.length));
+                    }
+                    longest = longest.max(racer.lap(track.length) - since.1);
+                }
+                let racer = &race.racers[1];
+                println!("{laps} laps: used {:?}, {longest} laps on one set, {:.0} s of penalties", racer.used, racer.conduct.penalty);
+                assert!(racer.finish.is_some() && racer.used.iter().any(|used| *used != racer.used[0]), "{:?}", racer.used);
+                assert!(longest <= 12, "{longest}");
+            });
+        }
+    });
+}

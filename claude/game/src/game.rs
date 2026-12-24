@@ -78,6 +78,7 @@ pub struct Game {
     chauffeur: Option<Rival>,
     planned: Option<Arc<Ladder>>,
     carried: bool,
+    late: bool,
     pub team: usize,
     pub driver: usize,
     pub tyre: usize,
@@ -175,6 +176,7 @@ impl Game {
             chauffeur: None,
             planned: None,
             carried: false,
+            late: false,
             team: 0,
             driver: 0,
             tyre: 0,
@@ -261,7 +263,7 @@ impl Game {
         }
         let player = race.player?;
         let place = race.order().iter().position(|k| *k == player)? + 1;
-        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best.filter(|_| !self.carried), laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured().filter(|_| !self.carried), carried: self.carried })
+        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best.filter(|_| !self.carried), laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured().filter(|_| !self.carried), carried: self.carried, late: self.late })
     }
 
     pub fn settle(&mut self) -> bool {
@@ -276,7 +278,7 @@ impl Game {
             race.racers[player].finish?;
             race.order().iter().position(|k| *k == player)
         });
-        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best.filter(|_| !self.carried), laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten), pace: None, carried: self.carried && place.is_some() }
+        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best.filter(|_| !self.carried), laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten), pace: None, carried: self.carried && place.is_some(), late: self.late }
     }
 
     pub fn fresh_best(&mut self) -> Option<f32> {
@@ -309,16 +311,20 @@ impl Game {
         self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid && race.player.is_some_and(|own| !race.racers[own].pitting && race.racers[own].finish.is_none()))
     }
 
+    fn allowed(&self, s: f32) -> f32 {
+        self.race.as_ref().and_then(|race| race.allowed(s)).unwrap_or(f32::MAX)
+    }
+
     pub fn slowing(&self) -> f32 {
         let Some(ladder) = self.ladder.as_ref().filter(|_| self.is_steered() && self.aids.line && !self.autopilot && !self.back && !self.is_driven()) else { return 0.0 };
         let place = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
-        slowing(&self.car, ladder, &self.track, place.s, trusted(&self.car, ladder, &self.aids))
+        slowing(&self.car, ladder, &self.track, place.s, trusted(&self.car, ladder, &self.aids), |s| self.allowed(s))
     }
 
     pub fn guide(&self) -> Vec<Mark> {
         let Some(ladder) = self.ladder.as_ref().filter(|_| self.aids.line) else { return Vec::new() };
         let place = self.track.locate(self.shown.position.x, self.shown.position.z, Some(self.shown.track_index()));
-        guide(&self.track, ladder, place.s, self.shown.velocity.length(), trusted(&self.car, ladder, &self.aids))
+        guide(&self.track, ladder, place.s, self.shown.velocity.length(), trusted(&self.car, ladder, &self.aids), |s| self.allowed(s))
     }
 
     pub fn restart(&mut self) {
@@ -442,6 +448,7 @@ impl Game {
                 self.timer.recall(marks);
             }
         }
+        self.late |= auto && !self.carried && self.race.as_ref().is_some_and(|race| race.kind == Kind::Race && race.phase() == Phase::Green);
         self.carried |= auto;
         if let Some(race) = &mut self.race {
             race.drive_itself(auto, |tune| plan(&mut self.planned, &self.track, tune));
@@ -529,7 +536,7 @@ impl Game {
         self.smoother = Smoother::default();
         self.others = race.racers.iter().map(|r| r.car.clone()).collect();
         self.race = Some(race);
-        self.carried = false;
+        (self.carried, self.late) = (false, false);
         self.hand_over();
         self.stand();
     }
@@ -777,8 +784,8 @@ impl Game {
         let mut works = Works::default();
         let (Some(race), Some(lane)) = (&self.race, &self.track.lane) else { return works };
         let place = |racer: &Racer| self.track.at(lane.at(lane.stall(racer.stall).0)).pos.distance(eye);
-        let mut busy: Vec<(usize, f32)> = race.racers.iter().enumerate().filter(|(_, racer)| crew::is_wanted(racer, lane)).map(|(k, racer)| (k, place(racer))).collect();
-        busy.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut busy: Vec<(usize, f32)> = race.racers.iter().enumerate().filter(|(_, racer)| crew::is_wanted(racer, lane)).map(|(k, racer)| (k, place(racer))).filter(|(_, away)| *away < crew::SEEN).collect();
+        busy.sort_by(|a, b| race.racers[b.0].service.is_some().cmp(&race.racers[a.0].service.is_some()).then(a.1.total_cmp(&b.1)));
         for (k, _) in busy.into_iter().take(crew::MOST) {
             crew::gang(&mut works, &self.track, lane, &race.racers[k], self.seat(k).0, eye);
         }

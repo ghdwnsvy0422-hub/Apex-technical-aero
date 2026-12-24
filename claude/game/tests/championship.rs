@@ -351,3 +351,14 @@ fn a_damaged_season_is_put_aside_instead_of_stopping_the_game() {
         assert_eq!(load(&season, k), (None, 4, true), "damage {k}");
     }
 }
+
+#[test]
+fn a_race_that_is_already_scored_costs_the_next_one_nothing() {
+    let mut season = Championship::new(2, 1, 20, 5, Terms::default());
+    let order: Vec<usize> = (0..20).collect();
+    let first = season.next().unwrap().to_string();
+    assert!(season.is_at(&first));
+    assert!(season.score(&first, &order, 20));
+    assert!(!season.is_at(&first));
+    assert_eq!((season.done(), season.retries()), (1, 2));
+}

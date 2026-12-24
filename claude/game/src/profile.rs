@@ -74,6 +74,8 @@ pub struct Profile {
     pub championship: Option<Championship>,
     #[serde(skip)]
     pub unread: bool,
+    #[serde(skip)]
+    pub damaged: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -94,6 +96,7 @@ pub struct Outcome {
     pub beaten: Option<bool>,
     pub pace: Option<f32>,
     pub carried: bool,
+    pub late: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -195,19 +198,20 @@ impl Summary {
 impl Profile {
     pub fn load(store: &Store) -> Profile {
         match store.mended(FILE) {
-            Ok(known) => {
-                let mut known: Profile = known.unwrap_or_default();
+            Ok((known, damaged)) => {
+                let mut known = Profile { damaged, ..known.unwrap_or_default() };
                 let teams = Season::load().map_or(0, |season| season.teams.len());
                 if known.championship.as_ref().is_some_and(|season| teams > 0 && !season.is_sound(teams)) {
                     eprintln!("시즌 기록이 손상되어 따로 두고 새로 시작합니다");
                     store.copy_aside(FILE);
-                    known.championship = None;
+                    (known.championship, known.damaged) = (None, true);
                 }
                 known
             }
             Err(error) => {
                 eprintln!("기록을 읽을 수 없어 새로 시작합니다: {error}");
-                Profile { unread: store.folder().join(FILE).exists(), ..Default::default() }
+                let unread = store.folder().join(FILE).exists();
+                Profile { unread, damaged: !unread, ..Default::default() }
             }
         }
     }
@@ -272,7 +276,7 @@ impl Profile {
 
     pub fn settle(&mut self) -> Option<f32> {
         let Stake { circuit, level, of } = self.staked.take()?;
-        self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None, pace: None, carried: false }, true)
+        self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None, pace: None, carried: false, late: false }, true)
     }
 
     pub fn reward(outcome: &Outcome, ranked: bool) -> u32 {
@@ -314,6 +318,12 @@ impl Profile {
         let record = self.circuits.entry(outcome.circuit.clone()).or_default();
         record.races += 1;
         if outcome.carried {
+            let mut after = self.rating.clone();
+            let lost = after.finish(outcome.place, &vec![artificial(outcome.level); outcome.of.saturating_sub(1)]);
+            if ranked && outcome.late && lost < 0.0 {
+                self.rating = after;
+                return Some(lost);
+            }
             return ranked.then_some(0.0);
         }
         self.wins += (outcome.place == 1) as u32;

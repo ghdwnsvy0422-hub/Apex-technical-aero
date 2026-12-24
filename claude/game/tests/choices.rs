@@ -329,3 +329,35 @@ fn the_garage_answers_every_press_at_once() {
     assert!(slowest.0 < 30.0, "{slowest:?}");
     assert!(menu.advice().is_some());
 }
+
+#[test]
+fn the_garage_never_shows_the_times_of_the_circuit_before() {
+    let mut menu = Menu::new(Settings { circuit: "monaco".into(), ..Settings::default() });
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    let wait = |menu: &mut Menu| while menu.progress().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        menu.advance(0.0);
+    };
+    menu.open(Page::Garage);
+    wait(&mut menu);
+    let monaco = menu.outlook().unwrap().0.lap;
+    menu.press(Press::Back);
+    menu.settings.circuit = "monza".into();
+    menu.open(Page::Garage);
+    wait(&mut menu);
+    menu.point(Item::Wing);
+    menu.press(Press::Right);
+    menu.press(Press::Back);
+    menu.settings.circuit = "monaco".into();
+    menu.open(Page::Garage);
+    for _ in 0..400 {
+        menu.advance(0.01);
+        if let Some((own, _)) = menu.outlook() {
+            assert!((own.lap - monaco).abs() < 3.0, "{} shown at Monaco, where a lap takes {monaco}", own.lap);
+        }
+        assert!(menu.said().is_none_or(|said| !said.contains("한 바퀴가")), "{:?}", menu.said());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    wait(&mut menu);
+    assert!(menu.outlook().is_some());
+}

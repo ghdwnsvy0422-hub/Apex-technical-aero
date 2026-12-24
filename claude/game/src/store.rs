@@ -76,22 +76,36 @@ impl Store {
         let _ = fs::copy(self.folder.join(name), self.folder.join(format!("{name}.broken")));
     }
 
-    pub fn mended<T: DeserializeOwned + Default + Serialize>(&self, name: &str) -> Result<Option<T>, String> {
-        let Some(Value::Object(known)) = self.load::<Value>(name)? else { return Ok(None) };
+    pub fn mended<T: DeserializeOwned + Default + Serialize>(&self, name: &str) -> Result<(Option<T>, bool), String> {
+        let known = match self.load::<Value>(name)? {
+            Some(Value::Object(known)) => known,
+            Some(_) => {
+                self.copy_aside(name);
+                return Ok((None, true));
+            }
+            None => return Ok((None, false)),
+        };
         if let Ok(whole) = serde_json::from_value(Value::Object(known.clone())) {
-            return Ok(Some(whole));
+            return Ok((Some(whole), false));
         }
         self.copy_aside(name);
         let mut sound = serde_json::to_value(T::default()).map_err(|error| error.to_string())?;
         for (key, value) in known {
-            let before = sound[&key].take();
-            sound[&key] = value;
-            if serde_json::from_value::<T>(sound.clone()).is_err() {
-                eprintln!("{name}: {key} 값을 읽을 수 없어 처음 값으로 둡니다");
-                sound[&key] = before;
+            let before = std::mem::replace(&mut sound[&key], value);
+            if serde_json::from_value::<T>(sound.clone()).is_ok() {
+                continue;
+            }
+            eprintln!("{name}: {key} 값에 읽을 수 없는 것이 있어 처음 값으로 둡니다");
+            let parts = std::mem::replace(&mut sound[&key], before);
+            for (part, value) in parts.as_object().cloned().unwrap_or_default() {
+                let Some(whole) = sound[&key].as_object().cloned() else { break };
+                sound[&key][&part] = value;
+                if serde_json::from_value::<T>(sound.clone()).is_err() {
+                    sound[&key] = Value::Object(whole);
+                }
             }
         }
-        serde_json::from_value(sound).map(Some).map_err(|error| error.to_string())
+        serde_json::from_value(sound).map(|mended| (Some(mended), true)).map_err(|error| error.to_string())
     }
 
     pub fn save<T: Serialize>(&self, name: &str, value: &T) -> Result<(), String> {

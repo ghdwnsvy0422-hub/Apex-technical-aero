@@ -48,6 +48,7 @@ const TOWED: f32 = 0.1;
 const DIVING: f32 = 1.045;
 const SPARE: f32 = 0.6;
 const EASY_BRAKING: f32 = 9.0;
+const GRIPPY: f32 = 0.85;
 const WASH: (f32, f32) = (0.03, 0.08);
 const SWELL: f32 = 15.0;
 const CREST: f32 = 1.6;
@@ -626,6 +627,7 @@ impl Rival {
         let soon = |g: f32, o: &Near| if o.speed < speed - 1.0 { o.d + o.drift * (g / (speed - o.speed)).min(if o.speed < speed * 0.5 { 1.5 } else { FORESIGHT }) } else { o.d };
         let limit = if waiting { 0.0 } else { f32::MAX };
         let slant = near.get(me).map_or(0.0, |own| own.drift) / speed.max(CREEPING);
+        let braking = EASY_BRAKING * (tyres / GRIPPY).min(1.0);
         let there = |g: f32| d + slant * g;
         let turn = (1..=5).map(|k| k as f32 * 0.1).find(|ahead| track.at(s + speed * ahead).curvature.abs() > TURNING);
         let crossed = |g: f32, o: &Near| speed > CREEPING * 2.0 && turn.is_some_and(|left| g - (speed - o.speed).max(0.0) * left > LENGTH * BEHIND) && (track.at(s + speed * 0.8).line - o.d) * (d - o.d) > 0.0;
@@ -638,7 +640,7 @@ impl Rival {
             .map(|(g, o)| {
                 let clear = (o.d - d).abs() > ENOUGH && (o.d - there(g)).abs() > ENOUGH && (o.d - lane).abs() > ENOUGH;
                 let slack = g - LENGTH - 0.8;
-                let safe = (o.speed.powi(2) + 2.0 * EASY_BRAKING * slack.max(0.0)).sqrt().max(o.speed + slack * CLOSING);
+                let safe = (o.speed.powi(2) + 2.0 * braking * slack.max(0.0)).sqrt().max(o.speed + slack * CLOSING);
                 match slack < 1.5 && !clear {
                     true => safe.min(o.speed - 1.0),
                     false => safe,

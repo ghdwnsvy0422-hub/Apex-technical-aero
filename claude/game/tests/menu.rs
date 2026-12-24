@@ -58,7 +58,7 @@ fn raced() -> Profile {
     let mut profile = Profile::default();
     for (id, _) in BUNDLED {
         for place in [21, 22] {
-            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true), pace: None, carried: false }, true);
+            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true), pace: None, carried: false, late: false }, true);
         }
     }
     profile.rating.value = 2088.0;

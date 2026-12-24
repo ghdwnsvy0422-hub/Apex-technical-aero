@@ -110,6 +110,10 @@ impl Championship {
         self.circuits.get(self.rounds.len()).map(String::as_str)
     }
 
+    pub fn is_at(&self, circuit: &str) -> bool {
+        self.next() == Some(circuit)
+    }
+
     pub fn is_over(&self) -> bool {
         self.next().is_none()
     }

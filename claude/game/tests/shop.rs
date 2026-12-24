@@ -11,7 +11,7 @@ fn rich(credits: u32) -> Profile {
 }
 
 fn outcome(place: usize) -> Outcome {
-    Outcome { circuit: "monza".into(), place, of: 8, best: None, level: 60.0, laps: 5, beaten: None, pace: None, carried: false }
+    Outcome { circuit: "monza".into(), place, of: 8, best: None, level: 60.0, laps: 5, beaten: None, pace: None, carried: false, late: false }
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn a_test_payment_fills_the_wallet_once_a_day() {
 
 #[test]
 fn a_good_result_never_costs_rating() {
-    let level = |pace| Outcome { circuit: "monza".into(), place: 1, of: 20, best: None, laps: 10, level: 45.0, beaten: None, pace: Some(pace), carried: false };
+    let level = |pace| Outcome { circuit: "monza".into(), place: 1, of: 20, best: None, laps: 10, level: 45.0, beaten: None, pace: Some(pace), carried: false, late: false };
     for races in 0..4 {
         let mut profile = Profile::default();
         profile.rating.races = races;
@@ -217,4 +217,41 @@ fn records_that_could_not_be_read_are_not_written_over() {
     std::fs::write(folder.join("profile.json"), "{ broken").unwrap();
     let fresh = Profile::load(&store);
     assert!(!fresh.unread && fresh.save(&store).is_ok());
+}
+
+#[test]
+fn damaged_records_are_told_kept_aside_and_mended_circuit_by_circuit() {
+    let folder = std::env::temp_dir().join(format!("apex damaged {}", std::process::id()));
+    let load = |text: &str| {
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("profile.json"), text).unwrap();
+        let profile = Profile::load(&Store::at(folder.clone()));
+        (profile, folder.join("profile.json.broken").exists())
+    };
+    for text in ["{ \"wins\": 7, ", "", "[]", "7"] {
+        let (profile, kept) = load(text);
+        assert!(profile.damaged && kept && !profile.unread, "{text:?} {} {kept}", profile.damaged);
+    }
+    let mut whole = Profile { wins: 7, ..Profile::default() };
+    whole.lap("monza", 81.0);
+    whole.lap("spa", 104.0);
+    let mut value = serde_json::to_value(&whole).unwrap();
+    value["circuits"]["spa"]["place"] = serde_json::json!(-1);
+    let (profile, kept) = load(&value.to_string());
+    assert!(profile.damaged && kept && profile.wins == 7);
+    assert_eq!(profile.circuits.get("monza").and_then(|record| record.lap), Some(81.0));
+    let (profile, kept) = load(&serde_json::to_string(&whole).unwrap());
+    assert!(!profile.damaged && !kept && profile.circuits.len() == 2);
+}
+
+#[test]
+fn switching_the_driver_on_near_the_end_does_not_save_a_ranked_loss() {
+    let ended = |late: bool, place: usize| {
+        let mut profile = Profile::default();
+        profile.rating.value = 1500.0;
+        profile.finish(&Outcome { carried: true, late, ..outcome(place) }, true).unwrap()
+    };
+    assert_eq!((ended(false, 8), ended(false, 1), ended(true, 1)), (0.0, 0.0, 0.0));
+    assert!(ended(true, 8) < 0.0);
 }

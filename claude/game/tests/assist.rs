@@ -130,8 +130,8 @@ fn the_driving_line_warns_before_a_corner_only_when_too_fast() {
     let ladder = Ladder::new(&track);
     let slow = (0..track.length as usize).min_by(|a, b| ladder.fastest(*a as f32).total_cmp(&ladder.fastest(*b as f32))).unwrap() as f32;
     let from = slow - 150.0;
-    let fast = guide(&track, &ladder, from, 75.0, 0.7);
-    let calm = guide(&track, &ladder, from, 12.0, 0.7);
+    let fast = guide(&track, &ladder, from, 75.0, 0.7, |_| f32::MAX);
+    let calm = guide(&track, &ladder, from, 12.0, 0.7, |_| f32::MAX);
     assert!(fast.len() > 20 && fast.len() <= GUIDES);
     let near = |marks: &[Mark]| marks.iter().map(|m| m.along).fold(0.0, f32::max);
     assert!(near(&fast) > 0.95 && near(&calm) < 0.05, "{} {}", near(&fast), near(&calm));
@@ -147,8 +147,8 @@ fn the_driving_line_warns_before_a_corner_only_when_too_fast() {
 fn the_dashes_stay_where_they_are_on_the_road() {
     let track = Track::aurora();
     let ladder = Ladder::new(&track);
-    let first = guide(&track, &ladder, 100.0, 40.0, 0.7);
-    let next = guide(&track, &ladder, 101.0, 40.0, 0.7);
+    let first = guide(&track, &ladder, 100.0, 40.0, 0.7, |_| f32::MAX);
+    let next = guide(&track, &ladder, 101.0, 40.0, 0.7, |_| f32::MAX);
     assert!(next.iter().filter(|m| first.iter().any(|old| old.from == m.from)).count() > next.len() - 3);
 }
 
@@ -259,7 +259,7 @@ fn the_brake_aid_leaves_the_boost_alone_on_a_straight() {
                 (car.boost, car.tow) = (1.0, 0.6);
                 let wanted = Controls { throttle: 1.0, boost: true, device: Device::Stick, ..apex::driver::steer_along(&car, &track, &place, 0.0) };
                 car.controls = help(&car, &track, &ladder, &aids, wanted, None);
-                assert!(!aids.brake || slowing(&car, &ladder, &track, place.s, trusted(&car, &ladder, &aids)) == 0.0, "{name} calls for the brake on the straight");
+                assert!(!aids.brake || slowing(&car, &ladder, &track, place.s, trusted(&car, &ladder, &aids), |_| f32::MAX) == 0.0, "{name} calls for the brake on the straight");
                 car.step(&track);
             }
             car.speed_kph()
@@ -281,4 +281,50 @@ fn the_brake_aid_still_stops_a_quicker_car_for_every_corner() {
             });
         }
     });
+}
+
+#[test]
+fn the_screen_calls_for_the_brake_under_the_slow_speed_and_never_for_a_corner_behind() {
+    use apex::race::Phase;
+    let mut game = apex::game::Game::on(Track::named("monza").unwrap(), None);
+    game.line_up(4, 60.0, 5, 3);
+    game.set_aids(Aids { brake: false, ..Aids::default() });
+    let flat = Controls { throttle: 1.0, device: Device::Stick, ..Default::default() };
+    while game.race.as_ref().unwrap().phase() == Phase::Grid {
+        game.advance(Controls::default(), 0.1);
+    }
+    let length = game.track.length;
+    let put = |game: &mut apex::game::Game, s: f32, speed: f32, back: bool| {
+        let track = game.track.clone();
+        let race = game.race.as_mut().unwrap();
+        let player = race.player.unwrap();
+        let racer = &mut race.racers[player];
+        racer.put(&track, s, track.at(s).line);
+        if back {
+            racer.car.rotation = glam::Quat::from_rotation_y(std::f32::consts::PI) * racer.car.rotation;
+        }
+        racer.car.roll(speed);
+        (racer.s, racer.distance) = (s, length + s);
+        game.advance(flat, 1.0 / 60.0);
+    };
+    put(&mut game, 100.0, 60.0, false);
+    assert_eq!(game.slowing(), 0.0, "a free straight");
+    let hazard = length + 1500.0;
+    game.race.as_mut().unwrap().break_down(2, 0.0);
+    for _ in 0..60 * 20 {
+        game.advance(flat, 1.0 / 60.0);
+        if game.race.as_ref().unwrap().neutral().is_some_and(|left| left < 30.0) {
+            break;
+        }
+    }
+    assert!(game.race.as_ref().unwrap().neutral().is_some(), "{hazard}");
+    put(&mut game, 100.0, 75.0, false);
+    assert!(game.race.as_ref().unwrap().allowed(100.0).unwrap() < 65.0);
+    assert!(game.slowing() > 0.9, "{}", game.slowing());
+    while game.race.as_ref().unwrap().neutral().is_some() {
+        put(&mut game, 100.0, 40.0, false);
+    }
+    let corner = (0..length as usize / 10).map(|k| k as f32 * 10.0).find(|s| { put(&mut game, *s, 60.0, false); game.slowing() > 0.5 }).unwrap();
+    put(&mut game, corner, 60.0, true);
+    assert_eq!(game.slowing(), 0.0, "the wrong way round");
 }

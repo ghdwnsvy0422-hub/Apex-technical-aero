@@ -15,7 +15,7 @@ pub const JACK: usize = 1901;
 pub const MOST: usize = 3;
 pub const EACH: usize = 18;
 const READY: f32 = 170.0;
-const SEEN: f32 = 170.0;
+pub const SEEN: f32 = 170.0;
 const LIFT: f32 = 0.075;
 const UP: [f32; 2] = [0.34, 0.50];
 const DOWN: [f32; 2] = [0.34, 0.12];
@@ -120,7 +120,7 @@ fn is_leaving(racer: &Racer) -> bool {
 
 pub fn is_wanted(racer: &Racer, lane: &Lane) -> bool {
     let away = lane.along(racer.s) - lane.stall(racer.stall).0;
-    is_leaving(racer) || !racer.served && (lane.encloses(racer.s, racer.d) || (racer.pitting || racer.call.is_some()) && away > -READY && away < 0.0)
+    racer.service.is_some() || is_leaving(racer) || !racer.served && (lane.encloses(racer.s, racer.d) || (racer.pitting || racer.call.is_some()) && away > -READY && away < 0.0)
 }
 
 fn angle(of: Vec2) -> f32 {

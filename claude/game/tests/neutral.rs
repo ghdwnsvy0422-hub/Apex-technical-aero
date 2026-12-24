@@ -239,3 +239,27 @@ fn passing_a_car_that_turns_into_the_pits_is_allowed_in_a_neutral_race() {
     let told = race.racers[0].conduct.last.map(|(verdict, _)| verdict);
     assert_ne!(told, Some(Verdict::PassedUnderYellow));
 }
+
+#[test]
+fn cars_that_run_side_by_side_in_a_neutral_race_owe_nothing() {
+    let owed = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for id in ["budapest", "suzuka", "shanghai", "mexico"] {
+            let owed = &owed;
+            scope.spawn(move || {
+                let track = Track::named(id).unwrap();
+                for seed in 1..=4 {
+                    let mut race = broken_down(&track, 20, None, 4, seed, 1.3);
+                    let mut passed = std::collections::BTreeSet::new();
+                    while race.phase() != Phase::Over && race.clock < 330.0 {
+                        race.step(&track, Controls::default());
+                        passed.extend((0..20).filter(|k| matches!(race.racers[*k].conduct.last, Some((Verdict::PassedUnderYellow, _)))));
+                    }
+                    owed.lock().unwrap().extend(passed.into_iter().map(|k| (id, seed, k)));
+                }
+            });
+        }
+    });
+    let owed = owed.into_inner().unwrap();
+    assert!(owed.is_empty(), "{owed:?}");
+}

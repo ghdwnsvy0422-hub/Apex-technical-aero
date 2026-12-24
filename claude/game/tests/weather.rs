@@ -197,3 +197,24 @@ fn rain_brings_clouds_that_nobody_can_choose() {
     let read = Settings::read(&kept);
     assert_eq!((read.time.as_str(), read.weather, read.tyre), ("day", Sky::Changing, 4));
 }
+
+#[test]
+fn a_changing_sky_leaves_nobody_standing_on_the_wrong_tyres() {
+    let track = Track::named("aurora_speedway").unwrap();
+    let rescued = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for seed in [1, 2, 3, 9] {
+            let (track, rescued) = (&track, &rescued);
+            scope.spawn(move || {
+                let mut race = Race::new(track, 20, None, 70.0, 5, seed);
+                let seconds = race.ladder.lap(1.0) * 5.0;
+                race.expect(Weather::new(Sky::Changing, seconds, seed));
+                run(&mut race, track, |_| false);
+                rescued.lock().unwrap().push((seed, race.racers.iter().map(|racer| racer.rescues).sum::<usize>()));
+            });
+        }
+    });
+    let rescued = rescued.into_inner().unwrap();
+    println!("{rescued:?}");
+    assert!(rescued.iter().all(|(_, count)| *count <= 1), "{rescued:?}");
+}

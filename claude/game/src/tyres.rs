@@ -72,6 +72,10 @@ impl Compound {
         if right.is_grooved() == self.is_grooved() { self } else { right }
     }
 
+    pub fn chewed(self, water: f32) -> f32 {
+        if self.is_grooved() { mix(1.0 + CHEWED, 1.0, smoothstep(0.0, 0.25, water)) } else { 1.0 }
+    }
+
     pub fn hold(self, water: f32) -> f32 {
         let holds = match self {
             Compound::Intermediate => GROOVED,
@@ -191,7 +195,7 @@ impl Tyres {
         let mut grip = warmth(self.heat[index]) * self.compound.hold(water);
         if let Some(law) = &self.law {
             let effort = ROLLING_WEAR + WORK * rubbed / 60_000.0 + 1.5 * (strain - 1.05).max(0.0);
-            let chewed = if self.compound.is_grooved() { mix(1.0 + CHEWED, 1.0, smoothstep(0.0, 0.25, water)) } else { 1.0 };
+            let chewed = self.compound.chewed(water);
             self.used[index] += speed * TICK / law.length * effort * chewed * self.care;
             grip *= law.grip(self.compound, self.used[index]);
         }

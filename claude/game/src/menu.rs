@@ -702,6 +702,7 @@ impl Menu {
             _ => self.pages.push((page, 0)),
         }
         if matches!(page, Page::Garage | Page::Prepare) {
+            (self.since, self.outlook) = (None, None);
             self.consult();
         }
     }

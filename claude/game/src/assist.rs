@@ -74,12 +74,15 @@ fn bound(track: &Track, ladder: &Ladder, s: f32, speed: f32, grip: f32) -> f32 {
     }
 }
 
-pub fn slowing(car: &Car, ladder: &Ladder, track: &Track, s: f32, grip: f32) -> f32 {
+pub fn slowing(car: &Car, ladder: &Ladder, track: &Track, s: f32, grip: f32, limit: impl Fn(f32) -> f32) -> f32 {
     let speed = car.velocity.length();
-    if speed < CREEPING || car.controls.brake > PRESSED {
+    if speed < CREEPING || car.controls.brake > PRESSED || car.velocity.dot(track.at(s).tangent) < 0.0 {
         return 0.0;
     }
-    let over = [0.0, 0.5, 1.0].map(|share| speed - bound(track, ladder, s + speed * share * EARLY, speed, grip)).into_iter().fold(0.0, f32::max);
+    let over = [0.0, 0.5, 1.0].map(|share| {
+        let ahead = s + speed * share * EARLY;
+        speed - bound(track, ladder, ahead, speed, grip).min(limit(ahead))
+    }).into_iter().fold(0.0, f32::max);
     smoothstep(CALLED.0, CALLED.1, over)
 }
 
@@ -123,7 +126,7 @@ pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Cont
     given
 }
 
-pub fn guide(track: &Track, ladder: &Ladder, s: f32, speed: f32, grip: f32) -> Vec<Mark> {
+pub fn guide(track: &Track, ladder: &Ladder, s: f32, speed: f32, grip: f32, limit: impl Fn(f32) -> f32) -> Vec<Mark> {
     let sight = (speed * SIGHT).clamp(SHORTEST, GUIDES as f32 * SPACING);
     let first = ((s + NEAREST) / SPACING).ceil();
     let count = ((sight / SPACING) as usize).min(GUIDES);
@@ -138,7 +141,7 @@ pub fn guide(track: &Track, ladder: &Ladder, s: f32, speed: f32, grip: f32) -> V
             let away = from - s;
             let ((a, left), (b, right)) = (spot(from), spot(from + DASH));
             let shown = smoothstep(sight, sight * 0.6, away) * smoothstep(NEAREST - 1.0, NEAREST + 8.0, away) * 0.85;
-            let over = speed - bound(track, ladder, from, speed, grip);
+            let over = speed - bound(track, ladder, from, speed, grip).min(limit(from));
             Mark {
                 from: a.into(),
                 kind: Print::Guide as u32 as f32,

@@ -183,6 +183,7 @@ struct App {
     plugs: Plugs,
     devices: Devices,
     store: Store,
+    unsaved: bool,
     profile: Profile,
     till: TestTill,
     summary: Option<Summary>,
@@ -264,6 +265,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         ended: None,
         record: false,
         store,
+        unsaved: false,
         focused: true,
         notice: None,
         confirm: Confirm::default(),
@@ -839,9 +841,9 @@ impl App {
         }
         if matches!(act, Some(Act::Restart | Act::Leave)) && self.game.settle() {
             self.tally();
-            if act == Some(Act::Restart) && self.menu.mode() == Mode::Season {
-                return self.show_result();
-            }
+        }
+        if act == Some(Act::Restart) && self.menu.mode() == Mode::Season && self.game.race.is_some() && !self.is_racing() {
+            return self.show_result();
         }
         if matches!(act, Some(Act::Restart | Act::Leave)) && self.menu.mode() == Mode::Season && self.is_racing() && !self.retry(act == Some(Act::Leave)) {
             return self.show_cursor();
@@ -911,7 +913,7 @@ impl App {
     }
 
     fn retry(&mut self, leaving: bool) -> bool {
-        let Some(season) = self.profile.championship.as_mut() else { return true };
+        let Some(season) = self.profile.championship.as_mut().filter(|season| season.is_at(&self.game.track.id)) else { return true };
         if season.retry() {
             if leaving {
                 season.leave();
@@ -958,6 +960,9 @@ impl App {
     fn collect(&mut self) {
         if self.profile.unread {
             self.menu.tell("기록 파일을 읽지 못해 이번에는 기록을 저장하지 않습니다. 게임을 껐다가 다시 켜 주세요.".into());
+        }
+        if self.profile.damaged {
+            self.menu.tell("기록 파일이 손상되어 읽을 수 있는 것만 되살렸습니다. 원래 파일은 profile.json.broken으로 남겼습니다.".into());
         }
         match self.profile.championship.as_mut().and_then(Championship::resume) {
             Some(Left::Tries(left)) => {
@@ -1204,15 +1209,23 @@ impl App {
         }
     }
 
-    fn keep_profile(&self) {
-        if let Err(error) = self.profile.save(&self.store) {
-            eprintln!("{error}");
+    fn keep_profile(&mut self) {
+        let saved = self.profile.save(&self.store);
+        if !self.profile.unread {
+            self.warn(saved);
         }
     }
 
-    fn keep(&self) {
-        if let Err(error) = self.kept.save(&self.store) {
-            eprintln!("{error}");
+    fn keep(&mut self) {
+        let saved = self.kept.save(&self.store);
+        self.warn(saved);
+    }
+
+    fn warn(&mut self, saved: Result<(), String>) {
+        let Err(error) = saved else { return };
+        eprintln!("{error}");
+        if !std::mem::replace(&mut self.unsaved, true) {
+            self.menu.tell(format!("기록을 저장하지 못했습니다. 저장 공간과 폴더 권한을 확인하세요: {}", self.store.folder().display()));
         }
     }
 
