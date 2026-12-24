@@ -74,6 +74,7 @@ pub mod street;
 pub mod teams;
 pub mod track;
 pub mod troupe;
+pub mod tarmac;
 pub mod testing;
 pub mod tyres;
 pub mod update;

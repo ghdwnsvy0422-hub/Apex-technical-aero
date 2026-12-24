@@ -17,8 +17,10 @@ const SPECIES: [(&str, usize); 8] = [
 ];
 const CLUMP_CELL: u32 = 256;
 const CLUMPS: u32 = 8;
-const CELL_SHARE: [f32; 8] = [0.050, 0.055, 0.058, 0.048, 0.070, 0.075, 0.105, 0.115];
+const CELL_SHARE: [f32; 8] = [0.050, 0.055, 0.058, 0.040, 0.058, 0.062, 0.090, 0.098];
 const CARDS: usize = 3;
+const STOUT: f32 = 0.55;
+const FIRS: usize = 3;
 const MOST_BARK: usize = 5200;
 
 const SHADER: &str = r#"
@@ -42,7 +44,8 @@ struct Pair { @location(0) albedo: vec4f, @location(1) normal: vec4f }
   var depth = 1.0;
   if (view.ball.w > 0.0) {
     let q = (in.place - view.ball.xyz) / view.ball.w;
-    let ragged = 0.84 + 0.16 * sin(q.x * 9.0 + 1.0) * sin(q.y * 11.0 + q.z * 5.0) + 0.05 * sin(q.x * 31.0) * sin(q.y * 37.0);
+    let ragged = 0.78 + 0.24 * sin(q.x * 7.0 + 1.0) * sin(q.y * 9.0 + q.z * 5.0) + 0.10 * sin(q.x * 27.0) * sin(q.y * 31.0 + q.z * 17.0);
+    if (sin(q.x * 19.0 + q.z * 7.0 + 2.0) * sin(q.y * 17.0 + q.z * 13.0) > 0.86 - 0.35 * length(q)) { discard; }
     if (length(q) > ragged) { discard; }
     let toward = (view.turn * vec4f(q, 0.0)).z;
     depth = mix(0.16, 1.0, smoothstep(-0.55, 0.45, toward + 0.25 * q.y));
@@ -453,7 +456,13 @@ struct Shape {
     indices: Vec<u32>,
 }
 
-fn bark(primitives: &[Primitive], size: f32) -> Shape {
+fn slim(p: Vec3, size: f32) -> Vec3 {
+    let up = ((p.y / size - 0.12) / 0.38).clamp(0.0, 1.0);
+    let share = STOUT + (1.0 - STOUT) * up * up * (3.0 - 2.0 * up);
+    Vec3::new(p.x * share, p.y, p.z * share)
+}
+
+fn bark(primitives: &[Primitive], size: f32, slender: bool) -> Shape {
     let mut grain = size * 0.0035;
     loop {
         let mut shape = Shape::default();
@@ -494,6 +503,7 @@ fn bark(primitives: &[Primitive], size: f32) -> Shape {
             .iter()
             .map(|(sum, count)| {
                 let p = Vec3::new(sum[0], sum[1], sum[2]) / *count;
+                let p = if slender { p } else { slim(p, size) };
                 let n = Vec3::new(sum[3], sum[4], sum[5]).normalize_or(Vec3::Y);
                 let shade = 0.45 + 0.55 * (1.0 - (p.y / size).clamp(0.0, 1.0));
                 [p.x, p.y, p.z, n.x, n.y, n.z, 0.0, 0.0, shade, 0.0]
@@ -577,7 +587,7 @@ fn main() {
         for (sheet, strip) in leaves.iter_mut().zip(studio.strip(&thin, &close, CLUMP_CELL)) {
             image::imageops::replace(sheet, &strip, 0, (row as u32 * CLUMP_CELL) as i64);
         }
-        let mut shape = bark(&primitives, size);
+        let mut shape = bark(&primitives, size, row < FIRS);
         let wood = shape.indices.len() / 3;
         foliage(&mut shape, &clumps, cell, row);
         packed.extend((shape.vertices.len() as u32).to_le_bytes());

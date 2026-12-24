@@ -23,6 +23,7 @@ struct Frame {
   weather: vec4f,
   outline: array<vec4f, 32>,
   dots: array<vec4f, 24>,
+  tarmac: array<vec4f, 2>,
 }
 
 struct Lamp {
@@ -375,7 +376,7 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
   var coat_loss = 1.0;
   if (nl > 0.0 && sun > 0.0) {
     let nh = max(dot(n, h), 0.0);
-    let f = fresnel(f0, vh) * (1.0 - s.translucency * 0.6);
+    let f = fresnel(f0, vh) * max(1.0 - s.translucency * 2.0, 0.08);
     let specular = f * distribution(nh, a) * visibility(nv, nl, a);
     let diffuse = diffuse_colour * (1.0 - f) / PI;
     light += (diffuse + specular) * radiance * nl;
