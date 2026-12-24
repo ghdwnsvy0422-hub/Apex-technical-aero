@@ -85,14 +85,14 @@ impl Store {
             }
             None => return Ok((None, false)),
         };
-        if let Ok(whole) = serde_json::from_value(Value::Object(known.clone())) {
+        if let Some(whole) = readable(&Value::Object(known.clone())) {
             return Ok((Some(whole), false));
         }
         self.copy_aside(name);
         let mut sound = serde_json::to_value(T::default()).map_err(|error| error.to_string())?;
         for (key, value) in known {
             let before = std::mem::replace(&mut sound[&key], value);
-            if serde_json::from_value::<T>(sound.clone()).is_ok() {
+            if readable::<T>(&sound).is_some() {
                 continue;
             }
             eprintln!("{name}: {key} 값에 읽을 수 없는 것이 있어 처음 값으로 둡니다");
@@ -100,7 +100,7 @@ impl Store {
             for (part, value) in parts.as_object().cloned().unwrap_or_default() {
                 let Some(whole) = sound[&key].as_object().cloned() else { break };
                 sound[&key][&part] = value;
-                if serde_json::from_value::<T>(sound.clone()).is_err() {
+                if readable::<T>(&sound).is_none() {
                     sound[&key] = Value::Object(whole);
                 }
             }
@@ -115,5 +115,20 @@ impl Store {
             .and_then(|_| fs::write(&fresh, text))
             .and_then(|_| fs::rename(&fresh, self.folder.join(name)))
             .map_err(|error| format!("{}: {error}", self.folder.join(name).display()))
+    }
+}
+
+fn readable<T: DeserializeOwned + Serialize>(value: &Value) -> Option<T> {
+    let known: T = serde_json::from_value(value.clone()).ok()?;
+    let again = serde_json::to_value(&known).ok()?;
+    (!overflowed(value, &again)).then_some(known)
+}
+
+fn overflowed(value: &Value, again: &Value) -> bool {
+    match (value, again) {
+        (Value::Number(_), Value::Null) => true,
+        (Value::Object(value), Value::Object(again)) => value.iter().any(|(key, value)| again.get(key).is_some_and(|again| overflowed(value, again))),
+        (Value::Array(value), Value::Array(again)) => value.iter().zip(again).any(|(value, again)| overflowed(value, again)),
+        _ => false,
     }
 }

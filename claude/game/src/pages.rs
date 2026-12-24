@@ -602,7 +602,7 @@ pub fn framing(size: Vec2, yaw: f32, distance: f32, fov: f32) -> Vec3 {
 
 pub fn scene(game: &Game, menu: &Menu, size: Vec2, seconds: f32, grid: usize, look: Look) -> (Camera, Vec<CarView>) {
     if menu.page().is_some_and(Page::is_indoors) {
-        return (hall::camera(&game.track, size, seconds, look), vec![hall::park(&game.track, &game.car_view())]);
+        return (hall::camera(&game.track, size, seconds, look), vec![hall::park(&game.track, &game.car_view(), look)]);
     }
     (stage(game, size, seconds), parade(game, grid))
 }
@@ -1247,8 +1247,8 @@ impl View<'_> {
         let (w, high, own) = (924.0, 46.0, menu.settings.setup().get(part));
         let (x, top) = (grid.from_right(MARGIN + w), 1080.0 - MARGIN - 196.0);
         self.card(canvas, grid.area(x, top, w, 196.0));
-        let ends = [x + 420.0, x + 570.0, x + 716.0, x + w - 28.0];
-        for (name, end) in ["한 바퀴", "레이스 평균", "최고 속도", "평소 대비 마모"].into_iter().zip(ends) {
+        let ends = [x + 400.0, x + 540.0, x + 646.0, x + 758.0, x + w - 28.0];
+        for (name, end) in ["한 바퀴", "레이스 평균", "차이", "최고 속도", "평소 대비 마모"].into_iter().zip(ends) {
             canvas.text(name, grid.at(end, top + 34.0), Face::Text, 21.0 * u, 1.0, soft);
         }
         let quickest = told.iter().flatten().map(|told| told.race()).fold(f32::MAX, f32::min);
@@ -1260,12 +1260,19 @@ impl View<'_> {
             }
             canvas.text(name, grid.at(x + 28.0, y), Face::Text, 26.0 * u, 0.0, if choice == own { white } else { soft });
             let Some(found) = told[choice] else {
-                canvas.text("시험 주행 중", grid.at(ends[3], y), Face::Text, 22.0 * u, 1.0, soft);
+                canvas.text("시험 주행 중", grid.at(ends[4], y), Face::Text, 22.0 * u, 1.0, soft);
                 continue;
             };
             let best = if found.race() - quickest < 0.005 { hex(GOOD, 1.0) } else { white };
-            let texts = [clock(found.lap)[..7].to_string(), clock(found.race())[..7].to_string(), format!("{:.0}", found.top * 3.6), format!("{:+.0}%", (found.used - 1.0) * 100.0 + 0.0)];
-            for ((text, end), colour) in texts.iter().zip(ends).zip([white, best, white, white]) {
+            let apart = told[own].filter(|_| choice != own).map(|now| found.race() - now.race());
+            let (apart, shade) = match apart {
+                Some(apart) if apart < -0.005 => (format!("{apart:+.2}"), hex(GOOD, 1.0)),
+                Some(apart) if apart > 0.005 => (format!("{apart:+.2}"), hex(BAD, 1.0)),
+                Some(_) => ("0.00".to_string(), soft),
+                None => (String::new(), soft),
+            };
+            let texts = [clock(found.lap)[..7].to_string(), clock(found.race())[..7].to_string(), apart, format!("{:.0}", found.top * 3.6), format!("{:+.0}%", (found.used - 1.0) * 100.0 + 0.0)];
+            for ((text, end), colour) in texts.iter().zip(ends).zip([white, best, shade, white, white]) {
                 canvas.text(text, grid.at(end, y + 1.0), Face::Number, 30.0 * u, 1.0, colour);
             }
         }

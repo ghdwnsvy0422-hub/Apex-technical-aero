@@ -57,10 +57,11 @@ fn dyed(packed: f32) -> vec3f {
 }
 
 fn season(look: vec4f) -> vec3f {
-  let warm = mix(vec3f(0.54, 0.70, 0.53), vec3f(0.63, 0.71, 0.47), look.z);
+  let warm = mix(vec3f(0.49, 0.62, 0.48), vec3f(0.56, 0.63, 0.44), look.z);
   let town = select(vec3f(1.0), vec3f(0.60, 0.66, 0.62), frame.marks.w > 0.5);
   let parched = mix(vec3f(1.0), vec3f(1.04, 0.90, 0.70), smoothstep(0.1, 0.9, select(frame.hall.w, frame.hall.w - 4.0, frame.hall.w > 2.0)));
-  return town * dyed(look.w) * parched * warm * mix(0.72, 1.08, hash21(vec2f(look.z * 91.0, 3.0)));
+  let needles = select(vec3f(1.0), vec3f(0.50, 0.66, 0.74), look.x < 2.5);
+  return needles * town * dyed(look.w) * parched * warm * mix(0.72, 1.08, hash21(vec2f(look.z * 91.0, 3.0)));
 }
 
 fn leaf_surface(colour: vec3f, normal: vec3f, open: f32) -> Surface {

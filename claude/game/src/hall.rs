@@ -8,7 +8,7 @@ use crate::pages::framing;
 use crate::people::{Head, Person, Pose};
 use crate::props::part;
 use crate::render::{Camera, CarView};
-use crate::sim::WHEEL_RADIUS;
+use crate::sim::{wheel_centre, WHEEL_RADIUS};
 use crate::track::Track;
 use crate::world::Chunk;
 use glam::{Mat4, Vec2, Vec3};
@@ -26,6 +26,9 @@ const MIDDLE: f32 = 128.0;
 const SWING: f32 = 34.0;
 const SWING_SECONDS: f32 = 80.0;
 const NEAREST_WALL: f32 = 0.6;
+pub const STAND: Vec3 = Vec3::new(5.0, 0.0, 3.7);
+const BARED: usize = 1;
+const PULLED: Vec3 = Vec3::new(0.75, 0.0, 1.35);
 
 pub fn frame(track: &Track) -> Frame {
     let corner = track.samples.iter().fold(Vec3::MAX, |low, sample| low.min(sample.pos));
@@ -37,8 +40,12 @@ fn pose(track: &Track) -> Mat4 {
     Mat4::from_cols(right.extend(0.0), Vec3::Y.extend(0.0), back.extend(0.0), origin.extend(1.0))
 }
 
-pub fn park(track: &Track, car: &CarView) -> CarView {
-    place(pose(track), car)
+pub fn park(track: &Track, car: &CarView, look: Look) -> CarView {
+    let mut parked = place(pose(track), car);
+    let off = look.bare * look.bare * (3.0 - 2.0 * look.bare);
+    let slide = pose(track).transform_vector3(Vec3::new(PULLED.x * (off * 2.0).min(1.0), 0.0, PULLED.z * (off * 2.0 - 1.0).max(0.0)));
+    parked.wheels[BARED] = Mat4::from_translation(slide) * parked.wheels[BARED];
+    parked
 }
 
 pub fn place(at: Mat4, car: &CarView) -> CarView {
@@ -60,37 +67,39 @@ pub struct Look {
     distance: f32,
     height: f32,
     along: f32,
+    aside: f32,
+    bare: f32,
     swing: f32,
 }
 
 impl Default for Look {
     fn default() -> Look {
-        Look { yaw: MIDDLE, pitch: 7.0, distance: 8.9, height: 0.95, along: 0.0, swing: SWING }
+        Look { yaw: MIDDLE, pitch: 7.0, distance: 8.9, height: 0.95, along: 0.0, aside: 0.0, bare: 0.0, swing: SWING }
     }
 }
 
 impl Look {
     pub fn at(item: Option<Item>) -> Look {
-        let near = |yaw, pitch, distance, height, along| Look { yaw, pitch, distance, height, along, swing: 7.0 };
+        let near = |yaw, pitch, distance, height, along| Look { yaw, pitch, distance, height, along, aside: 0.0, bare: 0.0, swing: 7.0 };
         match item {
             Some(Item::Aero | Item::Wing) => near(50.0, 14.0, 2.9, 1.05, 2.0),
-            Some(Item::Gearbox | Item::Ratio) => near(72.0, 6.0, 3.9, 0.80, 1.7),
-            Some(Item::Suspension | Item::Balance) => near(132.0, 10.0, 4.6, 0.66, -1.6),
-            Some(Item::Energy) => near(84.0, 13.0, 5.2, 0.95, 0.4),
+            Some(Item::Gearbox | Item::Ratio) => Look { aside: STAND.x, ..near(64.0, 15.0, 2.9, 0.90, STAND.z + 0.50) },
+            Some(Item::Suspension | Item::Balance) => Look { bare: 1.0, ..near(146.0, 21.0, 2.9, 0.47, -1.80) },
+            Some(Item::Energy) => Look { aside: STAND.x, ..near(110.0, 17.0, 3.1, 0.94, STAND.z - 0.35) },
             _ => Look::default(),
         }
     }
 
     pub fn towards(self, goal: Look, share: f32) -> Look {
         let go = |from: f32, to: f32| from + (to - from) * share;
-        Look { yaw: go(self.yaw, goal.yaw), pitch: go(self.pitch, goal.pitch), distance: go(self.distance, goal.distance), height: go(self.height, goal.height), along: go(self.along, goal.along), swing: go(self.swing, goal.swing) }
+        Look { yaw: go(self.yaw, goal.yaw), pitch: go(self.pitch, goal.pitch), distance: go(self.distance, goal.distance), height: go(self.height, goal.height), along: go(self.along, goal.along), aside: go(self.aside, goal.aside), bare: go(self.bare, goal.bare), swing: go(self.swing, goal.swing) }
     }
 }
 
 pub fn camera(track: &Track, size: Vec2, seconds: f32, look: Look) -> Camera {
     let yaw = look.yaw + look.swing * (seconds * TAU / SWING_SECONDS).sin();
     let fov = 40.0f32;
-    let focus = framing(size, yaw, look.distance, fov) + Vec3::new(0.0, look.height, look.along);
+    let focus = framing(size, yaw, look.distance, fov) + Vec3::new(look.aside, look.height, look.along);
     let mut camera = orbit(pose(track), yaw, look.pitch, look.distance, focus, fov);
     let Frame { origin, right, back } = frame(track);
     let away = camera.eye - origin;
@@ -126,6 +135,8 @@ fn furnish(kit: &mut Kit) {
     kit.blankets(kit.at(b(left + 0.75, 0.0, -8.0), PI), 1.0);
     kit.tyre_trolley(kit.at(b(-3.7, 0.0, 5.3), 1.75), 0.0);
     kit.spare_nose(kit.at(b(-3.4, 0.0, 3.3), 3.5));
+    kit.power_unit(kit.at(STAND, 0.0));
+    kit.bare_hub(kit.at(wheel_centre(BARED), 0.0));
     kit.jack(kit.at(b(0.0, 0.0, 2.85), FRAC_PI_2));
     kit.fan(kit.at(b(-2.25, 0.0, 0.35), PI), b(-1.15, 0.46, 0.1));
     kit.extinguisher(kit.at(b(left + 0.95, 0.0, -6.15), 0.0));

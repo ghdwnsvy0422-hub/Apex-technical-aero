@@ -1,6 +1,6 @@
 use apex::course::BUNDLED;
 use apex::rival::Course;
-use apex::setup::{best, changes, proven, Setup};
+use apex::setup::{best, changes, proven, proven_at, Setup, GENTLE, HARD};
 use apex::testing::{Bench, Day, Ground};
 use apex::track::Track;
 use std::sync::Mutex;
@@ -9,13 +9,14 @@ use std::sync::Mutex;
 #[ignore]
 fn prove() {
     let names: Vec<&str> = std::env::var("T").ok().map(|names| BUNDLED.iter().map(|(id, _)| *id).filter(|id| names.split(',').any(|name| name == *id)).collect()).unwrap_or_else(|| BUNDLED.iter().map(|(id, _)| *id).collect());
+    let level = std::env::var("L").map_or(HARD, |level| level.parse().unwrap());
     let jobs = Mutex::new(names);
     std::thread::scope(|scope| for _ in 0..3 { scope.spawn(|| loop {
         let Some(name) = jobs.lock().unwrap().pop() else { return };
         let track = Track::named(name).unwrap();
-        let first = proven(name).unwrap_or_else(|| best(&Course::new(&track)).0);
+        let first = proven_at(name, level).unwrap_or_else(|| best(&Course::new(&track)).0);
         let ground = Ground::new(track);
-        let lap = |setup: &Setup| ground.test(setup, &Day::dry(60.0, 5)).map_or(f32::MAX, |told| told.race());
+        let lap = |setup: &Setup| ground.test(setup, &Day::dry(level, 5)).map_or(f32::MAX, |told| told.race());
         let climb = |start: Setup| {
             let (mut own, mut now) = (start, lap(&start));
             for _ in 0..12 {
@@ -44,15 +45,15 @@ fn a_test_drive_gives_the_same_answer_twice() {
 #[test]
 fn no_single_change_beats_a_proven_setup() {
     for (id, _) in BUNDLED {
-        assert!(proven(id).is_some_and(|setup| setup.sane() == setup), "{id}");
+        assert!([GENTLE, HARD].iter().all(|level| proven_at(id, *level).is_some_and(|setup| setup.sane() == setup)), "{id}");
     }
-    for name in ["budapest", "monza"] {
-        let (ground, right) = (Ground::new(Track::named(name).unwrap()), proven(name).unwrap());
-        let lap = |setup: &Setup| ground.test(setup, &Day::dry(60.0, 5)).unwrap().race();
+    for (name, level) in [("budapest", HARD), ("monza", HARD), ("monza", GENTLE), ("las_vegas", GENTLE)] {
+        let (ground, right) = (Ground::new(Track::named(name).unwrap()), proven_at(name, level).unwrap());
+        let lap = |setup: &Setup| ground.test(setup, &Day::dry(level, 5)).unwrap().race();
         let told = lap(&right);
         for change in changes(&right) {
             let other = lap(&change.on(right));
-            assert!(other > told - 0.03, "{name} {change:?} {:.3}", other - told);
+            assert!(other > told - 0.03, "{name} {level} {change:?} {:.3}", other - told);
         }
     }
 }

@@ -42,7 +42,7 @@ fn the_camera_stays_in_the_garage_and_looks_at_the_car() {
 fn the_car_stands_on_the_garage_floor() {
     let game = Game::new(None);
     let track = &game.track;
-    let parked = hall::park(track, &game.car_view());
+    let parked = hall::park(track, &game.car_view(), Look::default());
     let frame = hall::frame(track);
     for wheel in parked.wheels {
         let centre = wheel.w_axis.truncate();
@@ -51,6 +51,36 @@ fn the_car_stands_on_the_garage_floor() {
     }
     assert!((parked.body.transform_vector3(Vec3::Y) - Vec3::Y).length() < 0.02);
     assert_eq!(parked.team, game.team);
+}
+
+#[test]
+fn choosing_a_part_puts_the_part_itself_in_view() {
+    use apex::sim::wheel_centre;
+    let game = Game::new(None);
+    let track = &game.track;
+    let frame = hall::frame(track);
+    let place = |p: Vec3| {
+        let away = p - frame.origin;
+        Vec3::new(away.dot(frame.right), away.y, away.dot(frame.back))
+    };
+    let size = Vec2::new(1920.0, 1080.0);
+    let seen = |look: Look, spot: Vec3| {
+        let camera = hall::camera(track, size, 0.0, look);
+        let at = (glam::Mat4::perspective_infinite_reverse_rh(camera.fov, size.x / size.y, 0.1) * glam::Mat4::look_at_rh(camera.eye, camera.target, camera.up)).project_point3(frame.at(spot));
+        (0.0..0.95).contains(&at.x) && (-0.55..0.4).contains(&at.y)
+    };
+    for item in [Item::Suspension, Item::Balance] {
+        let look = Look::at(Some(item));
+        let (on, off) = (hall::park(track, &game.car_view(), Look::default()), hall::park(track, &game.car_view(), look));
+        let moved: Vec<f32> = (0..4).map(|k| on.wheels[k].w_axis.distance(off.wheels[k].w_axis)).collect();
+        assert!(moved[1] > 1.2 && moved[0] + moved[2] + moved[3] < 1e-3, "{moved:?}");
+        assert!(seen(look, wheel_centre(1)), "the bare hub is out of view");
+    }
+    let (chunk, _) = hall::build(track);
+    let stand = hall::STAND;
+    let parts = chunk.vertices.iter().map(|v| place(v.pos.into())).filter(|p| (p.x - stand.x).abs() < 0.5 && (p.z - stand.z).abs() < 1.3 && (0.5..1.3).contains(&p.y)).count();
+    assert!(parts > 5000, "{parts}");
+    assert!(seen(Look::at(Some(Item::Energy)), stand + Vec3::new(0.0, 0.75, -0.9)) && seen(Look::at(Some(Item::Gearbox)), stand + Vec3::new(0.0, 0.7, 0.6)));
 }
 
 #[test]

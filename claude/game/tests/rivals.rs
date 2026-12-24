@@ -373,3 +373,27 @@ fn the_field_keeps_rolling_through_the_first_corners() {
     println!("{slow:.1?}");
     assert!(slow.iter().sum::<f32>() / slow.len() as f32 <= 1.2, "{slow:?}");
 }
+
+#[test]
+fn the_field_gets_through_the_monaco_hairpin_on_the_first_lap() {
+    let track = Track::named("monaco").unwrap();
+    let rescued: usize = std::thread::scope(|scope| {
+        let runs: Vec<_> = [1, 2, 3, 4, 7, 11]
+            .into_iter()
+            .map(|seed| {
+                let track = &track;
+                scope.spawn(move || {
+                    let mut race = Race::new(track, 22, None, 60.0, 5, seed);
+                    while race.green() < 62.0 {
+                        race.step(track, Controls::default());
+                    }
+                    let rescued = race.racers.iter().map(|racer| racer.rescues).sum::<usize>();
+                    println!("{seed} {rescued}");
+                    rescued
+                })
+            })
+            .collect();
+        runs.into_iter().map(|run| run.join().unwrap()).sum()
+    });
+    assert!(rescued <= 2, "{rescued}");
+}

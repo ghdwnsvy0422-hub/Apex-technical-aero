@@ -5,6 +5,7 @@ use crate::pits::Lane;
 use crate::overpass::{self, Crossing};
 use crate::scene::Scene;
 use crate::screens::Screens;
+use std::f32::consts::PI;
 use std::sync::{Arc, OnceLock};
 pub use crate::course::KERB_WIDTH;
 
@@ -28,6 +29,8 @@ const BRAKING_G: f32 = 2.1;
 const TOP_SPEED: f32 = 86.0;
 const LINE_STAGES: [(usize, usize); 4] = [(24, 4000), (12, 3000), (6, 2000), (3, 1500)];
 const KERBED: f32 = 0.0022;
+const CRAMPED: f32 = 1.0 / 16.0;
+const EASING: ([usize; 4], usize, usize, usize) = ([20, 12, 6, 3], 3, 45, 60);
 const CLEAN_MARGIN: f32 = 1.2;
 const LINE_MARGIN: f32 = 0.6;
 const STREET_GRIP: f32 = 14.0;
@@ -265,9 +268,59 @@ impl Track {
             }
         }
         blur(&mut fine, 2, 1);
+        self.ease(&mut fine, &limits);
         for (sample, offset) in self.samples.iter_mut().zip(fine) {
             sample.line = offset;
             sample.line_pos = sample.pos + sample.right * offset;
+        }
+    }
+
+    fn ease(&self, fine: &mut [f32], limits: &[f32]) {
+        let n = fine.len();
+        let (widths, reach, margin, rounds) = EASING;
+        let bent = |i: usize, fine: &[f32]| {
+            let place = |k: usize| {
+                let sample = &self.samples[k % n];
+                Vec2::new(sample.pos.x, sample.pos.z) + Vec2::new(sample.right.x, sample.right.z) * fine[k % n]
+            };
+            let (a, b, c) = (place(i + n - reach), place(i), place(i + reach));
+            let (u, v) = (b - a, c - b);
+            let length = u.length() + v.length();
+            (2.0 * u.perp_dot(v).abs() / (u.length() * v.length() * (c - a).length()).max(1e-3), length)
+        };
+        let cramped: Vec<bool> = (0..n).map(|i| bent(i, fine).0 > CRAMPED).collect();
+        let open: Vec<usize> = (0..n).filter(|i| (0..=2 * margin).any(|k| cramped[(i + n + k - margin) % n])).collect();
+        if open.is_empty() {
+            return;
+        }
+        for width in widths {
+            let effort = |i: usize, fine: &[f32]| (0..=2 * (width + reach)).map(|k| bent(i + n + k - width - reach, fine)).map(|(bend, length)| bend * bend * length).sum::<f32>();
+            let mut push = 1.0;
+            for _ in 0..rounds {
+                let mut eased = false;
+                for &i in &open {
+                    let kept: Vec<f32> = (0..=2 * width).map(|k| fine[(i + n + k - width) % n]).collect();
+                    let before = effort(i, fine);
+                    let better = [push, -push].into_iter().any(|by| {
+                        for (k, own) in kept.iter().enumerate() {
+                            let at = (i + n + k - width) % n;
+                            let share = 0.5 + 0.5 * (PI * (k as f32 - width as f32) / (width as f32 + 1.0)).cos();
+                            fine[at] = (own + by * share).clamp(-limits[at], limits[at]);
+                        }
+                        effort(i, fine) < before * 0.9999
+                    });
+                    if !better {
+                        (0..=2 * width).for_each(|k| fine[(i + n + k - width) % n] = kept[k]);
+                    }
+                    eased |= better;
+                }
+                if !eased {
+                    push *= 0.5;
+                    if push < 0.02 {
+                        break;
+                    }
+                }
+            }
         }
     }
 

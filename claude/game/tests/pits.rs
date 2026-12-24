@@ -440,3 +440,33 @@ fn an_early_stop_makes_a_new_plan_for_the_laps_that_are_left() {
         }
     });
 }
+
+#[test]
+fn a_released_car_never_blocks_the_pit_lane_behind_an_occupied_box() {
+    let jobs: Vec<(&str, u32)> = ["silverstone", "montreal"].into_iter().flat_map(|name| (1..=4).map(move |seed| (name, seed))).collect();
+    let watch = |name: &str, seed: u32| {
+        let track = Track::named(name).unwrap();
+        let lane = track.lane.unwrap();
+        let mut race = Race::new(&track, 22, None, 60.0, 5, seed);
+        let (mut still, mut stood, mut broken, mut worst) = ([0.0f32; 22], 0, 0, [0u8; 22]);
+        while race.phase() != Phase::Over {
+            race.step(&track, Controls::default());
+            for (k, racer) in race.racers.iter().enumerate() {
+                let halted = racer.pitting && racer.service.is_none() && racer.finish.is_none() && lane.holds(racer.s, racer.d) && racer.car.velocity.length() < 1.0;
+                still[k] = if halted { still[k] + TICK } else { 0.0 };
+                stood += (still[k] > 4.0 && still[k] <= 4.0 + TICK) as u32;
+                let harm = racer.car.damage.wing + racer.car.damage.suspension;
+                broken += (harm > worst[k] && lane.holds(racer.s, racer.d)) as u32;
+                worst[k] = harm;
+            }
+        }
+        println!("{name} {seed} stood {stood} broken {broken}");
+        (stood, broken)
+    };
+    let found: Vec<(u32, u32)> = std::thread::scope(|scope| {
+        let hands: Vec<_> = jobs.chunks(2).map(|part| scope.spawn(|| part.iter().map(|(name, seed)| watch(name, *seed)).collect::<Vec<_>>())).collect();
+        hands.into_iter().flat_map(|hand| hand.join().unwrap()).collect()
+    });
+    let (stood, broken) = found.iter().fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
+    assert!(stood <= 1 && broken <= 1, "stood {stood} broken {broken}");
+}

@@ -1,5 +1,6 @@
 use crate::championship::Championship;
 use crate::course::BUNDLED;
+use crate::pits::STALLS;
 use crate::game::Game;
 use crate::hud::clock;
 use crate::rating::{artificial, Rating};
@@ -279,6 +280,7 @@ impl Profile {
 
     pub fn settle(&mut self) -> Option<f32> {
         let Stake { circuit, level, of } = self.staked.take()?;
+        let of = of.clamp(1, STALLS);
         self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None, pace: None, carried: false, late: false }, true)
     }
 

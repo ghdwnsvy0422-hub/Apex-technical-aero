@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 pub const HARDEST: f32 = 100.0;
-const SLOWEST: f32 = 1.22;
+const SLOWEST: f32 = 1.235;
 const EVENNESS: f32 = 0.014;
 pub const LIMIT: f32 = 0.965;
 const LOWEST: f32 = 0.24;
@@ -19,6 +19,9 @@ const BESIDE: f32 = 2.7;
 const APART: f32 = 2.55;
 const OUTSIDE: f32 = 0.5;
 const KERBED: f32 = 1.5;
+const LOCKED: f32 = 0.95;
+const ROLLING: f32 = 9.0;
+const WALLWARD: (f32, f32, f32) = (0.45, 0.6, 0.8);
 const COMING: f32 = 0.6;
 const GENTLY: f32 = 0.3;
 const WAITING: (f32, f32) = (1.5, 4.0);
@@ -31,6 +34,10 @@ const BOOSTING: f32 = 50.0;
 const STRAIGHT: f32 = 0.0022;
 const FRESH_MOTOR: f32 = 0.84;
 const TIRED_MOTOR: f32 = 0.10;
+const WOUND_UP: (f32, f32, f32) = (0.022, 0.060, 0.24);
+const AROUND: f32 = 26.0;
+const NARROWING: (f32, f32) = (0.015, 0.04);
+const ELSEWHERE: f32 = 5.0;
 const NOVICE: f32 = 1.154;
 const EXPERT: f32 = 1.025;
 const FORESIGHT: f32 = 0.45;
@@ -64,7 +71,7 @@ const CREEPING: f32 = 15.0;
 const NEARBY: f32 = 40.0;
 const PASSING: f32 = 2.7;
 const BRUSH: f32 = 2.5;
-const LAST_ENTRY: f32 = 25.0;
+const LAST_ENTRY: f32 = 0.35;
 const GIVING_WAY: f32 = 2.5;
 const SQUEEZED_IN: f32 = 6.0;
 const BEHIND: f32 = 0.75;
@@ -108,6 +115,7 @@ pub struct Ladder {
     step: f32,
     pub tune: Tune,
     rungs: Vec<Rung>,
+    cramped: Arc<Vec<f32>>,
 }
 
 struct Rung {
@@ -138,6 +146,7 @@ pub struct Course {
     bend: Vec<f32>,
     climb: Vec<f32>,
     swell: Vec<f32>,
+    cramped: Arc<Vec<f32>>,
     laps: Mutex<HashMap<[u32; Tune::PARTS], f32>>,
 }
 
@@ -152,7 +161,9 @@ impl Course {
             .collect::<Vec<f32>>();
         let reach = ((SWELL / track.step) as usize).max(1);
         let swell = (0..n).map(|i| (climb[(i + reach) % n] - climb[(i + n - reach) % n]) / (9.81 * 2.0 * reach as f32 * track.step)).collect();
-        Course { length: track.length, step: track.step, bend: bends(track), climb, swell, laps: Default::default() }
+        let bend = bends(track);
+        let cramped = Arc::new(cramped(track, &bend));
+        Course { length: track.length, step: track.step, bend, climb, swell, cramped, laps: Default::default() }
     }
 
     pub fn ladder(&self, tune: &Tune) -> Ladder {
@@ -163,7 +174,7 @@ impl Course {
             let jobs: Vec<_> = (0..RUNGS).step_by(share).map(|from| scope.spawn(move || (from..(from + share).min(RUNGS)).map(rung).collect::<Vec<_>>())).collect();
             jobs.into_iter().flat_map(|job| job.join().unwrap()).collect()
         });
-        Ladder { length: self.length, step: self.step, tune: *tune, rungs }
+        Ladder { length: self.length, step: self.step, tune: *tune, rungs, cramped: self.cramped.clone() }
     }
 
     pub fn lap(&self, tune: &Tune) -> f32 {
@@ -211,7 +222,7 @@ impl Course {
     fn plan(&self, grip: f32, tune: &Tune, motor: f32) -> Rung {
         let (bend, climb, step) = (&self.bend, &self.climb, self.step);
         let n = bend.len();
-        let hold = |v: f32, i: usize| cornering_over(v, tune, v * v * self.swell[i] * if self.swell[i] < 0.0 { CREST } else { 1.0 }) * grip;
+        let hold = |v: f32, i: usize| cornering_over(v, tune, v * v * self.swell[i] * if self.swell[i] < 0.0 { CREST } else { 1.0 }) * grip * (1.0 - WOUND_UP.2 * smoothstep(WOUND_UP.0, WOUND_UP.1, bend[i]));
         let mut speed: Vec<f32> = bend
             .iter()
             .enumerate()
@@ -291,6 +302,10 @@ impl Ladder {
         mix(mix(low[i], low[j], f), mix(high[i], high[j], f), t)
     }
 
+    fn cramped(&self, s: f32) -> f32 {
+        self.cramped[(s / self.step) as usize % self.cramped.len()]
+    }
+
     pub fn fastest(&self, s: f32) -> f32 {
         self.speed(s, LIMIT)
     }
@@ -353,6 +368,19 @@ fn bends(track: &Track) -> Vec<f32> {
             let (a, b, c) = (line(i + n - BEND_REACH), line(i), line(i + BEND_REACH));
             let (u, v) = (b - a, c - b);
             2.0 * (u.x * v.z - u.z * v.x).abs() / (u.length() * v.length() * (c - a).length()).max(1e-3)
+        })
+        .collect()
+}
+
+fn cramped(track: &Track, bend: &[f32]) -> Vec<f32> {
+    let n = track.samples.len();
+    let reach = (AROUND / track.step) as usize;
+    let most = |i: usize, of: &dyn Fn(usize) -> f32| (0..=2 * reach).map(|k| of((i + n + k - reach) % n)).fold(0.0, f32::max);
+    (0..n)
+        .map(|i| {
+            let road = most(i, &|k| track.samples[k].curvature.abs());
+            let line = most(i, &|k| bend[k]);
+            1.0 - (1.0 - (line / road.max(1e-4)).min(1.0).sqrt()) * smoothstep(NARROWING.0, NARROWING.1, road)
         })
         .collect()
 }
@@ -444,6 +472,7 @@ impl Rival {
         let off = if duel == Duel::Attacking { ATTACKING_WIDE } else { OFF_LINE };
         let astray = self.shift.abs().max((located.d - track.at(located.s).line).abs() - STRAYING);
         let care = (1.0 - off * (astray / 4.0).min(1.2)) * (1.0 - mix(WASH.0, WASH.1, smoothstep(35.0, 65.0, speed)) * car.tow) * if self.raid.is_some() && duel != Duel::Yielding { DIVING } else { duel.share() };
+        let care = care * (1.0 - (1.0 - self.pace.ladder.cramped(located.s + speed * 0.3)) * (astray / ELSEWHERE).min(1.0));
         let mine = done(near, me);
         let crowd = near.iter().enumerate().filter(|(k, other)| *k != me && (other.distance - mine).abs() < PACKED).count();
         let care = care * (1.0 - CROWDED * crowd.saturating_sub(1).min(4) as f32);
@@ -480,6 +509,13 @@ impl Rival {
             let demand = (soon.max(target) - speed) * 0.5 + (soon - target).max(0.0) * 2.0;
             controls.throttle *= demand.clamp(0.0, (0.30 + speed / 16.0).min(1.0));
             controls.throttle *= 1.0 - PLOUGHING * smoothstep(SLIPPING.0, SLIPPING.1, slip) * smoothstep(FLOWING.0, FLOWING.1, speed);
+            let here = track.at(located.s);
+            let sliding = car.velocity.dot(here.right);
+            let (foresight, near_edge, over) = WALLWARD;
+            let wall = (located.d + sliding * foresight).abs() - track.half_width + near_edge;
+            if !outside && speed > ROLLING && here.curvature.abs() > BENDING.1 && controls.steer.abs() > LOCKED && sliding * located.d > 0.0 {
+                controls.throttle *= 1.0 - (wall / over).clamp(0.0, 1.0);
+            }
             controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < STRAIGHT && speed > BOOSTING && slip < SLIPPING.0 && controls.throttle > 0.95 && (located.s > track.length * (1.0 - (1.0 - SPARE) * car.tune.surge.max(1.0).sqrt()) && !pressed || located.s + car.boost * speed * LAST_CALL > track.length || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
         }
         controls
@@ -497,7 +533,7 @@ impl Rival {
         let beside = near
             .iter()
             .enumerate()
-            .filter(|(k, _)| *k != me && along < -LAST_ENTRY)
+            .filter(|(k, _)| *k != me && along < lane.walled.0 * LAST_ENTRY)
             .map(|(k, other)| (k, (other.s - located.s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5, other))
             .filter(|(k, gap, other)| !other.pitting || *gap > 0.0 || *gap == 0.0 && *k < me)
             .filter(|(_, gap, other)| (-LENGTH - 1.0..LENGTH + 2.0).contains(gap) && (0.0..SQUEEZING).contains(&((other.d - located.d) * across.signum())))
@@ -506,15 +542,16 @@ impl Rival {
         if beside < f32::MAX {
             self.shift = located.d - entry(located.s);
         }
-        let shift = if along < 0.0 { self.shift } else { 0.0 };
-        let path = |s: f32| lane.path(lane.along(s), track.at(s).line, track.half_width, Some(stall)) + shift;
+        let shift = if along < lane.walled.0 { self.shift } else { 0.0 };
+        let held = beside < f32::MAX;
+        let path = |s: f32| if held { located.d } else { lane.path(lane.along(s), track.at(s).line, track.half_width, Some(stall)) + shift };
         let mut controls = steer_towards(car, track, &located, (along > -20.0) as u8 as f32, path);
         let queue = near
             .iter()
             .enumerate()
             .filter(|(k, _)| *k != me)
             .map(|(_, other)| (lane.along(other.s) - along, other))
-            .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && (other.joining || (other.d - located.d).abs() < 2.3 || (other.d + other.drift - located.d).abs() < 2.3))
+            .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && (other.joining || other.pitting && along + *gap < lane.walled.0 || (other.d - located.d).abs() < 2.3 || (other.d + other.drift - located.d).abs() < 2.3))
             .map(|(gap, other)| (other.speed.powi(2) + 2.0 * EASY_BRAKING * (gap - LENGTH - 1.5).max(0.0)).sqrt())
             .fold(f32::MAX, f32::min);
         let pace = self.pace.with(located.s + speed * 0.12, car.pace()) * 0.97;

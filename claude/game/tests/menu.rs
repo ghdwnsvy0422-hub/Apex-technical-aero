@@ -1103,3 +1103,23 @@ fn the_seasons_car_stays_on_the_screen_while_its_track_is_loaded() {
     menu.open(Page::Main);
     assert_eq!(menu.seat(), (3, 1), "a single race keeps its own car");
 }
+
+#[test]
+fn the_open_page_tells_which_drive_comes_next() {
+    let mut menu = menu();
+    assert_eq!(menu.heading(), Mode::Race);
+    choose(&mut menu, Item::Free);
+    assert_eq!(menu.heading(), Mode::Free);
+    choose(&mut menu, Item::Go);
+    menu.pause();
+    assert_eq!(menu.heading(), Mode::Free);
+    choose(&mut menu, Item::Leave);
+    choose(&mut menu, Item::Race);
+    assert_eq!((menu.mode(), menu.heading()), (Mode::Free, Mode::Race));
+    menu.reveal("monza", 60.0);
+    assert_eq!(menu.heading(), Mode::Ranked);
+    let season = menu.found();
+    menu.follow(Some(&season));
+    menu.show_season();
+    assert_eq!(menu.heading(), Mode::Season);
+}

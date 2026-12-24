@@ -1096,8 +1096,8 @@ impl App {
     }
 
     fn work_ahead(&mut self) {
-        let mode = self.menu.mode();
-        if !self.menu.is_open() || self.menu.is_paused() || mode.is_alone() || self.changed.elapsed().as_secs_f32() < CALM_SECONDS || self.working.as_ref().is_some_and(|work| !work.is_finished()) {
+        let mode = self.menu.heading();
+        if !self.menu.is_open() || mode.is_alone() || self.changed.elapsed().as_secs_f32() < CALM_SECONDS || self.working.as_ref().is_some_and(|work| !work.is_finished()) {
             return;
         }
         let agreed = self.agreed(mode);

@@ -259,3 +259,20 @@ fn worn_out_slicks_are_changed_once_the_rain_is_over() {
     println!("dead {dead:?} used {:?}", race.racers.iter().map(|racer| racer.used.clone()).collect::<Vec<_>>());
     assert!(dead.iter().all(|laps| *laps <= 3), "{dead:?}");
 }
+
+#[test]
+fn a_rival_forgets_a_wet_stop_when_the_rain_does_not_come() {
+    let track = Track::aurora();
+    let mut race = Race::new(&track, 6, None, 60.0, 6, 3);
+    let weather = (0..200).map(|seed| Weather::new(Sky::Changing, 3000.0, seed)).find(|weather| !weather.is_dry() && (0..45).all(|t| weather.water(t as f32 * 20.0) < 0.01)).unwrap();
+    race.expect(weather);
+    while race.green() < 25.0 {
+        race.step(&track, Controls::default());
+    }
+    let lap = race.racers[2].lap(track.length);
+    race.racers[2].plan = vec![(lap, Compound::Wet)];
+    while race.green() < 28.0 {
+        race.step(&track, Controls::default());
+    }
+    assert!(!race.racers[2].pitting && race.racers[2].plan.is_empty(), "{:?}", race.racers[2].plan);
+}

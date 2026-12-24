@@ -3,7 +3,7 @@ use crate::pits::{self, Lane, REACH, SERVICE, STALLS, TOLERANCE};
 use crate::report::{corners, Corner, Trace};
 use crate::rival::{Course, Ladder, Near, Pace, Rival, LAPPED};
 use crate::rules::Conduct;
-use crate::setup::{best, proven, Setup, Tune};
+use crate::setup::{best, proven_at, Setup, Tune};
 use crate::sim::{collide, overlap, Car, Controls, FRONT_AXLE_Z, TICK};
 use crate::track::{mix, smoothstep, Track};
 use crate::tyres::{Compound, Law, Tyres};
@@ -12,6 +12,9 @@ use std::sync::Arc;
 
 pub const SLOT: f32 = 8.0;
 pub const FRONT_ROW: f32 = 12.0;
+const NEXT_DOOR: std::ops::Range<f32> = 1.0..15.0;
+const PASSING_BY: f32 = 5.0;
+const HELD_BACK: f32 = 2.5;
 const LINE_AHEAD: f32 = 0.55;
 const BOX_HALF_WIDTH: f32 = 1.40;
 const BOXES: usize = 22;
@@ -75,6 +78,7 @@ const STRAY: f32 = 0.4;
 const STRAYED: f32 = 1.0;
 const FILING: f32 = 22.0;
 const TRICKLE: f32 = 3.0;
+const INCHING: f32 = 1.5;
 const TRAIL: f32 = -600.0;
 const MARK: f32 = 25.0;
 const SPREADING: f32 = 30.0;
@@ -442,7 +446,7 @@ pub fn fading(law: &Law, laps: u32, stop: f32) -> (f32, f32) {
 impl Race {
     pub fn new(track: &Track, count: usize, player: Option<usize>, difficulty: f32, laps: u32, seed: u32) -> Race {
         let course = Course::new(track);
-        let right = proven(&track.id).unwrap_or_else(|| best(&course).0);
+        let right = proven_at(&track.id, difficulty).unwrap_or_else(|| best(&course).0);
         let tune = right.tune();
         let ladder = Arc::new(course.ladder(&tune));
         let stop = pits::loss(track, &ladder);
@@ -976,9 +980,24 @@ impl Race {
         self.clock - self.hold
     }
 
-    fn let_in(&mut self, track: &Track, near: &[Near]) -> Vec<Option<f32>> {
+    fn boxed_in(&self, lane: &Lane) -> Vec<bool> {
+        let place = |racer: &Racer| lane.stall(racer.stall).0;
+        self.racers
+            .iter()
+            .map(|own| {
+                own.service.is_some_and(|left| left > -HELD_BACK)
+                    && self.racers.iter().any(|other| {
+                        let next = NEXT_DOOR.contains(&(place(other) - place(own)));
+                        next && other.pitting && !other.served && lane.holds(other.s, other.d) && lane.along(other.s) > place(own) - PASSING_BY
+                    })
+            })
+            .collect()
+    }
+
+    fn let_in(&mut self, track: &Track, near: &[Near], boxed: &[bool]) -> Vec<Option<f32>> {
         let Some(lane) = &track.lane else { return vec![None; self.racers.len()] };
-        let ready = |racer: &Racer| racer.service.is_some_and(|left| left < POLITE);
+        let held: Vec<usize> = (0..self.racers.len()).filter(|k| boxed[*k]).map(|k| self.racers[k].stall).collect();
+        let ready = |racer: &Racer| racer.service.is_some_and(|left| left < POLITE) && !held.contains(&racer.stall);
         let waits = |racer: &Racer| racer.service.is_some_and(|left| left < -PATIENCE);
         for k in 0..self.racers.len() {
             if !lane.holds(self.racers[k].s, self.racers[k].d) && !self.racers[k].pitting {
@@ -1056,16 +1075,19 @@ impl Race {
         let water = self.weather.water(self.green());
         if racing && !self.weather.is_dry() && (self.clock / THINKING) as u32 != ((self.clock - TICK) / THINKING) as u32 {
             for k in (0..self.racers.len()).filter(|k| self.racers[*k].rival.is_some() || self.led && Some(*k) == self.player).collect::<Vec<_>>() {
+                let now = self.racers[k].lap(length);
                 if let Some(wanted) = self.shelter(k) {
-                    let now = self.racers[k].lap(length);
                     self.racers[k].plan = vec![(now, wanted)];
+                } else if !self.racers[k].pitting && self.racers[k].plan.first().is_some_and(|(lap, _)| *lap <= now) {
+                    self.racers[k].plan.clear();
                 }
             }
         }
         let weathered: Vec<Option<Compound>> = (0..self.racers.len()).map(|k| (!self.weather.is_dry() && self.racers[k].service.is_some()).then(|| self.advised(k))).collect();
         let mut leaving: Vec<bool> = self.racers.iter().map(|racer| track.lane.as_ref().is_some_and(|lane| racer.is_leaving(lane))).collect();
         let halting: Vec<Option<f32>> = self.racers.iter().map(|racer| track.lane.as_ref().filter(|_| racer.pitting && !racer.served).map(|lane| lane.stall(racer.stall).0)).collect();
-        let letting_in = self.let_in(track, &near);
+        let boxed = track.lane.as_ref().map_or_else(|| vec![false; self.racers.len()], |lane| self.boxed_in(lane));
+        let letting_in = self.let_in(track, &near, &boxed);
         let sees: Vec<bool> = (0..self.racers.len()).map(|j| self.racers[j].rival.is_some() || Some(j) == self.player && self.usher.is_some()).collect();
         let mut usher = self.usher.take();
         for (k, racer) in self.racers.iter_mut().enumerate() {
@@ -1157,7 +1179,7 @@ impl Race {
                     let speed = if leaving[j] && !sees[j] && (other.speed >= 3.0 || gap < 0.0) { other.speed.max(lane.limit) } else { other.speed };
                     let needed = if sees[j] { speed * speed / REACTING + 7.0 } else { speed * margin + 6.0 };
                     !lane.holds(other.s, other.d) || speed < 3.0 || !(-6.0..needed).contains(&gap)
-                });
+                }) && !boxed[k];
                 let (stops, due) = (racer.stops, racer.plan.first().copied().filter(|(at, _)| racer.lap(length) + EARLIER >= *at).map(|(_, next)| next));
                 racer.attend(lane, clear, due.or(weathered[k]), |racer| suited(&self.law, racer, self.laps, two, length, toll));
                 if racer.stops > stops && self.weather.is_dry() && (racer.rival.is_some() || self.led && Some(k) == self.player) && due != Some(racer.car.tyres.compound) {
@@ -1252,7 +1274,7 @@ impl Race {
             racer.conduct.hurried(hasty.map(|limit| racer.car.velocity.length() / limit - 1.0));
             let queued = |along: f32| {
                 let next = |(j, other): (usize, &Near)| j != k && other.d < NOWHERE && strays[j] <= 0.0 && other.speed < along + TRICKLE && (1.0..FILING).contains(&(other.s - racer.s).rem_euclid(length));
-                along > TRICKLE && racer.d.abs() < track.half_width && near.iter().enumerate().any(next)
+                along > INCHING && racer.d.abs() < track.half_width && near.iter().enumerate().any(next)
             };
             let astray = racing && racer.ghost <= 0.0 && racer.finish.is_none() && !away(racer.s, racer.d) && racer.car.velocity.length() < sample.speed * STRAY && !queued(racer.car.velocity.dot(sample.tangent));
             racer.stray = if astray { racer.stray + TICK } else { 0.0 };

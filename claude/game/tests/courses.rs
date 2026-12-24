@@ -304,3 +304,24 @@ fn an_official_length_far_from_the_path_is_refused() {
     let reason = Course::parse(&circuit.to_string()).err().unwrap();
     assert!(reason.contains("official_m 9000"), "{reason}");
 }
+
+#[test]
+fn the_racing_line_never_turns_tighter_than_a_car_can() {
+    let turning = apex::sim::WHEELBASE / apex::sim::MAX_STEER.tan();
+    for (name, _) in apex::course::BUNDLED {
+        let track = apex::track::Track::named(name).unwrap();
+        let count = track.samples.len();
+        let reach = (6.0 / track.step).round() as usize;
+        let place = |i: usize| track.samples[i % count].line_pos;
+        let tightest = (0..count)
+            .map(|i| {
+                let (a, b, c) = (place(i + count - reach), place(i), place(i + reach));
+                let (u, v) = (b - a, c - b);
+                (u.length() * v.length() * (c - a).length() / (2.0 * (u.x * v.z - u.z * v.x).abs()).max(1e-3), i)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap();
+        println!("{name} {:.1} at {:.0}", tightest.0, tightest.1 as f32 * track.step);
+        assert!(tightest.0 > turning * 1.1, "{name} {tightest:?}");
+    }
+}

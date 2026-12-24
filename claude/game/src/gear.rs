@@ -22,13 +22,13 @@ impl Kit<'_> {
         turned(self.frame, place, turn)
     }
 
-    fn painted(&mut self, frame: Frame, low: Vec3, high: Vec3) {
+    pub(crate) fn painted(&mut self, frame: Frame, low: Vec3, high: Vec3) {
         let first = self.mesh.vertices.len();
         self.mesh.block(frame, low, high, m::TEAM);
         self.mesh.vertices[first..].iter_mut().for_each(|v| v.uv = [PLAIN, self.team + 0.5]);
     }
 
-    fn rod(&mut self, frame: Frame, a: Vec3, c: Vec3, radius: f32, material: u32) {
+    pub(crate) fn rod(&mut self, frame: Frame, a: Vec3, c: Vec3, radius: f32, material: u32) {
         self.mesh.rod(frame.at(a), frame.at(c), radius, 8, material);
     }
 

@@ -1,7 +1,7 @@
 use crate::pits;
 use crate::race::{fading, TANK};
 use crate::rival::{Course, Forecast, Ladder, Rival};
-use crate::setup::{best, changes, proven, Setup, Step, Tune};
+use crate::setup::{best, changes, proven_at, Setup, Step, Tune};
 use crate::sim::{Car, TICK};
 use crate::track::Track;
 use crate::tyres::{Compound, Law, Tyres};
@@ -181,7 +181,7 @@ type Loss = Arc<OnceLock<Option<f32>>>;
 
 pub fn lost(circuit: &str, setup: &Setup, level: f32) -> Option<f32> {
     static KNOWN: Mutex<Vec<(String, Setup, f32, Loss)>> = Mutex::new(Vec::new());
-    let right = proven(circuit)?;
+    let right = proven_at(circuit, level)?;
     if *setup == right {
         return Some(0.0);
     }

@@ -6,6 +6,8 @@ use std::sync::LazyLock;
 
 pub const PARTS: usize = 4;
 pub const STATS: usize = 5;
+pub const GENTLE: f32 = 15.0;
+pub const HARD: f32 = 60.0;
 const DRIVING: f32 = 63.0;
 const TURNING: f32 = 42.0;
 pub const TRIMS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
@@ -254,8 +256,13 @@ pub fn best(course: &Course) -> (Setup, f32) {
 }
 
 pub fn proven(circuit: &str) -> Option<Setup> {
-    static KNOWN: LazyLock<BTreeMap<String, Setup>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/setups.json")).unwrap_or_default());
-    KNOWN.get(circuit).copied()
+    proven_at(circuit, HARD)
+}
+
+pub fn proven_at(circuit: &str, level: f32) -> Option<Setup> {
+    static KNOWN: LazyLock<[BTreeMap<String, Setup>; 2]> =
+        LazyLock::new(|| [include_str!("../data/setups_gentle.json"), include_str!("../data/setups.json")].map(|text| serde_json::from_str(text).unwrap_or_default()));
+    KNOWN[(level > (GENTLE + HARD) * 0.5) as usize].get(circuit).copied()
 }
 
 fn leaning(setup: Setup, right: &Setup) -> Setup {

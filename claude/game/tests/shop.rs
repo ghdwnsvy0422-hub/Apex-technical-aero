@@ -243,6 +243,14 @@ fn damaged_records_are_told_kept_aside_and_mended_circuit_by_circuit() {
     assert_eq!(profile.circuits.get("monza").and_then(|record| record.lap), Some(81.0));
     let (profile, kept) = load(&serde_json::to_string(&whole).unwrap());
     assert!(!profile.damaged && !kept && profile.circuits.len() == 2);
+    let mut value = serde_json::to_value(&whole).unwrap();
+    value["circuits"]["spa"]["lap"] = serde_json::json!(1e39);
+    let (profile, kept) = load(&value.to_string());
+    assert!(profile.damaged && kept && profile.circuits.get("monza").and_then(|record| record.lap) == Some(81.0), "{:?}", profile.circuits);
+    let mut value = serde_json::to_value(&whole).unwrap();
+    value["staked"] = serde_json::json!({ "circuit": "monza", "level": 40.0, "of": 99999999999u64 });
+    let (mut profile, _) = load(&value.to_string());
+    assert!(profile.settle().is_some_and(f32::is_finite) && profile.staked.is_none());
 }
 
 #[test]

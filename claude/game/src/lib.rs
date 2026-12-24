@@ -15,6 +15,7 @@ pub mod damage;
 pub mod desktop;
 pub mod detail;
 pub mod driver;
+pub mod engine;
 pub mod feel;
 pub mod flow;
 pub mod force;
