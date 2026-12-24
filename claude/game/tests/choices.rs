@@ -372,3 +372,23 @@ fn the_garage_never_shows_the_times_of_the_circuit_before() {
     wait(&mut menu);
     assert!(menu.outlook().is_some());
 }
+
+#[test]
+fn the_garage_puts_the_three_options_of_a_part_side_by_side() {
+    let mut menu = Menu::new(Settings { circuit: "monaco".into(), ..Settings::default() });
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    menu.open(Page::Garage);
+    menu.point(Item::Wing);
+    assert!(menu.options().is_none());
+    menu.point(Item::Aero);
+    while menu.progress().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        menu.advance(0.0);
+    }
+    let (part, told) = menu.options().unwrap();
+    let [low, usual, high] = told.map(Option::unwrap);
+    assert_eq!(part, 0);
+    assert_eq!(menu.outlook().unwrap().0, [low, usual, high][menu.settings.setup().get(0)]);
+    assert!(low.top > usual.top && usual.top > high.top, "{low:?} {usual:?} {high:?}");
+    assert!(high.race() < usual.race() && usual.race() < low.race(), "{low:?} {usual:?} {high:?}");
+}

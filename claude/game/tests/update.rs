@@ -155,3 +155,21 @@ fn a_version_fetched_while_the_last_one_proves_itself_is_kept() {
     assert_eq!(update::begin(&folder), Begin::Again);
     assert_eq!((text(&folder, "Apex.exe"), Parts::of(&folder).unwrap().number), ("three".into(), 3));
 }
+
+#[test]
+fn two_broken_versions_in_a_row_still_lead_back_to_the_one_that_worked() {
+    let folder = home("twice");
+    install(&folder, 1, &[("Apex.exe", b"one"), ("assets/a.png", b"a")]);
+    let (second, feed) = publish(2, &[("Apex.exe", b"two", true), ("assets/a.png", b"b", true)]);
+    update::fetch(&folder, &second, &reach(&feed), &mut |_| ()).unwrap();
+    assert_eq!((update::begin(&folder), update::begin(&folder)), (Begin::Again, Begin::Prove));
+    let (third, feed) = publish(3, &[("Apex.exe", b"three", true), ("assets/a.png", b"b", true)]);
+    update::fetch(&folder, &third, &reach(&feed), &mut |_| ()).unwrap();
+    for _ in 0..12 {
+        if update::begin(&folder) == Begin::Go {
+            break;
+        }
+    }
+    assert_eq!((text(&folder, "Apex.exe"), text(&folder, "assets/a.png")), ("one".into(), "a".into()));
+    assert_eq!(update::fetch(&folder, &third, &reach(&feed), &mut |_| ()), Ok(true));
+}

@@ -171,6 +171,25 @@ fn leaving_after_the_flag_does_not_make_anyone_wait_for_the_last_car() {
 }
 
 #[test]
+fn a_rival_still_running_at_the_end_also_pays_for_using_one_tyre() {
+    let track = Track::named("spielberg").unwrap();
+    let mut race = Race::new(&track, 4, Some(0), 50.0, 5, 4);
+    while race.racers[0].finish.is_none() && race.clock < 700.0 {
+        race.step(&track, Controls::default());
+        if race.phase() != Phase::Grid && race.clock > 20.0 && race.racers[0].rival.is_none() {
+            race.racers[0].finish = race.racers[1].finish.map(|time| time + 1.0);
+        }
+    }
+    let late = &mut race.racers[2];
+    late.put(&track, track.length * 0.4, 0.0);
+    (late.distance, late.finish, late.used) = (track.length * 4.4, None, vec![late.car.tyres.compound]);
+    late.conduct.penalty = 0.0;
+    race.conclude(&track);
+    assert!(race.racers[2].finish.is_some());
+    assert_eq!(race.racers[2].conduct.penalty, 30.0);
+}
+
+#[test]
 fn a_pause_on_the_way_in_does_not_leave_the_car_in_one_gear() {
     let mut game = Game::on(Track::named("spielberg").unwrap(), None);
     let aids = Aids { gears: false, ..Aids::default() };

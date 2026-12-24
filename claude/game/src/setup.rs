@@ -114,8 +114,8 @@ impl Setup {
         let Setup { wing, ratio, balance, .. } = safe;
         let load = 2.0 * (safe.aero as f32 - 1.0) + 0.8 * wing;
         Tune {
-            downforce: of([0.94, 1.0, 1.06], safe.aero) * (1.0 + 0.024 * wing),
-            drag: 1.0 + 0.0387 * load + 0.004 * load * load,
+            downforce: of([0.92, 1.0, 1.08], safe.aero) * (1.0 + 0.032 * wing),
+            drag: 1.0 + 0.0515 * load + 0.006 * load * load,
             gearing: of([1.05, 1.0, 0.96], safe.gearbox) * (1.0 - 0.01 * ratio),
             thrust: of([0.14, 0.0, -0.14], safe.gearbox) - 0.06 * ratio,
             waste: of([0.003, 0.0, 0.003], safe.gearbox) + 0.004 * ratio * ratio + 0.002 * balance * balance,

@@ -841,6 +841,17 @@ impl Menu {
         self.outlook
     }
 
+    pub fn options(&self) -> Option<(usize, [Option<Forecast>; 3])> {
+        let part = [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy].into_iter().position(|item| self.item() == Some(item))?;
+        let bench = self.bench.as_ref().filter(|_| self.page() == Some(Page::Garage))?;
+        let (own, circuit, day) = (*self.settings.setup(), &self.circuit().id, self.day());
+        Some((part, std::array::from_fn(|choice| {
+            let mut setup = own;
+            setup.set(part, choice);
+            bench.told(circuit, &setup, &day)
+        })))
+    }
+
     fn consult(&mut self) {
         let fitted = self.page() == Some(Page::Prepare);
         let shown = matches!(self.page(), Some(Page::Garage | Page::Prepare));

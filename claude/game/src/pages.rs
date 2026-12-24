@@ -766,7 +766,10 @@ impl View<'_> {
         self.arrive(canvas, 2);
         match page {
             Page::Main | Page::Settings | Page::Sound | Page::Aids | Page::Keys | Page::School => self.entry(canvas, menu, grid, tint),
-            Page::Garage => self.garage(canvas, menu, grid, tint),
+            Page::Garage => {
+                self.garage(canvas, menu, grid, tint);
+                self.options(canvas, menu, grid, tint);
+            }
             Page::Prepare => self.prepare(canvas, menu, grid, tint),
             Page::Records => self.records(canvas, grid, tint),
             Page::Season | Page::Founding => match self.profile.championship.as_ref().filter(|season| page == Page::Season || season.is_over()) {
@@ -1234,6 +1237,37 @@ impl View<'_> {
                 y += 36.0;
             }
             y += 10.0;
+        }
+    }
+
+    fn options(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
+        let Some((part, told)) = menu.options() else { return };
+        let u = grid.unit;
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        let (w, high, own) = (924.0, 46.0, menu.settings.setup().get(part));
+        let (x, top) = (grid.from_right(MARGIN + w), 1080.0 - MARGIN - 196.0);
+        self.card(canvas, grid.area(x, top, w, 196.0));
+        let ends = [x + 420.0, x + 570.0, x + 716.0, x + w - 28.0];
+        for (name, end) in ["한 바퀴", "레이스 평균", "최고 속도", "평소 대비 마모"].into_iter().zip(ends) {
+            canvas.text(name, grid.at(end, top + 34.0), Face::Text, 21.0 * u, 1.0, soft);
+        }
+        let quickest = told.iter().flatten().map(|told| told.race()).fold(f32::MAX, f32::min);
+        for (choice, name) in PARTS[part].into_iter().enumerate() {
+            let y = top + 78.0 + choice as f32 * high;
+            if choice == own {
+                canvas.fill(grid.area(x, y - 32.0, w, high), hex(WHITE, 0.10));
+                canvas.fill(grid.area(x, y - 32.0, 8.0, high), tint);
+            }
+            canvas.text(name, grid.at(x + 28.0, y), Face::Text, 26.0 * u, 0.0, if choice == own { white } else { soft });
+            let Some(found) = told[choice] else {
+                canvas.text("시험 주행 중", grid.at(ends[3], y), Face::Text, 22.0 * u, 1.0, soft);
+                continue;
+            };
+            let best = if found.race() - quickest < 0.005 { hex(GOOD, 1.0) } else { white };
+            let texts = [clock(found.lap)[..7].to_string(), clock(found.race())[..7].to_string(), format!("{:.0}", found.top * 3.6), format!("{:+.0}%", (found.used - 1.0) * 100.0 + 0.0)];
+            for ((text, end), colour) in texts.iter().zip(ends).zip([white, best, white, white]) {
+                canvas.text(text, grid.at(end, y + 1.0), Face::Number, 30.0 * u, 1.0, colour);
+            }
         }
     }
 

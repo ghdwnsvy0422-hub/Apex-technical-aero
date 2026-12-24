@@ -743,7 +743,7 @@ impl Race {
             self.step(track, Controls::default());
         }
         let (length, run) = (self.ladder.length, self.clock - self.hold);
-        let goal = length * self.laps as f32;
+        let (goal, two) = (length * self.laps as f32, self.needs_two_compounds());
         for racer in self.racers.iter_mut().filter(|racer| racer.finish.is_none() && !racer.retired) {
             if racer.broken || racer.distance < length * 0.5 {
                 racer.retired = true;
@@ -753,6 +753,9 @@ impl Race {
             racer.finish = Some(run + left * run / racer.distance);
             racer.distance += left;
             racer.lapped = ((goal - racer.distance) / length).round().max(0.0) as u32;
+            if two && racer.used.iter().all(|compound| *compound == racer.used[0]) {
+                racer.conduct.unchanged();
+            }
         }
     }
 

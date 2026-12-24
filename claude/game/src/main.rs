@@ -305,6 +305,10 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
         menu.follow(Some(&sample(options)));
         menu.show_season();
     }
+    while options.settle > 3 && menu.progress().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        menu.advance(0.0);
+    }
     let overlay = Overlay::new(renderer.device(), renderer.queue(), FORMAT)?;
     let size = Vec2::new(options.size.0 as f32, options.size.1 as f32);
     let mut flow = Flow::settled();

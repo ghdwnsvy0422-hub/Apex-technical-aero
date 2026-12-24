@@ -198,6 +198,11 @@ pub fn begin(folder: &Path) -> Begin {
     let Some(own) = Parts::of(folder) else { return Begin::Go };
     if let Some(news) = read::<News>(&folder.join(READY)) {
         let _ = fs::remove_file(folder.join(READY));
+        if let Some(trial) = read::<Trial>(&folder.join(TRIAL)).filter(|trial| trial.starts > 0) {
+            eprintln!("version {} was never proved, going back to {} first", trial.number, trial.before.number);
+            restore(folder, &trial, trial.number);
+            return Begin::Again;
+        }
         if news.number > own.number {
             match apply(folder, &news, own) {
                 Ok(()) => return Begin::Again,
