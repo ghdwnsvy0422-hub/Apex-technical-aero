@@ -7,7 +7,7 @@ GAME = Path(__file__).resolve().parent.parent
 FOLDER = GAME / "dist/Apex"
 SHELF = GAME.parent / "update"
 BIGGEST = 95_000_000
-OPEN = ("Apex.exe", "assets/songs/", "assets/font_", "assets/sky", "assets/cache/body_", "assets/cache/simpler_", "assets/cache/surface_", "assets/cache/wheels", "music/", "읽어보기.txt", "자료 출처.txt", "라이브러리 사용 조건.txt")
+OPEN = ("Apex.exe", "assets/songs/", "assets/font_", "assets/sky", "assets/trees", "assets/leaves_", "assets/cache/body_", "assets/cache/simpler_", "assets/cache/surface_", "assets/cache/wheels", "music/", "읽어보기.txt", "자료 출처.txt", "라이브러리 사용 조건.txt")
 
 
 def pack(part):
