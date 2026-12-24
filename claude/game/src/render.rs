@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::assets::{self, Ink, Pixels, Sky};
 use crate::opening::Look;
+use crate::outline::{self, Outline};
 use crate::people::{Person, Skinned};
 use crate::troupe::{Troupe, Watched};
 use crate::cockpit::{self, Layout};
@@ -118,6 +119,8 @@ struct FrameData {
     runoff: Vec4,
     grid: Vec4,
     weather: Vec4,
+    outline: [Vec4; outline::PAIRS],
+    dots: [Vec4; outline::DOTS],
 }
 
 #[repr(C)]
@@ -343,6 +346,7 @@ pub struct Renderer {
     paintwork: Paintwork,
     dressed: Option<(usize, Dress)>,
     grid_paint: Vec4,
+    outline: Outline,
     runoff: Vec4,
     hall: Vec4,
     pub share: f32,
@@ -1433,6 +1437,7 @@ impl Renderer {
             guide_count: 0,
             paintwork,
             dressed: None,
+            outline: Outline::new(track),
             grid_paint: {
                 let paint = grid_paint(track);
                 Vec4::new(paint.first, paint.gap, paint.offset, paint.half_width)
@@ -2007,6 +2012,8 @@ impl Renderer {
             runoff: self.runoff,
             grid: self.grid_paint,
             weather: Vec4::new(scene.wet.water, scene.wet.rain, 0.0, 0.0),
+            outline: self.outline.points,
+            dots: self.outline.dots(scene.cars.iter().map(|car| (car.body.w_axis.truncate(), car.team)).filter(|(p, _)| p.y > hall::ROOF)),
         };
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&data));
         for (buffer, matrix) in self.cascade_buffers.iter().zip(cascades) {

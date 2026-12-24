@@ -21,6 +21,8 @@ struct Frame {
   runoff: vec4f,
   grid: vec4f,
   weather: vec4f,
+  outline: array<vec4f, 32>,
+  dots: array<vec4f, 24>,
 }
 
 struct Lamp {

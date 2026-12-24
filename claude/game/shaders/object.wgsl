@@ -813,17 +813,21 @@ fn monitor(at: vec2f, kind: u32, seed: f32) -> vec3f {
     return base + shown * (tint * first * 1.4 + vec3f(0.85) * name + best * lap + vec3f(0.62, 0.55, 0.10) * gap);
   }
   if (kind == 2u) {
-    let p = at - vec2f(0.42, 0.24);
-    let angle = atan2(p.y * 1.5, p.x);
-    let reach = 0.150 + 0.045 * sin(angle * 2.0 + seed * 6.0) + 0.022 * sin(angle * 3.0 + 1.0) + 0.012 * sin(angle * 5.0);
-    let away = abs(length(vec2f(p.x, p.y * 1.5)) - reach);
-    var light = base + vec3f(0.75) * (1.0 - smoothstep(0.004 + thin, 0.007 + thin * 2.0, away));
-    for (var k = 0; k < 4; k++) {
-      let turn = fract(f32(k) * 0.23 + time * 0.012) * 2.0 * PI - PI;
-      let far = 0.150 + 0.045 * sin(turn * 2.0 + seed * 6.0) + 0.022 * sin(turn * 3.0 + 1.0) + 0.012 * sin(turn * 5.0);
-      let dot_at = vec2f(cos(turn), sin(turn) / 1.5) * far;
-      let tint = array<vec3f, 4>(vec3f(1.6, 0.15, 0.05), vec3f(0.1, 0.9, 1.4), vec3f(1.5, 0.8, 0.05), vec3f(0.2, 1.3, 0.3))[k];
-      light = mix(light, tint, 1.0 - smoothstep(0.012, 0.015 + thin, length(p - dot_at)));
+    var away = 9.0;
+    var a = frame.outline[31].zw;
+    for (var k = 0; k < 64; k++) {
+      let pair = frame.outline[k / 2];
+      let b = select(pair.xy, pair.zw, k % 2 == 1);
+      let along = b - a;
+      away = min(away, distance(at, a + along * clamp(dot(at - a, along) / max(dot(along, along), 1e-9), 0.0, 1.0)));
+      a = b;
+    }
+    var light = base + vec3f(0.75) * (1.0 - smoothstep(0.003 + thin * 0.5, 0.004 + thin * 1.5, away));
+    for (var k = 0; k < 24; k++) {
+      let car = frame.dots[k];
+      if (car.w < 0.5) { break; }
+      let tint = team_tones(u32(car.z)).back * 1.6 + vec3f(0.05);
+      light = mix(light, tint, 1.0 - smoothstep(0.010, 0.012 + thin, distance(at, car.xy)));
     }
     return light;
   }
