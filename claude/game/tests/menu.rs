@@ -1013,3 +1013,18 @@ fn the_pillar_in_front_of_the_driver_can_be_seen_through_or_hidden() {
     kept["pillar"] = 9.into();
     assert!(Settings::read(&kept).pillar < 3);
 }
+
+#[test]
+fn the_seasons_car_stays_on_the_screen_while_its_track_is_loaded() {
+    let mut menu = Menu::new(Settings { team: 3, driver: 1, ..Settings::default() });
+    menu.follow(Some(&Championship::new(0, 0, 22, 5, Default::default())));
+    menu.show_season();
+    menu.point(Item::Go);
+    assert_eq!(menu.press(Press::Accept), Some(Act::Start(Mode::Season)));
+    assert!(!menu.is_open());
+    assert_eq!(menu.seat(), (0, 0), "the road is loaded behind the season's own colours");
+    menu.open(Page::Result);
+    assert_eq!(menu.seat(), (0, 0));
+    menu.open(Page::Main);
+    assert_eq!(menu.seat(), (3, 1), "a single race keeps its own car");
+}

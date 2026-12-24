@@ -207,7 +207,7 @@ fn rivals_run_wide_now_and_then_and_more_often_under_pressure() {
                 for _ in 0..(110.0 / TICK) as usize {
                     let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
                     let speed = car.velocity.length();
-                    let own = Near { s: place.s, d: place.d, speed, drift: 0.0, distance: place.s, pitting: false };
+                    let own = Near { s: place.s, d: place.d, speed, drift: 0.0, distance: place.s, pitting: false, joining: false };
                     let chaser = Near { s: place.s - speed * 0.4, distance: place.s - speed * 0.4, ..own };
                     let near = [own, chaser];
                     car.controls = rival.drive(&car, &track, &near[..1 + pressed as usize], 0);

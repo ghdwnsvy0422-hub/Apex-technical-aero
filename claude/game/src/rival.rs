@@ -3,7 +3,8 @@ use crate::pits::Lane;
 use crate::setup::Tune;
 use crate::sim::{cornering_over, pull_with, stopping, Car, Controls, TICK};
 use crate::track::{mix, smoothstep, Located, Track};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 pub const HARDEST: f32 = 100.0;
 const SLOWEST: f32 = 1.22;
@@ -26,13 +27,12 @@ const ROOM: f32 = 1.3;
 const TIGHTEST: f32 = 0.6;
 const DRIFT: f32 = 3.0;
 const CHASING: f32 = 1.2;
-const LOST: (f32, f32) = (0.9, 3.0);
 const BOOSTING: f32 = 50.0;
 const STRAIGHT: f32 = 0.0022;
 const FRESH_MOTOR: f32 = 0.84;
 const TIRED_MOTOR: f32 = 0.10;
-const NOVICE: f32 = 1.161;
-const EXPERT: f32 = 1.031;
+const NOVICE: f32 = 1.154;
+const EXPERT: f32 = 1.025;
 const FORESIGHT: f32 = 0.45;
 const MISSED: f32 = 1.2;
 const MISSING: f32 = 0.08;
@@ -129,6 +129,7 @@ pub struct Course {
     bend: Vec<f32>,
     climb: Vec<f32>,
     swell: Vec<f32>,
+    laps: Mutex<HashMap<[u32; Tune::PARTS], f32>>,
 }
 
 impl Course {
@@ -142,7 +143,7 @@ impl Course {
             .collect::<Vec<f32>>();
         let reach = ((SWELL / track.step) as usize).max(1);
         let swell = (0..n).map(|i| (climb[(i + reach) % n] - climb[(i + n - reach) % n]) / (9.81 * 2.0 * reach as f32 * track.step)).collect();
-        Course { length: track.length, step: track.step, bend: bends(track), climb, swell }
+        Course { length: track.length, step: track.step, bend: bends(track), climb, swell, laps: Default::default() }
     }
 
     pub fn ladder(&self, tune: &Tune) -> Ladder {
@@ -157,7 +158,14 @@ impl Course {
     }
 
     pub fn lap(&self, tune: &Tune) -> f32 {
-        self.plan(LIMIT, tune, TIRED_MOTOR).lap
+        let key = tune.key();
+        let known = || self.laps.lock().unwrap_or_else(|broken| broken.into_inner());
+        if let Some(lap) = known().get(&key) {
+            return *lap;
+        }
+        let lap = self.plan(LIMIT, tune, TIRED_MOTOR).lap;
+        known().insert(key, lap);
+        lap
     }
 
     pub fn forecast(&self, tune: &Tune, level: f32) -> Forecast {
@@ -343,6 +351,7 @@ pub struct Near {
     pub drift: f32,
     pub distance: f32,
     pub pitting: bool,
+    pub joining: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -378,12 +387,11 @@ pub struct Rival {
     slipped: f32,
     waited: f32,
     turning: bool,
-    lost: bool,
 }
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, lost: false }
+        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false }
     }
 
     pub fn aim_for(&mut self, difficulty: f32) {
@@ -408,10 +416,9 @@ impl Rival {
         let drift = (0.4 + speed * 0.10).min(DRIFT) * TICK;
         self.shift += (self.aim - self.shift).clamp(-drift, drift);
         let missed = located.d - track.at(located.s).line - self.shift;
-        self.lost = missed.abs() > if self.lost { LOST.0 } else { LOST.1 };
-        let nearer = if self.lost { missed - missed.clamp(-CHASING, CHASING) } else { 0.0 };
+        let nearer = missed - missed.clamp(-CHASING, CHASING);
         let making_room = near.iter().enumerate().any(|(k, other)| k != me && (other.distance - done(near, me)).abs() < LENGTH + 2.5 && (0.0..SQUEEZING).contains(&((other.d - located.d) * nearer.signum())));
-        if self.lost && !making_room {
+        if !making_room {
             self.shift += nearer;
         }
         let duel = self.duel(near, me, &located, track.length);
@@ -488,7 +495,7 @@ impl Rival {
             .enumerate()
             .filter(|(k, _)| *k != me)
             .map(|(_, other)| (lane.along(other.s) - along, other))
-            .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && ((other.d - located.d).abs() < 2.3 || (other.d + other.drift - located.d).abs() < 2.3))
+            .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && (other.joining || (other.d - located.d).abs() < 2.3 || (other.d + other.drift - located.d).abs() < 2.3))
             .map(|(gap, other)| (other.speed.powi(2) + 2.0 * EASY_BRAKING * (gap - LENGTH - 1.5).max(0.0)).sqrt())
             .fold(f32::MAX, f32::min);
         let pace = self.pace.with(located.s + speed * 0.12, car.pace()) * 0.97;

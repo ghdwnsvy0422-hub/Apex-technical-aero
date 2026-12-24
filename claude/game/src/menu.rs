@@ -8,7 +8,7 @@ use crate::lesson::{CIRCUIT, LESSONS};
 use crate::light::hours;
 use crate::rival::{Course as Road, Forecast, HARDEST};
 use crate::race::ranked_laps;
-use crate::setup::{advise, changes, choices, fit, outlook, proven, step, Advice, Kit, Setup, Tune};
+use crate::setup::{advise, changes, choices, fit, outlook, proven, step, Advice, Kit, Setup, Tune, PARTS};
 use crate::testing::{Bench, Day};
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
@@ -576,6 +576,7 @@ pub struct Menu {
     wishes: Vec<Setup>,
     heard: usize,
     since: Option<Setup>,
+    studying: bool,
 }
 
 #[derive(Clone)]
@@ -597,6 +598,30 @@ fn survey(circuit: &str) -> Option<Arc<Road>> {
     Some(course)
 }
 
+type Study = (String, Vec<[usize; PARTS]>);
+
+fn studied(circuit: &str, kit: Option<&Kit>) -> bool {
+    static KNOWN: LazyLock<Mutex<HashMap<Study, bool>>> = LazyLock::new(Default::default);
+    let known = || KNOWN.lock().unwrap_or_else(|broken| broken.into_inner());
+    let study = (circuit.to_string(), kit.map_or(Vec::new(), |kit| kit.setups.iter().map(|setup| std::array::from_fn(|part| setup.get(part))).collect()));
+    if let Some(done) = known().get(&study) {
+        return *done;
+    }
+    known().insert(study.clone(), false);
+    let kit = kit.cloned();
+    std::thread::spawn(move || {
+        let _ = std::panic::catch_unwind(|| {
+            let Some(course) = survey(&study.0) else { return };
+            match &kit {
+                Some(kit) => drop(choices(&course, kit, proven(&study.0).as_ref())),
+                None => drop(fit(&course, &Kit::default(), 0)),
+            }
+        });
+        known().insert(study, true);
+    });
+    false
+}
+
 fn turned(at: usize, count: usize, by: i32) -> usize {
     (at as i32 + by).rem_euclid(count as i32) as usize
 }
@@ -611,11 +636,11 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None }
+        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, studying: false }
     }
 
     pub fn seat(&self) -> (usize, usize) {
-        self.seat.filter(|_| self.is_in_season()).unwrap_or((self.settings.team, self.settings.driver))
+        self.seat.filter(|_| self.is_in_season() || !self.is_open() && self.mode == Mode::Season).unwrap_or((self.settings.team, self.settings.driver))
     }
 
     fn is_in_season(&self) -> bool {
@@ -741,11 +766,17 @@ impl Menu {
 
     pub fn progress(&self) -> Option<(usize, usize)> {
         let (bench, circuit, day) = (self.bench.as_ref()?, &self.circuit().id, self.day());
+        if self.studying {
+            return Some((0, 1));
+        }
         let done = self.wishes.iter().filter(|setup| bench.has_tried(circuit, setup, &day)).count();
         (done < self.wishes.len()).then_some((done, self.wishes.len()))
     }
 
     fn listen(&mut self) {
+        if self.studying {
+            return self.consult();
+        }
         let tried = self.bench.as_ref().map_or(0, |bench| bench.tried());
         if tried != self.heard && matches!(self.page(), Some(Page::Garage | Page::Prepare)) {
             self.heard = tried;
@@ -804,6 +835,15 @@ impl Menu {
 
     fn consult(&mut self) {
         let fitted = self.page() == Some(Page::Prepare);
+        let shown = matches!(self.page(), Some(Page::Garage | Page::Prepare));
+        self.studying = shown && self.bench.is_some() && !studied(&self.circuit().id, Some(&self.settings.kit).filter(|_| fitted));
+        if self.studying {
+            (self.advice, self.outlook) = (None, None);
+            return;
+        }
+        if !shown && self.bench.is_some() {
+            return;
+        }
         let (kit, slot) = (&self.settings.kit, self.settings.slot);
         let right = proven(&self.circuit().id);
         self.advice = survey(&self.circuit().id).map(|course| if fitted { advise(&course, kit, right.as_ref()) } else { fit(&course, kit, slot) });

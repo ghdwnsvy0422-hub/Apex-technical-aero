@@ -1187,10 +1187,13 @@ impl View<'_> {
             canvas.fill(Area { w: bar.w * value, ..bar }, tint);
             canvas.fill(Area::new(bar.middle().x - 1.0, bar.y - 5.0 * u, 2.0, bar.h + 10.0 * u), white);
         }
-        let Some(advice) = menu.advice() else { return };
         let x = x + w + 20.0;
         let inset = x + 28.0;
         self.card(canvas, grid.area(x, 72.0, w, h));
+        let Some(advice) = menu.advice() else {
+            canvas.text("엔지니어: 서킷을 살펴보는 중", grid.at(inset, 132.0), Face::Title, 32.0 * u, 0.0, white);
+            return;
+        };
         let gain = outlook.map_or(0.0, |(own, right)| own.race() - right.race());
         let fitted = menu.page() == Some(Page::Prepare);
         let testing = menu.progress();

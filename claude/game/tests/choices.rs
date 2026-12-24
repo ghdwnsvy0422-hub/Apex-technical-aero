@@ -293,3 +293,39 @@ fn the_engineer_before_a_ranked_race_agrees_with_the_garage() {
         assert!(race(&advice.setup) <= race(&right), "{circuit} from the road: {advice:?}");
     }
 }
+
+#[test]
+fn the_garage_answers_every_press_at_once() {
+    let mut menu = Menu::new(Settings { circuit: "zandvoort".into(), ..Settings::default() });
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    let mut slowest = (0.0f32, "");
+    let mut timed = |name: &'static str, act: &mut dyn FnMut()| {
+        let since = std::time::Instant::now();
+        act();
+        let taken = since.elapsed().as_secs_f32() * 1000.0;
+        if taken > slowest.0 {
+            slowest = (taken, name);
+        }
+    };
+    timed("open", &mut || menu.open(Page::Garage));
+    for round in 0..2 {
+        for item in [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Slot, Item::Advise] {
+            menu.point(item);
+            timed("press", &mut || {
+                menu.press(Press::Right);
+            });
+            timed("frame", &mut || {
+                menu.advance(0.016);
+            });
+        }
+        while round == 0 && menu.progress().is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            timed("frame", &mut || {
+                menu.advance(0.016);
+            });
+        }
+    }
+    println!("slowest {slowest:?}");
+    assert!(slowest.0 < 30.0, "{slowest:?}");
+    assert!(menu.advice().is_some());
+}

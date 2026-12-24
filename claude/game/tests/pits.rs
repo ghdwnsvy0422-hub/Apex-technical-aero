@@ -386,3 +386,18 @@ fn a_finished_stop_in_a_busy_lane_is_let_out_within_a_few_seconds() {
     println!("{worst:?}");
     assert!(worst.iter().all(|(_, _, held)| *held < 4.0), "{worst:?}");
 }
+
+#[test]
+fn nobody_is_kept_long_in_the_first_box_of_a_busy_lane() {
+    for seed in [1u32, 3, 4, 7] {
+        let track = Track::named("bahrain").unwrap();
+        let mut race = Race::new(&track, 22, None, 70.0, 4, seed);
+        let mut longest = 0.0f32;
+        while race.phase() != Phase::Over {
+            race.step(&track, Controls::default());
+            longest = race.racers.iter().filter_map(|racer| racer.service).fold(longest, |most, left| most.max(-left));
+        }
+        println!("seed {seed}: {longest:.1} s");
+        assert!(longest < 5.0, "seed {seed}: {longest:.1} s after the wheels were on");
+    }
+}

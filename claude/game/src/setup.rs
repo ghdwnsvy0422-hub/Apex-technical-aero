@@ -47,6 +47,15 @@ pub struct Tune {
     pub balance: f32,
 }
 
+impl Tune {
+    pub const PARTS: usize = 12;
+
+    pub fn key(&self) -> [u32; Tune::PARTS] {
+        let Tune { downforce, drag, gearing, thrust, waste, mechanical, springs, kerbs, wear, surge, recovery, balance } = *self;
+        [downforce, drag, gearing, thrust, waste, mechanical, springs, kerbs, wear, surge, recovery, balance].map(f32::to_bits)
+    }
+}
+
 impl Default for Tune {
     fn default() -> Tune {
         Tune { downforce: 1.0, drag: 1.0, gearing: 1.0, thrust: 0.0, waste: 0.0, mechanical: 0.0, springs: 1.0, kerbs: 1.0, wear: 1.0, surge: 1.0, recovery: 1.0, balance: 0.0 }
@@ -277,7 +286,7 @@ pub fn loss(circuit: &str, setup: &Setup) -> Option<f32> {
 pub fn choices(course: &Course, kit: &Kit, right: Option<&Setup>) -> Vec<(usize, Setup)> {
     let mut found = Vec::new();
     for (pick, setup) in kit.setups.iter().enumerate() {
-        for tried in right.map(|right| leaning(*setup, right)).into_iter().chain([trimmed(course, Setup { ratio: 0.0, ..*setup }).0, *setup]) {
+        for tried in right.map(|right| leaning(*setup, right)).into_iter().chain([Setup { balance: setup.balance, ..trimmed(course, Setup { wing: 0.0, ratio: 0.0, balance: 0.0, ..*setup }).0 }, *setup]) {
             if !found.contains(&(pick, tried)) {
                 found.push((pick, tried));
             }
