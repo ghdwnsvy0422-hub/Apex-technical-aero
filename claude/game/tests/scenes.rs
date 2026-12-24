@@ -247,3 +247,12 @@ fn the_pit_lane_lies_level_with_the_road_beside_it() {
     }
     assert!(wrong.is_empty(), "{} places\n{}", wrong.len(), wrong.iter().step_by(12).cloned().collect::<Vec<_>>().join("\n"));
 }
+
+#[test]
+fn the_city_centre_stands_where_it_really_is() {
+    for (name, towers, west, north) in [("montreal", 100, -4600.0..-2100.0, -900.0..1000.0), ("melbourne", 150, -1800.0..600.0, 2200.0..5100.0)] {
+        let track = Track::named(name).unwrap();
+        let tall = track.scene.as_ref().unwrap().town.blocks.iter().filter(|block| block.tall > 55.0 && west.contains(&block.centre.x) && north.contains(&-block.centre.y)).count();
+        assert!(tall > towers, "{name} {tall}");
+    }
+}

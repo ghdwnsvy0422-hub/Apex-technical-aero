@@ -1423,7 +1423,7 @@ impl Renderer {
                 let paint = grid_paint(track);
                 Vec4::new(paint.first, paint.gap, paint.offset, paint.half_width)
             },
-            runoff: Vec4::new(track.surroundings.runoff.paved as u32 as f32, track.surroundings.runoff.coat as u32 as f32, track.surroundings.runoff.kerb as u32 as f32, track.surroundings.neon as u32 as f32),
+            runoff: Vec4::new(track.surroundings.runoff.paved as u32 as f32, track.surroundings.runoff.coat as u32 as f32, track.surroundings.runoff.kerb as u32 as f32, if track.surroundings.neon { 1.0 } else if track.surroundings.urban { 0.25 } else { 0.0 }),
             hall: hall::frame(track).origin.extend(track.surroundings.dry + if track.surroundings.watered { 4.0 } else { 0.0 }),
             share: 1.0,
             lens: 1.0,

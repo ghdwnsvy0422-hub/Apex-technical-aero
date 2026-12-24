@@ -152,6 +152,34 @@ fn farmland(under: Surface, world: vec3f, wood: f32) -> Surface {
   return s;
 }
 
+fn suburb(under: Surface, world: vec3f, wood: f32) -> Surface {
+  let distance = length(frame.eye.xyz - world);
+  let share = smoothstep(700.0, 1300.0, distance) * (1.0 - wood);
+  if (share <= 0.0) { return under; }
+  let bent = world.xz + (vec2f(noise(world.xz * 0.0012), noise(world.zx * 0.0012 + 9.0)) - 0.5) * 260.0;
+  let turned = vec2f(bent.x * 0.88 + bent.y * 0.47, bent.y * 0.88 - bent.x * 0.47);
+  let block = vec2f(150.0, 74.0);
+  let at = fract(turned / block) * block;
+  let street = 1.0 - smoothstep(5.0, 8.0, min(min(at.x, block.x - at.x), min(at.y, block.y - at.y)));
+  let plot = vec2f(17.0, 24.0);
+  let id = floor(turned / plot);
+  let inner = abs(fract(turned / plot) - 0.5);
+  let pick = hash21(id + 5.0);
+  let shade = hash21(id + 31.0);
+  var roof = mix(vec3f(0.14, 0.135, 0.13), vec3f(0.36, 0.35, 0.33), shade);
+  roof = mix(roof, vec3f(0.21, 0.10, 0.065), step(0.72, pick));
+  let blur = smoothstep(500.0, 2600.0, distance);
+  let built = mix(step(max(inner.x, inner.y), 0.36) * step(pick, 0.86), 0.45, blur);
+  let green = mix(vec3f(0.026, 0.045, 0.016), vec3f(0.055, 0.078, 0.028), layered_noise(world.xz * 0.05));
+  var town = mix(green, mix(roof, vec3f(0.22, 0.20, 0.18), blur), built);
+  town = mix(town, vec3f(0.11, 0.11, 0.112), street * mix(1.0, 0.35, blur));
+  let park = smoothstep(0.60, 0.68, noise(world.xz * 0.0021 + 40.0));
+  town = mix(town, green, park);
+  var s = under;
+  s.albedo = mix(under.albedo, town, share);
+  return s;
+}
+
 fn ripples(p: vec2f, distance: f32) -> vec3f {
   let time = frame.options.z;
   var slope = vec2f(0.0);
@@ -374,7 +402,8 @@ fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
   var s = grass_surface(in.world, n, near, mown, vec2f(d, s_along), select(0.0, in.edge.x, wild));
   if (street) { s = footway(in.world, n, near); } else { s = desert(s, in.world, n, near, mown); }
   if (wild) {
-    s = farmland(s, in.world, in.edge.x);
+    let urban = frame.runoff.w > 0.1 && frame.runoff.w < 0.5;
+    if (urban) { s = suburb(s, in.world, in.edge.x); } else { s = farmland(s, in.world, in.edge.x); }
     return vec4f(haze(shade(s, in.world, in.clip.xy), in.world), 1.0);
   }
   let travel = along_track(in.world, s_along);

@@ -185,8 +185,8 @@
     [14.12, -14.16, 9.72], [10.59, -10.62, 9.7], [7.06, -7.08, 9.68], [3.53, -3.54, 9.65]
   ],
   "surroundings": {
-    "kind": "countryside",
-    "dry": 0.15,
+    "kind": "countryside", "urban": true,
+    "dry": 0.15, "forest": 0.32, "firs": 0.0,
     "stands": [
       {"at_m": 213, "length_m": 192, "gap_m": 6.0, "rows": 22, "side": "left"},
       {"at_m": 1036, "length_m": 132, "gap_m": 6.0, "rows": 18, "side": "left"},

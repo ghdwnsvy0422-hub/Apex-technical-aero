@@ -156,6 +156,8 @@ pub struct Surroundings {
     #[serde(default)]
     pub neon: bool,
     #[serde(default)]
+    pub urban: bool,
+    #[serde(default)]
     pub stands: Vec<Stand>,
     #[serde(default)]
     pub screens: Vec<BigScreen>,

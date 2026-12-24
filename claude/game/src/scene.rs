@@ -42,6 +42,8 @@ struct Raw {
     woods: Vec<RawArea>,
     trees: Vec<[f32; 2]>,
     buildings: Vec<RawPlot>,
+    #[serde(default)]
+    skyline: Vec<RawPlot>,
     ground: RawGrid,
     far: RawGrid,
 }
@@ -132,6 +134,7 @@ impl Scene {
         let blocks = raw
             .buildings
             .into_iter()
+            .chain(raw.skyline)
             .filter_map(|plot| {
                 let ring = ring(plot.ring);
                 let middle = ring.iter().sum::<Vec2>() / ring.len().max(1) as f32;

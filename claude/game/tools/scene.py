@@ -22,6 +22,8 @@ SKIPPED = ("grandstand", "stadium", "roof", "construction", "ruins", "tent", "bl
 HOMES = ("house", "residential", "detached", "terrace", "semidetached_house", "farm", "bungalow", "apartments", "hut", "cabin")
 WOODS = ("wood", "forest")
 COASTS = {"yas_marina": (54.595, 24.46, 54.615, 24.485), "zandvoort": None}
+CENTRES = {"montreal": (-73.580, 45.493, -73.550, 45.508), "melbourne": (144.950, -37.830, 144.975, -37.805)}
+TOWER = 55.0
 HEIGHTS = {"montreal": {"Biosphère": 62}}
 
 
@@ -74,6 +76,24 @@ def style(tags, tall, area, spot):
     if kind in ("office", "commercial", "hotel") and tall > 12 or tall > 44:
         return GLASS
     return OLD if kind in HOMES and tall < 20 or chance(spot) < 0.6 and tall < 16 else BALCONIES
+
+
+def skyline(name, plane, frame):
+    if name not in CENTRES:
+        return []
+    nodes, ways, relations = survey.read_map(f"{name}_centre", CENTRES[name])
+    place = {key: tuple(plane.put(*node[:2])) for key, node in nodes.items()}
+    towers, seen = [], []
+    known = lambda tags: number(tags.get("height")) or (number(tags.get("building:levels")) or 0) * STOREY
+    shapes = shapes_of(ways, relations, place, lambda tags: ("building" in tags or "building:part" in tags) and known(tags) > TOWER)
+    for shape, tags in sorted(shapes, key=lambda item: -known(item[1])):
+        for part in polygons(shape):
+            part = shapely.Polygon(part.exterior).simplify(2.0)
+            if part.is_empty or not part.is_valid or part.area < 150 or part.intersects(frame) or any(part.intersection(other).area > 0.3 * part.area for other in seen):
+                continue
+            seen.append(part)
+            towers.append({"ring": outline(part, 0.0), "tall": round(float(known(tags)), 1), "look": GLASS})
+    return towers
 
 
 def main(name):
@@ -144,6 +164,7 @@ def main(name):
         "woods": [rings(part, 0.0) for part in woods],
         "trees": trees[:4000],
         "buildings": kept,
+        "skyline": skyline(name, plane, frame),
         "ground": ground,
         "far": far,
     }

@@ -154,7 +154,7 @@
     [-15.57, -2.08, 54.43]
   ],
   "surroundings": {
-    "kind": "countryside",
+    "kind": "countryside", "urban": true,
     "runoff": {"paved": true},
     "dry": -0.1, "forest": 0.2, "firs": 0.1,
     "stands": [
