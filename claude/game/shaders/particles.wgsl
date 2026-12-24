@@ -26,7 +26,7 @@ struct PuffOut {
     let along = normalize(puff.velocity + vec3f(1e-4));
     up = along;
     right = normalize(cross(along, toward) + vec3f(0.0, 0.0, 1e-4));
-    extent = vec2f(max(0.0011, distance(puff.pos, frame.eye.xyz) * 0.00055), 0.03 + length(puff.velocity) * 0.0085);
+    extent = vec2f(max(0.0014, distance(puff.pos, frame.eye.xyz) * 0.00085), 0.05 + length(puff.velocity) * 0.0085);
   } else if (puff.look.w > 1.5 && puff.look.w < 2.5) {
     let along = normalize(puff.velocity + vec3f(1e-4));
     up = along;
@@ -62,8 +62,8 @@ struct PuffOut {
     let away = distance(in.world, frame.eye.xyz);
     let body = smoothstep(1.0, 0.0, abs(in.uv.x)) * smoothstep(1.0, 0.3, abs(in.uv.y));
     let seen = smoothstep(0.35, 1.6, away) * (1.0 - smoothstep(8.0, 11.0, away));
-    let light = sky_irradiance(vec3f(0.0, 1.0, 0.0)) / PI * 1.15 + lamp_glow(in.world) * 0.30;
-    let alpha = body * seen * 0.26 * mix(0.5, 1.0, in.look.y);
+    let light = sky_irradiance(vec3f(0.0, 1.0, 0.0)) / PI * 1.55 + lamp_glow(in.world) * 0.30;
+    let alpha = body * seen * 0.52 * mix(0.5, 1.0, in.look.y);
     return vec4f(light * alpha, alpha);
   }
   if (kind == 5u) {
@@ -86,6 +86,7 @@ struct PuffOut {
   let depth = textureLoad(scene_depth, vec2i(in.clip.xy), 0);
   let behind = 0.1 / max(depth, 1e-5) - 0.1 / max(in.clip.z, 1e-5);
   density *= clamp(behind / 0.5, 0.0, 1.0);
+  if (kind == 6u) { density *= mix(0.25, 1.0, smoothstep(2.0, 11.0, distance(in.world, frame.eye.xyz))); }
   if (density < 0.003) { discard; }
   let tinted = paint[OWN * HEADER + 15u];
   let albedo = select(select(vec3f(0.36, 0.30, 0.22), mix(vec3f(0.66), tinted.rgb, tinted.w), in.look.w < 0.5), vec3f(0.80, 0.82, 0.84), kind == 6u);

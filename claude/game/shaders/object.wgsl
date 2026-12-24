@@ -79,6 +79,11 @@ fn posed(in: ObjectIn) -> Posed {
   return frame.view_proj * pressed((object.model * vec4f(part.pos, 1.0)).xyz, object.model, in.material & 255u);
 }
 
+fn is_pillar(p: vec3f) -> bool {
+  let from_top = (p.z + 0.925) / -0.240;
+  return object.flex.w > 0.01 && object.flex.w < 1.01 && object.flex.z > 0.5 && object.flex.z < 1.5 && abs(p.x) < 0.060 && from_top > -0.02 && p.z > -1.25 && p.y > mix(0.878, 0.652, clamp(from_top, 0.0, 1.0)) - 0.090 && p.y > 0.655 && p.y < 0.868;
+}
+
 fn torn_off(p: vec3f) -> bool {
   if (object.flex.z < 0.5 || object.flex.z > 1.5 || abs(object.pose.y) < 1.5 || p.z > -2.19) { return false; }
   let edge = 0.455 + 0.085 * (noise(vec2f(p.z * 21.0, 3.0)) - 0.5) + 0.05 * (noise(vec2f(p.z * 74.0, p.y * 30.0)) - 0.5) + 0.12 * (p.z + 2.6);
@@ -1646,7 +1651,8 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
         s.albedo = vec3f(0.0);
         s.metallic = 0.0;
         s.roughness = 1.0;
-        s.emission = shown * vec3f(0.84, 0.87, 0.88);
+        let steam = clamp(frame.weather.x * 1.1, 0.0, 0.72) * (0.75 + 0.5 * noise(uv * vec2f(7.0, 3.0) + frame.options.z * 0.9));
+        s.emission = mix(shown, sky_irradiance(vec3f(0.0, 1.0, 0.0)) / PI * 0.62, clamp(steam, 0.0, 0.9)) * vec3f(0.84, 0.87, 0.88);
       }
     }
     case 12u: {
@@ -2128,11 +2134,12 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
 }
 
 fn object_lit(in: ObjectOut, front: bool) -> vec4f {
-  if (torn_off(in.local)) { discard; }
+  let pillar = is_pillar(in.local);
+  if (torn_off(in.local) || (pillar && object.flex.w > 0.75)) { discard; }
   let shaded = object_surface(in, front);
   if (shaded.alpha <= 0.0) { discard; }
   let colour = haze(shade(shaded.surface, in.world, in.clip.xy), in.world);
-  return vec4f(colour, select(1.0, 0.5, shaded.alpha < 0.95 || object.soil.w > 0.5));
+  return vec4f(colour, select(1.0, 0.5, pillar || shaded.alpha < 0.95 || object.soil.w > 0.5));
 }
 
 @fragment fn object_fragment(in: ObjectOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {

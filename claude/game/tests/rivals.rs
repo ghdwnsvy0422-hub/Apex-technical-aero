@@ -3,7 +3,7 @@ use apex::game::Game;
 use glam::{Quat, Vec3};
 use apex::driver::{autopilot, LapTimer};
 use apex::race::{Phase, Race};
-use apex::rival::{Near, Pace, Rival, HARDEST};
+use apex::rival::{Ladder, Near, Pace, Rival, HARDEST};
 use apex::sim::{Car, Controls, TICK};
 use apex::track::Track;
 use std::sync::Arc;
@@ -207,7 +207,7 @@ fn rivals_run_wide_now_and_then_and_more_often_under_pressure() {
                 for _ in 0..(110.0 / TICK) as usize {
                     let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
                     let speed = car.velocity.length();
-                    let own = Near { s: place.s, d: place.d, speed, drift: 0.0, distance: place.s };
+                    let own = Near { s: place.s, d: place.d, speed, drift: 0.0, distance: place.s, pitting: false };
                     let chaser = Near { s: place.s - speed * 0.4, distance: place.s - speed * 0.4, ..own };
                     let near = [own, chaser];
                     car.controls = rival.drive(&car, &track, &near[..1 + pressed as usize], 0);
@@ -324,4 +324,24 @@ fn few_cars_break_on_each_other() {
     });
     println!("{hits:?}");
     assert!(hits.iter().sum::<u32>() < 20, "{hits:?}");
+}
+
+#[test]
+fn a_rival_far_from_its_line_comes_back_without_swinging_across_the_road() {
+    let track = Track::aurora();
+    let ladder = Arc::new(Ladder::new(&track));
+    for (s, aside) in [(2360.0f32, 9.0f32), (3650.0, 9.0), (3650.0, 12.0), (2360.0, 12.0)] {
+        let mut car = Car::on_grid(&track, s, track.at(s).line + aside * -track.at(s + 40.0).line.signum());
+        car.roll(ladder.fastest(s).min(68.0) * 0.8);
+        let mut rival = Rival::new(Arc::new(ladder.pace(80.0)), 3);
+        car.controls = rival.alone(&car, &track);
+        let mut hardest = 0.0f32;
+        for _ in 0..(5.0 / TICK) as usize {
+            car.controls = rival.alone(&car, &track);
+            car.step(&track);
+            let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+            hardest = hardest.max(car.velocity.dot(track.at(place.s).right).abs());
+        }
+        assert!(hardest < 16.0, "from {aside} m aside at {s} m it crosses the road at {hardest:.1} m/s");
+    }
 }

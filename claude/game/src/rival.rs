@@ -25,6 +25,7 @@ const ENOUGH: f32 = 2.3;
 const ROOM: f32 = 1.3;
 const TIGHTEST: f32 = 0.6;
 const DRIFT: f32 = 3.0;
+const CHASING: f32 = 1.2;
 const BOOSTING: f32 = 50.0;
 const STRAIGHT: f32 = 0.0022;
 const FRESH_MOTOR: f32 = 0.84;
@@ -62,6 +63,7 @@ const PASSING: f32 = 2.7;
 const BRUSH: f32 = 2.5;
 const LAST_ENTRY: f32 = 25.0;
 const GIVING_WAY: f32 = 2.5;
+const SQUEEZED_IN: f32 = 6.0;
 const BEHIND: f32 = 0.75;
 const TURNING: f32 = 0.006;
 const SQUEEZING: f32 = 3.6;
@@ -339,6 +341,7 @@ pub struct Near {
     pub speed: f32,
     pub drift: f32,
     pub distance: f32,
+    pub pitting: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -402,6 +405,12 @@ impl Rival {
         let limit = self.look(track, near, me, &located, speed, car.pace() * self.form);
         let drift = (0.4 + speed * 0.10).min(DRIFT) * TICK;
         self.shift += (self.aim - self.shift).clamp(-drift, drift);
+        let missed = located.d - track.at(located.s).line - self.shift;
+        let nearer = missed - missed.clamp(-CHASING, CHASING);
+        let making_room = near.iter().enumerate().any(|(k, other)| k != me && (other.distance - done(near, me)).abs() < LENGTH + 2.5 && (0.0..SQUEEZING).contains(&((other.d - located.d) * nearer.signum())));
+        if !making_room {
+            self.shift += nearer;
+        }
         let duel = self.duel(near, me, &located, track.length);
         let off = if duel == Duel::Attacking { ATTACKING_WIDE } else { OFF_LINE };
         let astray = self.shift.abs().max((located.d - track.at(located.s).line).abs() - STRAYING);
@@ -459,10 +468,11 @@ impl Rival {
         let beside = near
             .iter()
             .enumerate()
-            .filter(|(k, other)| *k != me && along < -LAST_ENTRY)
-            .map(|(_, other)| ((other.s - located.s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5, other))
-            .filter(|(gap, other)| (-LENGTH - 1.0..LENGTH + 2.0).contains(gap) && (0.0..SQUEEZING).contains(&((other.d - located.d) * across.signum())))
-            .map(|(_, other)| other.speed - GIVING_WAY)
+            .filter(|(k, _)| *k != me && along < -LAST_ENTRY)
+            .map(|(k, other)| (k, (other.s - located.s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5, other))
+            .filter(|(k, gap, other)| !other.pitting || *gap > 0.0 || *gap == 0.0 && *k < me)
+            .filter(|(_, gap, other)| (-LENGTH - 1.0..LENGTH + 2.0).contains(gap) && (0.0..SQUEEZING).contains(&((other.d - located.d) * across.signum())))
+            .map(|(_, _, other)| (other.speed - GIVING_WAY).max(SQUEEZED_IN))
             .fold(f32::MAX, f32::min);
         if beside < f32::MAX {
             self.shift = located.d - entry(located.s);

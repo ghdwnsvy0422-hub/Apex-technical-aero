@@ -6,9 +6,9 @@ use std::sync::LazyLock;
 
 pub const PARTS: usize = 4;
 pub const STATS: usize = 5;
-const DRIVING: f32 = 61.0;
+const DRIVING: f32 = 63.0;
 const TURNING: f32 = 42.0;
-const TRIMS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
+pub const TRIMS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
 const LONG_STRAIGHT: f32 = 500.0;
 const WORTH: f32 = 0.03;
 const FLAPS: f32 = 6.5;
@@ -37,6 +37,7 @@ pub struct Tune {
     pub drag: f32,
     pub gearing: f32,
     pub thrust: f32,
+    pub waste: f32,
     pub mechanical: f32,
     pub springs: f32,
     pub kerbs: f32,
@@ -48,7 +49,7 @@ pub struct Tune {
 
 impl Default for Tune {
     fn default() -> Tune {
-        Tune { downforce: 1.0, drag: 1.0, gearing: 1.0, thrust: 0.0, mechanical: 0.0, springs: 1.0, kerbs: 1.0, wear: 1.0, surge: 1.0, recovery: 1.0, balance: 0.0 }
+        Tune { downforce: 1.0, drag: 1.0, gearing: 1.0, thrust: 0.0, waste: 0.0, mechanical: 0.0, springs: 1.0, kerbs: 1.0, wear: 1.0, surge: 1.0, recovery: 1.0, balance: 0.0 }
     }
 }
 
@@ -58,7 +59,7 @@ fn slow_side(speed: f32, even: f32) -> f32 {
 
 impl Tune {
     pub fn push(&self, speed: f32) -> f32 {
-        1.0 + self.thrust * slow_side(speed, DRIVING)
+        1.0 - self.waste + self.thrust * slow_side(speed, DRIVING)
     }
 
     pub fn flaps(&self) -> f32 {
@@ -101,19 +102,20 @@ impl Setup {
     pub fn tune(&self) -> Tune {
         let safe = self.sane();
         let of = |values: [f32; 3], choice: usize| values[choice];
-        let ratio = safe.ratio;
+        let Setup { wing, ratio, balance, .. } = safe;
         Tune {
-            downforce: of([0.94, 1.0, 1.06], safe.aero) * (1.0 + 0.015 * safe.wing),
-            drag: of([0.89, 1.0, 1.11], safe.aero) * (1.0 + 0.0275 * safe.wing),
-            gearing: of([1.06, 1.0, 0.95], safe.gearbox) * (1.0 - 0.02 * ratio),
-            thrust: of([0.11, 0.0, -0.11], safe.gearbox) - 0.03 * ratio,
-            mechanical: of([0.032, 0.0, -0.032], safe.suspension),
+            downforce: of([0.94, 1.0, 1.06], safe.aero) * (1.0 + 0.03 * wing),
+            drag: of([0.935, 1.0, 1.09], safe.aero) * (1.0 + 0.04 * wing + 0.01 * wing * wing),
+            gearing: of([1.05, 1.0, 0.96], safe.gearbox) * (1.0 - 0.01 * ratio),
+            thrust: of([0.14, 0.0, -0.14], safe.gearbox) - 0.06 * ratio,
+            waste: of([0.003, 0.0, 0.003], safe.gearbox) + 0.002 * (ratio * ratio + balance * balance),
+            mechanical: of([0.036, 0.0, -0.065], safe.suspension),
             springs: of([1.15, 1.0, 0.88], safe.suspension),
-            kerbs: of([0.93, 1.0, 1.05], safe.suspension),
+            kerbs: of([0.95, 1.0, 1.01], safe.suspension),
             wear: of([1.04, 1.0, 0.955], safe.suspension),
-            surge: of([1.5, 1.0, 0.65], safe.energy),
-            recovery: of([0.972, 1.0, 1.021], safe.energy),
-            balance: 0.03 * safe.balance,
+            surge: of([1.8, 1.0, 0.45], safe.energy),
+            recovery: of([0.937, 1.0, 1.029], safe.energy),
+            balance: 0.05 * balance,
         }
     }
 
@@ -212,18 +214,13 @@ pub struct Advice {
 
 fn trimmed(course: &Course, setup: Setup) -> (Setup, f32) {
     let mut found = (setup, f32::MAX);
-    for wing in TRIMS {
-        let tried = Setup { wing, ratio: 0.0, ..setup };
-        let lap = course.lap(&tried.tune());
-        if lap < found.1 {
-            found = (tried, lap);
-        }
-    }
-    for ratio in TRIMS {
-        let tried = Setup { ratio, ..found.0 };
-        let lap = course.lap(&tried.tune());
-        if lap < found.1 {
-            found = (tried, lap);
+    for turn in [Change::Wing, Change::Ratio, Change::Wing, Change::Ratio] {
+        for trim in TRIMS {
+            let tried = turn(trim).on(found.0);
+            let lap = course.lap(&tried.tune());
+            if lap < found.1 {
+                found = (tried, lap);
+            }
         }
     }
     found
@@ -251,16 +248,50 @@ pub fn proven(circuit: &str) -> Option<Setup> {
     KNOWN.get(circuit).copied()
 }
 
-pub fn choices(course: &Course, kit: &Kit) -> [Setup; 3] {
-    kit.setups.map(|setup| trimmed(course, setup).0)
+fn leaning(setup: Setup, right: &Setup) -> Setup {
+    let apart = |own: usize, right: usize| right as f32 - own as f32;
+    let wing = right.wing + 2.0 * apart(setup.aero, right.aero);
+    let ratio = right.ratio - apart(setup.gearbox, right.gearbox);
+    Setup { wing, ratio, balance: right.balance, ..setup }.sane()
 }
 
-pub fn advise(course: &Course, kit: &Kit) -> Advice {
-    let (pick, (setup, lap)) = choices(course, kit)
+#[derive(Deserialize)]
+struct Losses {
+    parts: [[f32; 3]; PARTS],
+    trims: [[f32; TRIMS.len()]; 3],
+}
+
+pub fn loss(circuit: &str, setup: &Setup) -> Option<f32> {
+    static KNOWN: LazyLock<BTreeMap<String, Losses>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/losses.json")).unwrap_or_default());
+    let known = KNOWN.get(circuit)?;
+    let setup = setup.sane();
+    let parts: f32 = known.parts.iter().enumerate().map(|(part, lost)| lost[setup.get(part)]).sum();
+    let between = |lost: &[f32; TRIMS.len()], value: f32| {
+        let place = (value + 1.0) * 0.5 * (TRIMS.len() - 1) as f32;
+        let low = (place as usize).min(TRIMS.len() - 2);
+        lost[low] + (lost[low + 1] - lost[low]) * (place - low as f32)
+    };
+    Some(parts + known.trims.iter().zip([setup.wing, setup.ratio, setup.balance]).map(|(lost, value)| between(lost, value)).sum::<f32>())
+}
+
+pub fn choices(course: &Course, kit: &Kit, right: Option<&Setup>) -> Vec<(usize, Setup)> {
+    let mut found = Vec::new();
+    for (pick, setup) in kit.setups.iter().enumerate() {
+        for tried in right.map(|right| leaning(*setup, right)).into_iter().chain([trimmed(course, Setup { ratio: 0.0, ..*setup }).0, *setup]) {
+            if !found.contains(&(pick, tried)) {
+                found.push((pick, tried));
+            }
+        }
+    }
+    found
+}
+
+pub fn advise(course: &Course, kit: &Kit, right: Option<&Setup>) -> Advice {
+    let (pick, setup, lap) = choices(course, kit, right)
         .into_iter()
-        .map(|setup| (setup, course.lap(&setup.tune())))
-        .enumerate()
-        .min_by(|a, b| a.1 .1.total_cmp(&b.1 .1))
+        .map(|(pick, setup)| (pick, setup, if right == Some(&setup) { 0.0 } else { course.lap(&setup.tune()) }))
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(pick, setup, _)| (pick, setup, course.lap(&setup.tune())))
         .expect("three setups");
     told(course, pick, setup, lap)
 }

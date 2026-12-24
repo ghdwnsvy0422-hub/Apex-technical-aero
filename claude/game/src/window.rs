@@ -18,7 +18,7 @@ use crate::scale::{shutter, Governor};
 use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::opening::{Look, Opening, Still};
-use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings};
+use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
 use crate::profile::{Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{Devices, Signal};
@@ -107,6 +107,7 @@ impl Launch {
         game.set_aids(Aids { auto: chosen.aids.auto || self.autopilot, ..chosen.aids });
         game.shake = chosen.shake;
         game.field = chosen.field as f32;
+        game.pillar = PILLARS[chosen.pillar];
         game.free = mode == Mode::Race;
         game.formed = mode == Mode::Season;
         game.cast = if game.formed { self.cast.clone() } else { Vec::new() };
@@ -1116,6 +1117,7 @@ impl App {
         self.game.shake = self.menu.settings.shake;
         self.devices.reach = self.menu.settings.wheel as f32 / 100.0;
         self.game.field = self.menu.settings.field as f32;
+        self.game.pillar = PILLARS[self.menu.settings.pillar];
         self.stretch();
         let name = |action| self.menu.settings.keys.name(action);
         (self.game.pit_key, self.game.reset_key, self.game.brake_key) = (name(Action::Pit), name(Action::Reset), name(Action::Brake));

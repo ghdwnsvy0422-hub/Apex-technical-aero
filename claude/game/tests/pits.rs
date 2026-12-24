@@ -336,3 +336,53 @@ fn a_helped_player_never_stays_stuck_at_the_pit_entry() {
     let race = game.race.as_ref().unwrap();
     assert!(race.racers[race.player.unwrap()].finish.is_some());
 }
+
+#[test]
+fn two_cars_turning_into_the_pits_side_by_side_do_not_wait_for_each_other() {
+    let mut game = Game::on(Track::named("monza").unwrap(), None);
+    game.level = 70.0;
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    game.begin(10, 70.0, 4, 7, false);
+    let lane = game.track.lane.unwrap();
+    let mut still = [0.0f32; 10];
+    for _ in 0..30 * 400 {
+        game.advance(Controls::default(), 1.0 / 30.0);
+        let race = game.race.as_ref().unwrap();
+        if race.phase() == Phase::Over {
+            break;
+        }
+        for (racer, still) in race.racers.iter().zip(&mut still) {
+            let waiting = racer.pitting && lane.along(racer.s) < 0.0 && racer.car.velocity.length() < 1.0;
+            *still = if waiting { *still + 1.0 / 30.0 } else { 0.0 };
+            assert!(*still < 5.0, "a car stood still before the pit lane at {:.0} m, {:.1} m aside", racer.s, racer.d);
+        }
+    }
+    assert!(game.race.as_ref().unwrap().racers.iter().any(|racer| racer.stops > 0));
+}
+
+#[test]
+fn a_finished_stop_in_a_busy_lane_is_let_out_within_a_few_seconds() {
+    let worst: Vec<(u32, usize, f32)> = std::thread::scope(|scope| {
+        let runs: Vec<_> = [1, 3, 4, 6]
+            .map(|seed| {
+                scope.spawn(move || {
+                    let track = Track::named("monza").unwrap();
+                    let mut race = Race::new(&track, 10, None, 70.0, 4, seed);
+                    let mut held = [0.0f32; 10];
+                    while race.phase() != Phase::Over {
+                        race.step(&track, Controls::default());
+                        for (racer, held) in race.racers.iter().zip(&mut held) {
+                            *held = held.max(racer.service.map_or(0.0, |left| -left));
+                        }
+                    }
+                    let (k, most) = held.into_iter().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+                    (seed, race.racers[k].stall, most)
+                })
+            })
+            .into_iter()
+            .collect();
+        runs.into_iter().map(|run| run.join().unwrap()).collect()
+    });
+    println!("{worst:?}");
+    assert!(worst.iter().all(|(_, _, held)| *held < 4.0), "{worst:?}");
+}

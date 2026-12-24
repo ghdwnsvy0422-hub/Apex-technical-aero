@@ -1,5 +1,5 @@
 use apex::rival::{Ladder, Rival};
-use apex::setup::{advise, best, Kit, Setup, Tune, PARTS};
+use apex::setup::{advise, best, proven, Kit, Setup, Tune, PARTS};
 use apex::sim::{cornering, pull, Car, TICK};
 use apex::track::Track;
 use std::sync::Arc;
@@ -75,7 +75,7 @@ fn the_engineer_is_close_to_the_best_setup() {
     for (name, _) in apex::course::BUNDLED {
         let track = Track::named(name).unwrap();
         let course = apex::rival::Course::new(&track);
-        let advice = advise(&course, &Kit::default());
+        let advice = advise(&course, &Kit::default(), None);
         let (_, fastest) = best(&course);
         let loss = per_seventy(course.lap(&advice.setup.tune()) - fastest, fastest);
         println!("{name} {advice:?} {loss}");
@@ -133,7 +133,7 @@ fn rivals_bring_the_right_setup_and_the_player_brings_their_own() {
     game.set_setup(own);
     assert_eq!(game.car.tune, own.tune());
     game.line_up(4, 80.0, 3, 1);
-    let (right, _) = best(&apex::rival::Course::new(&track));
+    let right = proven(&track.id).unwrap();
     let check = |game: &apex::game::Game| {
         let race = game.race.as_ref().unwrap();
         for (k, racer) in race.racers.iter().enumerate() {
@@ -148,4 +148,21 @@ fn rivals_bring_the_right_setup_and_the_player_brings_their_own() {
     check(&game);
     game.reset();
     check(&game);
+}
+
+#[test]
+fn every_choice_is_right_somewhere_and_none_is_right_on_most_circuits() {
+    let right: Vec<Setup> = apex::course::BUNDLED.iter().map(|(id, _)| proven(id).unwrap()).collect();
+    let count = |fits: &dyn Fn(&Setup) -> bool| right.iter().filter(|setup| fits(setup)).count();
+    for part in 0..PARTS {
+        let wins = [0, 1, 2].map(|choice| count(&|setup| setup.get(part) == choice));
+        println!("{part} {wins:?}");
+        assert!(wins.iter().all(|wins| (3..=13).contains(wins)), "{part} {wins:?}");
+    }
+    for (name, trim) in [("wing", (|setup| setup.wing) as fn(&Setup) -> f32), ("ratio", |setup| setup.ratio)] {
+        let inside = count(&|setup| trim(setup).abs() < 0.9);
+        assert!(inside >= 10, "{name} {inside}");
+    }
+    let kinds: std::collections::BTreeSet<[usize; PARTS]> = right.iter().map(|setup| [0, 1, 2, 3].map(|part| setup.get(part))).collect();
+    assert!(kinds.len() >= 15, "{}", kinds.len());
 }

@@ -50,7 +50,7 @@ const STAGED: u64 = 48 << 20;
 const COCKPIT_DISTANCE: f32 = 40.0;
 const OWN_PLAINNESS: f32 = 1.5;
 const PANEL_LEVELS: u32 = 4;
-const MAX_PARTICLES: u64 = 4096;
+const MAX_PARTICLES: u64 = 6656;
 pub const MAX_HUD: u64 = 60_000;
 const MAX_PANEL: u64 = 2000;
 const NEAR: f32 = 0.1;
@@ -142,6 +142,7 @@ struct PostData {
     grade: Vec4,
     focus: Vec4,
     cut: Vec4,
+    beads: Vec4,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -149,6 +150,9 @@ pub struct Glass {
     pub flare: f32,
     pub distance: f32,
     pub blur: f32,
+    pub drops: f32,
+    pub pillar: f32,
+    pub visor: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1811,7 +1815,7 @@ impl Renderer {
             let own = first && scene.own;
             let live = if first && scene.mirrors { 1.0 } else { 0.0 };
             let soil = Vec4::new(car.soil.dust, car.soil.mud, (car.team * 2 + car.driver) as f32, car.ghost as u8 as f32);
-            let pose = [Vec4::new(car.wing, car.broken, car.lean.x, car.lean.z), Vec4::new((car.speed / TOP_SPEED).powi(2), car.lean.y, 1.0, 0.0)];
+            let pose = [Vec4::new(car.wing, car.broken, car.lean.x, car.lean.z), Vec4::new((car.speed / TOP_SPEED).powi(2), car.lean.y, 1.0, if own { scene.glass.pillar } else { 0.0 })];
             let back = old_body * car.body.inverse();
             let level = if first && !self.quality.sparing { 0 } else { detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness * if first { OWN_PLAINNESS } else { 1.0 }, scene.camera.fov) * SIMPLER };
             let mut place = |part: usize, model: Mat4, params: Vec4, pose: [Vec4; 2], shown: bool| {
@@ -2015,6 +2019,7 @@ impl Renderer {
             grade: Vec4::new(self.time.contrast, self.time.saturation, self.time.shimmer, scene.time % 64.0),
             focus: Vec4::new(scene.glass.distance, scene.glass.blur, 1.0 - (-(scene.time - self.clock).clamp(0.0, 0.1) * 2.2).exp(), indoors as u8 as f32),
             cut: Vec4::new(scene.look.flash, scene.look.split, scene.look.dark, scene.look.grey * if self.time.lamps > 0.0 { NIGHT_GRADE } else { 1.0 }),
+            beads: Vec4::new(scene.wet.rain * scene.glass.drops, scene.time % 512.0, scene.wet.motion.length(), scene.glass.visor as u8 as f32),
         };
         self.queue.write_buffer(&self.post_buffer, 0, bytemuck::bytes_of(&post));
         let mut particles = scene.particles.to_vec();

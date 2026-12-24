@@ -331,7 +331,7 @@ impl Opening {
             camera: Camera { eye: view.eye, target, up: view.up, fov: view.fov * (1.0 + punch) },
             cars: view.cars,
             look: Look { flash, split, dark, grey },
-            glass: Glass { flare: 0.7, distance: sharp, blur: if home { 0.0 } else { view.blur } },
+            glass: Glass { flare: 0.7, distance: sharp, blur: if home { 0.0 } else { view.blur }, ..Default::default() },
             fresh: self.told.replace(number) != Some(number),
             place,
             title: if number == 0 { smoothstep(0.0, 0.35, since) * smoothstep(0.0, 0.25, left) } else { 0.0 },

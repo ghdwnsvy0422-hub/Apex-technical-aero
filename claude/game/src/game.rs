@@ -8,7 +8,7 @@ use crate::mesh::{update_particles, Particle};
 use crate::profile::Outcome;
 use crate::phantom::{Phantom, Reference};
 use crate::race::{Kind, Phase, Race, Racer, TANK};
-use crate::setup::{Setup, Tune};
+use crate::setup::{loss, Setup, Tune};
 use crate::rival::{Ladder, Rival};
 use crate::skids::{Mark, Skids};
 use crate::teams::Season;
@@ -114,6 +114,7 @@ pub struct Game {
     pub dress: Dress,
     pub shake: bool,
     pub field: f32,
+    pub pillar: f32,
     pub pit_key: &'static str,
     pub reset_key: &'static str,
     pub brake_key: &'static str,
@@ -189,6 +190,7 @@ impl Game {
             dress: Dress::default(),
             shake: true,
             field: cockpit::FIELD,
+            pillar: 0.5,
             pit_key: "P",
             reset_key: "R",
             brake_key: "S",
@@ -224,9 +226,11 @@ impl Game {
             let mut race = Race::qualifying(&self.track, count, Some(count - 1), level, seed);
             race.expect(self.weather.at_first());
             self.enter(race);
-        } else if let Some(race) = &mut self.race {
+        } else if let Some(mut race) = self.race.take() {
+            race.place_by_setup(&self.track, loss(&self.track.id, &self.setup).unwrap_or(0.0));
             race.prepare(CHOOSING);
             race.tempt_fate();
+            self.enter(race);
         }
     }
 
@@ -854,12 +858,12 @@ impl Game {
 
     pub fn glass(&self) -> Glass {
         match self.view {
-            View::Chase => Glass { flare: 0.7, ..Default::default() },
-            View::Overhead => Glass { flare: 1.0, ..Default::default() },
-            View::Cockpit => Glass { flare: 0.3, ..Default::default() },
+            View::Chase => Glass { flare: 0.7, drops: 0.7, ..Default::default() },
+            View::Overhead => Glass { flare: 1.0, drops: 1.0, ..Default::default() },
+            View::Cockpit => Glass { flare: 0.3, drops: 1.0, visor: true, pillar: self.pillar, ..Default::default() },
             View::Trackside => {
                 let camera = self.camera();
-                Glass { flare: 1.0, distance: camera.eye.distance(camera.target), blur: 4.5 }
+                Glass { flare: 1.0, distance: camera.eye.distance(camera.target), blur: 4.5, drops: 0.6, ..Default::default() }
             }
         }
     }

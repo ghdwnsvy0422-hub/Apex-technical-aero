@@ -7,7 +7,7 @@ use glam::Vec3;
 const RATE: f32 = 70.0;
 const MOST: usize = 3600;
 const SMOKING: f32 = 7.0;
-const DROPS: usize = 1400;
+const DROPS: usize = 2600;
 const CLOUD: Vec3 = Vec3::new(22.0, 12.0, 22.0);
 const FALLING: Vec3 = Vec3::new(1.2, -9.0, 0.6);
 const MIST_RATE: f32 = 26.0;

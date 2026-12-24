@@ -1,6 +1,6 @@
 use apex::course::BUNDLED;
 use apex::rival::Course;
-use apex::setup::{best, changes, proven, Setup};
+use apex::setup::{best, changes, loss, proven, Change, Setup, TRIMS};
 use apex::testing::{Day, Ground};
 use apex::track::Track;
 use std::sync::Mutex;
@@ -28,6 +28,41 @@ fn prove() {
         let (from, told) = (lap(&first), climb(first));
         let (setup, found) = told;
         println!("PROVED {name} {} was {from:.2} now {found:.2}", serde_json::to_string(&setup).unwrap());
+    }); });
+}
+
+#[test]
+#[ignore]
+fn weigh() {
+    let jobs = Mutex::new(BUNDLED.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    std::thread::scope(|scope| for _ in 0..3 { scope.spawn(|| loop {
+        let Some(name) = jobs.lock().unwrap().pop() else { return };
+        let (ground, right) = (Ground::new(Track::named(name).unwrap()), proven(name).unwrap());
+        let lap = |setup: Setup| ground.test(&setup, &Day::dry(60.0, 5)).unwrap().race();
+        let best = lap(right);
+        let lost = |change: Change| ((lap(change.on(right)) - best).max(0.0) * 1000.0).round() / 1000.0;
+        let parts = [0, 1, 2, 3].map(|part| [0, 1, 2].map(|choice| lost(Change::Part(part, choice))));
+        let trims = [Change::Wing, Change::Ratio, Change::Balance].map(|trim| TRIMS.map(|value| lost(trim(value))));
+        println!("WEIGHED {name} {}", serde_json::json!({ "parts": parts, "trims": trims }));
+    }); });
+}
+
+#[test]
+fn the_table_of_losses_says_what_a_test_drive_says() {
+    for (id, _) in BUNDLED {
+        assert_eq!(loss(id, &proven(id).unwrap()), Some(0.0), "{id}");
+    }
+    assert_eq!(loss("nowhere", &Setup::default()), None);
+    std::thread::scope(|scope| for id in ["monza", "bahrain", "spielberg", "monaco"] { scope.spawn(move || {
+        let ground = Ground::new(Track::named(id).unwrap());
+        let lap = |setup: &Setup| ground.test(setup, &Day::dry(60.0, 5)).unwrap().race();
+        let right = lap(&proven(id).unwrap());
+        let low = Setup { aero: 0, gearbox: 2, wing: -1.0, ratio: 1.0, ..Setup::default() };
+        for setup in [Setup::default(), low, Setup { aero: 2, gearbox: 0, suspension: 0, wing: 1.0, ratio: -1.0, ..Setup::default() }] {
+            let (told, driven) = (loss(id, &setup).unwrap(), lap(&setup) - right);
+            println!("{id} told {told:.2} driven {driven:.2}");
+            assert!((told - driven).abs() < 0.3, "{id} {setup:?} told {told} driven {driven}");
+        }
     }); });
 }
 

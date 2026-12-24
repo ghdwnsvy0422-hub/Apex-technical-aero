@@ -63,7 +63,7 @@ fn leaf_surface(colour: vec3f, normal: vec3f, open: f32) -> Surface {
   s.albedo = colour;
   s.roughness = 0.62;
   s.translucency = 0.60;
-  s.emission = colour * vec3f(1.0, 0.82, 0.60) * frame.lens.w * 0.045;
+  s.emission = colour * vec3f(1.0, 0.82, 0.60) * frame.lens.w * 0.016;
   s.occlusion = open;
   s.coat_normal = normal;
   return s;
@@ -92,7 +92,7 @@ fn leaf_surface(colour: vec3f, normal: vec3f, open: f32) -> Surface {
   let packed = textureSample(leaf_normal, clamped, in.uv).xyz * 2.0 - 1.0;
   let base = normalize(in.normal);
   let n = perturb(base, vec3f(0.94, 0.0, 0.34), vec3f(packed.xy * 1.1, 0.9), 1.0);
-  let s = leaf_surface(mix(vec3f(grey(texel.rgb)), texel.rgb, 0.90) * season(in.look) * 1.22, n, mix(0.70, 1.0, in.extra.x * in.extra.x));
+  let s = leaf_surface(mix(vec3f(grey(texel.rgb)), texel.rgb, 0.90) * season(in.look) * 1.10, n, mix(0.70, 1.0, in.extra.x * in.extra.x));
   return vec4f(haze(shade_from(s, in.world, sun_side, in.clip.xy), in.world), alpha);
 }
 

@@ -1,7 +1,7 @@
 use crate::pits;
 use crate::race::{fading, TANK};
 use crate::rival::{Course, Forecast, Ladder, Rival};
-use crate::setup::{best, changes, Setup, Step};
+use crate::setup::{best, changes, Setup, Step, Tune};
 use crate::sim::{Car, TICK};
 use crate::track::Track;
 use crate::tyres::{Compound, Law, Tyres};
@@ -52,8 +52,16 @@ impl Ground {
         self.drive(setup, day.level, day.water).map(|told| worn(told, &self.fades, day.laps))
     }
 
+    pub fn raced(&self, told: Forecast, laps: u32) -> f32 {
+        worn(told, &self.fades, laps).race()
+    }
+
     pub fn drive(&self, setup: &Setup, level: f32, water: f32) -> Option<Forecast> {
-        let (track, tune) = (&self.track, setup.tune());
+        self.drive_tuned(setup.tune(), level, water)
+    }
+
+    pub fn drive_tuned(&self, tune: Tune, level: f32, water: f32) -> Option<Forecast> {
+        let track = &self.track;
         let mut rival = Rival::new(Arc::new(Arc::new(Ladder::tuned(track, &tune)).pace(level)), SEED);
         let mut car = Car::on_grid(track, 0.0, track.at(0.0).line);
         (car.tune, car.water) = (tune, water);

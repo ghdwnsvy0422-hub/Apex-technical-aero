@@ -296,6 +296,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Pits => "피트 자동",
         Item::Auto => "자동 운전",
         Item::Opening => "레이스 오프닝",
+        Item::Pillar => "헤일로 기둥",
         Item::Scale => "그리는 크기",
         Item::Detail => "자세한 성능",
         Item::Force => "진동과 휠 힘",
@@ -326,7 +327,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Tyre if page == Page::Free => "자유 주행에서는 닳지 않고 모양만 다릅니다.",
         Item::Tyre => "소프트는 빠르지만 빨리 닳고, 하드는 느리지만 오래갑니다.",
         Item::Level => "숫자가 클수록 상대가 빠릅니다.",
-        Item::Cars => "내 차까지 더한 수입니다. 예선이 없으면 맨 뒤에서 출발합니다.",
+        Item::Cars => "내 차까지 더한 수입니다. 예선이 없으면 세팅이 맞을수록 앞에서 출발합니다.",
         Item::Laps => "이 서킷의 실제 레이스 거리까지 고를 수 있습니다.",
         Item::Time => "하늘과 조명이 바뀝니다.",
         Item::Weather => "변덕은 도중에 바뀌고, 예보대로는 그 서킷에 비가 올 확률을 따릅니다.",
@@ -389,6 +390,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Pits => "피트를 부르면 들어가서 서고 나올 때까지 차가 스스로 달립니다.",
         Item::Typed => "키보드로 달릴 때 길을 따라 핸들을 잡아 주고 미끄러지지 않게 합니다.",
         Item::Shake => "끄면 카메라 떨림과 화면 전환 효과가 사라집니다.",
+        Item::Pillar => "운전석 앞 가운데 기둥입니다. 비치게 하면 직선에서 라인과 앞차가 보입니다.",
         Item::Opening => "레이스를 시작할 때 서킷을 음악과 함께 보여 줍니다. 아무 키나 누르면 건너뜁니다.",
         Item::Keys => "키보드로 달릴 때 쓰는 키를 고릅니다.",
         Item::Key(Action::Throttle | Action::Brake | Action::Left | Action::Right) => "화살표 키는 언제나 함께 쓸 수 있습니다.",
@@ -422,7 +424,7 @@ fn row(item: Item, page: Page) -> (f32, f32) {
         Page::Race => (49.0, 26.0),
         Page::Settings => (52.0, 27.0),
         Page::Keys => (56.0, 27.0),
-        Page::Aids => (60.0, 28.0),
+        Page::Aids => (57.0, 27.0),
         _ if matches!(item, Item::Go | Item::Ready) => (78.0, 34.0),
         _ => (66.0, 30.0),
     }
@@ -433,8 +435,7 @@ fn first_row(page: Page) -> f32 {
         Page::Main => 384.0,
         Page::Pause | Page::Result => 300.0,
         Page::Records => 850.0,
-        Page::Settings | Page::Race => 164.0,
-        Page::Aids => 176.0,
+        Page::Settings | Page::Race | Page::Aids => 164.0,
         _ => 190.0,
     }
 }
@@ -504,6 +505,20 @@ fn balance([bends, straights, tyres]: [f32; 3]) -> (String, String) {
         (won, lost) if won.is_empty() => (format!("{lost} 잃어"), format!("{lost} 느려집니다.")),
         (won, lost) => (format!("{won} 벌고 {lost} 잃어"), format!("{won} 벌고 {lost} 잃습니다.")),
     }
+}
+
+fn folded(canvas: &mut Canvas, words: &str, size: f32, room: f32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in words.split(' ') {
+        let last = lines.last_mut().expect("a line");
+        let longer = if last.is_empty() { word.to_string() } else { format!("{last} {word}") };
+        if last.is_empty() || canvas.width(&longer, Face::Text, size) <= room {
+            *last = longer;
+        } else {
+            lines.push(word.to_string());
+        }
+    }
+    lines
 }
 
 fn sides(step: &Step) -> String {
@@ -882,6 +897,7 @@ impl View<'_> {
             Item::Pits => plain(SWITCH[chosen.aids.pits as usize]),
             Item::Typed => plain(SWITCH[chosen.aids.keys as usize]),
             Item::Auto => plain(SWITCH[chosen.aids.auto as usize]),
+            Item::Pillar => plain(["보임", "비침", "숨김"][chosen.pillar]),
             Item::Opening => plain(SWITCH[chosen.opening as usize]),
             Item::Mute => plain(SWITCH[!chosen.muted as usize]),
             Item::Qualifying => plain(SWITCH[chosen.qualifying as usize]),
@@ -1187,7 +1203,7 @@ impl View<'_> {
         };
         let size = canvas.fit(&title, Face::Title, 32.0 * u, (w - 56.0) * u);
         canvas.text(&title, grid.at(inset, 132.0), Face::Title, size, 0.0, white);
-        let straights = if advice.straights == 0 { "긴 직선이 없습니다".to_string() } else { format!("긴 직선이 {}개 있습니다", advice.straights) };
+        let straights = if advice.straights == 0 { "긴 직선 없음".to_string() } else { format!("긴 직선 {}개", advice.straights) };
         let wing = match advice.setup.wing {
             w if w < 0.0 => "날개를 낮추면 직선에서 추월하기 쉽습니다.",
             w if w > 0.0 => "날개를 세우면 코너에서 더 벌 수 있습니다.",
@@ -1198,10 +1214,16 @@ impl View<'_> {
             None => wing.to_string(),
         };
         let gain = if testing.is_some() { "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".to_string() } else if gain > 0.005 { format!("{} 한 바퀴 {gain:.2}초 빨라집니다.", if fitted { "추천을 쓰면" } else { "추천을 모두 쓰면" }) } else { "지금 세팅이 추천만큼 빠릅니다.".to_string() };
-        let lines = [menu.circuit().place.to_string(), format!("{straights}."), reason, gain];
-        for (k, line) in lines.iter().enumerate() {
-            let size = canvas.fit(line, Face::Text, 24.0 * u, (w - 56.0) * u);
-            canvas.text(line, grid.at(inset, 192.0 + k as f32 * 55.0), Face::Text, size, 0.0, if k == 0 { soft } else { white });
+        let place = format!("{}, {straights}", menu.circuit().place);
+        let size = canvas.fit(&place, Face::Text, 24.0 * u, (w - 56.0) * u);
+        canvas.text(&place, grid.at(inset, 184.0), Face::Text, size, 0.0, soft);
+        let mut y = 232.0;
+        for words in [reason, gain] {
+            for line in folded(canvas, &words, 26.0 * u, (w - 56.0) * u) {
+                canvas.text(&line, grid.at(inset, y), Face::Text, 26.0 * u, 0.0, white);
+                y += 36.0;
+            }
+            y += 10.0;
         }
     }
 

@@ -28,6 +28,7 @@ pub const TEAMS: usize = 11;
 pub const TYRES: usize = Compound::EVERY.len();
 pub const CARS: (usize, usize) = (2, 22);
 pub const SCALES: [u32; 7] = [0, 50, 60, 70, 80, 90, 100];
+pub const PILLARS: [f32; 3] = [0.0, 0.5, 1.0];
 const STEP: f32 = 5.0;
 const FIELD_STEP: i32 = 5;
 const FIELDS: (usize, usize) = (FIELD as usize - 10, FIELD as usize + 20);
@@ -142,6 +143,7 @@ pub struct Settings {
     pub detail: bool,
     pub full: bool,
     pub field: u32,
+    pub pillar: usize,
     pub scale: u32,
     pub keys: Keys,
     pub eased: bool,
@@ -185,6 +187,7 @@ impl Default for Settings {
             detail: false,
             full: false,
             field: FIELD as u32,
+            pillar: 1,
             scale: 0,
             keys: Keys::default(),
             eased: true,
@@ -252,6 +255,7 @@ impl Settings {
         self.force = self.force.min(100);
         self.wheel = self.wheel.clamp(50, 300);
         self.field = stepped(self.field as usize, 0, FIELDS) as u32;
+        self.pillar = self.pillar.min(PILLARS.len() - 1);
         self.slot = if self.slot < self.kit.setups.len() { self.slot } else { usual.slot };
         self.kit.setups = self.kit.setups.map(|setup| setup.sane());
         self
@@ -399,7 +403,7 @@ impl Page {
                 Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Back,
             ],
             Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
-            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Typed, Item::Pits, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
+            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Pillar, Item::Typed, Item::Pits, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
             Page::Records => &[Item::Back],
             Page::Result => &[Item::Again, Item::Garage, Item::Change, Item::Leave],
         }
@@ -475,6 +479,7 @@ pub enum Item {
     Pits,
     Auto,
     Opening,
+    Pillar,
     Keys,
     Key(Action),
     Usual,
@@ -524,7 +529,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
         )
     }
 
@@ -800,9 +805,9 @@ impl Menu {
     fn consult(&mut self) {
         let fitted = self.page() == Some(Page::Prepare);
         let (kit, slot) = (&self.settings.kit, self.settings.slot);
-        self.advice = survey(&self.circuit().id).map(|course| if fitted { advise(&course, kit) } else { fit(&course, kit, slot) });
-        let right = proven(&self.circuit().id).filter(|_| !fitted);
-        if let (Some(advice), Some(right)) = (&mut self.advice, right) {
+        let right = proven(&self.circuit().id);
+        self.advice = survey(&self.circuit().id).map(|course| if fitted { advise(&course, kit, right.as_ref()) } else { fit(&course, kit, slot) });
+        if let (Some(advice), Some(right)) = (&mut self.advice, right.filter(|_| !fitted)) {
             advice.setup = right;
         }
         self.outlook = self.outlook.filter(|_| self.since.is_some());
@@ -816,14 +821,14 @@ impl Menu {
         let own = *self.settings.setup();
         if let (Some(bench), Some(course), Some(advice)) = (self.bench.clone(), &course, &mut self.advice) {
             let circuit = &self.matched.as_ref().map_or(&self.settings.circuit, |found| &found.circuit).clone();
-            let others = if fitted { choices(course, &self.settings.kit).to_vec() } else { changes(&own).into_iter().map(|change| change.on(own)).collect() };
-            self.wishes = [own, advice.setup].into_iter().chain(self.since).chain(others.iter().copied()).collect();
+            let others: Vec<(usize, Setup)> = if fitted { choices(course, &self.settings.kit, proven(circuit).as_ref()) } else { changes(&own).into_iter().map(|change| (advice.pick, change.on(own))).collect() };
+            self.wishes = [own, advice.setup].into_iter().chain(self.since).chain(others.iter().map(|other| other.1)).collect();
             bench.want(circuit, &self.wishes, &day);
             let lap = |setup: &Setup| bench.told(circuit, setup, &day).map(|told| told.race());
-            let best = [advice.setup, own].into_iter().chain(others.iter().copied()).filter_map(|setup| Some((setup, lap(&setup)?))).min_by(|a, b| a.1.total_cmp(&b.1));
-            let done = others.iter().all(|setup| bench.has_tried(circuit, setup, &day));
+            let best = [advice.setup, own].into_iter().chain(others.iter().map(|other| other.1)).filter_map(|setup| Some((setup, lap(&setup)?))).min_by(|a, b| a.1.total_cmp(&b.1));
+            let done = others.iter().all(|(_, setup)| bench.has_tried(circuit, setup, &day));
             if let Some((setup, _)) = best.filter(|_| done) {
-                advice.pick = if fitted { others.iter().position(|other| *other == setup).unwrap_or(advice.pick) } else { advice.pick };
+                advice.pick = others.iter().find(|other| other.1 == setup).map_or(advice.pick, |other| other.0);
                 advice.setup = setup;
             }
             if let (Some(mine), Some(right)) = (bench.told(circuit, &own, &day), bench.told(circuit, &advice.setup, &day)) {
@@ -841,7 +846,7 @@ impl Menu {
             }
         }
         self.outlook = course.zip(self.advice.as_mut()).map(|(course, advice)| {
-            advice.step = step(&course, &own, level).filter(|_| !fitted);
+            advice.step = step(&course, &own, level).filter(|_| !fitted && advice.setup != own);
             outlook(&course, &own, &advice.setup, level)
         });
     }
@@ -1133,6 +1138,7 @@ impl Menu {
             Item::Typed => chosen.aids.keys = !chosen.aids.keys,
             Item::Auto => chosen.aids.auto = !chosen.aids.auto,
             Item::Opening => chosen.opening = !chosen.opening,
+            Item::Pillar => chosen.pillar = turned(chosen.pillar, PILLARS.len(), by),
             Item::Full => chosen.full = !chosen.full,
             Item::Field => chosen.field = stepped(chosen.field as usize, by * FIELD_STEP, FIELDS) as u32,
             Item::Detail => chosen.detail = !chosen.detail,

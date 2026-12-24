@@ -412,17 +412,36 @@ impl Props<'_> {
                 slab(mesh, [0.6, 0.9], [roof + 1.05, roof + 1.15], [s + 2.0, s + 4.0], m::LAMP);
             }
         }
-        for (s, inward) in [(s0, 0.12), (s0 + length, -0.12)] {
+        for (far, s, inward) in [(false, s0, 0.12), (true, s0 + length, -0.12)] {
             let mesh = self.bucket(s);
+            let at = |k: f32, x: f32, y: f32| place(s - inward * k, x, y);
+            let tread = |x: f32| front + (x / 0.82).floor().clamp(0.0, rows as f32 - 1.0) * rise;
             for row in 0..rows {
                 let x = row as f32 * 0.82;
-                let y = front + row as f32 * rise;
-                let corner = |k: f32, x: f32, y: f32| place(s - inward * k, x, y);
+                let y = tread(x + 0.1);
                 mesh.solid([
-                    corner(1.0, x, -0.5), corner(1.0, x + 0.82, -0.5), corner(1.0, x + 0.82, y + 1.0), corner(1.0, x, y + 1.0),
-                    corner(0.4, x, -0.5), corner(0.4, x + 0.82, -0.5), corner(0.4, x + 0.82, y + 1.0), corner(0.4, x, y + 1.0),
+                    at(1.0, x, y - 0.7), at(1.0, x + 0.82, y - 0.7), at(1.0, x + 0.82, y + 1.0), at(1.0, x, y + 1.0),
+                    at(0.4, x, y - 0.7), at(0.4, x + 0.82, y - 0.7), at(0.4, x + 0.82, y + 1.0), at(0.4, x, y + 1.0),
                 ], m::CLADDING);
             }
+            let posts = (depth / 2.4).round().max(2.0) as usize;
+            let post = |k: usize| 0.1 + (depth - 0.2) * k as f32 / posts as f32;
+            for k in 0..=posts {
+                let (x, high) = (post(k), tread(post(k) - 0.05) - 0.6);
+                mesh.rod(at(1.0, x, -0.5), at(1.0, x, high), 0.055, 6, m::STEEL);
+                if k == posts { continue; }
+                let next = post(k + 1);
+                for level in 1..=(high / 2.0) as usize {
+                    mesh.rod(at(1.0, x, level as f32 * 2.0), at(1.0, next, level as f32 * 2.0), 0.04, 6, m::STEEL);
+                }
+                let (low, up) = if k % 2 == 0 { (x, next) } else { (next, x) };
+                mesh.rod(at(1.0, low, -0.3), at(1.0, up, high), 0.032, 6, m::STEEL);
+            }
+            let (near, away, low) = (0.25, depth - 0.25, 0.75);
+            let brand = ((rows + far as usize * 3 + side) as u32 % BOARD_COUNT) as f32;
+            let (u0, u1) = if (side == 0) != far { (1.0, 0.0) } else { (0.0, 1.0) };
+            let tall = (depth / 14.0).clamp(0.9, 1.3);
+            mesh.quad([at(1.6, near, low), at(1.6, away, low), at(1.6, away, low + tall), at(1.6, near, low + tall)], [Vec2::new(u0, brand), Vec2::new(u1, brand), Vec2::new(u1, brand + 0.999), Vec2::new(u0, brand + 0.999)], m::BOARD);
         }
     }
 

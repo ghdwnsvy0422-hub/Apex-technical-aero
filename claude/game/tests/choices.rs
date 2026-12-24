@@ -270,3 +270,26 @@ fn the_energy_part_and_the_brakes_also_tell_what_they_change() {
         assert!(menu.said().is_some_and(|said| said.contains("한 바퀴")), "{item:?} {:?}", menu.said());
     }
 }
+
+#[test]
+fn the_engineer_before_a_ranked_race_agrees_with_the_garage() {
+    for circuit in ["monza", "budapest", "shanghai"] {
+        let mut menu = Menu::new(Settings::default());
+        let right = proven(circuit).unwrap();
+        menu.settings.kit.setups = [Setup { aero: (right.aero + 1) % 3, ..right }, Setup { wing: 0.0, ratio: 0.0, balance: 0.0, ..right }, Setup { gearbox: (right.gearbox + 1) % 3, ..right }];
+        menu.settings.slot = 0;
+        menu.reveal(circuit, 60.0);
+        assert_eq!(menu.advice().map(|advice| (advice.pick, advice.setup)), Some((1, right)), "{circuit} from the plan");
+        menu.hire(std::sync::Arc::new(Bench::default()));
+        menu.reveal(circuit, 60.0);
+        while menu.progress().is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            menu.advance(0.0);
+        }
+        menu.advance(0.0);
+        let ground = Ground::new(Track::named(circuit).unwrap());
+        let race = |setup: &Setup| ground.test(setup, &menu.day()).unwrap().race();
+        let advice = menu.advice().unwrap();
+        assert!(race(&advice.setup) <= race(&right), "{circuit} from the road: {advice:?}");
+    }
+}

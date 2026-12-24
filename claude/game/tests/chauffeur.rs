@@ -14,7 +14,7 @@ fn seeded(track: &str, setup: Setup, cars: usize, laps: u32, seed: u32) -> Game 
     game.level = 70.0;
     game.set_setup(setup);
     game.set_aids(Aids { auto: true, ..Aids::default() });
-    game.line_up(cars, 70.0, laps, seed);
+    game.begin(cars, 70.0, laps, seed, false);
     game
 }
 
@@ -29,13 +29,13 @@ fn run(game: &mut Game, minutes: f32) {
 
 #[test]
 fn the_car_races_by_itself_from_the_grid_to_the_flag() {
-    let setups = [Setup::default(), proven("spielberg").unwrap()];
+    let setups = [Setup::default(), proven("monza").unwrap()];
     let [usual, fitting] = std::thread::scope(|scope| {
         let runs = setups.map(|setup| {
             scope.spawn(move || {
                 let places = (1..=8).map(|seed| {
-                    let mut game = seeded("spielberg", setup, 10, 2, seed);
-                    run(&mut game, 6.0);
+                    let mut game = seeded("monza", setup, 10, 4, seed);
+                    run(&mut game, 10.0);
                     let race = game.race.as_ref().unwrap();
                     let own = &race.racers[race.player.unwrap()];
                     assert!(own.finish.is_some());
@@ -48,7 +48,7 @@ fn the_car_races_by_itself_from_the_grid_to_the_flag() {
         runs.map(|run| run.join().unwrap())
     });
     println!("usual {usual:?} fitting {fitting:?}");
-    assert!(fitting.iter().sum::<usize>() < 9 * 8 && fitting.iter().sum::<usize>() < usual.iter().sum::<usize>(), "{usual:?} {fitting:?}");
+    assert!(fitting.iter().sum::<usize>() < 6 * 8 && fitting.iter().sum::<usize>() + 8 < usual.iter().sum::<usize>(), "{usual:?} {fitting:?}");
 }
 
 #[test]

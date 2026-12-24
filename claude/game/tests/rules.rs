@@ -244,10 +244,13 @@ fn the_boost_comes_back_every_lap_and_more_so_behind_another_car() {
         racer.car.velocity = racer.car.forward() * 60.0;
         racer.car.boost = 0.0;
     }
+    let mut tanks = vec![0.0f32; race.racers.len()];
     for _ in 0..(1.0 / TICK) as usize {
         race.step(&track, Controls { device: Device::Keys, ..Default::default() });
+        for (tank, racer) in tanks.iter_mut().zip(&race.racers) {
+            *tank = tank.max(racer.car.boost / racer.car.tune.surge);
+        }
     }
-    let tanks: Vec<f32> = race.racers.iter().map(|racer| racer.car.boost).collect();
     println!("{tanks:?}");
     assert!(tanks[0] > 0.3 && tanks[1] > tanks[0] + 0.2 && tanks[2] == 0.0);
 }

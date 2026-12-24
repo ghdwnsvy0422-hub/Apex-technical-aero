@@ -1001,3 +1001,15 @@ fn a_driver_with_the_brake_aid_is_not_told_to_brake_later() {
     summary.aided = false;
     assert!(lesson(&summary).unwrap().contains("더 늦게"));
 }
+
+#[test]
+fn the_pillar_in_front_of_the_driver_can_be_seen_through_or_hidden() {
+    let mut menu = menu();
+    menu.open(Page::Aids);
+    to(&mut menu, Item::Pillar);
+    let seen: Vec<f32> = (0..3).map(|_| { menu.press(Press::Right); apex::menu::PILLARS[menu.settings.pillar] }).collect();
+    assert_eq!(seen, [1.0, 0.0, 0.5]);
+    let mut kept = serde_json::to_value(&menu.settings).unwrap();
+    kept["pillar"] = 9.into();
+    assert!(Settings::read(&kept).pillar < 3);
+}

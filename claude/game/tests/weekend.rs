@@ -3,7 +3,7 @@ use apex::game::Game;
 use apex::profile::{Outcome, Profile, Summary};
 use apex::race::{Kind, Phase};
 use apex::rating::PLACEMENTS;
-use apex::setup::Setup;
+use apex::setup::{proven, Setup};
 use apex::sim::Controls;
 use apex::track::Track;
 use apex::tyres::Compound;
@@ -449,4 +449,28 @@ fn a_reset_after_the_flag_leaves_the_gears_to_the_car() {
     game.reset();
     run(&mut game, 15.0);
     assert!(!game.car.manual && game.car.gear > 2, "gear {} at {:.0} rpm", game.car.gear, game.car.rpm);
+}
+
+#[test]
+fn without_qualifying_the_setup_decides_where_the_race_begins() {
+    let start = |setup: Setup| {
+        let mut game = Game::on(Track::named("monza").unwrap(), None);
+        game.set_setup(setup);
+        game.begin(10, 70.0, 5, 3, false);
+        let race = game.race.as_ref().unwrap();
+        let mut slots: Vec<f32> = race.racers.iter().map(|racer| racer.s).collect();
+        slots.sort_by(|a, b| b.total_cmp(a));
+        slots.dedup();
+        assert_eq!(slots.len(), 10, "everyone has a slot of their own");
+        let place = race.order().iter().position(|k| Some(*k) == race.player).unwrap() + 1;
+        game.restart();
+        let race = game.race.as_ref().unwrap();
+        let again = race.order().iter().position(|k| Some(*k) == race.player).unwrap() + 1;
+        assert!(again.abs_diff(place) <= 1, "a restart keeps it: {place} {again}");
+        place
+    };
+    let right = proven("monza").unwrap();
+    let (fitting, usual, wrong) = (start(right), start(Setup::default()), start(Setup { aero: 2, gearbox: 0, suspension: 0, wing: 1.0, ratio: -1.0, ..Setup::default() }));
+    println!("{fitting} {usual} {wrong}");
+    assert!((3..=6).contains(&fitting) && usual > fitting && wrong >= 9, "{fitting} {usual} {wrong}");
 }
