@@ -209,19 +209,20 @@ pub struct Sign {
 
 impl Sign {
     fn sky(&self) -> String {
-        let word = if self.rain > 0.6 { "HEAVY" } else if self.rain > 0.05 { "LIGHT" } else { "NONE" };
+        let word = if self.rain > 0.6 { "강함" } else if self.rain > 0.05 { "약함" } else { "없음" };
         match self.turn {
-            Some(seconds) if self.rain > 0.05 => format!("ENDS {:.0} MIN", (seconds / 60.0).ceil()),
-            Some(seconds) => format!("IN {:.0} MIN", (seconds / 60.0).ceil()),
+            Some(seconds) if self.rain > 0.05 => format!("{:.0}분 뒤 그침", (seconds / 60.0).ceil()),
+            Some(seconds) => format!("{:.0}분 뒤", (seconds / 60.0).ceil()),
             None => word.into(),
         }
     }
 
     fn ground(&self) -> &'static str {
-        if self.water > 0.55 { "SOAKED" } else if self.water > 0.12 { "WET" } else if self.water > 0.02 { "DAMP" } else { "DRY" }
+        if self.water > 0.55 { "흠뻑 젖음" } else if self.water > 0.12 { "젖음" } else if self.water > 0.02 { "축축함" } else { "마름" }
     }
 }
 
+const AROUND: usize = 5;
 const MILES: f32 = 0.621_371_2;
 
 impl Hud {
@@ -399,7 +400,7 @@ impl Hud {
         self.brake(status.slowing, status.helping, status.brake_key);
         self.map(status);
         if let Some(board) = status.board {
-            self.standings(board);
+            self.standings(board, status.inside);
             self.start(board);
             let below = self.session(board);
             let below = self.pit_call(&board.pit, below);
@@ -558,16 +559,21 @@ impl Hud {
         }
     }
 
-    fn standings(&mut self, board: &Board) {
+    fn standings(&mut self, board: &Board, inside: bool) {
         let u = self.unit;
         let (x, y, w, row) = (36.0 * u, 146.0 * u, 300.0 * u, 30.0 * u);
-        self.rect(x, y, w, row * board.rows.len() as f32, PANEL);
+        let own = board.rows.iter().position(|row| row.player).unwrap_or(0);
+        let count = if inside { AROUND.min(board.rows.len()) } else { board.rows.len() };
+        let first = if inside { own.saturating_sub(AROUND / 2).min(board.rows.len() - count) } else { 0 };
+        let codes: Vec<&String> = board.rows[first..first + count].iter().map(|row| &row.code).collect();
+        self.rows.retain(|code, _| codes.contains(&code));
+        self.rect(x, y, w, row * count as f32, PANEL);
         let step = self.step;
-        let mut order: Vec<usize> = (0..board.rows.len()).collect();
+        let mut order: Vec<usize> = (first..first + count).collect();
         order.sort_by_key(|k| board.rows[*k].player);
         for k in order {
             let entry = &board.rows[k];
-            let goal = k as f32 * 30.0;
+            let goal = (k - first) as f32 * 30.0;
             let runner = self.rows.entry(entry.code.clone()).or_insert(Runner { y: goal, place: k, gained: 0.0, since: GAIN_SECONDS });
             if runner.place != k {
                 (runner.gained, runner.since) = (runner.place as f32 - k as f32, 0.0);
@@ -840,7 +846,7 @@ impl Hud {
         self.text(&format!("{heat:.0} C"), middle.x, y + 148.0 * u, 0, 22.0 * u, 0.5, MUTED);
         if let Some(sign) = sign {
             let wet = if sign.water > 0.02 || sign.rain > 0.05 { rubber(Compound::Wet) } else { MUTED };
-            for (k, (part, word)) in [("RAIN", sign.sky()), ("TRACK", sign.ground().into())].into_iter().enumerate() {
+            for (k, (part, word)) in [("비", sign.sky()), ("노면", sign.ground().into())].into_iter().enumerate() {
                 let top = y - (46.0 + k as f32 * 42.0) * u;
                 self.slant(x, top, w - 8.0 * u, 36.0 * u, PANEL);
                 self.slant(x - 6.0 * u, top, 9.0 * u, 36.0 * u, wet);
@@ -849,14 +855,14 @@ impl Hud {
             }
         }
         let above = if sign.is_some() { 84.0 } else { 0.0 };
-        let broken = [("WING", car.damage.wing), ("SUSP", car.damage.suspension)];
+        let broken = [("앞날개", car.damage.wing), ("서스펜션", car.damage.suspension)];
         for (k, (part, level)) in broken.into_iter().filter(|(_, level)| *level > 0).enumerate() {
             let top = y - (46.0 + above + k as f32 * 42.0) * u;
             let colour = if level > 1 { SIGNAL } else { AMBER };
             self.slant(x, top, w - 8.0 * u, 36.0 * u, PANEL);
             self.slant(x - 6.0 * u, top, 9.0 * u, 36.0 * u, colour);
             self.text(part, x + 20.0 * u, top + 26.0 * u, 0, 24.0 * u, 0.0, WHITE);
-            self.text(if level > 1 { "BROKEN" } else { "BENT" }, x + w - 14.0 * u, top + 26.0 * u, 0, 24.0 * u, 1.0, colour);
+            self.text(if level > 1 { "부서짐" } else { "휨" }, x + w - 14.0 * u, top + 26.0 * u, 0, 24.0 * u, 1.0, colour);
         }
     }
 
@@ -891,7 +897,7 @@ impl Hud {
         self.text(unit, middle.x, middle.y + 82.0 * u, 0, 16.0 * u, 0.5, MUTED);
         let bar = 146.0 * u;
         let left = middle.x - radius - 24.0 * u;
-        for (k, (label, value, colour)) in [("THR", car.controls.throttle, GREEN), ("BRK", car.controls.brake, SIGNAL)].into_iter().enumerate() {
+        for (k, (label, value, colour)) in [("가속", car.controls.throttle, GREEN), ("제동", car.controls.brake, SIGNAL)].into_iter().enumerate() {
             let y = top + (17.0 + k as f32 * 25.0) * u;
             let lean = (tall - (y - top)) * LEAN - over;
             let start = left - bar + 40.0 * u + lean;
@@ -907,7 +913,7 @@ impl Hud {
         self.slant(centre + steer * (half - 5.0 * u) - 4.0 * u, y - 4.0 * u, 8.0 * u, 14.0 * u, WHITE);
         let right = middle.x + radius + 24.0 * u;
         self.signs(car, right, top - 32.0 * u);
-        for (k, (label, share, colour)) in [("BATTERY", car.charge, BLUE), ("BOOST", car.boost / car.tune.surge, PURPLE)].into_iter().enumerate() {
+        for (k, (label, share, colour)) in [("배터리", car.charge, BLUE), ("부스트", car.boost / car.tune.surge, PURPLE)].into_iter().enumerate() {
             let y = top + (26.0 + k as f32 * 38.0) * u;
             let hot = k == 1 && car.controls.boost && car.boost > 0.0;
             self.text(label, right, y - 4.0 * u, 0, 16.0 * u, 0.0, if hot { WHITE } else { MUTED });
@@ -939,7 +945,7 @@ impl Hud {
     fn signs(&mut self, car: &Car, x: f32, top: f32) {
         let u = self.unit;
         let mut x = x;
-        for (label, lit) in signs(car) {
+        for (label, (_, lit)) in ["직선 모드", "추월 모드"].into_iter().zip(signs(car)) {
             let w = self.width(label, 0, 18.0 * u) + 30.0 * u;
             self.slant(x, top, w, 26.0 * u, if lit { GREEN } else { PANEL });
             self.text(label, x + w * 0.5, top + 19.0 * u, 0, 18.0 * u, 0.5, if lit { WHITE } else { MUTED });

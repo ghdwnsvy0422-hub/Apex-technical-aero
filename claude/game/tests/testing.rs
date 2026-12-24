@@ -1,7 +1,7 @@
 use apex::course::BUNDLED;
 use apex::rival::Course;
 use apex::setup::{best, changes, loss, proven, Change, Setup, TRIMS};
-use apex::testing::{Day, Ground};
+use apex::testing::{Bench, Day, Ground};
 use apex::track::Track;
 use std::sync::Mutex;
 
@@ -137,4 +137,34 @@ fn a_whole_race_is_slower_per_lap_than_one_lap_on_fresh_tyres() {
             assert!((0.02..4.0).contains(&(told.race() - told.lap)), "{name} {laps} {told:?}");
         }
     }
+}
+
+#[test]
+fn the_grid_is_set_by_the_same_test_drive_the_engineer_tells_of() {
+    use apex::game::Game;
+    use apex::race::SPREAD;
+    std::thread::scope(|scope| {
+        for (id, level) in [("monza", 20.0), ("monza", 95.0), ("monaco", 20.0), ("monaco", 95.0)] {
+            scope.spawn(move || {
+                let setup = Setup { aero: if id == "monza" { 2 } else { 0 }, wing: if id == "monza" { 1.0 } else { -1.0 }, ..proven(id).unwrap() };
+                let bench = Bench::default();
+                let day = Day::dry(level, 5);
+                bench.want(id, &[setup, proven(id).unwrap()], &day);
+                while !bench.is_idle() {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                let told = bench.told(id, &setup, &day).unwrap().lap - bench.told(id, &proven(id).unwrap(), &day).unwrap().lap;
+                let mut game = Game::on(Track::named(id).unwrap(), None);
+                game.set_setup(setup);
+                let since = std::time::Instant::now();
+                game.begin(20, level, 5, 3, false);
+                let race = game.race.as_ref().unwrap();
+                let own = race.ladder.pace(level - SPREAD * 9.5).lap + told;
+                let quicker = race.racers.iter().filter_map(|racer| racer.rival.as_ref()).filter(|rival| race.ladder.pace(rival.pace.difficulty).lap < own).count();
+                let place = race.order().iter().position(|k| Some(*k) == race.player).unwrap();
+                println!("{id} at {level}: told {told:.2}, old table {:.2}, place {place}, {:.2?}", loss(id, &setup).unwrap(), since.elapsed());
+                assert_eq!(place, quicker);
+            });
+        }
+    });
 }

@@ -378,13 +378,13 @@ impl Page {
     fn items(self, mode: Mode) -> &'static [Item] {
         match self {
             Page::Pause if mode == Mode::Ranked => &[Item::Resume, Item::Auto, Item::Settings, Item::Leave],
-            Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Garage, Item::Leave],
+            Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Garage, Item::Compare, Item::Leave],
             Page::Pause if matches!(mode, Mode::School(_)) => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
             Page::Pause if mode == Mode::Season => &[Item::Resume, Item::Restart, Item::Auto, Item::Settings, Item::Leave],
-            Page::Result if mode == Mode::Season => &[Item::Season, Item::Garage, Item::Leave],
+            Page::Result if mode == Mode::Season => &[Item::Season, Item::Garage, Item::Compare, Item::Leave],
             Page::Season => &[Item::Team, Item::Driver, Item::Qualifying, Item::Tyre, Item::Garage, Item::Auto, Item::Go, Item::Fresh, Item::Back],
             Page::Founding => &[Item::Team, Item::Driver, Item::Level, Item::Cars, Item::Rounds, Item::Distance, Item::Go, Item::Back],
-            Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Leave],
+            Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Compare, Item::Leave],
             Page::School => &[Item::Lesson(0), Item::Lesson(1), Item::Lesson(2), Item::Lesson(LESSONS), Item::Back],
             Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Auto, Item::Ready, Item::Back],
             Page::Main => &MAIN,
@@ -405,7 +405,7 @@ impl Page {
             Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
             Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Pillar, Item::Typed, Item::Pits, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
             Page::Records => &[Item::Back],
-            Page::Result => &[Item::Again, Item::Garage, Item::Change, Item::Leave],
+            Page::Result => &[Item::Again, Item::Garage, Item::Compare, Item::Change, Item::Leave],
         }
     }
 }
@@ -496,6 +496,7 @@ pub enum Item {
     Rounds,
     Distance,
     Fresh,
+    Compare,
 }
 
 const KEY_ROWS: [Item; Action::ALL.len() + 2] = {
@@ -529,7 +530,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance | Compare
         )
     }
 
@@ -577,6 +578,7 @@ pub struct Menu {
     heard: usize,
     since: Option<Setup>,
     studying: bool,
+    comparing: bool,
 }
 
 #[derive(Clone)]
@@ -636,7 +638,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, studying: false }
+        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, studying: false, comparing: false }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -697,6 +699,7 @@ impl Menu {
     }
 
     pub fn open(&mut self, page: Page) {
+        self.comparing &= page != Page::Result;
         match page {
             Page::Main | Page::Pause | Page::Result => self.pages = vec![(page, 0)],
             _ => self.pages.push((page, 0)),
@@ -763,6 +766,10 @@ impl Menu {
 
     pub fn hire(&mut self, bench: Arc<Bench>) {
         self.bench = Some(bench);
+    }
+
+    pub fn is_comparing(&self) -> bool {
+        self.comparing
     }
 
     pub fn progress(&self) -> Option<(usize, usize)> {
@@ -1146,6 +1153,7 @@ impl Menu {
             Item::Effects => louder(&mut chosen.effects),
             Item::Crowd => louder(&mut chosen.crowd),
             Item::Music => louder(&mut chosen.music),
+            Item::Compare => self.comparing = !self.comparing,
             Item::Rounds => chosen.rounds = LENGTHS[turned(LENGTHS.iter().position(|known| *known == chosen.rounds).unwrap_or(0), LENGTHS.len(), by)],
             Item::Distance => chosen.distance = SHARES[turned(SHARES.iter().position(|known| *known == chosen.distance).unwrap_or(0), SHARES.len(), by)],
             Item::Qualifying => chosen.qualifying = !chosen.qualifying,

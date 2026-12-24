@@ -253,7 +253,7 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
     let world = World::build(&track);
     println!("world {:?}", clock.elapsed());
     let quality = Quality::named(&first.quality);
-    let mut renderer = Renderer::new(&forge, None, FORMAT, &world, &track, quality, &Time::named(&first.time)?)?;
+    let mut renderer = Renderer::new(&forge, None, FORMAT, &world, &track, quality, &Time::named(&first.time)?.over(&track.id))?;
     println!("renderer {:?} {}", clock.elapsed(), renderer.describe_light());
     for options in shots {
         if options.opening.is_some() {
@@ -448,7 +448,7 @@ fn reel(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
 
 fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Instant) -> Result<(), String> {
     let path = options.shot.as_deref().ok_or("a shot needs --shot=path")?;
-    let time = Time::named(Time::under(&options.time, options.rain.is_empty()))?;
+    let time = Time::named(Time::under(&options.time, options.rain.is_empty()))?.over(&track.id);
     if *renderer.time() != time {
         renderer.set_sky(&time, Sky::load(&time, track.street)?);
     }

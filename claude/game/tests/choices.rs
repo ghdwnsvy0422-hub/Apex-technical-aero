@@ -88,6 +88,15 @@ fn the_report_measures_where_the_time_went() {
     assert!(own.top + 1.0 < other.top);
     assert!((own.bends + own.straights - report.best.unwrap()).abs() < 0.02, "the parts of the best lap do not add up");
     assert!(own.straights > other.straights);
+    let [mine, theirs] = report.laps.as_ref().unwrap();
+    assert!(mine.len() == theirs.len() && mine.len() > 200);
+    for (line, best) in [(mine, report.best.unwrap()), (theirs, race.racers[report.against.unwrap()].best.unwrap())] {
+        assert!(line.windows(2).all(|pair| pair[1][1] > pair[0][1]), "the clock ran backwards");
+        assert!((line.last().unwrap()[1] - best).abs() < best * 0.02, "{:?} {best}", line.last());
+        assert!(line.iter().all(|[speed, _]| (10.0..110.0).contains(speed)));
+    }
+    let fastest = |line: &[[f32; 2]]| line.iter().map(|point| point[0]).fold(0.0, f32::max);
+    assert!((fastest(mine) - own.top).abs() < 1.5 && (fastest(theirs) - other.top).abs() < 1.5);
 }
 
 #[test]

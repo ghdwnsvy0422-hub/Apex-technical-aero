@@ -1,7 +1,7 @@
 use crate::pits;
 use crate::race::{fading, TANK};
 use crate::rival::{Course, Forecast, Ladder, Rival};
-use crate::setup::{best, changes, Setup, Step, Tune};
+use crate::setup::{best, changes, proven, Setup, Step, Tune};
 use crate::sim::{Car, TICK};
 use crate::track::Track;
 use crate::tyres::{Compound, Law, Tyres};
@@ -174,6 +174,16 @@ fn work(shared: &Shared) {
         });
         board.done.insert(wish, told);
     }
+}
+
+pub fn lost(circuit: &str, setup: &Setup, level: f32) -> Option<f32> {
+    let right = proven(circuit)?;
+    if *setup == right {
+        return Some(0.0);
+    }
+    let ground = ground(circuit)?;
+    let lap = |setup: &Setup| ground.drive(setup, level, 0.0).map(|told| told.lap);
+    Some((lap(setup)? - lap(&right)?).max(0.0))
 }
 
 impl Default for Bench {

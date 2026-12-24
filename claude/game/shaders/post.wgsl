@@ -426,12 +426,14 @@ fn lens_drops(p: vec2f, amount: f32) -> vec3f {
     let age = fract(life);
     let key = cell + beat * vec2f(1.37, 2.11) + layer * 19.0;
     if (chance(key) > amount * 0.42) { continue; }
-    let size = mix(0.07, 0.20, chance(key + 3.0));
+    let big = chance(key + 3.0);
+    let size = mix(0.05, 0.15, big * big);
     let place = vec2f(chance(key + 5.0), chance(key + 9.0)) * 0.56 + 0.22;
     let away = (fract(q) - place) * vec2f(1.0, mix(0.70, 0.95, chance(key + 11.0))) / size;
-    let r = length(away);
-    let body = smoothstep(1.0, 0.72, r) * smoothstep(0.0, 0.03, age) * smoothstep(1.0, 0.55, age);
-    total += vec3f(-away * (0.35 + 0.65 * r) * 0.055, away.y * 0.30 + 0.05 - smoothstep(0.55, 1.0, r) * 0.18) * body;
+    let turn = atan2(away.y, away.x) + chance(key + 13.0) * 6.2831853;
+    let r = length(away) * (1.0 + 0.10 * sin(turn * 2.0) + 0.07 * sin(turn * 3.0 + 1.7));
+    let body = smoothstep(1.0, 0.58, r) * smoothstep(0.0, 0.03, age) * smoothstep(1.0, 0.55, age);
+    total += vec3f(-away * (0.35 + 0.65 * r) * 0.055, away.y * 0.16 + 0.04 - smoothstep(0.45, 1.0, r) * 0.10) * body;
   }
   return total;
 }
@@ -512,7 +514,11 @@ fn ghosts(uv: vec2f) -> vec3f {
     let p = centred * vec2f(wide, 1.0);
     var bead = vec3f(0.0);
     if (post.beads.w > 0.5) { bead = visor_drops(p, post.beads.x); } else { bead = lens_drops(p, post.beads.x); }
-    if (dot(bead.xy, bead.xy) > 1e-9) { colour = exposed(clamp(in.uv + bead.xy / vec2f(wide, 1.0), vec2f(0.0), vec2f(1.0))); }
+    if (dot(bead.xy, bead.xy) > 1e-9) {
+      let through = clamp(in.uv + bead.xy / vec2f(wide, 1.0), vec2f(0.0), vec2f(1.0));
+      let seen = select(exposed(through), mix(exposed(through), textureSampleLevel(second, smooth_sampler, through, 0.0).rgb / 6.0, 0.62), has(BLOOM));
+      colour = mix(vec3f(luminance(seen)), seen, 0.62);
+    }
     glint = bead.z;
   }
   if (post.cut.y > 0.0) {

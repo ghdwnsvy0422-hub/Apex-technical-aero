@@ -37,7 +37,6 @@ const PARTS: [[&str; 3]; 4] = [
     ["출력", "균형", "회생"],
 ];
 const FITTED: [&str; 4] = ["공력을", "변속기를", "서스펜션을", "에너지를"];
-const INTO: [[&str; 3]; 4] = [["저항 줄임으로", "균형으로", "다운포스로"], ["가속으로", "균형으로", "최고 속도로"], ["민첩함으로", "균형으로", "안정감으로"], ["출력으로", "균형으로", "회생으로"]];
 const FEELS: [(&str, usize, Item); 2] = [("안정감", 3, Item::Suspension), ("타이어 절약", 4, Item::Energy)];
 const RANKS: [&str; 7] = ["브론즈", "실버", "골드", "플래티넘", "다이아몬드", "마스터", "그랜드 챔피언"];
 const KINDS: [&str; 7] = ["차체 도색", "헬멧", "레이싱 슈트", "휠", "불꽃", "타이어 연기", "피트 크루"];
@@ -63,6 +62,9 @@ const BEVEL: f32 = 26.0;
 const NUDGE: f32 = 14.0;
 const MARGIN: f32 = 72.0;
 const FULL_TABLE: f32 = 1800.0;
+const VERSUS: f32 = 796.0;
+const NEAR: usize = 3;
+const PLAIN: f32 = 0.05;
 const FASTEST: u32 = 0xB45CFF;
 const ROW: f32 = 672.0;
 const LABEL: f32 = 190.0;
@@ -299,6 +301,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Pillar => "헤일로 기둥",
         Item::Scale => "그리는 크기",
         Item::Detail => "자세한 성능",
+        Item::Compare => "오른쪽 표",
         Item::Force => "진동과 휠 힘",
         Item::Flipped => "휠 힘 방향",
         Item::Wheel => "휠 민감도",
@@ -379,6 +382,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Line => "빠른 길을 도로 위에 보여 주고, 밟을 때를 화면에 알려 줍니다.",
         Item::Gears => "수동이면 직접 기어를 바꿉니다. 게임패드는 LB와 RB입니다.",
         Item::Scale => "작을수록 빠르고 흐립니다. 자동은 60 FPS에 맞춥니다.",
+        Item::Compare => "순위표 대신 두 차의 가장 빠른 바퀴를 나란히 보여 줍니다.",
         Item::Detail => "그래픽 카드가 단계마다 쓰는 시간을 보여 줍니다.",
         Item::Force => "패드 진동과 레이싱 휠 힘의 세기입니다.",
         Item::Wheel => "레이싱 휠을 조금만 돌려도 많이 꺾이게 하려면 높이세요.",
@@ -419,7 +423,8 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
 fn row(item: Item, page: Page) -> (f32, f32) {
     match page {
         Page::Main => (53.0, 33.0),
-        Page::Pause | Page::Result => (84.0, 40.0),
+        Page::Pause => (84.0, 40.0),
+        Page::Result => (72.0, 38.0),
         Page::Race if item == Item::Go => (62.0, 31.0),
         Page::Race => (49.0, 26.0),
         Page::Settings => (52.0, 27.0),
@@ -521,10 +526,6 @@ fn folded(canvas: &mut Canvas, words: &str, size: f32, room: f32) -> Vec<String>
     lines
 }
 
-fn sides(step: &Step) -> String {
-    balance([step.bends, step.straights, step.tyres]).1
-}
-
 fn swapped(before: &Setup, now: &Setup) -> String {
     let parts = (0..PARTS.len()).filter(|part| before.get(*part) != now.get(*part)).map(|part| {
         let [was, is] = [before, now].map(|setup| PARTS[part][setup.get(part)]);
@@ -573,23 +574,19 @@ pub fn lesson(summary: &Summary) -> Option<String> {
     })
 }
 
-fn remedy(change: Change) -> String {
-    let trim = |name: &str, value: f32| {
-        let steps = (value * 4.0).round() as i32;
-        format!("{name} {}로 맞추면", if steps > 0 { format!("+{steps}") } else if steps == 0 { "가운데".into() } else { steps.to_string() })
+fn hint(step: &Step, own: &Setup) -> [String; 2] {
+    let (place, won) = [("코너", step.bends), ("직선", step.straights), ("타이어", step.tyres)].into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).expect("three places");
+    let said = match place {
+        "타이어" => format!("타이어가 빨리 닳아 바퀴마다 {won:.2}초 잃습니다."),
+        place => format!("{place}에서 {won:.2}초 더 벌 수 있습니다."),
     };
-    match change {
-        Change::Part(part, choice) => format!("{} {} 바꾸면", FITTED[part], INTO[part][choice]),
-        Change::Wing(wing) => trim("날개 각도를", wing),
-        Change::Ratio(ratio) => trim("기어비를", ratio),
-        Change::Balance(balance) => trim("제동 균형을", balance),
-    }
-}
-
-fn order(change: Change) -> String {
-    let words = remedy(change);
-    let stem = words.trim_end_matches("바꾸면").trim_end_matches("맞추면").trim_end();
-    format!("{stem} {}", if matches!(change, Change::Part(..)) { "바꾸세요" } else { "맞추세요" })
+    let way = |up: bool, ways: [&str; 2]| ways[up as usize].to_string();
+    [match step.change {
+        Change::Part(part, _) => format!("{} 다시 골라 보세요", FITTED[part]),
+        Change::Wing(wing) => way(wing > own.wing, ["날개 각도를 더 낮춰 보세요", "날개 각도를 더 세워 보세요"]),
+        Change::Ratio(ratio) => way(ratio > own.ratio, ["기어비를 더 짧게 해 보세요", "기어비를 더 길게 해 보세요"]),
+        Change::Balance(balance) => way(balance > own.balance, ["제동 균형을 뒤로 옮겨 보세요", "제동 균형을 앞으로 옮겨 보세요"]),
+    }, said]
 }
 
 fn slower(loss: &Loss) -> String {
@@ -771,7 +768,7 @@ impl View<'_> {
             Page::Credits => self.credits(canvas, menu, grid),
             Page::Result => {
                 if let Some(summary) = self.summary {
-                    self.result(canvas, summary, grid, tint);
+                    self.result(canvas, summary, menu.is_comparing(), grid, tint);
                     self.arrive(canvas, 4);
                     self.verdict(canvas, summary, grid);
                 }
@@ -885,6 +882,7 @@ impl View<'_> {
             Item::Time => plain(named(&TIMES, &chosen.time)),
             Item::Weather => plain(SKIES[Sky::ALL.iter().position(|sky| *sky == chosen.weather).unwrap_or(0)]),
             Item::Quality => plain(named(&QUALITIES, &chosen.quality)),
+            Item::Compare => plain(["순위", "바퀴 비교"][menu.is_comparing() as usize]),
             Item::Detail => plain(SWITCH[chosen.detail as usize]),
             Item::Force => plain(&if chosen.force == 0 { "끔".into() } else { format!("{}%", chosen.force) }),
             Item::Wheel => plain(&format!("{}%", chosen.wheel)),
@@ -1199,7 +1197,7 @@ impl View<'_> {
         let testing = menu.progress();
         let title = match advice.step {
             _ if testing.is_some() => testing.map(|(done, all)| format!("엔지니어: 시험 주행 중 {done}/{all}")).unwrap_or_default(),
-            Some(step) => format!("엔지니어: {}", order(step.change)),
+            Some(step) => format!("엔지니어: {}", hint(&step, menu.settings.setup())[0]),
             None if fitted => format!("엔지니어: {}번 세팅을 추천합니다", advice.pick + 1),
             None if gain > 0.005 => "엔지니어: 추천 세팅을 쓰세요".to_string(),
             None => "엔지니어: 지금 세팅이 가장 빠릅니다".to_string(),
@@ -1213,7 +1211,7 @@ impl View<'_> {
             _ => "날개는 가운데가 가장 빠릅니다.",
         };
         let reason = match advice.step {
-            Some(step) => sides(&step),
+            Some(step) => hint(&step, menu.settings.setup())[1].clone(),
             None => wing.to_string(),
         };
         let gain = if testing.is_some() { "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".to_string() } else if gain > 0.005 { format!("{} 한 바퀴 {gain:.2}초 빨라집니다.", if fitted { "추천을 쓰면" } else { "추천을 모두 쓰면" }) } else { "지금 세팅이 추천만큼 빠릅니다.".to_string() };
@@ -1332,7 +1330,7 @@ impl View<'_> {
         }
     }
 
-    fn result(&self, canvas: &mut Canvas, summary: &Summary, grid: Grid, tint: Colour) {
+    fn result(&self, canvas: &mut Canvas, summary: &Summary, comparing: bool, grid: Grid, tint: Colour) {
         let u = grid.unit;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
         let report = &summary.report;
@@ -1340,8 +1338,12 @@ impl View<'_> {
         let (w, table) = if full { (372.0, 560.0) } else { (500.0, 420.0) };
         let x = grid.from_right(MARGIN + table);
         let high = 38.0;
-        self.card(canvas, grid.area(x, 72.0, table, 36.0 + summary.rows.len() as f32 * high));
-        for (k, row) in summary.rows.iter().enumerate() {
+        if comparing {
+            self.versus(canvas, summary, grid, [x, table], tint);
+        } else {
+            self.card(canvas, grid.area(x, 72.0, table, 36.0 + summary.rows.len() as f32 * high));
+        }
+        for (k, row) in summary.rows.iter().enumerate().filter(|_| !comparing) {
             let y = 116.0 + k as f32 * high;
             self.arrive(canvas, 2 + k);
             if row.player {
@@ -1431,6 +1433,80 @@ impl View<'_> {
         }
     }
 
+    fn versus(&self, canvas: &mut Canvas, summary: &Summary, grid: Grid, [x, w]: [f32; 2], tint: Colour) {
+        let u = grid.unit;
+        let (white, soft, rule) = (hex(WHITE, 1.0), hex(SOFT, 1.0), hex(WHITE, 0.13));
+        self.arrive(canvas, 2);
+        self.card(canvas, grid.area(x, 72.0, w, VERSUS));
+        let inset = x + 32.0;
+        canvas.text("가장 빠른 바퀴 비교", grid.at(inset, 118.0), Face::Title, 29.0 * u, 0.0, white);
+        let (Some([own, other]), Some(ahead)) = (&summary.report.laps, &summary.ahead) else {
+            let words = "두 차 모두 끝까지 달린 바퀴가 있어야 합니다.";
+            let size = canvas.fit(words, Face::Text, 24.0 * u, (w - 64.0) * u);
+            canvas.text(words, grid.at(inset, 166.0), Face::Text, size, 0.0, white);
+            return;
+        };
+        let (mine, theirs) = (clear(tint), hex(SOFT, 0.95));
+        let mut pen = inset;
+        for (name, colour, lap) in [("내 차", mine, own), (ahead.as_str(), theirs, other)] {
+            canvas.fill(grid.area(pen, 149.0, 26.0, 5.0), colour);
+            pen += 36.0 + canvas.text(name, grid.at(pen + 36.0, 160.0), Face::Text, 22.0 * u, 0.0, white) / u;
+            pen += 12.0 + canvas.text(&lap.last().map_or(String::new(), |end| clock(end[1])), grid.at(pen + 12.0, 161.0), Face::Number, 25.0 * u, 0.0, soft) / u + 30.0;
+        }
+        let (left, wide) = (inset + 52.0, w - 116.0);
+        let count = own.len().min(other.len());
+        let along = |k: usize| left + wide * k as f32 / (count - 1) as f32;
+        let (top, tall) = (212.0, 220.0);
+        let fastest = own.iter().chain(other).map(|point| point[0] * 3.6).fold(200.0, f32::max).max(300.0) * 1.03;
+        canvas.text("속도 km/h", grid.at(inset, top - 12.0), Face::Text, 20.0 * u, 0.0, soft);
+        let level = |kph: f32| top + tall * (1.0 - kph / fastest);
+        for kph in [0.0, 100.0, 200.0, 300.0] {
+            canvas.fill(grid.area(left, level(kph), wide, 1.5), rule);
+            canvas.text(&format!("{kph:.0}"), grid.at(left - 10.0, level(kph) + 7.0), Face::Number, 20.0 * u, 1.0, soft);
+        }
+        let gone = self.flow.traced().clamp(0.0, 1.0);
+        let shown = ((count as f32 * gone) as usize).clamp(2, count);
+        for (line, colour, thick) in [(other, theirs, 2.5), (own, mine, 3.5)] {
+            let points: Vec<Vec2> = (0..shown).map(|k| grid.at(along(k), level(line[k][0] * 3.6))).collect();
+            canvas.trail(&points, thick * u, &|_| colour);
+        }
+        let gap: Vec<f32> = (0..count).map(|k| other[k][1] - own[k][1]).collect();
+        let most = gap.iter().fold(0.2_f32, |most, gap| most.max(gap.abs())) * 1.1;
+        let (middle, half) = (552.0, 74.0);
+        let end = gap[count - 1];
+        canvas.text("벌어진 시간", grid.at(inset, middle - half - 12.0), Face::Text, 20.0 * u, 0.0, soft);
+        let said = if end.abs() < 0.005 { format!("{ahead}와 같음") } else { format!("{ahead}보다 {:.2}초 {}", end.abs(), if end > 0.0 { "빠름" } else { "느림" }) };
+        canvas.text(&said, grid.at(x + w - 32.0, middle - half - 12.0), Face::Title, 24.0 * u, 1.0, white);
+        let at = |k: usize| grid.at(along(k), middle - gap[k] / most * half);
+        let line: Vec<Vec2> = (0..shown).map(at).collect();
+        canvas.under(&line, grid.at(0.0, middle).y, &|k| hex(if gap[k] + gap[k + 1] > 0.0 { GOOD } else { BAD }, 0.42));
+        canvas.fill(grid.area(left, middle, wide, 1.5), hex(WHITE, 0.4));
+        canvas.trail(&line, 2.5 * u, &|_| white);
+        for (words, y) in [("빠름", middle - half + 20.0), ("느림", middle + half - 2.0)] {
+            canvas.text(words, grid.at(left - 10.0, y), Face::Text, 18.0 * u, 1.0, soft);
+        }
+        canvas.text("출발선", grid.at(left, middle + half + 24.0), Face::Text, 18.0 * u, 0.0, soft);
+        canvas.text("한 바퀴", grid.at(left + wide, middle + half + 24.0), Face::Text, 18.0 * u, 1.0, soft);
+        let circuit = crate::menu::circuit(&summary.circuit);
+        let map = Fitted::new(&circuit.outline, grid.area(inset + 10.0, 676.0, w - 230.0, 170.0));
+        let near = |share: f32| {
+            let k = (share * count as f32) as usize;
+            let (from, to) = (k.saturating_sub(NEAR), (k + NEAR).min(count - 1));
+            ((gap[to] - gap[from]) / PLAIN).clamp(-1.0, 1.0)
+        };
+        canvas.trail(&(0..=count).map(|k| map.along(k as f32 / count as f32)).collect::<Vec<_>>(), 7.0 * u, &|share| {
+            let won = near(share);
+            mixed(hex(WHITE, 0.55), hex(if won > 0.0 { GOOD } else { BAD }, 1.0), won.abs())
+        });
+        let across = (map.points[1] - map.points[0]).normalize_or(Vec2::X).perp() * 11.0 * u;
+        canvas.trail(&[map.points[0] - across, map.points[0] + across], 3.5 * u, &|_| white);
+        for (k, (words, colour)) in [("번 곳", GOOD), ("잃은 곳", BAD)].into_iter().enumerate() {
+            let y = 744.0 + k as f32 * 38.0;
+            canvas.fill(grid.area(x + w - 158.0, y - 9.0, 26.0, 7.0), hex(colour, 1.0));
+            canvas.text(words, grid.at(x + w - 122.0, y), Face::Text, 22.0 * u, 0.0, white);
+        }
+    }
+
     fn lost(&self, canvas: &mut Canvas, circuit: &Circuit, room: Area, unit: f32, [from, to]: [f32; 2]) {
         let line = Fitted::new(&circuit.outline, room);
         canvas.ribbon(&line.points, 4.0 * unit, hex(WHITE, 0.55));
@@ -1473,7 +1549,10 @@ impl View<'_> {
         }
         let next = match summary.step {
             _ if summary.testing => ["엔지니어가 더 빠른 세팅을 찾고 있습니다.".to_string(), "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".to_string()],
-            Some(step) => [format!("다음에 {}", remedy(step.change)), sides(&step)],
+            Some(step) => {
+                let [change, reason] = hint(&step, &summary.now.map_or(Setup::default(), |now| now.setup));
+                [format!("다음에는 {change}."), reason]
+            }
             None => ["이 서킷에 가장 빠른 세팅입니다.".to_string(), "부품을 바꿔도 더 빨라지지 않습니다.".to_string()],
         };
         for (words, y) in next.into_iter().zip([878.0, 916.0]) {

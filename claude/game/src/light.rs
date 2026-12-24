@@ -1,6 +1,9 @@
+use crate::assets::SKY_TURN_TARGET;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 const CELL: f32 = 12.0;
 const PER_CELL: usize = 7;
@@ -27,6 +30,24 @@ pub struct Time {
     pub glow: Option<[f32; 3]>,
     #[serde(default)]
     pub hidden: bool,
+    #[serde(skip)]
+    pub place: String,
+    #[serde(skip)]
+    pub air: Option<Air>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct Air {
+    pub height: f32,
+    pub towards: f32,
+    pub evening: f32,
+    pub haze: f32,
+    pub veil: f32,
+}
+
+fn airs() -> &'static HashMap<String, Air> {
+    static KNOWN: LazyLock<HashMap<String, Air>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/airs.json")).expect("data/airs.json"));
+    &KNOWN
 }
 
 pub fn times() -> Vec<Time> {
@@ -42,6 +63,21 @@ impl Time {
         let all = times();
         let known = all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
         all.into_iter().find(|t| t.name == name).ok_or_else(|| format!("unknown time {name}; choose one of {known}"))
+    }
+
+    pub fn over(&self, circuit: &str) -> Time {
+        let plain = Time::named(&self.name).unwrap_or_else(|_| self.clone());
+        let air = airs().get(circuit).copied();
+        Time { haze: plain.haze * air.map_or(1.0, |air| air.haze), place: circuit.into(), air, ..plain }
+    }
+
+    pub fn sun(&self) -> (Option<f32>, f32) {
+        match self.air {
+            Some(air) if self.name == "sunset" => (None, air.evening.to_radians()),
+            Some(air) if self.name == "day" => (Some(air.height.to_radians()), air.towards.to_radians()),
+            Some(air) => (None, air.towards.to_radians()),
+            None => (None, SKY_TURN_TARGET),
+        }
     }
 
     pub fn under(name: &str, dry: bool) -> &str {

@@ -9,6 +9,7 @@ use crate::profile::Outcome;
 use crate::phantom::{Phantom, Reference};
 use crate::race::{Kind, Phase, Race, Racer, TANK};
 use crate::setup::{loss, Setup, Tune};
+use crate::testing::lost;
 use crate::rival::{Ladder, Rival};
 use crate::skids::{Mark, Skids};
 use crate::teams::Season;
@@ -229,7 +230,7 @@ impl Game {
             race.expect(self.weather.at_first());
             self.enter(race);
         } else if let Some(mut race) = self.race.take() {
-            race.place_by_setup(&self.track, loss(&self.track.id, &self.setup).unwrap_or(0.0));
+            race.place_by_setup(&self.track, lost(&self.track.id, &self.setup, level).or_else(|| loss(&self.track.id, &self.setup)).unwrap_or(0.0));
             race.prepare(CHOOSING);
             race.tempt_fate();
             self.enter(race);

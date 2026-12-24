@@ -74,11 +74,16 @@ fn past(lap: f32, aero: usize) -> Past {
     Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }) }
 }
 
+fn sample_laps() -> [Vec<[f32; 2]>; 2] {
+    let line = |lap: f32, wave: f32| (0..256).map(|k| [60.0 + 28.0 * (k as f32 * wave).sin(), lap * (k + 1) as f32 / 256.0 + (k as f32 * 0.05).sin() * 0.2]).collect();
+    [line(118.888, 0.10), line(88.888, 0.11)]
+}
+
 fn summary() -> Summary {
     let line = |k: usize| Line { code: "HUL".into(), team: k % 11, colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
     Summary {
         circuit: "monaco".into(),
-        report: Report { place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
+        report: Report { laps: Some(sample_laps()), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
         rows: (0..22).map(line).collect(),
         ahead: Some("HUL".into()),
         gained: Some(-28.4),
@@ -448,6 +453,59 @@ fn nothing_overlaps_or_leaves_the_screen() {
 }
 
 #[test]
+fn the_comparison_of_two_laps_fits_every_screen_and_says_when_there_is_none() {
+    let season = Season::load().unwrap();
+    let mut canvas = Canvas::new().unwrap();
+    let profile = raced();
+    let whole = summary();
+    let mut empty = summary();
+    empty.report.laps = None;
+    for (w, h) in SIZES {
+        let size = Vec2::new(w, h);
+        for (summary, wanted) in [(&whole, ["벌어진 시간", "HUL보다 30.00초 느림"]), (&empty, ["가장 빠른 바퀴 비교", "두 차 모두 끝까지 달린 바퀴가 있어야 합니다."])] {
+            for (circuit, team) in [("monaco", 0), ("spa", 1), ("baku", 9)] {
+                let mut menu = Menu::new(Settings { circuit: circuit.into(), team, ..Settings::default() });
+                menu.open(Page::Result);
+                menu.point(Item::Compare);
+                menu.press(Press::Right);
+                canvas.begin();
+                let summary = Summary { circuit: circuit.into(), ..summary.clone() };
+                View { size, pad: false, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
+                inspect(&canvas, size, "comparison");
+                for words in wanted {
+                    assert!(canvas.written.iter().any(|(_, text)| text == words), "{words}: {:?}", canvas.written);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_engineer_points_the_way_without_giving_the_answer() {
+    let season = Season::load().unwrap();
+    let mut canvas = Canvas::new().unwrap();
+    let profile = Profile::default();
+    let size = Vec2::new(1920.0, 1080.0);
+    let mut told = std::collections::BTreeSet::new();
+    let usual = Setup::default();
+    let tried = (0..3).map(|aero| Setup { aero, ..usual }).chain((0..3).map(|gearbox| Setup { gearbox, ..usual })).chain([-1.0, 1.0].into_iter().flat_map(|trim| [Setup { wing: trim, ..usual }, Setup { ratio: trim, ..usual }, Setup { balance: trim, ..usual }]));
+    for (setup, circuit) in tried.flat_map(|setup| ["monza", "monaco", "spa"].map(|circuit| (setup, circuit))) {
+        let mut menu = Menu::new(Settings { circuit: circuit.into(), slot: 0, ..Settings::default() });
+        menu.settings.kit.setups[0] = setup;
+        menu.open(Page::Garage);
+        canvas.begin();
+        View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.draw(&mut canvas, &menu);
+        inspect(&canvas, size, "garage");
+        let Some(words) = canvas.written.iter().map(|(_, text)| text).find(|text| text.starts_with("엔지니어: ") && text.ends_with("보세요")) else { continue };
+        assert!(!words.chars().any(|c| c.is_ascii_digit()), "{words}");
+        assert!(!["저항", "다운포스", "균형으로", "최고 속도", "민첩", "안정", "출력", "회생", "가운데"].iter().any(|answer| words.contains(answer)), "{words}");
+        told.insert(words.clone());
+    }
+    println!("{told:?}");
+    assert!(told.len() >= 4, "{told:?}");
+}
+
+#[test]
 fn a_part_changed_during_a_race_is_announced_for_the_next_one() {
     let said = |pages: &[Page]| {
         let mut menu = Menu::driving(Settings { circuit: "monza".into(), ..Default::default() }, Mode::Race);
@@ -592,6 +650,23 @@ fn a_finished_race_shows_its_result_and_can_be_run_again() {
     let mut menu = Menu::driving(Settings::default(), Mode::Race);
     menu.open(Page::Result);
     assert_eq!(menu.press(Press::Back), Some(Act::Resume));
+}
+
+#[test]
+fn the_result_turns_from_the_order_to_the_comparison_of_two_laps_and_back() {
+    for mode in [Mode::Race, Mode::Season, Mode::Ranked, Mode::School(1)] {
+        let mut menu = Menu::driving(Settings::default(), mode);
+        menu.open(Page::Result);
+        assert!(!menu.is_comparing());
+        to(&mut menu, Item::Compare);
+        assert_eq!(menu.press(Press::Right), None);
+        assert!(menu.is_comparing() && menu.page() == Some(Page::Result));
+        assert_eq!(menu.press(Press::Accept), None);
+        assert!(!menu.is_comparing());
+        menu.press(Press::Left);
+        menu.open(Page::Result);
+        assert!(!menu.is_comparing());
+    }
 }
 
 #[test]

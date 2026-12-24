@@ -234,3 +234,50 @@ fn the_brake_call_names_the_key_and_says_when_the_game_brakes() {
     assert!(said(0.6, false, "브레이크  S") && !said(0.0, false, "브레이크  S"));
     assert!(said(0.6, true, "자동 제동 중") && !said(0.6, true, "브레이크  S"));
 }
+
+#[test]
+fn the_state_of_the_car_and_the_sky_is_told_in_korean() {
+    use apex::hud::Sign;
+    let mut game = Game::on(Track::aurora(), None);
+    (game.car.damage.wing, game.car.damage.suspension) = (1, 2);
+    for (w, h) in SIZES {
+        for (rain, water, turn, wanted) in [(0.0, 0.0, Some(130.0), ["3분 뒤", "마름"]), (0.4, 0.3, Some(500.0), ["9분 뒤 그침", "젖음"]), (0.9, 0.9, None, ["강함", "흠뻑 젖음"]), (0.3, 0.05, None, ["약함", "축축함"])] {
+            let mut board = board(20);
+            board.sign = Some(Sign { rain, water, turn });
+            let mut hud = hud();
+            draw(&mut hud, Vec2::new(w, h), &game, Some(&board), 0.0, None);
+            for word in ["비", "노면", "앞날개", "휨", "서스펜션", "부서짐", "배터리", "부스트", "가속", "제동"].into_iter().chain(wanted) {
+                assert!(hud.written.iter().any(|(_, text)| text == word), "{word} on {w}x{h}");
+            }
+            for word in ["RAIN", "TRACK", "WING", "SUSP", "BENT", "BROKEN", "BATTERY", "BOOST", "THR", "BRK"] {
+                assert!(!hud.written.iter().any(|(_, text)| text == word), "{word}");
+            }
+            for (k, (area, text)) in hud.written.iter().enumerate() {
+                for (other, second) in &hud.written[..k] {
+                    assert!(!area.meets(other), "{w}x{h}: {text} {area:?} over {second} {other:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn from_the_seat_the_order_shows_the_cars_around_and_leaves_the_mirror_free() {
+    let game = Game::on(Track::aurora(), None);
+    let mut around = board(20);
+    let codes: Vec<String> = around.rows.iter().map(|row| row.code.clone()).collect();
+    for own in [0, 1, 9, 18, 19] {
+        for (k, row) in around.rows.iter_mut().enumerate() {
+            row.player = k == own;
+        }
+        let mut hud = hud();
+        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: true, slowing: 0.0, helping: false, brake_key: "S", board: Some(&around), seconds: 1.0 };
+        hud.build(Vec2::new(1920.0, 1080.0), &status);
+        let shown: Vec<usize> = (0..20).filter(|k| hud.written.iter().any(|(_, text)| *text == codes[*k])).collect();
+        let first = (own as i32 - 2).clamp(0, 15) as usize;
+        assert_eq!(shown, (first..first + 5).collect::<Vec<_>>());
+        for k in shown {
+            assert!(top(&hud, &codes[k]) < 400.0);
+        }
+    }
+}

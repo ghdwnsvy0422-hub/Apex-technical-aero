@@ -236,7 +236,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     chosen.circuit = track.id.clone();
     let mode = if launch.menu.is_some() { Mode::Free } else { launch.asked.mode() };
     let game = launch.game(track, &chosen, mode);
-    let time = Time::named(Time::under(&chosen.time, game.is_fair()))?;
+    let time = Time::named(Time::under(&chosen.time, game.is_fair()))?.over(&game.track.id);
     let mut menu = Menu::driving(chosen, launch.asked.mode());
     let bench = Arc::new(Bench::default());
     menu.hire(bench.clone());
@@ -446,6 +446,7 @@ impl App {
         self.dawn = None;
         self.quality = self.menu.settings.quality.clone();
         let (forge, format) = (screen.forge.clone(), screen.config.format);
+        self.time = self.time.over(&self.game.track.id);
         let (quality, track, time) = (Quality::named(&self.quality), self.game.track.clone(), self.time.clone());
         println!("loading {} {}", track.id, self.quality);
         let cars = parade(&self.game, self.launch.grid);
@@ -1098,10 +1099,10 @@ impl App {
 
     fn light(&mut self) {
         let wanted = Time::under(self.menu.hour(), self.game.is_fair());
-        if self.time.name == wanted {
+        if self.time.name == wanted && self.time.place == self.game.track.id {
             return;
         }
-        let Ok(time) = Time::named(wanted) else { return };
+        let Ok(time) = Time::named(wanted).map(|time| time.over(&self.game.track.id)) else { return };
         self.time = time.clone();
         let street = self.game.track.street;
         let (send, receive) = channel();

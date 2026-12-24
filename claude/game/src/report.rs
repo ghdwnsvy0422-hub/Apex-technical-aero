@@ -9,6 +9,8 @@ const LEAST_TURN: f32 = 0.28;
 const APART: f32 = 8.0;
 const SLOWER: f32 = 1.5;
 const HELD: f32 = 0.6;
+const POINTS: usize = 256;
+const WHOLE: f32 = 0.97;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Corner {
@@ -78,6 +80,7 @@ pub struct Report {
     pub worst: Option<Loss>,
     pub own: Option<Measured>,
     pub other: Option<Measured>,
+    pub laps: Option<[Vec<[f32; 2]>; 2]>,
 }
 
 pub fn corners(track: &Track) -> Vec<Corner> {
@@ -118,12 +121,18 @@ pub struct Trace {
     top: f32,
     spent: [f32; 2],
     fastest: Option<Measured>,
+    road: Vec<[f32; 2]>,
+    line: Vec<[f32; 2]>,
 }
 
 impl Trace {
     pub fn record(&mut self, corners: &[Corner], length: f32, s: f32, car: &Car, bent: bool, counts: bool, behind: bool) {
         self.top = self.top.max(car.velocity.length());
         self.spent[bent as usize] += TICK;
+        let reached = ((s.rem_euclid(length) / length * POINTS as f32) as usize + 1).min(POINTS);
+        if reached > self.road.len() {
+            self.road.resize(reached, [car.velocity.length(), self.spent[0] + self.spent[1]]);
+        }
         let inside = |corner: &Corner| (s - corner.from).rem_euclid(length) < (corner.to - corner.from).rem_euclid(length);
         let here = self.current.filter(|k| corners.len() > 1 && inside(&corners[*k])).or_else(|| corners.iter().position(inside));
         let Some(here) = here else { return };
@@ -157,13 +166,22 @@ impl Trace {
     pub fn lap(&mut self, quickest: bool) {
         let [straights, bends] = std::mem::take(&mut self.spent);
         let done = Measured { top: std::mem::take(&mut self.top), bends, straights };
+        let mut road = std::mem::take(&mut self.road);
+        if let Some(end) = road.last_mut() {
+            end[1] = straights + bends;
+        }
         if quickest {
             self.fastest = Some(done);
+            self.line = if road.len() as f32 > POINTS as f32 * WHOLE { road } else { Vec::new() };
         }
     }
 
     pub fn fastest(&self) -> Option<Measured> {
         self.fastest
+    }
+
+    pub fn line(&self) -> Option<Vec<[f32; 2]>> {
+        (self.line.len() == POINTS).then(|| self.line.clone())
     }
 
     pub fn passage(&self, corner: usize) -> Option<Passage> {
@@ -206,5 +224,5 @@ pub fn report(race: &Race) -> Option<Report> {
             .map(|(corner, own, other)| Loss { place: [corner.from, corner.to].map(|s| s / race.ladder.length), seconds: own.time - other.time, tip: tip(&own, &other), slower: other.slowest - own.slowest })
     });
     let measured = |k: usize| race.racers[k].trace.fastest();
-    Some(Report { place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured) })
+    Some(Report { place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured), laps: own.trace.line().zip(against.and_then(|k| race.racers[k].trace.line())).map(|(own, other)| [own, other]) })
 }

@@ -272,6 +272,12 @@ impl Canvas {
         self.shade(Area::new(x, y, w.max(1.0), h.max(1.0)), [colour; 4]);
     }
 
+    pub fn under(&mut self, line: &[Vec2], base: f32, shade: &dyn Fn(usize) -> Colour) {
+        for (k, pair) in line.windows(2).enumerate() {
+            self.quad([pair[0], pair[1], Vec2::new(pair[1].x, base), Vec2::new(pair[0].x, base)], [SOLID; 4], [shade(k); 4]);
+        }
+    }
+
     pub fn disc(&mut self, middle: Vec2, radius: f32, width: f32, colour: Colour) {
         let points: Vec<Vec2> = (0..40).map(|k| middle + Vec2::from_angle(k as f32 / 40.0 * std::f32::consts::TAU) * radius).collect();
         self.ribbon(&points, width, colour);

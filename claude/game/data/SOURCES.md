@@ -18,6 +18,7 @@
 | 오프닝 곡 (aurora_speedway) | `sound/anthems/aurora_speedway.ogg` | [Trap Racing](https://archive.org/details/jamendo-550228) (Sevennotes, Jamendo) | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). 40박자만 잘라 쓰고 크기를 맞췄다. 자른 파일도 같은 조건이다 |
 | 오프닝 곡 (melbourne) | `sound/anthems/melbourne.ogg` | [Cyberguitar](https://archive.org/details/jamendo-429123) (Infraction, Jamendo) | [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). 40박자만 잘라 쓰고 크기를 맞췄다. 자른 파일도 같은 조건이다 |
 | 오프닝 곡 (shanghai) | `sound/anthems/shanghai.ogg` | [The Way of the Warrior](https://archive.org/details/jamendo-466340) (MKHLSDRV, Jamendo) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). 40박자만 잘라 쓰고 크기를 맞췄다. 자른 파일도 같은 조건이다 |
+| 서킷마다 해의 위치 | `data/airs.json` | `tools/sun.py`가 2026 그랑프리 날짜와 출발 시각으로 계산. 밤 경기는 낮 시각으로 바꿔 계산 | 직접 계산 |
 | 오프닝 곡 (suzuka) | `sound/anthems/suzuka.ogg` | [Japanese Drift](https://archive.org/details/jamendo-337670) (Kozirsky, Jamendo) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). 40박자만 잘라 쓰고 크기를 맞췄다. 자른 파일도 같은 조건이다 |
 | 오프닝 곡 (bahrain) | `sound/anthems/bahrain.ogg` | [Arabic drift](https://archive.org/details/jamendo-467620) (MKHLSDRV, Jamendo) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). 40박자만 잘라 쓰고 크기를 맞췄다. 자른 파일도 같은 조건이다 |
 | 오프닝 곡 (jeddah) | `sound/anthems/jeddah.ogg` | [Paradise Trouble](https://archive.org/details/jamendo-592913) (Infraction, Jamendo) | [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). 40박자만 잘라 쓰고 크기를 맞췄다. 자른 파일도 같은 조건이다 |

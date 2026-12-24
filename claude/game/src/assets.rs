@@ -259,6 +259,8 @@ fn pack(c: Vec3) -> u32 {
 }
 
 const GLOWING: f32 = 0.26;
+const VEILED: f32 = 0.30;
+const DUST: Vec3 = Vec3::new(1.10, 0.99, 0.84);
 
 fn sky_direction(u: f32, v: f32, turn: f32) -> Vec3 {
     let angle = (u - 0.5) * std::f32::consts::TAU - turn;
@@ -270,20 +272,49 @@ fn luma(c: Vec3) -> f32 {
     c.dot(Vec3::new(0.2126, 0.7152, 0.0722))
 }
 
+fn lifted(texels: &[Vec3], width: u32, height: f32, wanted: f32, sun: u32) -> Vec<Vec3> {
+    let quarter = height * 0.5;
+    let (from, to) = (1.0 - (sun as f32 + 0.5) / quarter, wanted / std::f32::consts::FRAC_PI_2);
+    let bend = ((from - to) / (to * (1.0 - to))).clamp(-0.9, 0.9);
+    let row = |y: usize| &texels[y * width as usize..(y + 1) * width as usize];
+    let mut made = Vec::with_capacity(texels.len());
+    for y in 0..height as usize {
+        let up = 1.0 - (y as f32 + 0.5) / quarter;
+        if up <= 0.0 {
+            made.extend_from_slice(row(y));
+            continue;
+        }
+        let at = ((1.0 - (up + bend * up * (1.0 - up))) * quarter - 0.5).clamp(0.0, height - 1.001);
+        let (a, b) = (row(at as usize), row(at as usize + 1));
+        made.extend(a.iter().zip(b).map(|(a, b)| a.lerp(*b, at.fract())));
+    }
+    made
+}
+
 impl Sky {
     pub fn load(time: &Time, street: bool) -> Result<Sky, String> {
         let image = open(&time.sky)?.into_rgb32f();
         let (width, height) = image.dimensions();
         let mut texels: Vec<Vec3> = image.pixels().map(|p| Vec3::from(p.0) * time.scale).collect();
         let glare = 45.0 * time.scale;
-        let brightest = (0..texels.len())
-            .max_by(|a, b| luma(texels[*a]).total_cmp(&luma(texels[*b])))
-            .unwrap() as u32;
+        let peak = |texels: &[Vec3]| (0..texels.len()).max_by(|a, b| luma(texels[*a]).total_cmp(&luma(texels[*b]))).unwrap() as u32;
+        let (raised, towards) = time.sun();
+        if let Some(height) = raised {
+            texels = lifted(&texels, width, image.height() as f32, height, peak(&texels) / width);
+        }
+        let brightest = peak(&texels);
         let (bx, by) = (brightest % width, brightest / width);
         let u = (bx as f32 + 0.5) / width as f32;
-        let turn = (u - 0.5) * std::f32::consts::TAU - SKY_TURN_TARGET;
+        let turn = (u - 0.5) * std::f32::consts::TAU - towards;
         let sun_direction = sky_direction(u, (by as f32 + 0.5) / height as f32, turn);
 
+        if let Some(air) = time.air.filter(|air| air.veil > 0.0 && time.name != "night") {
+            for (k, texel) in texels.iter_mut().enumerate() {
+                let up = ((k as u32 / width) as f32 + 0.5) / height as f32 * std::f32::consts::PI;
+                let share = air.veil * (0.45 + 0.55 * (-up.cos().max(0.0) / VEILED).exp());
+                *texel = texel.lerp(DUST * luma(*texel), share);
+            }
+        }
         if let Some(glow) = time.glow {
             let level = Vec3::new(sun_direction.x, 0.0, sun_direction.z).normalize_or(Vec3::X);
             for (k, texel) in texels.iter_mut().enumerate() {
@@ -343,7 +374,8 @@ impl Sky {
             }
         }
         let measured = luma(sun) * sun_direction.y;
-        let warm = Vec3::from(time.tint);
+        let low = raised.map_or(0.0, |height| ((0.9 - height) / 0.45).clamp(0.0, 1.0));
+        let warm = Vec3::from(time.tint) * Vec3::new(1.0, 1.0 - 0.05 * low, 1.0 - 0.15 * low);
         let strength = (luma(upward) * time.balance).max(measured.min(luma(upward) * time.ceiling)) / sun_direction.y / luma(warm);
         let sun_colour = warm * strength;
         let ground = (upward + sun_colour * sun_direction.y * 0.8 + Vec3::splat(time.lamps * 0.6)) * if street { Vec3::new(0.118, 0.108, 0.094) } else { Vec3::new(0.095, 0.105, 0.075) } / std::f32::consts::PI;

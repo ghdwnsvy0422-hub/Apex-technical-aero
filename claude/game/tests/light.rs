@@ -186,3 +186,37 @@ fn neon_signs_colour_the_road_only_where_the_town_has_them() {
     assert!(darkest > 0.25, "{darkest}");
     assert_eq!(coloured("jeddah").0, 0.0);
 }
+
+#[test]
+fn the_sun_stands_where_it_stands_at_each_grand_prix() {
+    let day = Time::named("day").unwrap();
+    let mut heights = Vec::new();
+    for (id, height, towards) in [("melbourne", 51.6_f32, 323.0_f32), ("shanghai", 36.4, 239.0), ("monaco", 61.8, 229.0), ("las_vegas", 30.0, 219.0), ("spa", 56.8, 215.0)] {
+        let sky = Sky::load(&day.over(id), false).unwrap();
+        let (up, at) = (sky.sun_direction.y.asin().to_degrees(), sky.sun_direction.x.atan2(-sky.sun_direction.z).to_degrees().rem_euclid(360.0));
+        println!("{id}: {up:.1} towards {at:.1}");
+        assert!((up - height).abs() < 1.5 && (at - towards).abs() < 1.5, "{id} {up} {at}");
+        let light = sky.sun_colour.length() * sky.sun_direction.y;
+        assert!((4.0..20.0).contains(&light), "{id} {light}");
+        heights.push(up);
+    }
+    let plain = Sky::load(&day, false).unwrap();
+    assert!((plain.sun_direction.y.asin().to_degrees() - 47.8).abs() < 0.5);
+    assert_eq!(day.over("aurora_speedway"), Time { place: "aurora_speedway".into(), ..day.clone() });
+    assert!(day.over("shanghai").haze > day.over("melbourne").haze * 2.0);
+}
+
+#[test]
+fn every_real_circuit_has_its_own_air_and_the_sunset_stays_a_sunset() {
+    for (id, _) in apex::course::BUNDLED {
+        for name in ["day", "sunset", "night", "cloudy"] {
+            let time = Time::named(name).unwrap();
+            let over = time.over(id);
+            assert_eq!(over.air.is_some(), id != "aurora_speedway", "{id}");
+            assert_eq!(over.over("aurora_speedway"), time.over("aurora_speedway"));
+        }
+    }
+    let [low, usual] = [Time::named("sunset").unwrap().over("spa"), Time::named("sunset").unwrap()].map(|time| Sky::load(&time, false).unwrap());
+    assert!((low.sun_direction.y - usual.sun_direction.y).abs() < 0.01);
+    assert!(low.sun_direction.distance(usual.sun_direction) > 0.3);
+}
