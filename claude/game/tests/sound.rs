@@ -457,3 +457,35 @@ fn menu_chimes_are_heard_without_a_race_and_end_quickly() {
         assert_eq!(level(&listen(&mut player, &shared, 0.5, None)), 0.0, "{chime:?}");
     }
 }
+
+fn tones(samples: &[f32], beat: f32) -> f32 {
+    let near = |frequency: f32| {
+        let away = (frequency / beat).round().max(1.0) * beat - frequency;
+        away.abs() < 4.0
+    };
+    let bins = (0..620).map(|k| 40.0 + k as f32 * 2.0);
+    let (mut line, mut all) = (0.0, 0.0);
+    for frequency in bins {
+        let here = power(samples, frequency);
+        all += here;
+        line += if near(frequency) { here } else { 0.0 };
+    }
+    line / all
+}
+
+#[test]
+fn a_kerb_rattles_instead_of_humming() {
+    for speed in [40.0, 60.0, 80.0] {
+        let kerb = settled(on(rolling(speed), Surface::Kerb, &[0, 2]), 1.0);
+        let samples: Vec<f32> = kerb.iter().map(|frame| frame[0]).collect();
+        let hum = tones(&samples, speed / apex::track::KERB_PITCH);
+        let parts: Vec<f32> = kerb.chunks(RATE / 25).map(level).collect();
+        let mean = parts.iter().sum::<f32>() / parts.len() as f32;
+        let sway = (parts.iter().map(|part| (part - mean).powi(2)).sum::<f32>() / parts.len() as f32).sqrt() / mean;
+        let deep = band(&kerb, 40.0, 250.0) / band(&kerb, 600.0, 3000.0);
+        println!("{speed} m/s: tones {hum:.2}, sway {sway:.2}, deep {deep:.2}, level {:.3}, jump {:.3}", level(&kerb), jump(&kerb));
+        assert!(hum < 0.35, "{speed}: {hum} of the sound is a steady note");
+        assert!(sway > 0.12, "{speed}: every ridge sounds the same, {sway}");
+        assert!(deep > 1.5, "{speed}: thin, {deep}");
+    }
+}

@@ -1,4 +1,4 @@
-use super::tone::{pulse, smooth, Decay, Ease, Glide, Hiss, Noise, Wander, Wave};
+use super::tone::{smooth, Decay, Ease, Filter, Glide, Hiss, Noise, Wander, Wave};
 use super::State;
 use crate::track::{Surface, KERB_PITCH};
 use std::f32::consts::TAU;
@@ -9,7 +9,9 @@ const DETUNE: [f32; 4] = [0.97, 1.03, 0.98, 1.025];
 const HOWL: f32 = 0.20;
 const SCRUB: f32 = 0.060;
 const CROWDING: f32 = 0.6;
-const KERB: f32 = 0.20;
+const KERB: f32 = 0.30;
+const RINGING: [(f32, f32, f32); 5] = [(64.0, 1.6, 2.6), (118.0, 1.8, 2.0), (215.0, 2.0, 1.15), (460.0, 1.8, 0.60), (1150.0, 1.4, 0.34)];
+const RATTLES: f32 = 0.30;
 const NEAR: f32 = 0.85;
 const FAR: f32 = 0.45;
 
@@ -22,6 +24,58 @@ fn add(total: &mut [f32; 2], more: [f32; 2]) {
     total[1] += more[1];
 }
 
+struct Ridges {
+    way: Wave,
+    last: f32,
+    at: f32,
+    push: Decay,
+    grit: Noise,
+    chance: Noise,
+    modes: [Filter; 5],
+    shares: [f32; 5],
+    bounce: Wander,
+    shake: Decay,
+    floor: Hiss,
+}
+
+impl Ridges {
+    fn new(rate: f32, seed: u32, index: usize) -> Ridges {
+        Ridges {
+            way: Wave::new(index as f32 * 0.37),
+            last: 0.0,
+            at: 0.25,
+            push: Decay::new(rate, 0.0008, 0.0034),
+            grit: Noise::new(seed),
+            chance: Noise::new(seed + 1),
+            modes: RINGING.map(|(hertz, sharpness, _)| Filter::new(rate, hertz * (1.0 + 0.05 * index as f32), sharpness)),
+            shares: [1.0; 5],
+            bounce: Wander::new(rate, seed + 2, 9.0),
+            shake: Decay::new(rate, 0.003, 0.045),
+            floor: Hiss::new(rate, seed + 3, 720.0, 1.2),
+        }
+    }
+
+    fn next(&mut self, rate: f32, speed: f32, on: f32) -> f32 {
+        let way = self.way.turn(speed / KERB_PITCH / rate);
+        if on > 0.0 && self.last < self.at && way >= self.at {
+            let hit = 0.75 + 0.45 * self.chance.next();
+            self.push.strike(hit);
+            self.shares = std::array::from_fn(|_| 1.0 + 0.7 * self.chance.next());
+            if self.chance.next() > 0.45 {
+                self.shake.strike(hit);
+            }
+        }
+        if way < self.last {
+            self.at = 0.30 + 0.24 * self.chance.next();
+        }
+        self.last = way;
+        let bounce = (1.0 + 0.55 * self.bounce.next()).clamp(0.25, 1.9);
+        let push = self.push.next() * on * bounce * (0.75 + 0.55 * self.grit.next());
+        let ringing: f32 = self.modes.iter_mut().zip(RINGING).zip(self.shares).map(|((mode, (_, _, loud)), share)| mode.run(push * share).band * loud).sum();
+        ringing + RATTLES * self.shake.next() * on * bounce * self.floor.next()
+    }
+}
+
 struct Rubber {
     howl: [Glide; 2],
     scrub: Glide,
@@ -32,11 +86,7 @@ struct Rubber {
     tone: Wave,
     rasp: Hiss,
     rub: Hiss,
-    ridge: Wave,
-    slap: Hiss,
-    thump: Hiss,
-    chance: Noise,
-    block: (f32, f32),
+    ridges: Ridges,
     note: f32,
 }
 
@@ -54,11 +104,7 @@ impl Rubber {
             tone: Wave::new(index as f32 * 0.23),
             rasp: Hiss::new(rate, seed + 2, note, 3.0),
             rub: Hiss::new(rate, seed + 3, 480.0, 0.8),
-            ridge: Wave::new(index as f32 * 0.37),
-            slap: Hiss::new(rate, seed + 4, 850.0, 0.7),
-            thump: Hiss::new(rate, seed + 5, 150.0, 0.7),
-            chance: Noise::new(seed + 6),
-            block: (0.0, 1.0),
+            ridges: Ridges::new(rate, seed + 4, index),
             note,
         }
     }
@@ -83,15 +129,9 @@ impl Rubber {
         let (sine, cosine) = (self.tone.turn(note / rate) * TAU).sin_cos();
         let voice = sine + 0.42 * 2.0 * sine * cosine + 0.20 * sine * (3.0 - 4.0 * sine * sine);
         let chatter = (1.0 + 0.45 * self.chatter.next()).clamp(0.0, 2.2);
-        let ridge = self.ridge.turn(speed / KERB_PITCH / rate);
-        if ridge < self.block.0 {
-            self.block.1 = 1.0 + 0.55 * self.chance.next();
-        }
-        self.block.0 = ridge;
-        let beat = pulse(ridge, 0.22) * self.block.1;
         let cry = howl * HOWL * chatter * (0.45 * voice + 0.95 * self.rasp.next());
         let rest = scrub * SCRUB * self.rub.next()
-            + kerb * KERB * ((beat - 0.33) * 0.42 + beat * (0.55 * self.thump.next() + 0.34 * self.slap.next()));
+            + KERB * self.ridges.next(rate, speed, kerb);
         (cry, rest)
     }
 }
