@@ -191,17 +191,23 @@ fn following_closely_gives_a_tow_on_the_straight() {
 #[test]
 fn rivals_drive_around_a_parked_player() {
     let track = Track::aurora();
-    let mut race = Race::new(&track, 8, Some(0), 70.0, 1, 4);
-    let mut hardest = 0.0f32;
-    for _ in 0..(40.0 / TICK) as usize {
-        race.step(&track, Controls::default());
-        hardest = hardest.max(race.bump);
-    }
-    let last = race.order()[7];
-    println!("hardest {hardest:.1}");
-    assert_eq!(last, 0);
-    assert!(hardest < 1.0, "{hardest}");
-    assert!(race.racers.iter().skip(1).all(|r| r.distance > 600.0));
+    std::thread::scope(|scope| {
+        for seed in 0..12 {
+            let track = &track;
+            scope.spawn(move || {
+                let mut race = Race::new(track, 8, Some(0), 70.0, 1, seed);
+                let mut hardest = 0.0f32;
+                for _ in 0..(40.0 / TICK) as usize {
+                    race.step(track, Controls::default());
+                    hardest = hardest.max(race.bump);
+                }
+                println!("{seed} hardest {hardest:.1}");
+                assert_eq!(race.order()[7], 0);
+                assert!(hardest < 1.0, "{seed} {hardest}");
+                assert!(race.racers.iter().skip(1).all(|r| r.distance > 600.0));
+            });
+        }
+    });
 }
 
 #[test]

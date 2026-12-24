@@ -827,15 +827,15 @@ impl Race {
         let (length, laps, two) = (self.ladder.length, self.laps, self.needs_two_compounds());
         let racer = &mut self.racers[player];
         if self.kind == Kind::Race && self.stops && self.weather.is_dry() {
-            if racer.stops > 0 {
-                racer.plan = onward(&self.law, racer, laps, two, length, self.toll);
-                return;
-            }
             let start = racer.used.first().copied().unwrap_or(racer.car.tyres.compound);
             let plans = (0..PLANS).map(|k| strategy(&self.law, laps, self.toll, self.seed.wrapping_add(k * 7919))).collect::<Vec<_>>();
             let plan = plans.iter().find(|(first, _)| *first == start).or(plans.iter().find(|(_, plan)| plan.iter().any(|(_, next)| *next != start)));
             let now = racer.lap(length);
             racer.plan = plan.map(|(_, plan)| plan.iter().skip(racer.stops as usize).map(|(lap, next)| ((*lap).max(now), *next)).filter(|(lap, _)| racer.stops == 0 || *lap < laps).collect()).unwrap_or_default();
+            let first = racer.used.first().copied();
+            if racer.stops > 0 && two && racer.used.iter().chain(racer.plan.iter().map(|(_, next)| next)).all(|used| Some(*used) == first) {
+                racer.plan = onward(&self.law, racer, laps, two, length, self.toll);
+            }
         }
     }
 
