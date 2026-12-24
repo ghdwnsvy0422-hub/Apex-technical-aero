@@ -92,7 +92,7 @@ impl Troupe {
         let across = FRAMES * SLOTS * 3;
         let rows = (moves.len() / (across * 4)) as u32;
         assert_eq!(rows as usize, people::count_of_rows());
-        let led = (crew::MOST * crew::EACH) as u32;
+        let led = (crew::MOST * crew::EACH).div_ceil(FRAMES) as u32;
         let palette = texture(device, across as u32, rows + led, 1, 1, 1, TextureFormat::Rgba16Float, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
         write_level(queue, &palette, 0, 0, across as u32, rows, 8, bytemuck::cast_slice(&moves));
         let [colour, relief] = sheets(device, queue, cast.stamp, skip)?;
@@ -138,12 +138,12 @@ impl Troupe {
     }
 
     fn lead(&self, queue: &Queue, works: &Works) {
-        let first = people::count_of_rows() as u32;
         for (k, (person, motion)) in works.people.iter().zip(&works.motions).enumerate() {
             let Some(rig) = &self.rigs[person.figure()] else { continue };
+            let at = Origin3d { x: (k % FRAMES * SLOTS * 3) as u32, y: (people::count_of_rows() + k / FRAMES) as u32, z: 0 };
             let cells: Vec<u16> = rig.pose(person, motion).palette.iter().flatten().map(|value| halved(*value)).collect();
             queue.write_texture(
-                TexelCopyTextureInfo { texture: &self.palette, mip_level: 0, origin: Origin3d { x: 0, y: first + k as u32, z: 0 }, aspect: TextureAspect::All },
+                TexelCopyTextureInfo { texture: &self.palette, mip_level: 0, origin: at, aspect: TextureAspect::All },
                 bytemuck::cast_slice(&cells),
                 TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(cells.len() as u32 * 2), rows_per_image: None },
                 Extent3d { width: cells.len() as u32 / 4, height: 1, depth_or_array_layers: 1 },

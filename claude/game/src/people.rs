@@ -310,7 +310,7 @@ impl Person {
 
     pub fn led(frame: Frame, who: &Who, number: usize) -> Person {
         let person = Person::new(frame, who, &Pose::crouching());
-        Person { act: [(count_of_rows() + number) as f32, 0.0, person.act[2], 0.0], ..person }
+        Person { act: [(count_of_rows() + number / FRAMES) as f32, (number % FRAMES) as f32 / FRAMES as f32, person.act[2], 0.0], ..person }
     }
 
     pub fn stance(&self) -> Mat4 {
