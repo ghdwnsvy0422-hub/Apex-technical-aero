@@ -186,13 +186,14 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
       let texel = textureSample(person_colour, clamped, in.uv, i32(in.layer));
       let packed = textureSample(person_relief, clamped, in.uv, i32(in.layer)).xy * 2.0 - 1.0;
       let hair = in.uv.x > 0.6672 && in.uv.y > 0.5005;
-      let head = in.uv.x > 0.6672 && !hair;
+      let below = crew && rest.y - abs(rest.z) * 0.16 < -0.215;
+      let head = in.uv.x > 0.6672 && !hair && !below;
       let bumps = vec3f(packed.x * in.tangent.w, packed.y, sqrt(max(1.0 - dot(packed, packed), 0.05)));
       s.normal = perturb(base, in.tangent.xyz, bumps, 1.0);
       s.coat_normal = base;
       var colour = texel.rgb;
       if (!hair && !head) {
-        var mask = texel.a;
+        var mask = texel.a * select(1.0, 0.0, in.uv.x > 0.6672);
         var folds = texel.r * 4.0;
         var dye = cloth.colour;
         if (crew) {
@@ -217,6 +218,10 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
             let covered = trunk * step(side, 0.17) * step(rest.y - side * 0.16, -0.215) * (1.0 - mask);
             folds = mix(folds, 1.0, covered);
             mask = max(mask, covered);
+            let yoke = trunk * smoothstep(-0.45, -0.38, rest.y);
+            folds = mix(folds, 1.0, yoke * 0.85);
+            s.normal = heading(mix(s.normal, base, yoke), base);
+            dye = mix(dye, vec3f(0.013, 0.014, 0.017), smoothstep(-0.725, -0.728, rest.y));
             dye = mix(dye, dark, collar);
             dye = mix(dye * (1.0 - opening * 0.55), vec3f(0.55), button * (1.0 - collar) * 0.4);
           }
@@ -229,13 +234,17 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
         }
         colour = mix(colour, dye * folds, mask);
         s.roughness = mix(0.72, 0.86, mask);
+        if (crew) {
+          let shoe = 1.0 - smoothstep(-1.495, -1.490, rest.y);
+          colour = mix(colour, vec3f(0.024, 0.025, 0.029) * clamp(dot(texel.rgb, vec3f(0.6, 1.2, 0.2)), 0.5, 1.4), shoe);
+        }
         if (crew && in.look.w % 4.0 > 2.5) {
           let bare = 1.0 - smoothstep(0.35, 0.65, mask);
-          let hand = bare * smoothstep(0.235, 0.24, abs(rest.z)) * step(-0.80, rest.y);
+          let hand = max(bare * smoothstep(0.235, 0.24, abs(rest.z)) * step(-0.80, rest.y), smoothstep(0.498, 0.502, abs(rest.z)));
           let foot = bare * step(rest.y, -0.80);
           let shade = clamp(dot(texel.rgb, vec3f(0.3, 0.6, 0.1)) * 2.2, 0.35, 1.3);
           let knuckle = smoothstep(0.35, 0.65, fract(rest.z * 38.0)) * smoothstep(0.35, 0.65, fract(rest.y * 38.0));
-          colour = mix(colour, mix(vec3f(0.026, 0.027, 0.031), vec3f(0.060, 0.062, 0.068), knuckle) * shade, hand);
+          colour = mix(colour, mix(vec3f(0.026, 0.027, 0.031), vec3f(0.060, 0.062, 0.068), knuckle) * max(shade, 0.7), hand);
           colour = mix(colour, vec3f(0.022, 0.023, 0.027) * shade, foot);
           s.roughness = mix(s.roughness, 0.62, max(hand, foot));
           let neck = bare * step(-0.36, rest.y) * (1.0 - smoothstep(0.200, 0.235, abs(rest.z)));
