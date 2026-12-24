@@ -4,6 +4,7 @@ use apex::race::{Kind, Phase};
 use apex::setup::{proven, Setup};
 use apex::sim::Controls;
 use apex::track::Track;
+use apex::tyres::Compound;
 
 fn driven(track: &str, setup: Setup, cars: usize, laps: u32) -> Game {
     seeded(track, setup, cars, laps, 5)
@@ -166,5 +167,53 @@ fn it_plans_again_when_the_tyre_is_changed_on_the_grid() {
         let race = game.race.as_ref().unwrap();
         let own = &race.racers[race.player.unwrap()];
         assert!(own.plan.iter().any(|(_, next)| *next != own.car.tyres.compound), "{:?} then {:?}", own.car.tyres.compound, own.plan);
+    }
+}
+
+fn until(game: &mut Game, seconds: f32, done: impl Fn(&apex::race::Racer) -> bool) -> bool {
+    for _ in 0..(seconds * 120.0) as usize {
+        game.advance(Controls::default(), 1.0 / 120.0);
+        let race = game.race.as_ref().unwrap();
+        if done(&race.racers[race.player.unwrap()]) {
+            return true;
+        }
+    }
+    false
+}
+
+fn off_and_on(game: &mut Game) {
+    game.set_aids(Aids::default());
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+}
+
+#[test]
+fn switching_it_on_at_the_box_leaves_the_pits_without_a_scratch() {
+    for track in ["spielberg", "melbourne", "monza"] {
+        let mut game = driven(track, Setup::default(), 2, 6);
+        assert!(until(&mut game, 60.0, |own| own.distance > 300.0));
+        game.race.as_mut().unwrap().call(Some(Compound::Medium));
+        assert!(until(&mut game, 200.0, |own| own.service.is_some_and(|left| left < 0.6)), "{track}");
+        off_and_on(&mut game);
+        assert!(until(&mut game, 60.0, |own| own.stops == 1 && own.service.is_none() && !own.served), "{track}");
+        until(&mut game, 6.0, |_| false);
+        let damage = game.car.damage;
+        assert!(damage.wing == 0 && damage.suspension == 0, "{track} {damage:?}");
+    }
+}
+
+#[test]
+fn switched_on_after_a_stop_for_the_same_tyre_it_still_keeps_the_rule() {
+    for (track, laps) in [("spielberg", 6), ("melbourne", 5)] {
+        let mut game = driven(track, Setup::default(), 2, laps);
+        let first = game.car.tyres.compound;
+        assert!(until(&mut game, 60.0, |own| own.distance > 300.0));
+        game.race.as_mut().unwrap().call(Some(first));
+        assert!(until(&mut game, 240.0, |own| own.stops == 1 && own.service.is_none() && !own.served), "{track}");
+        off_and_on(&mut game);
+        run(&mut game, 12.0);
+        let race = game.race.as_ref().unwrap();
+        let own = &race.racers[race.player.unwrap()];
+        assert!(own.finish.is_some() && own.used.iter().any(|used| *used != first), "{track} {:?}", own.used);
+        assert_eq!(own.conduct.penalty, 0.0, "{track}");
     }
 }

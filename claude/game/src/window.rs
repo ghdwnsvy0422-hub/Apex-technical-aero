@@ -25,12 +25,13 @@ use crate::pads::{Devices, Signal};
 use crate::pages::{hit, scene, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::forge::Forge;
-use crate::testing::Bench;
+use crate::testing::{lost, Bench};
 use crate::update::{self, Word};
 use crate::render::{Glass, Kit, Quality, Renderer, Scene};
 use crate::assist::Aids;
 use crate::rival::{Ladder, HARDEST};
 use crate::race::{ranked_laps, Kind, Phase};
+use crate::setup::Setup;
 use crate::shelf;
 use crate::sound::{score, Chime, Mix, Sound, Tune};
 use crate::shop::{catalogue, TestTill, Till};
@@ -215,6 +216,8 @@ struct App {
     failures: u32,
     care: Start,
     bench: Arc<Bench>,
+    ahead: Option<(String, Setup, f32)>,
+    working: Option<thread::JoinHandle<()>>,
     error: Option<String>,
 }
 
@@ -304,6 +307,8 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         failures: 0,
         care,
         bench,
+        ahead: None,
+        working: None,
         error: None,
     };
     app.collect();
@@ -545,6 +550,9 @@ impl App {
             self.sound.ring(Chime::Start);
             self.go_to(mode);
             self.show_cursor();
+            if !self.focused {
+                self.rest();
+            }
         }
         self.call_tune();
         if self.renderer.is_some() && self.is_tuning_up() {
@@ -561,6 +569,7 @@ impl App {
         }
         if self.menu.is_open() {
             self.show_choice();
+            self.work_ahead();
         } else if self.is_showing() {
             if let Some(opening) = self.opening.as_mut().filter(|opening| opening.tune().is_ready()) {
                 opening.advance(dt);
@@ -1082,6 +1091,21 @@ impl App {
                 eprintln!("{reason}");
                 self.menu.open(Page::Main);
             }
+        }
+    }
+
+    fn work_ahead(&mut self) {
+        let mode = self.menu.mode();
+        if !self.menu.is_open() || self.menu.is_paused() || mode.is_alone() || self.changed.elapsed().as_secs_f32() < CALM_SECONDS || self.working.as_ref().is_some_and(|work| !work.is_finished()) {
+            return;
+        }
+        let agreed = self.agreed(mode);
+        let wish = (agreed.circuit.clone(), *agreed.setup(), agreed.level);
+        if self.ahead.as_ref() != Some(&wish) {
+            self.ahead = Some(wish.clone());
+            self.working = Some(thread::spawn(move || {
+                lost(&wish.0, &wish.1, wish.2);
+            }));
         }
     }
 

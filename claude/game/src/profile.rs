@@ -24,6 +24,7 @@ const NEMESIS: u32 = 30;
 const USUAL_LAPS: f32 = 5.0;
 const LONGEST: f32 = 4.0;
 const ALIKE: f32 = 0.5;
+const AS_WET: f32 = 0.06;
 
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -43,6 +44,8 @@ pub struct Past {
     pub carried: bool,
     pub laps: u32,
     pub cars: usize,
+    #[serde(default)]
+    pub water: f32,
     pub measured: Option<Measured>,
 }
 
@@ -50,11 +53,11 @@ impl Past {
     pub fn of(game: &Game) -> Option<Past> {
         let race = game.race.as_ref()?;
         let own = &race.racers[race.player?];
-        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), measured: own.trace.fastest() })
+        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest() })
     }
 
     fn is_like(&self, other: &Past) -> bool {
-        self.carried == other.carried && self.laps == other.laps && self.cars == other.cars && (self.level - other.level).abs() < ALIKE
+        self.carried == other.carried && self.laps == other.laps && self.cars == other.cars && (self.level - other.level).abs() < ALIKE && (self.water - other.water).abs() < AS_WET
     }
 }
 

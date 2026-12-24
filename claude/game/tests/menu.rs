@@ -71,7 +71,7 @@ fn raced() -> Profile {
 }
 
 fn past(lap: f32, aero: usize) -> Past {
-    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }) }
+    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, water: 0.0, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }) }
 }
 
 fn sample_laps() -> [Vec<[f32; 2]>; 2] {

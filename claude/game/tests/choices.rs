@@ -196,6 +196,8 @@ fn the_result_tells_what_the_new_setup_did() {
     assert!(effect(&harder).unwrap()[0].contains("→"));
     let longer = Summary::of(&second, None, 0, false, Some(Past { laps: 50, ..now })).unwrap();
     assert!(!longer.alike && effect(&longer).unwrap()[1].contains("이번 레이스에서는"));
+    let wetter = Summary::of(&second, None, 0, false, Some(Past { water: 0.5, ..now })).unwrap();
+    assert!(!wetter.alike);
 }
 
 #[test]

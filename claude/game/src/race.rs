@@ -61,6 +61,7 @@ const SHORTEST_WITH_STOPS: u32 = 4;
 const FULL_RACE: u32 = 5;
 const USUAL_LEVEL: f32 = 50.0;
 const MATCH: f32 = 600.0;
+const TIRED: f32 = 0.85;
 const OUTLOOK: f32 = 240.0;
 const SAFE_GRIP: f32 = 0.68;
 const DANGER: f32 = 260.0;
@@ -701,8 +702,9 @@ impl Race {
         let (now, lap) = (self.green().max(0.0), self.ladder.lap(1.0));
         let ahead: Vec<f32> = (1..=left).map(|j| self.weather.water(now + (j as f32 * lap).min(OUTLOOK))).collect();
         let used = racer.car.tyres.used.iter().sum::<f32>() / 4.0;
-        let cost = |compound: Compound| {
-            let mut worn = if compound == racer.car.tyres.compound { used } else { 0.0 };
+        let current = racer.car.tyres.compound;
+        let cost = |compound: Compound, worn: f32| {
+            let mut worn = worn;
             let mut lap = |water: &f32| {
                 let grip = compound.hold(*water) * self.law.grip(compound, worn);
                 let taken = self.ladder.lap(grip) + (SAFE_GRIP - grip).max(0.0) * DANGER;
@@ -711,10 +713,12 @@ impl Race {
             };
             ahead.iter().map(&mut lap).sum::<f32>()
         };
-        let slick = if racer.car.tyres.compound.is_grooved() { self.dry(k) } else { racer.car.tyres.compound };
-        let best = [slick, Compound::Intermediate, Compound::Wet].into_iter().min_by(|a, b| cost(*a).total_cmp(&cost(*b)))?;
+        let tired = used > TIRED;
+        let slick = if current.is_grooved() || tired { self.dry(k) } else { current };
+        let fresh = |compound: Compound| cost(compound, if compound == current && !tired { used } else { 0.0 });
+        let best = [slick, Compound::Intermediate, Compound::Wet].into_iter().min_by(|a, b| fresh(*a).total_cmp(&fresh(*b)))?;
         let nerve = 0.75 + (self.seed.wrapping_mul(31).wrapping_add(k as u32 * 97) % 64) as f32 / 64.0 * 0.6;
-        (best != racer.car.tyres.compound && cost(racer.car.tyres.compound) - cost(best) > self.toll * nerve).then_some(best)
+        ((best != current || tired) && cost(current, used) - fresh(best) > self.toll * nerve).then_some(best)
     }
 
     fn dry(&self, k: usize) -> Compound {
@@ -791,7 +795,7 @@ impl Race {
         }
         (self.driven, self.usher, self.led) = (itself, None, false);
         racer.plan.clear();
-        racer.pitting = false;
+        racer.pitting &= racer.served || racer.service.is_some();
         racer.rival = itself.then(|| Rival::new(Arc::new(ladder(&racer.car.tune).pace(self.difficulty)), self.seed.wrapping_mul(977) + player as u32));
         if itself {
             self.plan_stops(player);
@@ -808,17 +812,22 @@ impl Race {
             return;
         }
         self.led = led;
-        self.racers[player].plan.clear();
-        self.racers[player].pitting = false;
+        let racer = &mut self.racers[player];
+        racer.plan.clear();
+        racer.pitting &= racer.served || racer.service.is_some();
         if led {
             self.plan_stops(player);
         }
     }
 
     fn plan_stops(&mut self, player: usize) {
-        let (length, laps) = (self.ladder.length, self.laps);
+        let (length, laps, two) = (self.ladder.length, self.laps, self.needs_two_compounds());
         let racer = &mut self.racers[player];
         if self.kind == Kind::Race && self.stops && self.weather.is_dry() {
+            if racer.stops > 0 {
+                racer.plan = onward(&self.law, racer, laps, two, length, self.toll);
+                return;
+            }
             let start = racer.used.first().copied().unwrap_or(racer.car.tyres.compound);
             let plans = (0..PLANS).map(|k| strategy(&self.law, laps, self.toll, self.seed.wrapping_add(k * 7919))).collect::<Vec<_>>();
             let plan = plans.iter().find(|(first, _)| *first == start).or(plans.iter().find(|(_, plan)| plan.iter().any(|(_, next)| *next != start)));
@@ -1147,7 +1156,7 @@ impl Race {
                     !lane.holds(other.s, other.d) || speed < 3.0 || !(-6.0..needed).contains(&gap)
                 });
                 let (stops, due) = (racer.stops, racer.plan.first().copied().filter(|(at, _)| racer.lap(length) + EARLIER >= *at).map(|(_, next)| next));
-                racer.attend(lane, clear, weathered[k].or(due), |racer| suited(&self.law, racer, self.laps, two, length, toll));
+                racer.attend(lane, clear, due.or(weathered[k]), |racer| suited(&self.law, racer, self.laps, two, length, toll));
                 if racer.stops > stops && self.weather.is_dry() && (racer.rival.is_some() || self.led && Some(k) == self.player) && due != Some(racer.car.tyres.compound) {
                     racer.plan = onward(&self.law, racer, self.laps, two, length, toll);
                 }

@@ -134,3 +134,13 @@ fn the_grid_is_set_by_the_same_test_drive_the_engineer_tells_of() {
         }
     });
 }
+
+#[test]
+fn a_loss_worked_out_once_is_remembered() {
+    let odd = Setup { aero: 2, gearbox: 0, ..Setup::default() };
+    let first = apex::testing::lost("spielberg", &odd, 71.0);
+    let clock = std::time::Instant::now();
+    assert_eq!(apex::testing::lost("spielberg", &odd, 71.0), first);
+    assert!(clock.elapsed().as_secs_f32() < 0.01, "{:?}", clock.elapsed());
+    assert!(apex::testing::lost("spielberg", &odd, 40.0) != first);
+}

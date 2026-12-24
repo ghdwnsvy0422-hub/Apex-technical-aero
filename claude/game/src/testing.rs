@@ -6,7 +6,7 @@ use crate::sim::{Car, TICK};
 use crate::track::Track;
 use crate::tyres::{Compound, Law, Tyres};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::thread;
 
 const LAPS: usize = 3;
@@ -14,6 +14,7 @@ const LONGEST: f32 = 200.0;
 const LAUNCH: f32 = 30.0;
 const SEED: u32 = 1;
 const DRIVERS: usize = 4;
+const REMEMBERED: usize = 64;
 const WORTH: f32 = 0.05;
 const USUAL_LAPS: u32 = 5;
 const MOST_LAPS: u32 = 80;
@@ -176,14 +177,32 @@ fn work(shared: &Shared) {
     }
 }
 
+type Loss = Arc<OnceLock<Option<f32>>>;
+
 pub fn lost(circuit: &str, setup: &Setup, level: f32) -> Option<f32> {
+    static KNOWN: Mutex<Vec<(String, Setup, f32, Loss)>> = Mutex::new(Vec::new());
     let right = proven(circuit)?;
     if *setup == right {
         return Some(0.0);
     }
+    let loss = {
+        let mut known = KNOWN.lock().unwrap_or_else(|broken| broken.into_inner());
+        let at = known.iter().position(|(place, tried, hard, _)| place == circuit && tried == setup && *hard == level).unwrap_or_else(|| {
+            if known.len() >= REMEMBERED {
+                known.remove(0);
+            }
+            known.push((circuit.into(), *setup, level, Default::default()));
+            known.len() - 1
+        });
+        known[at].3.clone()
+    };
+    *loss.get_or_init(|| worked_out(circuit, setup, &right, level))
+}
+
+fn worked_out(circuit: &str, setup: &Setup, right: &Setup, level: f32) -> Option<f32> {
     let ground = ground(circuit)?;
     let lap = |setup: &Setup| ground.drive(setup, level, 0.0).map(|told| told.lap);
-    Some((lap(setup)? - lap(&right)?).max(0.0))
+    Some((lap(setup)? - lap(right)?).max(0.0))
 }
 
 impl Default for Bench {

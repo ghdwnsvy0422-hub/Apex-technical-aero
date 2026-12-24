@@ -218,3 +218,44 @@ fn a_changing_sky_leaves_nobody_standing_on_the_wrong_tyres() {
     println!("{rescued:?}");
     assert!(rescued.iter().all(|(_, count)| *count <= 1), "{rescued:?}");
 }
+
+#[test]
+fn nobody_comes_in_again_and_again_while_the_track_dries() {
+    let track = Track::named("spielberg").unwrap();
+    std::thread::scope(|scope| {
+        for seed in [1, 2] {
+            let track = &track;
+            scope.spawn(move || {
+                let mut race = Race::new(track, 5, None, 70.0, 20, seed);
+                let seconds = race.ladder.lap(1.0) * 20.0;
+                race.expect(Weather::new(Sky::Changing, seconds, seed));
+                run(&mut race, track, |_| false);
+                for racer in &race.racers {
+                    let same = racer.used.windows(2).filter(|pair| pair[0] == pair[1]).count();
+                    assert!(same <= 1 && racer.stops <= 4, "{seed} {:?}", racer.used);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn worn_out_slicks_are_changed_once_the_rain_is_over() {
+    let track = Track::named("spielberg").unwrap();
+    let mut race = Race::new(&track, 2, None, 70.0, 40, 2);
+    race.expect(Weather::new(Sky::Changing, race.ladder.lap(1.0) * 40.0, 2));
+    let mut dead = [0; 2];
+    let mut laps = [0; 2];
+    while race.phase() != Phase::Over && race.clock < 4500.0 {
+        race.step(&track, Controls::default());
+        for (k, racer) in race.racers.iter().enumerate() {
+            let lap = racer.lap(track.length);
+            if lap > laps[k] {
+                laps[k] = lap;
+                dead[k] += (racer.car.tyres.wear() >= 0.99 && racer.finish.is_none()) as u32;
+            }
+        }
+    }
+    println!("dead {dead:?} used {:?}", race.racers.iter().map(|racer| racer.used.clone()).collect::<Vec<_>>());
+    assert!(dead.iter().all(|laps| *laps <= 3), "{dead:?}");
+}
