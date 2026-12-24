@@ -33,14 +33,18 @@ def main():
         base = {"whole": found.whole, **built}
         base_file.write_text(json.dumps(base, ensure_ascii=False, indent=1), encoding="utf-8")
     base = json.loads(base_file.read_text(encoding="utf-8"))
-    shas = {part["path"]: part["sha"] for part in base["parts"]}
-    closed = []
-    for part in built["parts"]:
-        if shas.get(part["path"]) == part["sha"]:
+    held = {part["path"]: part for part in base["parts"]}
+    closed, kept_back = [], []
+    for place, part in enumerate(built["parts"]):
+        old = held.get(part["path"])
+        if old and old["sha"] == part["sha"]:
             continue
         name = pack(part)
         if name:
             part["pack"] = name
+        elif old:
+            built["parts"][place] = old
+            kept_back.append(part["path"])
         else:
             closed.append(part["path"])
     kept = {part.get("pack") for part in built["parts"]}
@@ -53,6 +57,8 @@ def main():
     print(f"{built['number']}: {len(sent)}개, {sum((SHELF / part['pack']).stat().st_size for part in sent) / 1e6:.1f} MB")
     for part in sent:
         print(" ", part["path"], part["pack"])
+    if kept_back:
+        print("공개할 수 없어 다음에 통째로 줄 때 바뀌는 파일: " + ", ".join(kept_back))
     if closed:
         raise SystemExit("공개할 수 없어 통째로 받아야 하는 파일: " + ", ".join(closed))
 

@@ -318,8 +318,8 @@
   },
   {
    "path": "assets/livery/alpine_left.png",
-   "sha": "96c7d91ec042e6c25a9487fb89ad7cfd49ca04980af6ecbc37265f232f855d82",
-   "size": 277530
+   "sha": "f5bb82773f62c699e658409b59c11807b1d36dd07459787017b285115f728247",
+   "size": 277593
   },
   {
    "path": "assets/livery/alpine_left_ground.png",
@@ -328,8 +328,8 @@
   },
   {
    "path": "assets/livery/alpine_right.png",
-   "sha": "2338657d18f2f918292b9496655f95f3873fb8ec16c3451da1f21817fec25514",
-   "size": 232831
+   "sha": "af0bcbb28487118083f91b47a0d04c761b8bfe9520587abe463d13eeee082f34",
+   "size": 232826
   },
   {
    "path": "assets/livery/alpine_right_ground.png",
@@ -438,8 +438,8 @@
   },
   {
    "path": "assets/livery/mclaren_left.png",
-   "sha": "b9b4efa73bea466551fd35167565df806db55d4a12b76b5d1546751808c85679",
-   "size": 306411
+   "sha": "95b888a16a3cb8318ad21e0e952e1fffc77cb32bae51e24c14107f5a22854e7d",
+   "size": 306341
   },
   {
    "path": "assets/livery/mclaren_left_ground.png",
@@ -448,8 +448,8 @@
   },
   {
    "path": "assets/livery/mclaren_right.png",
-   "sha": "29d72f683859a75af2ad36bd7684ab556024fbf7fc967cbc52c992bcf509d854",
-   "size": 267045
+   "sha": "183ebf8d876f7c8ef2667e21fa32fcbb58cecbdd3d1d41d5a298434948825beb",
+   "size": 267183
   },
   {
    "path": "assets/livery/mclaren_right_ground.png",
@@ -458,8 +458,8 @@
   },
   {
    "path": "assets/livery/mercedes_left.png",
-   "sha": "eb69593b7e5f8e32926e4707b3b36918d73eb837d757afe04be8c8b0694e7f6f",
-   "size": 236797
+   "sha": "4e44ea6b7e7736433880bd37e63e2867878c40869c99d3f0b22854bb69441b48",
+   "size": 236850
   },
   {
    "path": "assets/livery/mercedes_left_ground.png",
@@ -468,8 +468,8 @@
   },
   {
    "path": "assets/livery/mercedes_right.png",
-   "sha": "64e30d3f1ae9c85de79e77f2fdffafd462e6b5a41dd995a1678427388120df5d",
-   "size": 209931
+   "sha": "9b69e0a5894c36a3646be0545d62cab7044899c12a0fc772d9dd2ea55eb248db",
+   "size": 210734
   },
   {
    "path": "assets/livery/mercedes_right_ground.png",
@@ -478,8 +478,8 @@
   },
   {
    "path": "assets/livery/racingbulls_left.png",
-   "sha": "42e7696b3bc5db0b64aa68dcf15deba8d3ba85ba8e9b6547426083e2ae99d669",
-   "size": 262046
+   "sha": "99827e5bb82bd0b34905796c689729bf4216ffd709cfb1f75c275d79398dc8b8",
+   "size": 261056
   },
   {
    "path": "assets/livery/racingbulls_left_ground.png",
@@ -488,8 +488,8 @@
   },
   {
    "path": "assets/livery/racingbulls_right.png",
-   "sha": "dd3d43a7e066b70a5e0d7198643835bb1eac52ea9e7896086fb2344e97a4c94e",
-   "size": 228837
+   "sha": "3175ef0ff71de99e35edf9e80159d26e5d3adea205259bd62e21f45216e0621e",
+   "size": 228719
   },
   {
    "path": "assets/livery/racingbulls_right_ground.png",
