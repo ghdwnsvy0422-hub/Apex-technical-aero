@@ -560,6 +560,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 menu.advance(0.0);
             }
+            menu.advance(0.0);
             let mut summary = Summary::of(&game, Some(12.0), 108, false, sampled(&game));
             if let Some(summary) = summary.as_mut().filter(|_| menu.page() == Some(Page::Result)) {
                 let bench = Bench::default();

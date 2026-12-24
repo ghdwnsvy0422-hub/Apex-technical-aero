@@ -73,7 +73,7 @@ impl Look {
     pub fn at(item: Option<Item>) -> Look {
         let near = |yaw, pitch, distance, height, along| Look { yaw, pitch, distance, height, along, swing: 7.0 };
         match item {
-            Some(Item::Aero | Item::Wing) => near(72.0, 14.0, 4.6, 1.20, 1.7),
+            Some(Item::Aero | Item::Wing) => near(50.0, 14.0, 2.9, 1.05, 2.0),
             Some(Item::Gearbox | Item::Ratio) => near(72.0, 6.0, 3.9, 0.80, 1.7),
             Some(Item::Suspension | Item::Balance) => near(132.0, 10.0, 4.6, 0.66, -1.6),
             Some(Item::Energy) => near(84.0, 13.0, 5.2, 0.95, 0.4),

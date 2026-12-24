@@ -1072,21 +1072,24 @@ impl View<'_> {
     fn prepare(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
         let u = grid.unit;
         self.garage(canvas, menu, grid, tint);
-        let (w, h) = (924.0, 440.0);
+        let (w, h, top) = (924.0, 168.0, 422.0);
         let x = grid.from_right(MARGIN + w);
-        self.card(canvas, grid.area(x, 422.0, w, h));
+        self.card(canvas, grid.area(x, top, w, h));
         let circuit = menu.circuit();
-        self.outline(canvas, circuit, grid.area(x + 40.0, 462.0, 420.0, h - 80.0), u, tint);
-        let inset = x + 510.0;
-        let size = canvas.fit(&circuit.name, Face::Title, 34.0 * u, 386.0 * u);
-        canvas.text(&circuit.name, grid.at(inset, 500.0), Face::Title, size, 0.0, hex(WHITE, 1.0));
-        canvas.text(&format!("{} · {:.2}km", circuit.place, circuit.length / 1000.0), grid.at(inset, 542.0), Face::Text, 23.0 * u, 0.0, hex(SOFT, 1.0));
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        self.outline(canvas, circuit, grid.area(x + 24.0, top + 20.0, 150.0, h - 40.0), u, tint);
+        let inset = x + 200.0;
+        let size = canvas.fit(&circuit.name, Face::Title, 32.0 * u, 340.0 * u);
+        canvas.text(&circuit.name, grid.at(inset, top + 78.0), Face::Title, size, 0.0, white);
+        canvas.text(&format!("{} · {:.2}km", circuit.place, circuit.length / 1000.0), grid.at(inset, top + 118.0), Face::Text, 23.0 * u, 0.0, soft);
         let left = menu.left().unwrap_or(0.0).max(0.0).ceil();
-        canvas.text("남은 시간", grid.at(inset, 640.0), Face::Text, 23.0 * u, 0.0, hex(SOFT, 1.0));
-        canvas.text(&format!("{left:.0}"), grid.at(inset - 4.0, 772.0), Face::Number, 140.0 * u, 0.0, if left <= 10.0 { hex(BAD, 1.0) } else { hex(WHITE, 1.0) });
-        canvas.text("상대", grid.at(x + w - 28.0, 640.0), Face::Text, 23.0 * u, 1.0, hex(SOFT, 1.0));
-        canvas.text(&format!("{:.0}", artificial(self.profile.level())), grid.at(x + w - 28.0, 700.0), Face::Number, 48.0 * u, 1.0, hex(WHITE, 1.0));
-        canvas.text(&format!("내 점수 {:.0}", self.profile.rating.value), grid.at(x + w - 28.0, 748.0), Face::Text, 23.0 * u, 1.0, hex(SOFT, 1.0));
+        let clock = x + 650.0;
+        canvas.text("남은 시간", grid.at(clock, top + 48.0), Face::Text, 23.0 * u, 0.5, soft);
+        canvas.text(&format!("{left:.0}"), grid.at(clock, top + 134.0), Face::Number, 92.0 * u, 0.5, if left <= 10.0 { hex(BAD, 1.0) } else { white });
+        let edge = x + w - 28.0;
+        canvas.text("상대", grid.at(edge, top + 48.0), Face::Text, 23.0 * u, 1.0, soft);
+        canvas.text(&format!("{:.0}", artificial(self.profile.level())), grid.at(edge, top + 100.0), Face::Number, 48.0 * u, 1.0, white);
+        canvas.text(&format!("내 점수 {:.0}", self.profile.rating.value), grid.at(edge, top + 138.0), Face::Text, 23.0 * u, 1.0, soft);
     }
 
     fn garage(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
