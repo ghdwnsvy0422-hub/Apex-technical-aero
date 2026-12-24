@@ -16,7 +16,7 @@ fn board(cars: usize) -> Board {
 }
 
 fn draw(hud: &mut Hud, size: Vec2, game: &Game, board: Option<&Board>, seconds: f32, radio: Option<&Message>) {
-    let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: Some(60.0), costs: None, note: None, radio, prompt: None, inside: false, slowing: 0.6, helping: false, brake_key: "S", board, seconds };
+    let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: Some(60.0), costs: None, note: None, radio, prompt: None, inside: false, televised: false, slowing: 0.6, helping: false, brake_key: "S", board, seconds };
     hud.build(size, &status);
 }
 
@@ -174,7 +174,7 @@ fn korean_words_on_the_hud_have_letters_and_fit_their_panels() {
         (board.over, board.waiting) = (k > 4, (k == 2).then_some(12.0));
         let prompt = Prompt { step: 1, steps: 13, text: "휠을 왼쪽으로 90도 돌린 채 기다리세요", held: 0.5 };
         let radio = Message { text: "타이어가 다 닳았습니다. 피트로 들어오세요".into(), age: 1.0 };
-        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: Some("한 번 더 누르면 이 레이스를 버리고 새로 시작합니다"), radio: Some(&radio), prompt: Some(&prompt), inside: false, slowing: 0.6, helping: false, brake_key: "S", board: Some(&board), seconds: k as f32 };
+        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: Some("한 번 더 누르면 이 레이스를 버리고 새로 시작합니다"), radio: Some(&radio), prompt: Some(&prompt), inside: false, televised: false, slowing: 0.6, helping: false, brake_key: "S", board: Some(&board), seconds: k as f32 };
         hud.build(Vec2::new(1280.0, 720.0), &status);
         hud.caption(&mut canvas);
         for caption in &hud.captions {
@@ -227,7 +227,7 @@ fn the_brake_call_names_the_key_and_says_when_the_game_brakes() {
     let game = Game::on(Track::aurora(), None);
     let said = |slowing: f32, helping: bool, wanted: &str| {
         let mut hud = hud();
-        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: false, slowing, helping, brake_key: "S", board: None, seconds: 1.0 };
+        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: false, televised: false, slowing, helping, brake_key: "S", board: None, seconds: 1.0 };
         hud.build(Vec2::new(1920.0, 1080.0), &status);
         says(&hud, wanted)
     };
@@ -271,13 +271,36 @@ fn from_the_seat_the_order_shows_the_cars_around_and_leaves_the_mirror_free() {
             row.player = k == own;
         }
         let mut hud = hud();
-        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: true, slowing: 0.0, helping: false, brake_key: "S", board: Some(&around), seconds: 1.0 };
+        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: true, televised: false, slowing: 0.0, helping: false, brake_key: "S", board: Some(&around), seconds: 1.0 };
         hud.build(Vec2::new(1920.0, 1080.0), &status);
         let shown: Vec<usize> = (0..20).filter(|k| hud.written.iter().any(|(_, text)| *text == codes[*k])).collect();
         let first = (own as i32 - 2).clamp(0, 15) as usize;
         assert_eq!(shown, (first..first + 5).collect::<Vec<_>>());
         for k in shown {
             assert!(top(&hud, &codes[k]) < 400.0);
+        }
+    }
+}
+
+#[test]
+fn the_broadcast_view_shows_a_plate_instead_of_the_drivers_instruments() {
+    let game = Game::on(Track::aurora(), None);
+    let around = board(20);
+    let code = around.rows.iter().find(|row| row.player).unwrap().code.clone();
+    for (televised, words) in [(false, ["가속", "부스트"]), (true, [code.as_str(), "KM/H"])] {
+        for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1080.0)] {
+            let mut hud = hud();
+            let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: false, televised, slowing: 0.6, helping: false, brake_key: "S", board: Some(&around), seconds: 1.0 };
+            hud.build(Vec2::new(w, h), &status);
+            for word in words {
+                assert!(hud.written.iter().any(|(_, text)| text == word), "{word}");
+            }
+            assert_eq!(hud.written.iter().any(|(_, text)| text == "제동"), !televised);
+            for (k, (area, text)) in hud.written.iter().enumerate() {
+                for (other, second) in &hud.written[..k] {
+                    assert!(!area.meets(other), "{w}x{h}: {text} over {second}");
+                }
+            }
         }
     }
 }

@@ -708,6 +708,7 @@ impl App {
                     radio: self.radio.message(),
                     prompt: prompt.as_ref(),
                     inside: game.view == View::Cockpit,
+                    televised: game.view == View::Trackside,
                     board: board.as_ref(),
                     slowing: game.slowing(),
                     helping: game.is_helping(),

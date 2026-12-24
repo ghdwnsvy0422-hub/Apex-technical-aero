@@ -168,6 +168,10 @@ pub struct Camera {
     pub fov: f32,
 }
 
+fn closer(fov: f32) -> f32 {
+    (0.466 / (fov * 0.5).tan()).clamp(1.0, 6.0)
+}
+
 #[derive(Clone, Copy)]
 pub struct CarView {
     pub ghost: bool,
@@ -1670,7 +1674,7 @@ impl Renderer {
             ao_group: [1, 0].map(|k| group(device, &self.ao_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
             puddle_group: [1, 0].map(|k| group(device, &self.puddle_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
             steady_group: [1, 0].map(|k| group(device, &self.steady_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&resolved)), (3, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
-            focus_group: [0, 1].map(|k| group(device, &self.focus_pipeline, &[(0, post.clone()), (2, view(&steady[k])), (4, view(&thin_depth))])),
+            focus_group: [0, 1].map(|k| group(device, &self.focus_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&steady[k])), (4, view(&thin_depth))])),
             adapt_group: [1, 0].map(|k| group(device, &self.adapt_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&bloom[BLOOM_LEVELS - 1])), (3, view(&level[k]))])),
             ao_blur_group: group(device, &self.ao_blur_pipeline, &[(2, view(&ao_raw)), (4, view(&thin_depth))]),
             motion_group: group(device, &self.motion_pipeline, &[(0, post.clone()), (2, view(&focused)), (3, view(&thin)), (4, view(&thin_depth))]),
@@ -1907,8 +1911,7 @@ impl Renderer {
         pass.set_bind_group(1, &self.object_group, &[0]);
     }
 
-    fn choose_near_trees(&mut self, matrix: &Mat4, eye: Vec3) {
-        let reach = self.quality.tree_distance;
+    fn choose_near_trees(&mut self, matrix: &Mat4, eye: Vec3, reach: f32) {
         let near = &mut self.near_trees;
         let mut picked: Vec<Vec<Plant>> = vec![Vec::new(); near.shapes.len()];
         for patch in near.patches.iter().filter(|p| eye.clamp(p.bounds.low, p.bounds.high).distance(eye) < reach && p.bounds.touches(matrix)) {
@@ -2004,7 +2007,7 @@ impl Renderer {
             sun_direction: self.sky.sun_direction.extend(self.time.disc),
             sun_colour: self.sky.sun_colour.extend(self.time.haze),
             irradiance: self.sky.irradiance,
-            viewport: Vec4::new(width as f32, height as f32, self.quality.tree_distance, scene.cars.first().map_or(0.0, |car| car.team as f32)),
+            viewport: Vec4::new(width as f32, height as f32, self.quality.tree_distance * closer(camera.fov), scene.cars.first().map_or(0.0, |car| car.team as f32)),
             options: Vec4::new(1.0, 1.0, scene.time, scene.start_lights),
             blob: Vec4::new(self.half_width, shade_count as f32, phase, self.grid_line),
             forward: forward.extend(lit),
@@ -2062,7 +2065,7 @@ impl Renderer {
         if let Some(wanted) = self.lacking(scene.cars) {
             self.workshop.ask(wanted);
         }
-        self.choose_near_trees(&view_proj, camera.eye);
+        self.choose_near_trees(&view_proj, camera.eye, self.quality.tree_distance * closer(camera.fov));
         self.troupe.gather(&self.queue, &self.quality, &view_proj, camera.eye, camera.fov, scene.works);
         let cars = if self.quality.bare { &[] } else { scene.cars };
         let draws = self.upload_objects(scene, cars);

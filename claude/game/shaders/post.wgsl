@@ -264,22 +264,20 @@ fn confusion(depth: f32) -> f32 {
   return min(post.focus.y * abs(distance - post.focus.x) / distance, 14.0) * f32(textureDimensions(first).y) / 1080.0;
 }
 
-fn shimmer(pixel: vec2i, uv: vec2f) -> vec2i {
-  if (!has(LENS) || post.grade.z <= 0.0) { return pixel; }
+fn shimmer(pixel: vec2i, uv: vec2f) -> vec2f {
+  if (!has(LENS) || post.grade.z <= 0.0) { return vec2f(0.0); }
   let depth = textureLoad(scene_depth, pixel, 0);
-  if (depth <= 0.0) { return pixel; }
-  let far = smoothstep(70.0, 260.0, 0.1 / depth) * post.grade.z;
+  if (depth <= 0.0) { return vec2f(0.0); }
+  let far = smoothstep(160.0, 520.0, 0.1 / depth) * post.grade.z;
   let t = post.grade.w;
   let rows = uv.y * 900.0;
-  let wave = sin(rows * 0.61 - t * 9.0 + sin(uv.x * 90.0 + t * 3.0) * 2.0) + sin(rows * 1.13 - t * 13.0 + uv.x * 140.0) * 0.6;
-  let size = vec2i(textureDimensions(scene_depth));
-  let moved = vec2f(wave * 0.5, wave) * far * f32(size.y) / 900.0;
-  return clamp(pixel + vec2i(round(moved)), vec2i(0), size - 1);
+  let wave = sin(rows * 0.16 - t * 9.0 + sin(uv.x * 40.0 + t * 3.0) * 2.0) + sin(rows * 0.29 - t * 13.0 + uv.x * 60.0) * 0.6;
+  return clamp(vec2f(wave * 0.5, wave) * far, vec2f(-1.0), vec2f(1.0)) * 0.55 / 900.0;
 }
 
 @fragment fn focus_fragment(in: Screen) -> @location(0) vec4f {
-  let pixel = shimmer(vec2i(in.clip.xy), in.uv);
-  let centre = textureLoad(first, pixel, 0).rgb;
+  let pixel = vec2i(in.clip.xy);
+  let centre = textureSampleLevel(first, smooth_sampler, in.uv + shimmer(pixel, in.uv), 0.0).rgb;
   if (!has(FOCUS) || post.focus.y <= 0.0) { return vec4f(centre, 1.0); }
   let limit = vec2i(textureDimensions(first)) - 1;
   let own_depth = textureLoad(scene_depth, pixel, 0);

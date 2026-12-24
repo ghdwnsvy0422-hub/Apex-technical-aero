@@ -1023,7 +1023,12 @@ fn neon(s: ptr<function, Surface>, uv: vec2f) {
     var show = wash;
     if (kind == 0u) { show = bars; }
     else if (kind == 1u) { show = ring * smoothstep(1.7, 0.6, far_out); }
-    else if (kind == 2u) { show = step(0.0, sin(spin * 9.0 + time * 0.7)) * smoothstep(0.25, 0.32, far_out) + step(far_out, 0.22); }
+    else if (kind == 2u) { 
+      let card = vec2f(fract(at.x * 1.5 + 0.5) - 0.5, at.y);
+      let suit = abs(card.x) * 2.6 + abs(card.y) * 0.95;
+      let lit = step(fract(floor(at.x * 1.5 + 0.5) * 0.37 + time * 0.25), 0.72);
+      show = (step(suit, 0.72) - step(suit, 0.60) + step(suit, 0.44)) * mix(0.35, 1.0, lit);
+    }
     else if (kind == 3u) { show = step(at.y * 0.5 + 0.5, 0.2 + 0.7 * noise(vec2f(floor(at.x * 7.0) * 3.1, time * 1.4))) * step(0.18, fract(at.x * 7.0)); }
     else if (kind == 4u) {
       let letter = vec2f(at.x * 2.6, at.y * 1.8);

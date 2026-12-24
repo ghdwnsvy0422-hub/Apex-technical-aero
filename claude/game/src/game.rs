@@ -39,6 +39,8 @@ const HOLDING: f32 = 0.6;
 const STANDING: f32 = 0.8;
 const HELPED: (f32, f32) = (0.12, 0.35);
 const LONGEST_FRAME: f32 = 0.1;
+const CLOSE_UP: f32 = 2.5;
+const BATTLE: f32 = 4.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
@@ -830,7 +832,7 @@ impl Game {
                 let shake = Vec3::new((self.time * 71.0).sin(), (self.time * 93.0).sin(), 0.0) * harsh * 0.006;
                 let aside = flat.cross(Vec3::Y) * -self.track.lane.map_or(0.0, |lane| lane.sign());
                 Camera {
-                    eye: origin - flat * (5.35 + speed * 0.006 + self.raised * 0.5) + aside * self.raised * 2.4 + Vec3::Y * (1.62 + self.raised * 1.9) - self.lag + shake,
+                    eye: origin - flat * (5.35 + speed * 0.006 + self.raised * 0.5) + aside * self.raised * 2.4 + Vec3::Y * (1.62 + self.raised * 0.95) - self.lag + shake,
                     target: origin + flat * (4.0 - self.raised * 3.6) + Vec3::Y * (0.28 + 0.34 * (speed / 45.0).min(1.0)),
                     up: Vec3::Y,
                     fov: ((50.0 + speed * 0.13) * wide).to_radians(),
@@ -859,9 +861,16 @@ impl Game {
                 self.post.set(Some((segment, settled, eye)));
                 let target = origin + Vec3::Y * 0.5;
                 let distance = eye.distance(target);
-                Camera { eye, target, up: Vec3::Y, fov: (2.0 * (4.2 / distance).atan()).clamp(0.09, 0.95) }
+                Camera { eye, target, up: Vec3::Y, fov: (2.0 * (self.framing() / distance).atan()).clamp(0.06, 0.95) }
             }
         }
+    }
+
+    fn framing(&self) -> f32 {
+        let Some(race) = &self.race else { return CLOSE_UP };
+        let here = self.shown.position;
+        let nearest = race.racers.iter().enumerate().filter(|(k, racer)| Some(*k) != race.player && !racer.retired).map(|(_, racer)| racer.car.position.distance(here)).fold(f32::MAX, f32::min);
+        mix(BATTLE, CLOSE_UP, ((nearest - 12.0) / 24.0).clamp(0.0, 1.0))
     }
 
     pub fn glass(&self) -> Glass {

@@ -145,6 +145,7 @@ pub struct Status<'a> {
     pub radio: Option<&'a Message>,
     pub prompt: Option<&'a Prompt>,
     pub inside: bool,
+    pub televised: bool,
     pub board: Option<&'a Board>,
     pub slowing: f32,
     pub helping: bool,
@@ -391,13 +392,17 @@ impl Hud {
         }
         self.step = gone.clamp(0.0, 0.1);
         self.timing(status);
-        if status.board.is_none_or(|board| board.lights <= 0.0 && self.dark >= DARK_SECONDS && !board.over && !board.done) {
+        if !status.televised && status.board.is_none_or(|board| board.lights <= 0.0 && self.dark >= DARK_SECONDS && !board.over && !board.done) {
             self.delta(status.timer);
         }
-        if !status.inside {
-            self.dash(status.car);
+        if status.televised {
+            self.plate(status);
+        } else {
+            if !status.inside {
+                self.dash(status.car);
+            }
+            self.brake(status.slowing, status.helping, status.brake_key);
         }
-        self.brake(status.slowing, status.helping, status.brake_key);
         self.map(status);
         if let Some(board) = status.board {
             self.standings(board, status.inside);
@@ -406,7 +411,9 @@ impl Hud {
             let below = self.pit_call(&board.pit, below);
             let below = self.flag(board.flag, board.allowed, below);
             self.verdict(board, below);
-            self.tyres(status.car, board.sign.as_ref());
+            if !status.televised {
+                self.tyres(status.car, board.sign.as_ref());
+            }
         }
         let u = self.unit;
         if let Some(fps) = status.fps {
@@ -864,6 +871,26 @@ impl Hud {
             self.text(part, x + 20.0 * u, top + 26.0 * u, 0, 24.0 * u, 0.0, WHITE);
             self.text(if level > 1 { "부서짐" } else { "휨" }, x + w - 14.0 * u, top + 26.0 * u, 0, 24.0 * u, 1.0, colour);
         }
+    }
+
+    fn plate(&mut self, status: &Status) {
+        let (u, car) = (self.unit, status.car);
+        let (w, h) = (430.0 * u, 64.0 * u);
+        let (x, y) = ((self.size.x - w) * 0.5, self.size.y - h - 44.0 * u);
+        let own = self.own();
+        self.slant(x, y, w, h, PANEL);
+        self.slant(x, y, 14.0 * u, h, own);
+        let base = y + 45.0 * u;
+        if let Some(row) = status.board.and_then(|board| board.rows.iter().find(|row| row.player)) {
+            self.text(&row.code, x + 34.0 * u, base, 1, 42.0 * u, 0.0, WHITE);
+        }
+        let tyre = Vec2::new(x + 172.0 * u, y + h * 0.5);
+        self.arc(tyre, 20.0 * u, 5.0 * u, 0.0, TAU, rubber(car.tyres.compound));
+        self.text(car.tyres.compound.letter(), tyre.x, tyre.y + 8.5 * u, 1, 24.0 * u, 0.5, WHITE);
+        self.text(&car.gear_name(), x + 232.0 * u, base, 2, 42.0 * u, 0.5, MUTED);
+        let (speed, unit) = self.speed(car);
+        self.text(&speed, x + w - 82.0 * u, base, 1, 46.0 * u, 1.0, WHITE);
+        self.text(unit, x + w - 18.0 * u, base, 0, 20.0 * u, 1.0, MUTED);
     }
 
     fn dash(&mut self, car: &Car) {

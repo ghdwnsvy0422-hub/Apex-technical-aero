@@ -19,7 +19,7 @@ struct TreeOut {
 const TREE_SPAN = array<f32, 8>(SPANS);
 
 const FAR_SHADE: f32 = 0.42;
-const FAR_SUNNY: f32 = 0.90;
+const FAR_SUNNY: f32 = 0.84;
 
 fn place_tree(index: u32, plant: PlantIn, toward: vec3f) -> TreeOut {
   let corner = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0))[index];
@@ -96,7 +96,7 @@ fn tree_alpha(in: TreeOut) -> vec4f {
   let around = normalize(in.right * bulge.x * 1.5 + vec3f(0.0, 1.0, 0.0) * bulge.y * 1.3 + forward * 0.35);
   let facet = normalize(in.right * packed.x + vec3f(0.0, 1.0, 0.0) * packed.y + forward * packed.z);
   let sunward = smoothstep(-0.55, 0.75, dot(around, frame.sun_direction.xyz) + (dot(facet, frame.sun_direction.xyz) - 0.45) * 0.9);
-  let s = leaf_surface(mix(vec3f(grey(texel.rgb)), texel.rgb, 0.90) * season(in.look) * 1.22 * mix(FAR_SHADE, FAR_SUNNY, sunward), n, open);
+  let s = leaf_surface(mix(vec3f(grey(texel.rgb)), texel.rgb, 0.70) * season(in.look) * 1.08 * mix(FAR_SHADE, FAR_SUNNY, sunward), n, open);
   let ahead = in.world + frame.sun_direction.xyz * TREE_SPAN[u32(in.look.x)] * 0.42;
   let colour = haze(shade_from(s, in.world, ahead, in.clip.xy), in.world);
   return vec4f(colour, alpha);
