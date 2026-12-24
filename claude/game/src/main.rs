@@ -9,6 +9,7 @@ use apex::game::{orbit, parade, Game, View};
 use apex::forge::Forge;
 use apex::hall::Look as Seat;
 use apex::testing::Bench;
+use apex::weather::{self, Weather};
 use apex::update::{self, Begin};
 use apex::gpu::Gpu;
 use apex::hud::Status;
@@ -88,6 +89,7 @@ struct Options {
     pad: bool,
     opening: Option<String>,
     film: Option<f32>,
+    rain: Vec<f32>,
 }
 
 fn defaults() -> Options {
@@ -136,11 +138,12 @@ fn defaults() -> Options {
         pad: false,
         opening: None,
         film: None,
+        rain: Vec::new(),
     }
 }
 
-const DRIVING: [&str; 12] =
-    ["--start", "--view", "--grid", "--autopilot", "--team", "--driver", "--tyre", "--time", "--track", "--cars", "--laps", "--level"];
+const DRIVING: [&str; 13] =
+    ["--start", "--view", "--grid", "--autopilot", "--team", "--driver", "--tyre", "--time", "--weather", "--track", "--cars", "--laps", "--level"];
 
 fn step(text: &str) -> Option<(Option<Controls>, f32)> {
     let (pedals, seconds) = text.split_once('@')?;
@@ -186,7 +189,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             }
             "--check-track" => options.check = Some(value.into()),
             "--without" => options.without = value.into(),
-            "--tyre" => match ["soft", "medium", "hard"].iter().position(|name| *name == value) {
+            "--tyre" => match ["soft", "medium", "hard", "intermediate", "wet"].iter().position(|name| *name == value) {
                 Some(tyre) => options.tyre = tyre,
                 None => eprintln!("unknown tyre {value}"),
             },
@@ -203,6 +206,9 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--wear" => options.wear = value.split(',').map(String::from).collect(),
             "--costs" => options.costs = value == "1",
             "--line" => options.line = true,
+            "--weather" if weather::Sky::named(value).is_none() => eprintln!("unknown weather {value}"),
+            "--weather" => {}
+            "--rain" => options.rain = value.split(',').filter_map(|v| v.parse().ok()).collect(),
             "--age" => options.age = value.parse().ok(),
             "--struck" => options.struck = value.parse().ok(),
             "--menu" => options.menu = Some(value.into()),
@@ -218,6 +224,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--driver" => options.asked.driver = Some(options.driver),
             "--tyre" => options.asked.tyre = Some(options.tyre),
             "--time" => options.asked.time = Some(options.time.clone()),
+            "--weather" => options.asked.weather = weather::Sky::named(value),
             "--cars" => options.asked.cars = options.cars,
             "--laps" => options.asked.laps = Some(options.laps),
             "--level" => options.asked.level = options.level,
@@ -411,6 +418,7 @@ fn reel(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 start_lights: 0.0,
                 own: false,
                 mirrors: false,
+                wet: game.wet(),
                 refresh_reflections: true,
                 glass: still.glass,
                 look: still.look,
@@ -434,7 +442,7 @@ fn reel(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
 
 fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Instant) -> Result<(), String> {
     let path = options.shot.as_deref().ok_or("a shot needs --shot=path")?;
-    let time = Time::named(&options.time)?;
+    let time = Time::named(Time::under(&options.time, options.rain.is_empty()))?;
     if *renderer.time() != time {
         renderer.set_sky(&time, Sky::load(&time, track.street)?);
     }
@@ -447,6 +455,9 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     if let Some(cars) = options.cars.filter(|cars| *cars > 1) {
         game.team = options.teams.first().copied().unwrap_or(0);
         game.line_up(cars.min(22), options.level.unwrap_or(60.0), options.laps, 1);
+    }
+    if let [rain, water, ..] = options.rain[..] {
+        game.endure(Weather::steady(rain, water));
     }
     if let Some([wing, broken]) = options.pose.as_deref() {
         game.alter(|car| (car.wing, car.damage) = (*wing, Damage { wing: broken.abs() as u8, corner: broken.signum(), ..Damage::default() }));
@@ -541,6 +552,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 start_lights: game.race.as_ref().map_or(if moving { 0.0 } else { 5.0 }, |race| race.lights()),
                 own: game.view == View::Cockpit && !staged && options.orbit.is_none(),
                 mirrors: options.orbit.is_none() && !staged && matches!(game.view, View::Cockpit | View::Overhead),
+                wet: if staged && !shown.as_ref().is_some_and(|shown| shown.menu.page().is_some_and(|page| !page.is_indoors())) { Default::default() } else { game.wet() },
                 refresh_reflections: pass == 0 && game.time == started,
                 glass: if staged || options.orbit.is_some() { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
                 look: Look::default(),

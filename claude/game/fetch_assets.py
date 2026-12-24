@@ -37,6 +37,7 @@ SKIES = {
     "sky.hdr": "kloofendal_48d_partly_cloudy_puresky",
     "sky_sunset.hdr": "qwantani_sunset_puresky",
     "sky_night.hdr": "qwantani_moon_noon_puresky",
+    "sky_cloudy.hdr": "overcast_soil_puresky",
 }
 TREES = ["fir_tree_01", "jacaranda_tree", "tree_small_02", "island_tree_01", "searsia_burchellii", "searsia_lucida"]
 FONT_CSS = "https://fonts.googleapis.com/css2?family="

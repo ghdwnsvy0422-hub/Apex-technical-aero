@@ -18,13 +18,15 @@ use crate::report::{Loss, Tip};
 use crate::rival::Forecast;
 use crate::setup::{Change, Step};
 use crate::teams::Season;
+use crate::weather::Sky;
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
 const WHITE: u32 = 0xf4f6f8;
 const SOFT: u32 = 0xa9b1bb;
 const NIGHT: u32 = 0x050505;
-const TYRES: [(&str, u32); 3] = [("소프트", 0xe8262a), ("미디엄", 0xf2c81e), ("하드", 0xeef0f2)];
+const SKIES: [&str; 4] = ["맑음", "비", "변덕", "예보대로"];
+const TYRES: [(&str, u32); 5] = [("소프트", 0xe8262a), ("미디엄", 0xf2c81e), ("하드", 0xeef0f2), ("인터미디어트", 0x35b34a), ("웨트", 0x2f7bff)];
 const TIMES: [(&str, &str); 3] = [("day", "낮"), ("sunset", "노을"), ("night", "밤")];
 const QUALITIES: [(&str, &str); 4] = [("low", "낮음"), ("medium", "보통"), ("high", "높음"), ("ultra", "최고")];
 
@@ -229,6 +231,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Cars => "참가 차량",
         Item::Laps => "바퀴 수",
         Item::Time => "시간대",
+        Item::Weather => "날씨",
         Item::Go if page == Page::Season => "다음 그랑프리 출발",
         Item::Go if page == Page::Founding => "시즌 시작",
         Item::Season if page == Page::Result => "시즌 순위",
@@ -325,6 +328,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Cars => "내 차까지 더한 수입니다. 예선이 없으면 맨 뒤에서 출발합니다.",
         Item::Laps => "이 서킷의 실제 레이스 거리까지 고를 수 있습니다.",
         Item::Time => "하늘과 조명이 바뀝니다.",
+        Item::Weather => "변덕은 도중에 바뀌고, 예보대로는 그 서킷에 비가 올 확률을 따릅니다.",
         Item::Go if page == Page::Founding => "실제 일정 순서로 달리며 점수를 모읍니다.",
         Item::Season if page == Page::Result => "점수를 보고 다음 그랑프리로 갑니다.",
         Item::Season => "그랑프리를 차례로 달려 챔피언을 가립니다.",
@@ -412,8 +416,9 @@ fn row(item: Item, page: Page) -> (f32, f32) {
     match page {
         Page::Main => (58.0, 35.0),
         Page::Pause | Page::Result => (84.0, 40.0),
-        Page::Race if item == Item::Go => (70.0, 32.0),
-        Page::Settings | Page::Race => (52.0, 27.0),
+        Page::Race if item == Item::Go => (62.0, 31.0),
+        Page::Race => (49.0, 26.0),
+        Page::Settings => (52.0, 27.0),
         Page::Keys => (56.0, 27.0),
         _ if matches!(item, Item::Go | Item::Ready) => (78.0, 34.0),
         _ => (66.0, 30.0),
@@ -425,8 +430,8 @@ fn first_row(page: Page) -> f32 {
         Page::Main => 384.0,
         Page::Pause | Page::Result => 300.0,
         Page::Records => 850.0,
-        Page::Settings => 164.0,
-        Page::Aids | Page::Race => 176.0,
+        Page::Settings | Page::Race => 164.0,
+        Page::Aids => 176.0,
         _ => 190.0,
     }
 }
@@ -825,6 +830,7 @@ impl View<'_> {
             Item::Rounds => plain(&format!("{}경기", chosen.rounds)),
             Item::Distance => plain(&format!("{}%", chosen.distance)),
             Item::Time => plain(named(&TIMES, &chosen.time)),
+            Item::Weather => plain(SKIES[Sky::ALL.iter().position(|sky| *sky == chosen.weather).unwrap_or(0)]),
             Item::Quality => plain(named(&QUALITIES, &chosen.quality)),
             Item::Detail => plain(SWITCH[chosen.detail as usize]),
             Item::Force => plain(&if chosen.force == 0 { "끔".into() } else { format!("{}%", chosen.force) }),

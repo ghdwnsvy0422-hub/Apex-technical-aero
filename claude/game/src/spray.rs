@@ -7,6 +7,12 @@ use glam::Vec3;
 const RATE: f32 = 70.0;
 const MOST: usize = 3600;
 const SMOKING: f32 = 7.0;
+const DROPS: usize = 1400;
+const CLOUD: Vec3 = Vec3::new(22.0, 12.0, 22.0);
+const FALLING: Vec3 = Vec3::new(1.2, -9.0, 0.6);
+const MIST_RATE: f32 = 26.0;
+const MIST_REACH: f32 = 130.0;
+const MISTY: usize = 1500;
 
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -17,6 +23,28 @@ pub enum Kind {
     Stone,
     Turf,
     Flame,
+    Mist,
+    Rain,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Wet {
+    pub water: f32,
+    pub rain: f32,
+    pub motion: Vec3,
+}
+
+pub fn rainfall(eye: Vec3, wet: &Wet, time: f32) -> Vec<Particle> {
+    let count = (wet.rain * DROPS as f32) as usize;
+    let slip = FALLING - wet.motion;
+    let hash = |k: usize, salt: f32| ((k as f32 * 12.989 + salt).sin() * 43_758.547).rem_euclid(1.0);
+    (0..count)
+        .map(|k| {
+            let home = Vec3::new(hash(k, 0.7), hash(k, 3.1), hash(k, 5.9)) * CLOUD;
+            let away = (home + FALLING * time - eye).rem_euclid(CLOUD) - CLOUD * 0.5;
+            Particle { pos: (eye + away).into(), size: 1.0, velocity: slip.into(), age: 0.0, life: 1.0, alpha: wet.rain, seed: hash(k, 9.3), kind: Kind::Rain as u32 as f32 }
+        })
+        .collect()
 }
 
 pub fn thrown(surface: Surface, sliding: f32, speed: f32) -> Vec<(Kind, f32)> {
@@ -37,12 +65,13 @@ pub fn scrape(compression: f32, speed: f32) -> f32 {
 pub struct Spray {
     random: Random,
     due: f32,
+    damp: f32,
     gear: usize,
 }
 
 impl Default for Spray {
     fn default() -> Spray {
-        Spray { random: Random::new(77), due: 0.0, gear: 0 }
+        Spray { random: Random::new(77), due: 0.0, damp: 0.0, gear: 0 }
     }
 }
 
@@ -114,6 +143,39 @@ impl Spray {
             }
         }
         self.gear = car.gear;
+    }
+
+    pub fn mist<'a>(&mut self, cars: impl Iterator<Item = &'a Car>, eye: Vec3, water: f32, particles: &mut Vec<Particle>, dt: f32) {
+        if water < 0.04 {
+            return;
+        }
+        self.damp += dt * MIST_RATE;
+        let bursts = self.damp.floor();
+        self.damp -= bursts;
+        let strength = (water * 2.2).min(1.0);
+        for car in cars.filter(|car| car.position.distance(eye) < MIST_REACH) {
+            let speed = car.velocity.length();
+            let quick = ((speed - 9.0) / 50.0).clamp(0.0, 1.0);
+            for wheel in car.wheels.iter().skip(2).filter(|wheel| wheel.grounded && quick > 0.0) {
+                for _ in 0..bursts as usize {
+                    if particles.len() >= MISTY {
+                        return;
+                    }
+                    let scatter = self.scatter(0.0);
+                    let side = car.rotation * Vec3::X * scatter.x * 0.25;
+                    particles.push(Particle {
+                        pos: (wheel.contact + Vec3::Y * (0.18 + 0.25 * scatter.y) - car.forward() * 0.35 + side - car.velocity * dt * self.random.next()).into(),
+                        size: self.random.range(0.22, 0.42),
+                        velocity: (car.velocity * self.random.range(0.42, 0.72) + Vec3::new(scatter.x * 1.6, 1.2 + scatter.y * (1.5 + speed * 0.045), scatter.z * 1.6)).into(),
+                        age: 0.0,
+                        life: self.random.range(0.7, 1.7),
+                        alpha: strength * quick * 0.20,
+                        seed: self.random.next(),
+                        kind: Kind::Mist as u32 as f32,
+                    });
+                }
+            }
+        }
     }
 
     fn throw(&mut self, car: &Car, contact: Vec3, kind: Kind, strength: f32) -> Particle {

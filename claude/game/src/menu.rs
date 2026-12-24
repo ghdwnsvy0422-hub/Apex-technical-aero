@@ -5,13 +5,15 @@ use crate::championship::{Championship, Terms, LENGTHS, SHARES};
 use crate::cockpit::FIELD;
 use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{CIRCUIT, LESSONS};
-use crate::light::times;
+use crate::light::hours;
 use crate::rival::{Course as Road, Forecast, HARDEST};
 use crate::setup::{advise, changes, choices, fit, outlook, proven, step, Advice, Kit, Setup};
 use crate::testing::Bench;
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
 use crate::track::Track;
+use crate::tyres::Compound;
+use crate::weather::Sky;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,7 +24,7 @@ use winit::keyboard::KeyCode;
 pub const FILE: &str = "settings.json";
 pub const QUALITIES: [&str; 4] = ["low", "medium", "high", "ultra"];
 pub const TEAMS: usize = 11;
-pub const TYRES: usize = 3;
+pub const TYRES: usize = Compound::EVERY.len();
 pub const CARS: (usize, usize) = (2, 22);
 pub const SCALES: [u32; 7] = [0, 50, 60, 70, 80, 90, 100];
 const STEP: f32 = 5.0;
@@ -114,6 +116,7 @@ pub struct Settings {
     pub rounds: u32,
     pub distance: u32,
     pub time: String,
+    pub weather: Sky,
     pub quality: String,
     pub fitted: bool,
     pub qualifying: bool,
@@ -155,6 +158,7 @@ impl Default for Settings {
             rounds: LENGTHS[1],
             distance: SHARES[0],
             time: "day".into(),
+            weather: Sky::Dry,
             quality: "high".into(),
             fitted: false,
             qualifying: true,
@@ -230,7 +234,7 @@ impl Settings {
         self.tyre = if self.tyre < TYRES { self.tyre } else { usual.tyre };
         self.cars = self.cars.clamp(CARS.0, CARS.1);
         self.laps = self.laps.clamp(1, self.circuit().laps);
-        self.time = if times().iter().any(|t| t.name == self.time) { self.time } else { usual.time };
+        self.time = if hours().iter().any(|t| t.name == self.time) { self.time } else { usual.time };
         self.quality = if QUALITIES.contains(&self.quality.as_str()) { self.quality } else { usual.quality };
         for part in [&mut self.volume, &mut self.engine, &mut self.others, &mut self.effects, &mut self.crowd, &mut self.music] {
             *part = (*part).min(LOUDEST);
@@ -375,10 +379,10 @@ impl Page {
             Page::Confirm => &[Item::Back, Item::Pay],
             Page::Credits => &[Item::Pack, Item::Order, Item::Back],
             Page::Race => &[
-                Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Level, Item::Cars, Item::Laps, Item::Time, Item::Qualifying,
+                Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Level, Item::Cars, Item::Laps, Item::Time, Item::Weather, Item::Qualifying,
                 Item::Garage, Item::Auto, Item::Go, Item::Back,
             ],
-            Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Garage, Item::Auto, Item::Go, Item::Back],
+            Page::Free => &[Item::Circuit, Item::Team, Item::Driver, Item::Tyre, Item::Time, Item::Weather, Item::Garage, Item::Auto, Item::Go, Item::Back],
             Page::Settings => &[Item::Full, Item::Quality, Item::Scale, Item::Field, Item::Units, Item::Frames, Item::Detail, Item::Shake, Item::Blur, Item::Opening, Item::Sound, Item::Aids, Item::Keys, Item::Back],
             Page::Keys => &KEY_ROWS,
             Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Auto, Item::Settings, Item::Leave],
@@ -408,6 +412,7 @@ pub enum Item {
     Cars,
     Laps,
     Time,
+    Weather,
     Go,
     Back,
     Quality,
@@ -509,13 +514,13 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Auto | Opening | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Auto | Opening | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
         )
     }
 
     fn is_option(self) -> bool {
         use Item::*;
-        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Qualifying | Kind | Goods | Pack | Rounds | Distance)
+        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Qualifying | Kind | Goods | Pack | Rounds | Distance)
     }
 }
 
@@ -1046,9 +1051,13 @@ impl Menu {
             Item::Cars => chosen.cars = stepped(chosen.cars, by, CARS),
             Item::Laps => chosen.laps = stepped(chosen.laps as usize, by, (1, longest as usize)) as u32,
             Item::Time => {
-                let all = times();
+                let all = hours();
                 let at = all.iter().position(|t| t.name == chosen.time).unwrap_or(0);
                 chosen.time = all[turned(at, all.len(), by)].name.clone();
+            }
+            Item::Weather => {
+                let at = Sky::ALL.iter().position(|sky| *sky == chosen.weather).unwrap_or(0);
+                chosen.weather = Sky::ALL[turned(at, Sky::ALL.len(), by)];
             }
             Item::Quality => {
                 let at = QUALITIES.iter().position(|q| *q == chosen.quality).unwrap_or(0);
@@ -1117,6 +1126,7 @@ pub struct Asked {
     pub driver: Option<usize>,
     pub tyre: Option<usize>,
     pub time: Option<String>,
+    pub weather: Option<Sky>,
     pub cars: Option<usize>,
     pub laps: Option<u32>,
     pub level: Option<f32>,
@@ -1130,6 +1140,7 @@ impl Asked {
             driver: self.driver.unwrap_or(base.driver).min(1),
             tyre: self.tyre.unwrap_or(base.tyre).min(TYRES - 1),
             time: self.time.clone().unwrap_or(base.time),
+            weather: self.weather.unwrap_or(base.weather),
             cars: self.cars.unwrap_or(base.cars).clamp(CARS.0, CARS.1),
             laps: self.laps.unwrap_or(base.laps),
             level: self.level.unwrap_or(base.level).clamp(0.0, HARDEST),

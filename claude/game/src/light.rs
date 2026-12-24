@@ -25,10 +25,16 @@ pub struct Time {
     pub saturation: f32,
     #[serde(default)]
     pub glow: Option<[f32; 3]>,
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 pub fn times() -> Vec<Time> {
     serde_json::from_str(include_str!("../data/times.json")).expect("data/times.json")
+}
+
+pub fn hours() -> Vec<Time> {
+    times().into_iter().filter(|time| !time.hidden).collect()
 }
 
 impl Time {
@@ -38,8 +44,12 @@ impl Time {
         all.into_iter().find(|t| t.name == name).ok_or_else(|| format!("unknown time {name}; choose one of {known}"))
     }
 
+    pub fn under(name: &str, dry: bool) -> &str {
+        if dry || name == "night" { name } else { "cloudy" }
+    }
+
     pub fn next(&self) -> Time {
-        let all = times();
+        let all = hours();
         let at = all.iter().position(|t| t.name == self.name).unwrap_or(0);
         all[(at + 1) % all.len()].clone()
     }

@@ -10,6 +10,7 @@ use crate::light::{jitter, Effects, LampGrid, Time};
 use crate::livery::{dressed, Paintwork, HEADER};
 use crate::probe::{Probe, STAGES};
 use crate::shop::Dress;
+use crate::spray::{rainfall, Wet};
 use crate::hall;
 use crate::hud::{Hud, HudVertex, PANEL_SIZE};
 use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
@@ -115,6 +116,7 @@ struct FrameData {
     hall: Vec4,
     runoff: Vec4,
     grid: Vec4,
+    weather: Vec4,
 }
 
 #[repr(C)]
@@ -195,6 +197,7 @@ pub struct Scene<'a> {
     pub glass: Glass,
     pub look: Look,
     pub fresh: bool,
+    pub wet: Wet,
 }
 
 struct Draw {
@@ -254,6 +257,7 @@ struct Targets {
     bloom: Vec<TextureView>,
     main_group: BindGroup,
     ao_group: [BindGroup; 2],
+    puddle_group: [BindGroup; 2],
     steady_group: [BindGroup; 2],
     focus_group: [BindGroup; 2],
     adapt_group: [BindGroup; 2],
@@ -339,6 +343,7 @@ pub struct Renderer {
     pub probing: bool,
     probe: Option<Probe>,
     ao_pipeline: RenderPipeline,
+    puddle_pipeline: RenderPipeline,
     ao_blur_pipeline: RenderPipeline,
     motion_pipeline: RenderPipeline,
     steady_pipeline: RenderPipeline,
@@ -1429,6 +1434,21 @@ impl Renderer {
             lens: 1.0,
             probing: false,
             probe: Probe::new(&device, &queue),
+            puddle_pipeline: forge.pipeline(Recipe {
+                layout: None,
+                module: &post_module,
+                vertex: "screen_vertex",
+                fragment: Some("puddle_fragment"),
+                buffers: &[],
+                target: Some(HDR),
+                blend: Some(BlendState {
+                    color: BlendComponent { src_factor: BlendFactor::OneMinusDstAlpha, dst_factor: BlendFactor::DstAlpha, operation: BlendOperation::Add },
+                    alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+                }),
+                depth: None,
+                samples: 1,
+                ..base()
+            }),
             ao_pipeline: post("occlusion_fragment", ao_format),
             ao_blur_pipeline: post("occlusion_blur_fragment", ao_format),
             motion_pipeline: post("motion_fragment", HDR),
@@ -1630,6 +1650,7 @@ impl Renderer {
             colour: make(w, h, 4, HDR),
             depth: make(w, h, 4, DEPTH),
             ao_group: [1, 0].map(|k| group(device, &self.ao_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
+            puddle_group: [1, 0].map(|k| group(device, &self.puddle_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
             steady_group: [1, 0].map(|k| group(device, &self.steady_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&resolved)), (3, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
             focus_group: [0, 1].map(|k| group(device, &self.focus_pipeline, &[(0, post.clone()), (2, view(&steady[k])), (4, view(&thin_depth))])),
             adapt_group: [1, 0].map(|k| group(device, &self.adapt_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&bloom[BLOOM_LEVELS - 1])), (3, view(&level[k]))])),
@@ -1966,6 +1987,7 @@ impl Renderer {
             hall: self.hall,
             runoff: self.runoff,
             grid: self.grid_paint,
+            weather: Vec4::new(scene.wet.water, scene.wet.rain, 0.0, 0.0),
         };
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&data));
         for (buffer, matrix) in self.cascade_buffers.iter().zip(cascades) {
@@ -1982,8 +2004,12 @@ impl Renderer {
             cut: Vec4::new(scene.look.flash, scene.look.split, scene.look.dark, scene.look.grey * if self.time.lamps > 0.0 { NIGHT_GRADE } else { 1.0 }),
         };
         self.queue.write_buffer(&self.post_buffer, 0, bytemuck::bytes_of(&post));
-        let particles = &scene.particles[..scene.particles.len().min(MAX_PARTICLES as usize)];
-        self.queue.write_buffer(&self.particle_buffer, 0, bytemuck::cast_slice(particles));
+        let mut particles = scene.particles.to_vec();
+        if scene.wet.rain > 0.02 {
+            particles.extend(rainfall(camera.eye, &scene.wet, scene.time));
+        }
+        particles.truncate(MAX_PARTICLES as usize);
+        self.queue.write_buffer(&self.particle_buffer, 0, bytemuck::cast_slice(&particles));
         self.upload_skids(scene.skids);
         if let Some(own) = scene.cars.first() {
             let seat = own.team * 2 + own.driver;
@@ -2035,6 +2061,9 @@ impl Renderer {
         mark(&mut encoder);
         self.scene_passes(&mut encoder, &view_proj, &draws, camera.eye, particles.len() as u32);
         mark(&mut encoder);
+        if scene.wet.water > 0.05 && !self.quality.bare {
+            self.puddle_pass(&mut encoder);
+        }
         self.post_passes(&mut encoder, output, hud_count as u32);
         mark(&mut encoder);
         if let Some(probe) = &mut gauge {
@@ -2255,6 +2284,22 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.particle_buffer.slice(..));
             pass.draw(0..6, 0..particles);
         }
+    }
+
+    fn puddle_pass(&self, encoder: &mut CommandEncoder) {
+        let targets = self.targets.as_ref().unwrap();
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &targets.resolved,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.puddle_pipeline);
+        pass.set_bind_group(0, &targets.puddle_group[self.frames % 2], &[]);
+        pass.draw(0..3, 0..1);
     }
 
     fn post_passes(&self, encoder: &mut CommandEncoder, output: &TextureView, hud_vertices: u32) {

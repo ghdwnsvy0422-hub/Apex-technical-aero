@@ -121,7 +121,7 @@ pub fn clock(seconds: f32) -> String {
 }
 
 pub fn rubber(compound: Compound) -> [f32; 4] {
-    [[1.0, 0.14, 0.10, 1.0], [0.95, 0.62, 0.02, 1.0], WHITE][compound.index()]
+    [[1.0, 0.14, 0.10, 1.0], [0.95, 0.62, 0.02, 1.0], WHITE, [0.10, 0.72, 0.22, 1.0], [0.10, 0.42, 1.0, 1.0]][compound.index()]
 }
 
 fn warmth(heat: f32) -> [f32; 4] {
@@ -192,6 +192,29 @@ pub struct Board {
     pub allowed: Option<f32>,
     pub level: f32,
     pub pit_key: &'static str,
+    pub sign: Option<Sign>,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Sign {
+    pub rain: f32,
+    pub water: f32,
+    pub turn: Option<f32>,
+}
+
+impl Sign {
+    fn sky(&self) -> String {
+        let word = if self.rain > 0.6 { "HEAVY" } else if self.rain > 0.05 { "LIGHT" } else { "NONE" };
+        match self.turn {
+            Some(seconds) if self.rain > 0.05 => format!("ENDS {:.0} MIN", (seconds / 60.0).ceil()),
+            Some(seconds) => format!("IN {:.0} MIN", (seconds / 60.0).ceil()),
+            None => word.into(),
+        }
+    }
+
+    fn ground(&self) -> &'static str {
+        if self.water > 0.55 { "SOAKED" } else if self.water > 0.12 { "WET" } else if self.water > 0.02 { "DAMP" } else { "DRY" }
+    }
 }
 
 const MILES: f32 = 0.621_371_2;
@@ -376,7 +399,7 @@ impl Hud {
             let below = self.pit_call(&board.pit, below);
             let below = self.flag(board.flag, board.allowed, below);
             self.verdict(board, below);
-            self.tyres(status.car);
+            self.tyres(status.car, board.sign.as_ref());
         }
         let u = self.unit;
         if let Some(fps) = status.fps {
@@ -668,7 +691,7 @@ impl Hud {
         let own = board.rows.iter().position(|row| row.player);
         let (title, colour, note) = if let Some(left) = board.waiting {
             let compound = own.and_then(|k| board.rows[k].compound).unwrap_or_default();
-            let name = ["소프트", "미디엄", "하드"][compound.index()];
+            let name = ["소프트", "미디엄", "하드", "인터미디어트", "웨트"][compound.index()];
             (format!("그리드 P{}   {name} 타이어", own.unwrap_or(0) + 1), rubber(compound), format!("{} 타이어 바꾸기     Enter 바로 출발     {left:.0}초", board.pit_key))
         } else if board.qualifying && board.over {
             (format!("예선 P{}", own.unwrap_or(0) + 1), GREEN, "Enter 그리드로".to_string())
@@ -776,7 +799,7 @@ impl Hud {
         top + h + 10.0 * u
     }
 
-    fn tyres(&mut self, car: &Car) {
+    fn tyres(&mut self, car: &Car, sign: Option<&Sign>) {
         let u = self.unit;
         let (w, h) = (212.0 * u, 172.0 * u);
         let (x, y) = (self.size.x - w - 36.0 * u, self.size.y - h - 30.0 * u);
@@ -809,9 +832,20 @@ impl Hud {
         self.text(&format!("{:.0}%", life * 100.0), middle.x, y + 118.0 * u, 1, 34.0 * u, 0.5, colour);
         let heat = tyres.heat.iter().sum::<f32>() / 4.0;
         self.text(&format!("{heat:.0} C"), middle.x, y + 148.0 * u, 0, 22.0 * u, 0.5, MUTED);
+        if let Some(sign) = sign {
+            let wet = if sign.water > 0.02 || sign.rain > 0.05 { rubber(Compound::Wet) } else { MUTED };
+            for (k, (part, word)) in [("RAIN", sign.sky()), ("TRACK", sign.ground().into())].into_iter().enumerate() {
+                let top = y - (46.0 + k as f32 * 42.0) * u;
+                self.slant(x, top, w - 8.0 * u, 36.0 * u, PANEL);
+                self.slant(x - 6.0 * u, top, 9.0 * u, 36.0 * u, wet);
+                self.text(part, x + 20.0 * u, top + 26.0 * u, 0, 24.0 * u, 0.0, MUTED);
+                self.text(&word, x + w - 14.0 * u, top + 26.0 * u, 0, 24.0 * u, 1.0, WHITE);
+            }
+        }
+        let above = if sign.is_some() { 84.0 } else { 0.0 };
         let broken = [("WING", car.damage.wing), ("SUSP", car.damage.suspension)];
         for (k, (part, level)) in broken.into_iter().filter(|(_, level)| *level > 0).enumerate() {
-            let top = y - (46.0 + k as f32 * 42.0) * u;
+            let top = y - (46.0 + above + k as f32 * 42.0) * u;
             let colour = if level > 1 { SIGNAL } else { AMBER };
             self.slant(x, top, w - 8.0 * u, 36.0 * u, PANEL);
             self.slant(x - 6.0 * u, top, 9.0 * u, 36.0 * u, colour);

@@ -109,7 +109,7 @@ impl Stage {
             velocity: if seat == Seat::Trackside { Vec3::ZERO } else { game.car.velocity },
             right: (camera.target - camera.eye).cross(camera.up).normalize_or(Vec3::X),
         };
-        let mut scene = Scene { own: State::of(&game.car), seat, ear, walls: walls(game), ..Default::default() };
+        let mut scene = Scene { own: State::of(&game.car), seat, ear, walls: walls(game), rain: game.rain(), water: game.water(), ..Default::default() };
         if let Some(race) = &game.race {
             self.pick(race, camera.eye);
             self.ready = if race.lights() >= LAST_LIGHTS { self.ready + dt } else { 0.0 };

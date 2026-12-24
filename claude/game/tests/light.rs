@@ -1,5 +1,5 @@
 use apex::assets::Sky;
-use apex::light::{jitter, times, Effects, Lamp, LampGrid, Time};
+use apex::light::{jitter, hours, Effects, Lamp, LampGrid, Time};
 use apex::track::Track;
 use apex::world::World;
 use glam::{Vec2, Vec3};
@@ -31,7 +31,7 @@ fn day_sunset_and_night_can_be_chosen_by_name() {
 
 #[test]
 fn choosing_the_next_time_goes_round() {
-    let names: Vec<String> = times().iter().map(|t| t.name.clone()).collect();
+    let names: Vec<String> = hours().iter().map(|t| t.name.clone()).collect();
     let mut time = Time::named(&names[0]).unwrap();
     for name in names.iter().cycle().skip(1).take(names.len()) {
         time = time.next();

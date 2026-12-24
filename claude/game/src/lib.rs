@@ -75,6 +75,7 @@ pub mod testing;
 pub mod tyres;
 pub mod update;
 pub mod wear;
+pub mod weather;
 pub mod window;
 pub mod workshop;
 pub mod world;

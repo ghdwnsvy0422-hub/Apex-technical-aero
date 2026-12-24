@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 pub const MOST_OTHERS: usize = 8;
 pub const SOURCES: usize = MOST_OTHERS + 1;
 pub const OWN: usize = 99;
-pub const FIELDS: usize = 21 + 2 + 6 + SOURCES * 14 + 3 + 3 + 4;
+pub const FIELDS: usize = 21 + 2 + 6 + SOURCES * 14 + 3 + 3 + 4 + 2;
 const SURFACES: [Surface; 5] = [Surface::Road, Surface::Kerb, Surface::Asphalt, Surface::Gravel, Surface::Grass];
 const FARTHEST: f32 = 5000.0;
 const FASTEST: f32 = 150.0;
@@ -102,6 +102,8 @@ pub struct Scene {
     pub walls: Walls,
     pub crowd: Crowd,
     pub cues: Cues,
+    pub rain: f32,
+    pub water: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -230,6 +232,8 @@ impl Scene {
             ear: Ear { velocity: bounded(self.ear.velocity, FASTEST), right: bounded(self.ear.right, 1.0) },
             sources: self.sources.map(|source| source.sane()),
             walls: Walls { away: self.walls.away.map(|away| within(away, 100.0)), hard: within(self.walls.hard, 1.0) },
+            rain: within(self.rain, 1.0),
+            water: within(self.water, 1.0),
             crowd: Crowd { level: within(self.crowd.level, 1.0), side: within(self.crowd.side + 1.0, 2.0) - 1.0, thrill: within(self.crowd.thrill, 1.0) },
             ..*self
         }
@@ -264,6 +268,7 @@ impl Scene {
         turn(&mut self.walls.hard);
         [&mut self.crowd.level, &mut self.crowd.side, &mut self.crowd.thrill].into_iter().for_each(&mut *turn);
         [&mut self.cues.light, &mut self.cues.go, &mut self.cues.jack, &mut self.cues.gun].into_iter().for_each(|cue| count(cue, turn));
+        [&mut self.rain, &mut self.water].into_iter().for_each(&mut *turn);
     }
 
     pub fn packed(&self) -> [u32; FIELDS] {

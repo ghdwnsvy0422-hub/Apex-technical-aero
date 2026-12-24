@@ -81,6 +81,14 @@ impl Surface {
         }
     }
 
+    pub fn slippery(self, water: f32) -> f32 {
+        match self {
+            Surface::Road | Surface::Asphalt => 1.0,
+            Surface::Kerb => 1.0 - 0.22 * water,
+            Surface::Gravel | Surface::Grass => 1.0 - 0.30 * water,
+        }
+    }
+
     pub fn drag(self) -> f32 {
         match self {
             Surface::Gravel => 0.22,

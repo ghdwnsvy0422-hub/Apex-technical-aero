@@ -20,6 +20,7 @@ struct Frame {
   hall: vec4f,
   runoff: vec4f,
   grid: vec4f,
+  weather: vec4f,
 }
 
 struct Lamp {

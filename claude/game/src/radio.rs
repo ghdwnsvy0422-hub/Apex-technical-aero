@@ -1,5 +1,6 @@
 use crate::game::Game;
 use crate::race::{Kind, Phase, Racer};
+use crate::tyres::Compound;
 
 const SHOWN: f32 = 6.0;
 const SPACING: f32 = 4.0;
@@ -11,6 +12,7 @@ const HURRY: f32 = 25.0;
 const STILL: f32 = 2.0;
 const LOST: f32 = 3.0;
 const REJOINING: f32 = 5.0;
+const WARNING: f32 = 150.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Call {
@@ -18,8 +20,11 @@ pub enum Call {
     Neutral,
     Racing,
     Damaged,
+    WrongTyres,
     WornTyres,
     FlatBattery,
+    RainAhead,
+    RainEnding,
     LastLap,
     OneCompound,
     Attack,
@@ -119,6 +124,18 @@ impl Radio {
         let damage = own.car.damage;
         self.call(Call::Damaged, damage.is_serious(), || "차가 파손됐습니다. 피트에서 고치세요".into());
         let left = race.laps.saturating_sub(lap);
+        let (sky, now) = (&race.weather, race.green().max(0.0));
+        let fitted = own.call.unwrap_or(own.car.tyres.compound);
+        let wrong = !sky.is_dry() && Compound::fitting(sky.water(now + race.ladder.lap(1.0) * 0.5)).is_grooved() != fitted.is_grooved();
+        self.call(Call::WrongTyres, wrong && working && left > 0, || match race.advised(player) {
+            Compound::Intermediate => "노면이 젖었습니다. 인터미디어트로 바꾸세요",
+            Compound::Wet => "노면에 물이 많습니다. 웨트로 바꾸세요",
+            _ => "노면이 말랐습니다. 마른 노면 타이어로 바꾸세요",
+        }.into());
+        let minutes = |seconds: f32| if seconds < 60.0 { "1분 안에".to_string() } else { format!("{:.0}분쯤 뒤에", seconds / 60.0) };
+        let (coming, ending) = (sky.starts(now).filter(|_| sky.rain(now) <= 0.05), sky.stops(now).filter(|_| sky.rain(now) > 0.05));
+        self.call(Call::RainAhead, coming.is_some_and(|seconds| seconds < WARNING), || format!("{} 비가 옵니다", minutes(coming.unwrap_or(0.0))));
+        self.call(Call::RainEnding, ending.is_some_and(|seconds| seconds < WARNING), || format!("{} 비가 그칩니다", minutes(ending.unwrap_or(0.0))));
         self.call(Call::WornTyres, own.car.tyres.life() < WORN && left > 0, || "타이어가 다 닳았습니다. 피트로 들어오세요".into());
         let flat = own.car.charge < EMPTY;
         if flat || self.drained != Some(lap) {

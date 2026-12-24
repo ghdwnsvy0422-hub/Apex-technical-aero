@@ -11,8 +11,14 @@ const HARSHER: f32 = 0.56;
 const GENTLER: f32 = 1.2;
 const CLOSER: f32 = 0.75;
 const STINT: f32 = 0.6;
-const FRESH: [f32; 3] = [0.0, 1.3, 1.9];
-const FADING: [f32; 3] = [2.4, 1.1, 0.5];
+const FRESH: [f32; 5] = [0.0, 1.3, 1.9, 1.0, 1.0];
+const FADING: [f32; 5] = [2.4, 1.1, 0.5, 1.0, 0.8];
+const WATER: [f32; 5] = [0.0, 0.15, 0.35, 0.65, 1.0];
+const SMOOTH: [f32; 5] = [1.0, 0.90, 0.72, 0.56, 0.47];
+const GROOVED: [f32; 5] = [0.945, 0.905, 0.83, 0.755, 0.64];
+const DEEP: [f32; 5] = [0.88, 0.86, 0.815, 0.76, 0.70];
+const CHEWED: f32 = 2.5;
+const SOAKED: f32 = 0.9;
 const LEAST_GRIP: f32 = 0.55;
 const WORN_OUT: f32 = 0.66;
 const STEPS: usize = 17;
@@ -33,28 +39,54 @@ pub enum Compound {
     Soft,
     Medium,
     Hard,
+    Intermediate,
+    Wet,
 }
 
 impl Compound {
     pub const ALL: [Compound; 3] = [Compound::Soft, Compound::Medium, Compound::Hard];
+    pub const EVERY: [Compound; 5] = [Compound::Soft, Compound::Medium, Compound::Hard, Compound::Intermediate, Compound::Wet];
 
     pub fn index(self) -> usize {
         self as usize
     }
 
     pub fn nth(index: usize) -> Compound {
-        Compound::ALL[index.min(2)]
+        Compound::EVERY[index.min(4)]
     }
 
     pub fn letter(self) -> &'static str {
-        ["S", "M", "H"][self.index()]
+        ["S", "M", "H", "I", "W"][self.index()]
+    }
+
+    pub fn is_grooved(self) -> bool {
+        self.index() > 2
+    }
+
+    pub fn fitting(water: f32) -> Compound {
+        [Compound::Medium, Compound::Intermediate, Compound::Wet].into_iter().max_by(|a, b| a.hold(water).total_cmp(&b.hold(water))).unwrap_or_default()
+    }
+
+    pub fn suited_to(self, water: f32) -> Compound {
+        let right = Compound::fitting(water);
+        if right.is_grooved() == self.is_grooved() { self } else { right }
+    }
+
+    pub fn hold(self, water: f32) -> f32 {
+        let holds = match self {
+            Compound::Intermediate => GROOVED,
+            Compound::Wet => DEEP,
+            _ => SMOOTH,
+        };
+        let k = (1..4).find(|k| water < WATER[*k]).unwrap_or(4);
+        mix(holds[k - 1], holds[k], ((water - WATER[k - 1]) / (WATER[k] - WATER[k - 1])).clamp(0.0, 1.0))
     }
 }
 
 #[derive(Debug)]
 pub struct Law {
-    fresh: [f32; 3],
-    fading: [f32; 3],
+    fresh: [f32; 5],
+    fading: [f32; 5],
     lasting: f32,
     lost: [f32; STEPS],
     length: f32,
@@ -152,14 +184,15 @@ impl Tyres {
         }
     }
 
-    pub fn work(&mut self, index: usize, load: f32, speed: f32, rubbed: f32, strain: f32) {
+    pub fn work(&mut self, index: usize, load: f32, speed: f32, rubbed: f32, strain: f32, water: f32) {
         let heating = rubbed + FLEXING * load * speed;
-        let cooling = (STILL_AIR + MOVING_AIR * speed) * (self.heat[index] - AMBIENT);
+        let cooling = (STILL_AIR + MOVING_AIR * (1.0 + SOAKED * water * !self.compound.is_grooved() as u8 as f32) * speed) * (self.heat[index] - AMBIENT);
         self.heat[index] = (self.heat[index] + (heating - cooling) / HEAT_STORE * TICK).clamp(AMBIENT, 220.0);
-        let mut grip = warmth(self.heat[index]);
+        let mut grip = warmth(self.heat[index]) * self.compound.hold(water);
         if let Some(law) = &self.law {
             let effort = ROLLING_WEAR + WORK * rubbed / 60_000.0 + 1.5 * (strain - 1.05).max(0.0);
-            self.used[index] += speed * TICK / law.length * effort * self.care;
+            let chewed = if self.compound.is_grooved() { mix(1.0 + CHEWED, 1.0, smoothstep(0.0, 0.25, water)) } else { 1.0 };
+            self.used[index] += speed * TICK / law.length * effort * chewed * self.care;
             grip *= law.grip(self.compound, self.used[index]);
         }
         self.grip[index] = grip;

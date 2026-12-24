@@ -539,7 +539,52 @@ fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
     s.roughness = mix(s.roughness, 0.7, shown);
   }
   s.coat_normal = n;
-  return vec4f(haze(shade(s, in.world, in.clip.xy), in.world), 1.0);
+  var clear = 1.0;
+  if (frame.weather.x > 0.01) {
+    s = soaked(s, in.world, n, paved * (1.0 - in_kerb * 0.3), worn.x * is_road, a / half_width, pw);
+    let nv = clamp(dot(s.coat_normal, normalize(frame.eye.xyz - in.world)), 0.0, 1.0);
+    clear = 1.0 - s.coat * (0.04 + 0.96 * pow(clamp(1.0 - nv, 0.0, 1.0), 5.0)) * paved;
+  }
+  return vec4f(haze(shade(s, in.world, in.clip.xy), in.world), clear);
+}
+
+fn drops(p: vec2f, time: f32) -> vec2f {
+  var lean = vec2f(0.0);
+  for (var k = 0; k < 2; k++) {
+    let q = p * (5.0 + f32(k) * 2.3) + f32(k) * 17.0;
+    let cell = floor(q);
+    let beat = time * 1.7 + hash21(cell + 3.0) * 7.0;
+    let place = hash22(cell + floor(beat) * 1.7) * 0.5 + 0.25;
+    let away = fract(q) - place;
+    let far = length(away);
+    let ring = far - fract(beat) * 0.30;
+    lean += away / max(far, 1e-3) * sin(ring * 60.0) * exp(-abs(ring) * 26.0) * (1.0 - fract(beat));
+  }
+  return lean;
+}
+
+fn soaked(dry: Surface, world: vec3f, n: vec3f, paved: f32, line: f32, side: f32, pw: f32) -> Surface {
+  var s = dry;
+  let water = frame.weather.x;
+  let level = layered_noise(world.xz * 0.17 + 3.0) * 0.62 + layered_noise(world.xz * vec2f(0.61, 0.53) + 21.0) * 0.38;
+  let drying = smoothstep(0.02, 0.10, water - frame.weather.y);
+  let film = clamp(water * 3.4 - line * drying * 1.5 - (level - 0.5) * 0.9 * (1.0 - smoothstep(0.10, 0.45, water)), 0.0, 1.0);
+  let brink = 0.70 - water * 0.24 - smoothstep(0.55, 1.05, side) * 0.07 + line * 0.05;
+  let pool = smoothstep(brink, brink + 0.055, level) * smoothstep(0.12, 0.40, water) * paved;
+  s.albedo *= mix(1.0, mix(0.66, 0.46, paved), film);
+  s.albedo *= mix(1.0, 0.70, pool);
+  s.metallic *= 1.0 - film * 0.9;
+  s.roughness = mix(s.roughness, mix(0.62, 0.42, paved), film);
+  let grain = heading(s.normal - n * 0.0, n);
+  var skin = normalize(mix(n, grain, mix(0.30, 0.0, pool)));
+  if (frame.weather.y > 0.02 && pw < 0.03) {
+    let ring = drops(world.xz, frame.options.z) * frame.weather.y * (1.0 - smoothstep(0.010, 0.030, pw));
+    skin = normalize(skin + vec3f(ring.x, 0.0, ring.y) * mix(0.04, 0.16, pool));
+  }
+  s.coat_normal = skin;
+  s.coat = film * mix(0.10, mix(0.62, 1.0, pool), paved);
+  s.normal = normalize(mix(s.normal, n, film * 0.45 + pool * 0.4));
+  return s;
 }
 
 fn along_track(world: vec3f, value: f32) -> vec3f {

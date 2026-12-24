@@ -1,4 +1,4 @@
-use super::contact::{Contact, Crash, Wind};
+use super::contact::{Contact, Crash, Shower, Wind};
 use super::engine::Engine;
 use super::scene::{Mix, Scene, Seat, State, MOST_OTHERS};
 use super::signal::{Signals, Stands};
@@ -94,6 +94,7 @@ pub struct Synth {
     engine: Engine,
     contact: Contact,
     wind: Wind,
+    shower: Shower,
     crash: Crash,
     slap: Slap,
     field: Field,
@@ -116,6 +117,7 @@ impl Synth {
             engine: Engine::new(rate),
             contact: Contact::new(rate),
             wind: Wind::new(rate),
+            shower: Shower::new(rate),
             crash: Crash::new(rate),
             slap: Slap::new(rate),
             field: Field::new(rate),
@@ -196,6 +198,7 @@ impl Synth {
             let shake = self.body.run((motor[0] + motor[1]) * 0.5).band * body;
             let (rubber, rush) = (self.contact.next(&state), self.wind.next(&state));
             let crash = self.crash.next(&state);
+            let wet = self.shower.next(self.scene.rain, self.scene.water, state.speed);
             let [rivals, mine] = self.field.next();
             let (pit, beep) = self.signals.next();
             let stands = self.stands.next();
@@ -204,7 +207,7 @@ impl Synth {
                 let near = near + (self.own[k].run(near).low - near) * shut;
                 let far = rivals[k] * others + stands[k] * crowd;
                 let far = far + (self.lids[k].run(far).low - far) * lid;
-                limited(near + shake + rush[k] * wind + far + mine[k] * passing + beep * signals)
+                limited(near + shake + rush[k] * wind + wet[k] * signals * (1.0 - 0.5 * lid) + far + mine[k] * passing + beep * signals)
             });
         }
     }

@@ -7,7 +7,8 @@ use crate::driver::autopilot;
 use crate::game::{parade, Game, View};
 use crate::gpu::Gpu;
 use crate::hud::Status;
-use crate::assets::Sky;
+use crate::assets;
+use crate::weather::{Sky, Weather};
 use crate::flow::Flow;
 use crate::feel::{Feel, Push};
 use crate::force::Force;
@@ -66,6 +67,7 @@ const WITHHELD: &str = "경쟁전으로 잡힌 서킷입니다. 경쟁전을 마
 const LEVEL_STEP: f32 = 5.0;
 const NOTICE_SECONDS: f32 = 6.0;
 const CALM_SECONDS: f32 = 0.35;
+const OUTING: f32 = 1200.0;
 const HELP_SECONDS: f32 = 6.0;
 const DRIVEN: &str = "자동 운전으로 달립니다. Esc를 누르면 끌 수 있습니다.";
 const RIVALS: usize = 7;
@@ -109,9 +111,12 @@ impl Launch {
         game.formed = mode == Mode::Season;
         game.cast = if game.formed { self.cast.clone() } else { Vec::new() };
         (game.pit_key, game.reset_key) = (chosen.keys.name(Action::Pit), chosen.keys.name(Action::Reset));
+        game.sky = if mode == Mode::Race { chosen.weather } else { Sky::Forecast };
+        let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
         if !mode.is_alone() && self.start.is_none() {
-            let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
             game.begin(chosen.cars, chosen.level, chosen.laps, seed, chosen.qualifying);
+        } else if mode == Mode::Free && self.start.is_none() {
+            game.venture(chosen.weather, OUTING, seed);
         }
         game
     }
@@ -197,7 +202,7 @@ struct App {
     loading: Option<Receiver<Result<Renderer, String>>>,
     again: bool,
     news: Option<Receiver<Word>>,
-    dawn: Option<Receiver<Result<(Time, Sky), String>>>,
+    dawn: Option<Receiver<Result<(Time, assets::Sky), String>>>,
     called: Option<String>,
     hushed: f32,
     renderer: Option<Renderer>,
@@ -221,14 +226,14 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     let usual = Settings::default();
     let base = match launch.menu {
         Some(_) => kept.clone(),
-        None => Settings { circuit: usual.circuit, team: usual.team, driver: usual.driver, tyre: usual.tyre, cars: usual.cars, laps: usual.laps, time: usual.time, qualifying: false, ..kept.clone() },
+        None => Settings { circuit: usual.circuit, team: usual.team, driver: usual.driver, tyre: usual.tyre, cars: usual.cars, laps: usual.laps, time: usual.time, weather: usual.weather, qualifying: false, ..kept.clone() },
     };
     let mut chosen = launch.asked.over(base);
     let track = launch.track.take().map_or_else(|| Track::named(&chosen.circuit), Ok)?;
     chosen.circuit = track.id.clone();
-    let time = Time::named(&chosen.time)?;
     let mode = if launch.menu.is_some() { Mode::Free } else { launch.asked.mode() };
     let game = launch.game(track, &chosen, mode);
+    let time = Time::named(Time::under(&chosen.time, game.is_fair()))?;
     let mut menu = Menu::driving(chosen, launch.asked.mode());
     let bench = Arc::new(Bench::default());
     menu.hire(bench.clone());
@@ -718,6 +723,7 @@ impl App {
                 start_lights: game.race.as_ref().map_or(0.0, |race| race.lights()),
                 own: game.view == View::Cockpit && !staged && still.is_none(),
                 mirrors: matches!(game.view, View::Cockpit | View::Overhead) && !staged && still.is_none(),
+                wet: if staged && self.menu.page().is_some_and(crate::menu::Page::is_indoors) { Default::default() } else { game.wet() },
                 refresh_reflections: true,
                 glass: if let Some(still) = &still { still.glass } else if staged { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
                 look: match (&still, &self.opening) {
@@ -1065,20 +1071,24 @@ impl App {
             let chosen = &self.menu.settings;
             (self.game.team, self.game.driver) = self.menu.seat();
             self.game.tyre = chosen.tyre;
+            if matches!(self.menu.page(), Some(Page::Race | Page::Free)) {
+                self.game.weather = Weather::sample(chosen.weather);
+            }
             self.light();
         }
     }
 
     fn light(&mut self) {
-        if self.time.name == self.menu.hour() {
+        let wanted = Time::under(self.menu.hour(), self.game.is_fair());
+        if self.time.name == wanted {
             return;
         }
-        let Ok(time) = Time::named(self.menu.hour()) else { return };
+        let Ok(time) = Time::named(wanted) else { return };
         self.time = time.clone();
         let street = self.game.track.street;
         let (send, receive) = channel();
         thread::spawn(move || {
-            let _ = send.send(Sky::load(&time, street).map(|sky| (time, sky)));
+            let _ = send.send(assets::Sky::load(&time, street).map(|sky| (time, sky)));
         });
         self.dawn = Some(receive);
     }
@@ -1293,7 +1303,7 @@ impl App {
                 }
             }
             Command::NextTime => {
-                self.menu.settings.time = self.time.next().name;
+                self.menu.settings.time = Time::named(&self.menu.settings.time).unwrap_or_else(|_| self.time.clone()).next().name;
                 self.light();
             }
             Command::NextTrack => match Track::named(self.following()) {
@@ -1303,6 +1313,7 @@ impl App {
                     self.wrap_up();
                     self.menu.settings.circuit = track.id.clone();
                     self.game = self.launch.game(track, &self.raced(), self.menu.mode());
+                    self.light();
                     self.recall();
                     self.forget();
                     self.say(&self.game.track.name.to_uppercase());

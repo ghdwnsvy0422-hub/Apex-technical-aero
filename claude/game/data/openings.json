@@ -62,7 +62,7 @@
       "spots": [[370, "TURN 1"], [1100, "TURN 3"], [1450, "TURN 5"], [1880, "TURN 6"], [3430, "TURN 10"], [4130, "TURN 11"], [4630, "TURN 13"]],
       "sights": [
         {"name": "ALBERT PARK LAKE", "eye": [2860, 62, 86], "drift": [46, -8, -24], "look": [2912, 0, 0], "fov": 50},
-        {"name": "TURN 1", "eye": [336, 42, 24], "drift": [68, 0, -7], "look": [370, 0, 1], "fov": 46},
+        {"name": "TURN 1", "eye": [318, 2, 40], "drift": [30, 0, -10], "look": [374, 0, 0], "fov": 46},
         {"name": "TURN 11", "eye": [4068, -11, 3.2], "drift": [14, 0, 24], "look": [4144, 0, 1], "fov": 50}
       ]},
     "shanghai": {"title": "SHANGHAI", "edit": "arena",

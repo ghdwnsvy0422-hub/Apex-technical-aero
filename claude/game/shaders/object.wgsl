@@ -933,6 +933,19 @@ fn tyre_wear(round: f32, x: f32, shoulder: f32, spin: f32, texel: f32, age: f32)
   return vec3f(height, clamp(pale, 0.0, 1.0), polish);
 }
 
+fn tread(round: f32, x: f32, deep: bool, texel: f32, spin: f32) -> f32 {
+  let wide = max(texel * 0.8, 0.0006);
+  let away = abs(x);
+  var cut = 1.0 - smoothstep(0.0042, 0.0042 + wide, abs(away - select(0.050, 0.034, deep)));
+  let count = select(46.0, 34.0, deep);
+  let slant = fract(round * count + away * select(9.0, 14.0, deep) + select(0.0, 0.5, x > 0.0));
+  let share = select(0.13, 0.20, deep);
+  let blur = clamp(wide * count / 2.23, 0.004, 0.5);
+  let channel = (1.0 - smoothstep(share - blur, share + blur, abs(slant - 0.5) * 2.0)) * smoothstep(0.010, 0.016, away);
+  cut = max(cut, mix(channel, share * 0.8, max(spin, smoothstep(0.006, 0.020, texel))));
+  return cut;
+}
+
 struct Shaded {
   surface: Surface,
   alpha: f32,
@@ -1486,9 +1499,20 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.roughness = mix(mix(mix(0.98, 0.74, wear.z), 0.60, unworn * 0.8), 0.60, wall);
       s.metallic = 0.70 * (1.0 - wall);
       s.occlusion *= mix(1.0, 0.72 + 0.28 * smoothstep(-0.0009, 0.0003, wear.x), 1.0 - wall);
+      if (object.params.z > 2.5) {
+        let cut = tread(round, p.x, object.params.z > 3.5, texel, spin) * (1.0 - wall);
+        s.albedo *= 1.0 - cut * 0.80;
+        s.occlusion *= 1.0 - cut * 0.75;
+      }
+      if (frame.weather.x > 0.02) {
+        let soaked = clamp(frame.weather.x * 3.0, 0.0, 1.0);
+        s.albedo *= 1.0 - soaked * 0.45 * (1.0 - wall);
+        s.roughness = mix(s.roughness, 0.34, soaked * 0.8);
+      }
       let pw = max(fwidth(radius), 0.0003);
       let text = coat_strip(p, vec4f(900.0, 848.0, 2048.0, 128.0), 0.2493, 0.3522, spin, pw).r * wall * step(0.2493, radius);
-      let compound = select(select(vec3f(0.72, 0.72, 0.70), vec3f(0.80, 0.52, 0.010), object.params.z < 1.5), vec3f(0.66, 0.018, 0.014), object.params.z < 0.5);
+      var compound = select(select(vec3f(0.72, 0.72, 0.70), vec3f(0.80, 0.52, 0.010), object.params.z < 1.5), vec3f(0.66, 0.018, 0.014), object.params.z < 0.5);
+      if (object.params.z > 2.5) { compound = select(vec3f(0.020, 0.40, 0.055), vec3f(0.016, 0.13, 0.62), object.params.z > 3.5); }
       s.albedo = mix(s.albedo, compound, text * 0.92);
       let clung = clamp(object.soil.y * mix(0.25, 1.1, noise(vec2f(round * 90.0, p.x * 26.0))) * mix(0.75, 1.0, wall) + object.soil.x * wall * 0.22, 0.0, 0.8);
       s.albedo = mix(s.albedo, vec3f(0.140, 0.108, 0.070), clung);

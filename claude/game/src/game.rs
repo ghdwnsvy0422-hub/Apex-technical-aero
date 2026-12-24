@@ -2,7 +2,7 @@ use crate::broadcast;
 use crate::assist::{guide, help, Aids};
 use crate::cockpit;
 use crate::driver::{autopilot, LapTimer, Smoother};
-use crate::hud::{Board, PitCall, Row};
+use crate::hud::{Board, PitCall, Row, Sign};
 use crate::mesh::{update_particles, Particle};
 use crate::profile::Outcome;
 use crate::phantom::{Phantom, Reference};
@@ -12,7 +12,8 @@ use crate::rival::{Ladder, Rival};
 use crate::skids::{Mark, Skids};
 use crate::teams::Season;
 use crate::shop::Dress;
-use crate::spray::Spray;
+use crate::spray::{Spray, Wet};
+use crate::weather::{Sky, Weather};
 use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
 use crate::track::{mix, Track};
@@ -25,6 +26,7 @@ const PASSING: f32 = 4.0;
 const START_BACK: f32 = 12.0;
 const HEAD_LEAN: f32 = 0.06;
 const LONGEST_LEAN: f32 = 0.03;
+const FORESIGHT: f32 = 600.0;
 const CHOOSING: f32 = 15.0;
 const READING: f32 = 9.0;
 const SECTOR_SECONDS: f32 = 3.5;
@@ -115,6 +117,8 @@ pub struct Game {
     pub cast: Vec<usize>,
     kept: Option<(Option<f32>, Vec<f32>)>,
     ranks: Vec<[f32; 2]>,
+    pub sky: Sky,
+    pub weather: Weather,
 }
 
 fn plan(planned: &mut Option<Arc<Ladder>>, track: &Track, tune: &Tune) -> Arc<Ladder> {
@@ -185,11 +189,15 @@ impl Game {
             cast: Vec::new(),
             kept: None,
             ranks: Vec::new(),
+            sky: Sky::Dry,
+            weather: Weather::default(),
         }
     }
 
     pub fn line_up(&mut self, count: usize, level: f32, laps: u32, seed: u32) {
-        let race = Race::new(&self.track, count, Some(count - 1), level, laps, seed);
+        let mut race = Race::new(&self.track, count, Some(count - 1), level, laps, seed);
+        self.weather = Weather::new(self.sky.over(&self.track.id, seed), race.ladder.lap(1.0) * laps as f32, seed);
+        race.expect(self.weather.clone());
         (self.level, self.easiest) = (level, level);
         let teams = Season::load().map(|season| season.teams).unwrap_or_default();
         self.names = teams.iter().map(name_plates).collect();
@@ -203,7 +211,9 @@ impl Game {
         self.eventful = true;
         if qualifying {
             self.after = Some(laps);
-            self.enter(Race::qualifying(&self.track, count, Some(count - 1), level, seed));
+            let mut race = Race::qualifying(&self.track, count, Some(count - 1), level, seed);
+            race.expect(self.weather.at_first());
+            self.enter(race);
         } else if let Some(race) = &mut self.race {
             race.prepare(CHOOSING);
             race.tempt_fate();
@@ -218,6 +228,7 @@ impl Game {
         } else if race.phase() == Phase::Over {
             if let Some(laps) = self.after.take() {
                 let mut next = race.grid(&self.track, laps);
+                next.expect(self.weather.clone());
                 if self.eventful {
                     next.tempt_fate();
                 }
@@ -287,9 +298,63 @@ impl Game {
             return self.begin(race.racers.len(), self.level, laps, seed.wrapping_add(1), qualifying);
         }
         if let Some(race) = &self.race {
-            let again = race.again(&self.track, self.level);
+            let mut again = race.again(&self.track, self.level);
+            again.expect(self.weather.clone());
             self.enter(again);
         }
+    }
+
+    pub fn venture(&mut self, sky: Sky, seconds: f32, seed: u32) {
+        self.weather = Weather::new(sky.over(&self.track.id, seed), seconds, seed);
+        let water = self.weather.water(0.0);
+        let right = Compound::nth(self.tyre).suited_to(water);
+        self.tyre = right.index();
+        self.alter(|car| {
+            car.water = water;
+            car.tyres.compound = if right.is_grooved() { right } else { Compound::default() };
+        });
+    }
+
+    pub fn endure(&mut self, weather: Weather) {
+        self.weather = weather;
+        self.car.water = self.water();
+        if let Some(race) = &mut self.race {
+            race.expect(self.weather.clone());
+            let player = race.player.unwrap_or(0);
+            race.dress_for_the_weather(player);
+            self.car = race.racers[player].car.clone();
+        }
+    }
+
+    fn moment(&self) -> f32 {
+        self.race.as_ref().map_or(self.time, |race| race.green().max(0.0))
+    }
+
+    fn sky_above(&self) -> &Weather {
+        self.race.as_ref().map_or(&self.weather, |race| &race.weather)
+    }
+
+    pub fn water(&self) -> f32 {
+        self.sky_above().water(self.moment())
+    }
+
+    pub fn rain(&self) -> f32 {
+        self.sky_above().rain(self.moment())
+    }
+
+    fn sign(&self) -> Option<Sign> {
+        let (sky, now) = (self.sky_above(), self.moment());
+        let (rain, water) = (sky.rain(now), sky.water(now));
+        let turn = if rain > 0.05 { sky.stops(now) } else { sky.starts(now) };
+        (!sky.is_dry()).then(|| Sign { rain, water, turn: turn.filter(|seconds| *seconds < FORESIGHT) })
+    }
+
+    pub fn is_fair(&self) -> bool {
+        self.sky_above().is_dry()
+    }
+
+    pub fn wet(&self) -> Wet {
+        Wet { water: self.water(), rain: self.rain(), motion: if self.view == View::Trackside { Vec3::ZERO } else { self.shown.velocity } }
     }
 
     pub fn is_carried(&self) -> bool {
@@ -375,8 +440,10 @@ impl Game {
         let race = self.race.as_mut()?;
         if race.phase() == Phase::Grid {
             let player = race.player?;
-            self.tyre = (self.tyre + 1) % Compound::ALL.len();
-            let compound = Compound::nth(self.tyre);
+            let choice = race.choice();
+            let at = choice.iter().position(|compound| *compound == race.racers[player].car.tyres.compound).map_or(0, |at| at + 1);
+            let compound = choice[at % choice.len()];
+            self.tyre = compound.index();
             race.fit(player, compound);
             self.car = race.racers[player].car.clone();
             self.stand();
@@ -387,7 +454,7 @@ impl Game {
         }
         let player = race.player?;
         let first = race.advised(player);
-        let turn = std::iter::once(first).chain(Compound::ALL.into_iter().filter(|compound| *compound != first));
+        let turn = std::iter::once(first).chain(race.choice().iter().copied().filter(|compound| *compound != first));
         let next = match race.racers[player].call {
             None => Some(first),
             Some(now) => turn.skip_while(|compound| *compound != now).nth(1),
@@ -405,6 +472,7 @@ impl Game {
         if race.kind == Kind::Race {
             race.fit(player, Compound::nth(self.tyre));
         }
+        race.dress_for_the_weather(player);
         self.rest = 0.0;
         self.hurry = false;
         self.counted = false;
@@ -506,7 +574,7 @@ impl Game {
             }
         });
         let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
-        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key })
+        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, sign: self.sign() })
     }
 
     pub fn reset(&mut self) {
@@ -514,7 +582,9 @@ impl Game {
             race.recover(&self.track);
             self.car = race.racers[race.player.unwrap_or(0)].car.clone();
         } else {
+            let compound = self.car.tyres.compound;
             self.car = Car::on_grid(&self.track, self.safe, self.track.at(self.safe).line * 0.5);
+            self.car.tyres.compound = compound;
         }
         self.car.tune = self.fitted.tune();
         let over = self.race.as_ref().is_some_and(|race| race.racers[race.player.unwrap_or(0)].finish.is_some());
@@ -588,6 +658,7 @@ impl Game {
                 self.car = race.racers[race.player.unwrap_or(0)].car.clone();
             } else {
                 self.car.controls = controls;
+                self.car.water = self.weather.water(self.time);
                 self.car.step(&self.track);
             }
             let located = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
@@ -622,6 +693,9 @@ impl Game {
         }
         self.shown = self.before.towards(&self.car, self.leftover / TICK);
         self.spray.emit(&self.car, self.safe, &mut self.particles, dt);
+        let (water, eye) = (self.water(), self.camera().eye);
+        let own = self.race.is_none().then_some(&self.car);
+        self.spray.mist(self.race.iter().flat_map(|race| race.racers.iter().map(|racer| &racer.car)).chain(own), eye, water, &mut self.particles, dt);
         update_particles(&mut self.particles, Vec3::new(1.4, 0.0, 0.6), dt);
         let speed = self.car.velocity.length();
         let drawn = 0.35 * crate::track::smoothstep(5.0, 12.0, speed);

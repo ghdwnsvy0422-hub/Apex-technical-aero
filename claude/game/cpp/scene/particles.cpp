@@ -33,6 +33,11 @@ extern "C" uint32_t apex_update_particles(Particle* particles, uint32_t count, c
       p.velocity = p.velocity + V3{std::cos(angle), 0.0f, std::sin(angle)} * (0.8f * dt);
       p.size += (p.kind < 0.5f ? 2.3f : 1.7f) * dt;
     }
+    if (p.kind > 5.5f) {
+      float settle = 1.0f - std::exp(-1.7f * dt);
+      p.velocity = mix(p.velocity, *wind + V3{0, 0.25f, 0}, settle);
+      p.size += 2.6f * std::exp(-0.7f * p.age) * dt;
+    }
     p.pos = p.pos + p.velocity * dt;
     particles[alive++] = p;
   }

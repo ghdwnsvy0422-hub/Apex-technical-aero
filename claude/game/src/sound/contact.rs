@@ -219,6 +219,34 @@ impl Wind {
     }
 }
 
+pub struct Shower {
+    fall: Ease,
+    wake: Ease,
+    patter: [Hiss; 2],
+    sheet: [Hiss; 2],
+    swish: [Hiss; 2],
+    gust: Wander,
+}
+
+impl Shower {
+    pub fn new(rate: f32) -> Shower {
+        Shower {
+            fall: Ease::new(rate, 0.200),
+            wake: Ease::new(rate, 0.080),
+            patter: [Hiss::new(rate, 171, 3800.0, 0.6), Hiss::new(rate, 172, 3800.0, 0.6)],
+            sheet: [Hiss::new(rate, 173, 900.0, 0.5), Hiss::new(rate, 174, 900.0, 0.5)],
+            swish: [Hiss::new(rate, 175, 2300.0, 0.6), Hiss::new(rate, 176, 2300.0, 0.6)],
+            gust: Wander::new(rate, 177, 0.8),
+        }
+    }
+
+    pub fn next(&mut self, rain: f32, water: f32, speed: f32) -> [f32; 2] {
+        let fall = self.fall.to(rain) * (1.0 + 0.2 * self.gust.next()).clamp(0.5, 1.5);
+        let wake = self.wake.to((water * 2.5).min(1.0) * (speed / 60.0).min(1.3));
+        std::array::from_fn(|k| fall * (0.018 * self.patter[k].next() + 0.022 * self.sheet[k].next()) + wake * 0.040 * self.swish[k].next())
+    }
+}
+
 const PANELS: [(f32, f32); 4] = [(47.0, 0.26), (188.0, 0.09), (431.0, 0.06), (967.0, 0.035)];
 const HARDEST: f32 = 18.0;
 const FRESH: f32 = 0.5;

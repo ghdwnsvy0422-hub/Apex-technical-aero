@@ -11,5 +11,9 @@
   {
     "name": "night", "sky": "sky_night.hdr", "scale": 0.05, "tint": [0.62, 0.76, 1.0], "balance": 1.0, "ceiling": 1.0,
     "disc": 0.0, "exposure": 1.75, "lamps": 3.0, "shimmer": 0.0, "haze": 1.2, "contrast": 1.12, "saturation": 1.0
+  },
+  {
+    "name": "cloudy", "sky": "sky_cloudy.hdr", "scale": 0.42, "tint": [1.0, 0.98, 0.96], "balance": 0.7, "ceiling": 0.7,
+    "disc": 0.0, "exposure": 1.10, "lamps": 0.0, "shimmer": 0.0, "haze": 2.6, "contrast": 1.06, "saturation": 0.96, "hidden": true
   }
 ]

@@ -189,6 +189,7 @@ pub struct Car {
     pub scraped: f32,
     pub soil: Soil,
     pub wing: f32,
+    pub water: f32,
     pub charge: f32,
     pub tow: f32,
     pub tyres: Tyres,
@@ -319,6 +320,7 @@ impl Car {
             scraped: 0.0,
             soil: Soil::default(),
             wing: 0.0,
+            water: 0.0,
             charge: 1.0,
             tow: 0.0,
             tyres: Tyres::default(),
@@ -649,7 +651,7 @@ impl Car {
             demand = demand.normalize();
         }
         let feel = if surface == Surface::Kerb { self.tune.kerbs } else { 1.0 } * self.tune.hold(velocity.length());
-        let friction = TYRE_FRICTION * surface.grip() * feel * self.tyres.grip(index) * self.damage.hold();
+        let friction = TYRE_FRICTION * surface.grip() * surface.slippery(self.water) * feel * self.tyres.grip(index) * self.damage.hold();
         let limit = friction * REFERENCE_LOAD * (load / REFERENCE_LOAD).powf(LOAD_SENSITIVITY);
         let arrest = MASS * 0.25 * 0.5 * side_speed.abs() / TICK;
         let lateral = (demand.y * limit).clamp(-arrest, arrest);
@@ -669,7 +671,7 @@ impl Car {
         let rubbed = longitudinal.abs() * settled.abs() + lateral.abs() * side_speed.abs();
         let strain = wheel.strain();
         self.tyres.care = self.tune.wear;
-        self.tyres.work(index, load, forward_speed.abs(), rubbed, strain);
+        self.tyres.work(index, load, forward_speed.abs(), rubbed, strain, self.water);
         let plough = -along * surface.drag() * load * (forward_speed / 5.0).clamp(-1.0, 1.0);
         let total = up * load + along * longitudinal + across * lateral + plough;
         *force += total;

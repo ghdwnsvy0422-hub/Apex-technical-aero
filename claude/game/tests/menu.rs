@@ -224,8 +224,9 @@ fn every_circuit_team_and_time_can_be_reached_and_wraps() {
     assert_eq!(seen, BUNDLED.map(|(id, _)| id.to_string()));
     assert_eq!(round(&mut menu, Item::Team, |s| s.team.to_string()).len(), 11);
     assert_eq!(round(&mut menu, Item::Driver, |s| s.driver.to_string()).len(), 2);
-    assert_eq!(round(&mut menu, Item::Tyre, |s| s.tyre.to_string()).len(), 3);
+    assert_eq!(round(&mut menu, Item::Tyre, |s| s.tyre.to_string()).len(), 5);
     assert_eq!(round(&mut menu, Item::Time, |s| s.time.clone()), ["day", "sunset", "night"]);
+    assert_eq!(round(&mut menu, Item::Weather, |s| format!("{:?}", s.weather)), ["Dry", "Rain", "Changing", "Forecast"]);
     menu.press(Press::Back);
     choose(&mut menu, Item::Settings);
     assert_eq!(round(&mut menu, Item::Quality, |s| s.quality.clone()).len(), 4);
