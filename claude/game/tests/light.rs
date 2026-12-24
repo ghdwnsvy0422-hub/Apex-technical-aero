@@ -220,3 +220,15 @@ fn every_real_circuit_has_its_own_air_and_the_sunset_stays_a_sunset() {
     assert!((low.sun_direction.y - usual.sun_direction.y).abs() < 0.01);
     assert!(low.sun_direction.distance(usual.sun_direction) > 0.3);
 }
+
+#[test]
+fn lamp_masts_stand_by_day_only_where_races_are_run_at_night() {
+    use apex::{mesh::material, track::Track, world::World};
+    let lamps = |id: &str, after_dark: bool| {
+        let world = World::build(&Track::named(id).unwrap());
+        world.props.iter().filter(|chunk| chunk.after_dark == after_dark).flat_map(|chunk| &chunk.vertices).filter(|v| v.material == material::FLOODLIGHT).count()
+    };
+    for (id, night) in [("silverstone", false), ("austin", false), ("bahrain", true), ("singapore", true)] {
+        assert_eq!([lamps(id, false) > 0, lamps(id, true) > 0], [night, !night], "{id}");
+    }
+}

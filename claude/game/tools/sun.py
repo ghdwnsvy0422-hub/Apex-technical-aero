@@ -17,6 +17,7 @@ AIR = {
     "las_vegas": (0.8, 0.10), "mexico": (1.5, 0.24), "miami": (1.2, 0.14), "monza": (1.5, 0.22), "madrid": (1.1, 0.12), "baku": (1.4, 0.20),
     "austin": (0.9, 0.06), "melbourne": (0.8, 0.0), "spielberg": (0.7, 0.0), "silverstone": (1.1, 0.08), "spa": (1.4, 0.12), "zandvoort": (1.3, 0.12),
 }
+LIT = {"bahrain", "jeddah", "singapore", "las_vegas", "lusail", "yas_marina"}
 LOWEST, HIGHEST = 30.0, 64.0
 
 
@@ -39,7 +40,7 @@ def main():
         up, towards = sun(lat, lon, zone, day, hour)
         late = next(h / 20 for h in range(280, 500) if sun(lat, lon, zone, day, h / 20)[0] < 4.0)
         haze, veil = AIR.get(name, (1.0, 0.0))
-        found[name] = {"height": round(min(max(up, LOWEST), HIGHEST), 1), "towards": round(towards, 1), "evening": round(sun(lat, lon, zone, day, late)[1], 1), "haze": haze, "veil": veil}
+        found[name] = {"height": round(min(max(up, LOWEST), HIGHEST), 1), "towards": round(towards, 1), "evening": round(sun(lat, lon, zone, day, late)[1], 1), "haze": haze, "veil": veil, "lit": name in LIT}
         print(f"{name:12} {up:5.1f} {towards:5.0f} evening {found[name]['evening']:5.0f}")
     path = pathlib.Path(__file__).parent.parent / "data" / "airs.json"
     path.write_text("{\n" + ",\n".join(f"  {json.dumps(name)}: {json.dumps(air)}" for name, air in found.items()) + "\n}\n")

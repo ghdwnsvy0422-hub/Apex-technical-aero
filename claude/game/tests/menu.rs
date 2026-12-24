@@ -83,7 +83,7 @@ fn summary() -> Summary {
     let line = |k: usize| Line { code: "HUL".into(), team: k % 11, colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
     Summary {
         circuit: "monaco".into(),
-        report: Report { laps: Some(sample_laps()), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
+        report: Report { bends: (1..=20).map(|k| (k, k as f32 / 21.0)).collect(), laps: Some(sample_laps()), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
         rows: (0..22).map(line).collect(),
         ahead: Some("HUL".into()),
         gained: Some(-28.4),

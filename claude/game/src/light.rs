@@ -43,6 +43,13 @@ pub struct Air {
     pub evening: f32,
     pub haze: f32,
     pub veil: f32,
+    pub lit: bool,
+}
+
+impl Air {
+    pub fn at(circuit: &str) -> Option<Air> {
+        airs().get(circuit).copied()
+    }
 }
 
 fn airs() -> &'static HashMap<String, Air> {
@@ -67,7 +74,7 @@ impl Time {
 
     pub fn over(&self, circuit: &str) -> Time {
         let plain = Time::named(&self.name).unwrap_or_else(|_| self.clone());
-        let air = airs().get(circuit).copied();
+        let air = Air::at(circuit);
         Time { haze: plain.haze * air.map_or(1.0, |air| air.haze), place: circuit.into(), air, ..plain }
     }
 

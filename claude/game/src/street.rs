@@ -148,7 +148,7 @@ impl Builder<'_> {
                     Grain::Plain => (PLAIN_FROM, f32::MAX),
                 };
                 let bounds = if paired { pairs[&(x, z)] } else { around(&mesh) };
-                Chunk { from, reach, bounds, vertices: mesh.vertices, indices: mesh.indices }
+                Chunk { from, reach, bounds, vertices: mesh.vertices, indices: mesh.indices, after_dark: false }
             })
             .collect()
     }

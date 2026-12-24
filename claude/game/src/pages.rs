@@ -752,7 +752,16 @@ impl View<'_> {
         self.burst(canvas, tint);
         let asked = menu.asking().map(|action| format!("'{}'에 쓸 키를 누르세요. Esc를 누르면 그만둡니다.", action_name(action)));
         let advice = menu.said().or(asked.as_deref()).unwrap_or(advice(focus, menu.mode(), page));
-        canvas.text(advice, grid.at(MARGIN, 960.0), Face::Text, 24.0 * u, 0.0, white);
+        let mut lines = folded(canvas, advice, 24.0 * u, 690.0 * u);
+        let mut size = 24.0 * u;
+        let taken = slots.last().map_or(0.0, |slot| slot.area.y + slot.area.h);
+        if lines.len() > 1 && taken > grid.at(0.0, 930.0 - 33.0 * (lines.len() - 1) as f32).y {
+            size = canvas.fit(advice, Face::Text, size, 720.0 * u);
+            lines = vec![advice.to_string()];
+        }
+        for (k, line) in lines.iter().enumerate() {
+            canvas.text(line, grid.at(MARGIN, 960.0 - 33.0 * (lines.len() - 1 - k) as f32), Face::Text, size, 0.0, white);
+        }
         self.hints(canvas, page, grid, soft);
         self.arrive(canvas, 2);
         match page {
@@ -1471,7 +1480,7 @@ impl View<'_> {
             canvas.trail(&points, thick * u, &|_| colour);
         }
         let gap: Vec<f32> = (0..count).map(|k| other[k][1] - own[k][1]).collect();
-        let most = gap.iter().fold(0.2_f32, |most, gap| most.max(gap.abs())) * 1.1;
+        let most = (gap.iter().fold(0.1_f32, |most, gap| most.max(gap.abs())) * 10.5).ceil() / 10.0;
         let (middle, half) = (552.0, 74.0);
         let end = gap[count - 1];
         canvas.text("벌어진 시간", grid.at(inset, middle - half - 12.0), Face::Text, 20.0 * u, 0.0, soft);
@@ -1482,11 +1491,20 @@ impl View<'_> {
         canvas.under(&line, grid.at(0.0, middle).y, &|k| hex(if gap[k] + gap[k + 1] > 0.0 { GOOD } else { BAD }, 0.42));
         canvas.fill(grid.area(left, middle, wide, 1.5), hex(WHITE, 0.4));
         canvas.trail(&line, 2.5 * u, &|_| white);
-        for (words, y) in [("빠름", middle - half + 20.0), ("느림", middle + half - 2.0)] {
-            canvas.text(words, grid.at(left - 10.0, y), Face::Text, 18.0 * u, 1.0, soft);
+        for (value, y, tone) in [(most, middle - half + 14.0, GOOD), (-most, middle + half, BAD)] {
+            canvas.text(&format!("{value:+.1}"), grid.at(left - 10.0, y), Face::Number, 20.0 * u, 1.0, clear(hex(tone, 1.0)));
         }
-        canvas.text("출발선", grid.at(left, middle + half + 24.0), Face::Text, 18.0 * u, 0.0, soft);
-        canvas.text("한 바퀴", grid.at(left + wide, middle + half + 24.0), Face::Text, 18.0 * u, 1.0, soft);
+        canvas.text("코너", grid.at(inset, middle + half + 26.0), Face::Text, 18.0 * u, 0.0, soft);
+        let mut free = left;
+        for (number, share) in &summary.report.bends {
+            let (words, place) = (number.to_string(), left + wide * share);
+            let size = canvas.width(&words, Face::Number, 18.0 * u) / u;
+            if place - size * 0.5 >= free && place + size * 0.5 <= left + wide {
+                canvas.fill(grid.area(place - 0.75, middle + half + 2.0, 1.5, 7.0), soft);
+                canvas.text(&words, grid.at(place, middle + half + 27.0), Face::Number, 18.0 * u, 0.5, soft);
+                free = place + size * 0.5 + 8.0;
+            }
+        }
         let circuit = crate::menu::circuit(&summary.circuit);
         let map = Fitted::new(&circuit.outline, grid.area(inset + 10.0, 676.0, w - 230.0, 170.0));
         let near = |share: f32| {

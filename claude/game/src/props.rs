@@ -28,6 +28,8 @@ const SIGN_HUES: [[f32; 3]; 6] = [[1.0, 0.10, 0.46], [0.08, 0.52, 1.0], [1.0, 0.
 struct Props<'a> {
     track: &'a Track,
     meshes: Vec<Mesh>,
+    masts: Vec<Mesh>,
+    lit: bool,
     random: Random,
     edge: Option<f32>,
     footings: Vec<Berth>,
@@ -41,6 +43,14 @@ impl Props<'_> {
         let index = (s.rem_euclid(self.track.length) / size) as usize;
         let last = self.meshes.len() - 1;
         &mut self.meshes[index.min(last)]
+    }
+
+    fn mast(&mut self, s: f32) -> &mut Mesh {
+        if self.lit {
+            return self.bucket(s);
+        }
+        let last = self.masts.len() - 1;
+        &mut self.masts[((s.rem_euclid(self.track.length) / 600.0) as usize).min(last)]
     }
 
     fn frame(&self, s: f32, d: f32) -> Frame {
@@ -871,7 +881,7 @@ impl Props<'_> {
                     let (foot, sample) = self.wall_point(s, side, 2.1);
                     let top = foot + Vec3::Y * MAST;
                     self.footing(s, Frame { origin: foot, right: sample.right * sign, back: -sample.tangent }, [-1.5, 0.7], 0.7);
-                    let mesh = self.bucket(s);
+                    let mesh = self.mast(s);
                     mesh.rod(foot - Vec3::Y * 0.6, foot + Vec3::Y * 0.5, 0.30, 10, m::CONCRETE);
                     mesh.rod(foot, top, 0.14, 10, m::STEEL);
                     top
@@ -883,7 +893,7 @@ impl Props<'_> {
             let aim = Vec3::from(lamp.aim);
             let along = aim.cross(Vec3::Y).normalize();
             let lift = along.cross(aim);
-            let mesh = self.bucket(s);
+            let mesh = self.mast(s);
             mesh.rod(head - along * 1.9 - lift * 0.05, head + along * 1.9 - lift * 0.05, 0.05, 8, m::STEEL);
             for k in 0..6 {
                 let (u, v) = ((k % 3) as f32 * 1.2 - 1.2, (k / 3) as f32 * 0.72 - 0.36);
@@ -1281,7 +1291,7 @@ pub(crate) fn part(mesh: &Mesh, reach: f32, wanted: impl Fn(u32) -> bool) -> Chu
         }
         indices.push(*place);
     }
-    Chunk { bounds: Bounds::around(vertices.iter().map(|v| &v.pos)), vertices, indices, from: 0.0, reach }
+    Chunk { bounds: Bounds::around(vertices.iter().map(|v| &v.pos)), vertices, indices, from: 0.0, reach, after_dark: false }
 }
 
 type Built = (Vec<Chunk<crate::mesh::Vertex>>, Vec<Lamp>, Vec<Berth>, Vec<CarView>, Vec<Person>);
@@ -1294,6 +1304,8 @@ pub fn build_on(track: &Track, relief: Option<&crate::world::Relief>) -> Built {
     let mut props = Props {
         track,
         meshes: vec![Mesh::default(); (track.length / 60.0) as usize],
+        masts: vec![Mesh::default(); (track.length / 600.0) as usize + 1],
+        lit: crate::light::Air::at(&track.id).is_none_or(|air| air.lit),
         random: Random::new(11),
         edge: None,
         footings: Vec::new(),
@@ -1320,7 +1332,9 @@ pub fn build_on(track: &Track, relief: Option<&crate::world::Relief>) -> Built {
     let lamps = props.floodlights();
     props.meshes.extend(crate::overpass::build(track));
     let people = props.meshes.iter().flat_map(|mesh| mesh.people.iter().copied()).collect();
-    let chunks = props.meshes.iter().map(|mesh| part(mesh, f32::MAX, |_| true)).filter(|chunk| !chunk.indices.is_empty()).collect();
+    let whole = |mesh: &Mesh| part(mesh, f32::MAX, |_| true);
+    let masts = props.masts.iter().map(|mesh| Chunk { after_dark: true, ..whole(mesh) });
+    let chunks = props.meshes.iter().map(whole).chain(masts).filter(|chunk| !chunk.indices.is_empty()).collect();
     (chunks, lamps, props.footings, props.bays, people)
 }
 

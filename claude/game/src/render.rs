@@ -223,6 +223,7 @@ struct Span {
     bounds: Bounds,
     from: f32,
     reach: f32,
+    after_dark: bool,
 }
 
 struct Plants {
@@ -575,6 +576,7 @@ fn span(device: &Device, vertices: &[u8], indices: &[u32], solid: u32, bounds: B
         bounds,
         from: 0.0,
         reach: f32::MAX,
+        after_dark: false,
     }
 }
 
@@ -1391,7 +1393,7 @@ impl Renderer {
             span
         };
         let ground_spans = world.ground.iter().map(|chunk| eased(ground_span(&device, chunk))).collect();
-        let prop_spans = world.props.iter().chain([&world.hall.0]).filter(|_| !quality.bare).map(|c| eased(Span { from: c.from, reach: c.reach, ..object_span(&device, &c.vertices, &c.indices, c.bounds) })).collect();
+        let prop_spans = world.props.iter().chain([&world.hall.0]).filter(|_| !quality.bare).map(|c| eased(Span { from: c.from, reach: c.reach, after_dark: c.after_dark, ..object_span(&device, &c.vertices, &c.indices, c.bounds) })).collect();
         settle(&device, &queue);
         let renderer = Renderer {
             thin_ground: thin("ground_vertex", "ground_thin", &ground_buffers),
@@ -1861,7 +1863,7 @@ impl Renderer {
     fn draw_spans<'a>(&'a self, pass: &mut RenderPass<'a>, spans: &'a [Span], matrix: &Mat4, eye: Vec3, blended: bool) {
         let near = |span: &Span| {
             let away = eye.clamp(span.bounds.low, span.bounds.high).distance(eye);
-            away < self.quality.view_distance && (span.from..span.reach).contains(&detail::apparent(away, self.lens))
+            (!span.after_dark || self.time.lamps > 0.0) && away < self.quality.view_distance && (span.from..span.reach).contains(&detail::apparent(away, self.lens))
         };
         for span in spans.iter().filter(|span| near(span) && span.bounds.touches(matrix)) {
             let range = if blended { span.solid..span.count } else { 0..span.solid };

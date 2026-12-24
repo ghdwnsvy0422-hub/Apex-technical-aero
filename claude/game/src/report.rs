@@ -81,6 +81,7 @@ pub struct Report {
     pub own: Option<Measured>,
     pub other: Option<Measured>,
     pub laps: Option<[Vec<[f32; 2]>; 2]>,
+    pub bends: Vec<(usize, f32)>,
 }
 
 pub fn corners(track: &Track) -> Vec<Corner> {
@@ -224,5 +225,12 @@ pub fn report(race: &Race) -> Option<Report> {
             .map(|(corner, own, other)| Loss { place: [corner.from, corner.to].map(|s| s / race.ladder.length), seconds: own.time - other.time, tip: tip(&own, &other), slower: other.slowest - own.slowest })
     });
     let measured = |k: usize| race.racers[k].trace.fastest();
-    Some(Report { place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured), laps: own.trace.line().zip(against.and_then(|k| race.racers[k].trace.line())).map(|(own, other)| [own, other]) })
+    let line = |racer: &crate::race::Racer| {
+        let mut line = racer.trace.line()?;
+        line.last_mut()?[1] = racer.best?;
+        Some(line)
+    };
+    let length = race.ladder.length;
+    let bends = race.corners.iter().map(|corner| (corner.number, (corner.from + (corner.to - corner.from).rem_euclid(length) * 0.5).rem_euclid(length) / length)).collect();
+    Some(Report { place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured), laps: line(own).zip(against.and_then(|k| line(&race.racers[k]))).map(|(own, other)| [own, other]), bends })
 }

@@ -593,3 +593,26 @@ fn a_practice_lap_refills_the_boost_the_race_would_give() {
         assert!((game.car.boost - wanted).abs() < 1e-4, "{energy} {} {wanted}", game.car.boost);
     }
 }
+
+#[test]
+fn a_queue_at_the_first_corner_is_not_a_yellow_flag() {
+    use apex::race::Flag;
+    std::thread::scope(|scope| {
+        for id in ["monza", "bahrain"] {
+            scope.spawn(move || {
+                let track = Track::named(id).unwrap();
+                for seed in 1..=3 {
+                    let mut race = Race::new(&track, 20, Some(19), 60.0, 2, seed);
+                    let mut shown = 0.0;
+                    while race.clock < 40.0 {
+                        let controls = apex::driver::autopilot(&race.racers[19].car, &track);
+                        race.step(&track, controls);
+                        let trouble = race.racers.iter().any(|racer| racer.rescues > 0 || racer.car.velocity.dot(track.at(racer.s).tangent) < 1.0 || racer.d.abs() > track.half_width);
+                        shown += if race.flag(&track) == Some(Flag::Yellow) && !trouble { TICK } else { 0.0 };
+                    }
+                    assert!(shown < 0.5, "{id} {seed}: {shown} s of yellow flags");
+                }
+            });
+        }
+    });
+}

@@ -39,7 +39,7 @@ pub fn build(track: &Track, city: &City) -> Vec<Chunk<Vertex>> {
             }
         })
         .filter(|mesh| !mesh.indices.is_empty())
-        .map(|mesh| Chunk { from: 0.0, reach: f32::MAX, bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)), vertices: mesh.vertices, indices: mesh.indices })
+        .map(|mesh| Chunk { from: 0.0, reach: f32::MAX, bounds: Bounds::around(mesh.vertices.iter().map(|v| &v.pos)), vertices: mesh.vertices, indices: mesh.indices, after_dark: false })
         .collect()
 }
 

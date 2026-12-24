@@ -72,6 +72,8 @@ const COOLING: f32 = 20.0;
 const HAZARD: f32 = 12.0;
 const STRAY: f32 = 0.4;
 const STRAYED: f32 = 1.0;
+const FILING: f32 = 22.0;
+const TRICKLE: f32 = 3.0;
 const TRAIL: f32 = -600.0;
 const MARK: f32 = 25.0;
 const SPREADING: f32 = 30.0;
@@ -1236,7 +1238,11 @@ impl Race {
             }
             let hasty = allowed[k].filter(|_| Some(k) == self.player && racer.finish.is_none() && !away(place.s, place.d));
             racer.conduct.hurried(hasty.map(|limit| racer.car.velocity.length() / limit - 1.0));
-            let astray = racing && racer.ghost <= 0.0 && racer.finish.is_none() && !away(racer.s, racer.d) && racer.car.velocity.length() < sample.speed * STRAY;
+            let queued = |along: f32| {
+                let next = |(j, other): (usize, &Near)| j != k && other.d < NOWHERE && strays[j] <= 0.0 && other.speed < along + TRICKLE && (1.0..FILING).contains(&(other.s - racer.s).rem_euclid(length));
+                along > TRICKLE && racer.d.abs() < track.half_width && near.iter().enumerate().any(next)
+            };
+            let astray = racing && racer.ghost <= 0.0 && racer.finish.is_none() && !away(racer.s, racer.d) && racer.car.velocity.length() < sample.speed * STRAY && !queued(racer.car.velocity.dot(sample.tangent));
             racer.stray = if astray { racer.stray + TICK } else { 0.0 };
             let outside = free && racer.finish.is_none() && track.is_outside(&place);
             racer.clean &= !track.is_outside(&place);
