@@ -6,7 +6,7 @@ use crate::rating::{artificial, Rating};
 use crate::report::{report, Measured, Report};
 use crate::rival::{Course, HARDEST};
 use crate::setup::{changes, step, Setup, Step};
-use crate::testing::Bench;
+use crate::testing::{Bench, Day};
 use crate::shop::Wallet;
 use crate::store::Store;
 use crate::teams::Season;
@@ -128,6 +128,7 @@ pub struct Summary {
     pub past: Option<Past>,
     pub hoped: f32,
     pub level: f32,
+    pub day: Day,
     pub alike: bool,
     pub testing: bool,
 }
@@ -158,12 +159,13 @@ impl Summary {
             penalty: race.racers[order[k]].conduct.penalty,
         };
         let now = Past::of(game);
+        let day = Day { level: game.level, laps: race.laps, water: race.mean_water() };
         let alike = past.zip(now).is_some_and(|(past, now)| now.is_like(&past));
         let course = Course::new(&game.track);
         let lap = |setup: &Setup| course.forecast(&setup.tune(), game.level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, level: game.level, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {
@@ -174,10 +176,10 @@ impl Summary {
 
     pub fn learn(&mut self, bench: &Bench) {
         let Some(now) = self.now else { return };
-        let of = |setup: &Setup| bench.told(&self.circuit, setup, self.level).map(|told| told.lap);
-        self.testing = self.wishes().iter().any(|setup| !bench.has_tried(&self.circuit, setup, self.level));
+        let of = |setup: &Setup| bench.told(&self.circuit, setup, &self.day).map(|told| told.lap);
+        self.testing = self.wishes().iter().any(|setup| !bench.has_tried(&self.circuit, setup, &self.day));
         let Some(told) = of(&now.setup).filter(|_| !self.testing) else { return };
-        (self.told, self.step) = (told, bench.step(&self.circuit, &now.setup, self.level));
+        (self.told, self.step) = (told, bench.step(&self.circuit, &now.setup, &self.day));
         if let Some(before) = self.past.and_then(|past| of(&past.setup)) {
             self.hoped = told - before;
         }

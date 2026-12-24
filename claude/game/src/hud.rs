@@ -144,6 +144,7 @@ pub struct Status<'a> {
     pub prompt: Option<&'a Prompt>,
     pub inside: bool,
     pub board: Option<&'a Board>,
+    pub slowing: f32,
     pub seconds: f32,
 }
 
@@ -391,6 +392,7 @@ impl Hud {
         if !status.inside {
             self.dash(status.car);
         }
+        self.brake(status.slowing, status.inside);
         self.map(status);
         if let Some(board) = status.board {
             self.standings(board);
@@ -912,6 +914,21 @@ impl Hud {
                 self.slant(right + cell as f32 * bar * 0.0975, y, bar * 0.080, 13.0 * u, colour);
             }
         }
+    }
+
+    fn brake(&mut self, due: f32, inside: bool) {
+        if due <= 0.0 {
+            return;
+        }
+        let u = self.unit;
+        let share = self.arrive("brake");
+        let (w, h) = (230.0 * u, 48.0 * u);
+        let (x, y) = (self.size.x * 0.5 - w * 0.5, if inside { self.size.y * 0.515 } else { self.size.y - 290.0 * u });
+        self.seen = share;
+        self.slant(x, y, w, h, PANEL);
+        self.slant(x, y, w * (0.3 + 0.7 * due), h, SIGNAL);
+        self.text("브레이크", self.size.x * 0.5, y + 35.0 * u, 1, 32.0 * u, 0.5, WHITE);
+        self.seen = 1.0;
     }
 
     fn signs(&mut self, car: &Car, x: f32, top: f32) {

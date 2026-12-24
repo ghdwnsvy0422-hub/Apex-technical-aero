@@ -61,7 +61,7 @@ impl Lesson {
     pub fn plan(&self) -> Plan {
         let aids = Aids { line: true, ..Aids::default() };
         match self.number {
-            0 => Plan { cars: 1, laps: 1, level: 0.0, qualifying: false, aids },
+            0 => Plan { cars: 1, laps: 1, level: 0.0, qualifying: false, aids: Aids { brake: false, ..aids } },
             1 => Plan { cars: 4, laps: 2, level: 10.0, qualifying: false, aids },
             _ => Plan { cars: 8, laps: 5, level: 20.0, qualifying: true, aids },
         }

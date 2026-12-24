@@ -1,16 +1,20 @@
 use apex::assist::Aids;
 use apex::game::Game;
 use apex::race::{Kind, Phase};
-use apex::setup::Setup;
+use apex::setup::{proven, Setup};
 use apex::sim::Controls;
 use apex::track::Track;
 
 fn driven(track: &str, setup: Setup, cars: usize, laps: u32) -> Game {
+    seeded(track, setup, cars, laps, 5)
+}
+
+fn seeded(track: &str, setup: Setup, cars: usize, laps: u32, seed: u32) -> Game {
     let mut game = Game::on(Track::named(track).unwrap(), None);
     game.level = 70.0;
     game.set_setup(setup);
     game.set_aids(Aids { auto: true, ..Aids::default() });
-    game.line_up(cars, 70.0, laps, 5);
+    game.line_up(cars, 70.0, laps, seed);
     game
 }
 
@@ -25,15 +29,26 @@ fn run(game: &mut Game, minutes: f32) {
 
 #[test]
 fn the_car_races_by_itself_from_the_grid_to_the_flag() {
-    let mut game = driven("spielberg", Setup::default(), 10, 2);
-    run(&mut game, 6.0);
-    let race = game.race.as_ref().unwrap();
-    let own = &race.racers[race.player.unwrap()];
-    assert!(own.finish.is_some());
-    assert_eq!((own.rescues, own.conduct.penalty), (0, 0.0));
-    let place = race.order().iter().position(|k| Some(*k) == race.player).unwrap() + 1;
-    println!("place {place} best {:?}", own.best);
-    assert!(place < 10);
+    let setups = [Setup::default(), proven("spielberg").unwrap()];
+    let [usual, fitting] = std::thread::scope(|scope| {
+        let runs = setups.map(|setup| {
+            scope.spawn(move || {
+                let places = (1..=8).map(|seed| {
+                    let mut game = seeded("spielberg", setup, 10, 2, seed);
+                    run(&mut game, 6.0);
+                    let race = game.race.as_ref().unwrap();
+                    let own = &race.racers[race.player.unwrap()];
+                    assert!(own.finish.is_some());
+                    assert_eq!((own.rescues, own.conduct.penalty), (0, 0.0), "{seed}");
+                    race.order().iter().position(|k| Some(*k) == race.player).unwrap() + 1
+                });
+                places.collect::<Vec<_>>()
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    println!("usual {usual:?} fitting {fitting:?}");
+    assert!(fitting.iter().sum::<usize>() < 9 * 8 && fitting.iter().sum::<usize>() < usual.iter().sum::<usize>(), "{usual:?} {fitting:?}");
 }
 
 #[test]

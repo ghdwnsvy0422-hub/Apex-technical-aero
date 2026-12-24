@@ -1,4 +1,4 @@
-use crate::driver::{steer_along, steer_towards};
+use crate::driver::steer_towards;
 use crate::pits::Lane;
 use crate::setup::Tune;
 use crate::sim::{cornering_over, pull_with, stopping, Car, Controls, TICK};
@@ -15,8 +15,9 @@ const TOP_SPEED: f32 = 99.0;
 const LENGTH: f32 = 5.3;
 const WIDTH: f32 = 1.95;
 const BESIDE: f32 = 2.7;
-const APART: f32 = 2.35;
+const APART: f32 = 2.55;
 const OUTSIDE: f32 = 0.5;
+const KERBED: f32 = 1.5;
 const COMING: f32 = 0.6;
 const GENTLY: f32 = 0.3;
 const WAITING: (f32, f32) = (1.5, 4.0);
@@ -43,8 +44,7 @@ const REACHING: f32 = 24.0;
 const DIVE: f32 = 7.0;
 const TOWED: f32 = 0.1;
 const DIVING: f32 = 1.045;
-const SPENT: f32 = 0.08;
-const THRIFT: (f32, f32) = (0.45, 0.35);
+const SPARE: f32 = 0.6;
 const EASY_BRAKING: f32 = 9.0;
 const WASH: (f32, f32) = (0.03, 0.08);
 const SWELL: f32 = 15.0;
@@ -53,7 +53,6 @@ const NOSE: f32 = 1.0;
 const ATTACKING: f32 = 14.0;
 const ALONGSIDE: (f32, f32) = (1.8, 4.5);
 const CLOSING: f32 = 0.45;
-const THREAT: f32 = 9.0;
 const HUNTING: f32 = 60.0;
 const STRETCH: f32 = 50.0;
 const WIDE: f32 = 0.9;
@@ -61,6 +60,10 @@ const CREEPING: f32 = 15.0;
 const NEARBY: f32 = 40.0;
 const PASSING: f32 = 2.7;
 const BRUSH: f32 = 2.5;
+const GIVING_WAY: f32 = 2.5;
+const BEHIND: f32 = 0.75;
+const TURNING: f32 = 0.006;
+const SQUEEZING: f32 = 3.6;
 const LOOKING_BACK: usize = 3;
 const LESSON: f32 = 0.96;
 const SLIPPING: (f32, f32) = (0.088, 0.125);
@@ -106,6 +109,14 @@ pub struct Forecast {
     pub top: f32,
     pub bends: f32,
     pub straights: f32,
+    pub used: f32,
+    pub tyres: f32,
+}
+
+impl Forecast {
+    pub fn race(&self) -> f32 {
+        self.lap + self.tyres
+    }
 }
 
 pub struct Course {
@@ -154,7 +165,7 @@ impl Course {
             let spent = 2.0 * self.step / (plan.speed[i] + plan.speed[(i + 1) % n]) * slower;
             *if self.bend[i] > STRAIGHT { &mut bends } else { &mut straights } += spent;
         }
-        Forecast { lap: bends + straights, top: plan.speed.iter().copied().fold(0.0, f32::max), bends, straights }
+        Forecast { lap: bends + straights, top: plan.speed.iter().copied().fold(0.0, f32::max), bends, straights, used: tune.wear, tyres: 0.0 }
     }
 
     pub fn bent(&self) -> Vec<bool> {
@@ -356,8 +367,6 @@ pub struct Rival {
     aim: f32,
     wait: f32,
     raid: Option<(f32, f32)>,
-    burning: bool,
-    thrift: f32,
     settled: bool,
     lessons: Vec<f32>,
     wide: bool,
@@ -368,7 +377,7 @@ pub struct Rival {
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, burning: false, thrift: THRIFT.0 + THRIFT.1 * (seed.wrapping_mul(2_654_435_761) >> 24) as f32 / 256.0, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false }
+        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false }
     }
 
     pub fn aim_for(&mut self, difficulty: f32) {
@@ -410,17 +419,20 @@ impl Rival {
         let plan = |s: f32| if free { pace.most(s, tyres) } else { pace.with(s, tyres) };
         let target = (plan(located.s + speed * 0.12) * self.nerve * care * off_pace).min(limit);
         let soon = (plan(located.s + speed * 0.30) * self.nerve * care * off_pace).min(limit);
-        let outside = located.d.abs() > track.half_width + OUTSIDE && speed > REJOINING;
+        let busy = near.iter().enumerate().any(|(k, other)| k != me && other.d.abs() < track.half_width + WIDTH && (-speed * COMING..LENGTH * 2.0).contains(&((other.s - located.s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5)));
+        let outside = located.d.abs() > track.half_width + OUTSIDE + if busy { 0.0 } else { KERBED * smoothstep(50.0, 75.0, speed) } && speed > REJOINING;
         let mut controls = if outside {
-            let busy = near.iter().enumerate().any(|(k, other)| k != me && other.d.abs() < track.half_width + WIDTH && (-speed * COMING..LENGTH * 2.0).contains(&((other.s - located.s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5)));
             self.waited += TICK;
             let back = if busy { GENTLY * smoothstep(WAITING.0, WAITING.1, self.waited) } else { GENTLY };
             steer_towards(car, track, &located, 0.0, |s| located.d + (track.at(s).line - located.d) * back)
         } else {
             self.waited = 0.0;
-            steer_along(car, track, &located, self.shift)
+            let pull = track.at(located.s).line + self.shift - located.d;
+            let straight = [0.0, 0.3].iter().all(|ahead| track.at(located.s + speed * ahead).curvature.abs() < TURNING);
+            let beside = straight && near.iter().enumerate().any(|(k, other)| k != me && (other.distance - mine).abs() < LENGTH + 1.5 && (other.d - located.d).abs() < SQUEEZING && (other.d - located.d) * pull > 0.0);
+            let room = |s: f32| (track.half_width - ROOM).max(track.at(s).line.abs());
+            steer_towards(car, track, &located, 0.0, |s| if beside && s == located.s { located.d } else { (track.at(s).line + self.shift).clamp(-room(s), room(s)) })
         };
-        self.burning = if self.burning { car.charge > SPENT } else { car.charge > self.thrift };
         let slip = (car.wheels[0].slip_angle + car.wheels[1].slip_angle).abs() * 0.5;
         if speed - target > 0.4 {
             controls.brake = ((speed - target.min(soon + 1.0)) * 0.35).clamp(0.0, 1.0);
@@ -429,7 +441,7 @@ impl Rival {
             let demand = (soon.max(target) - speed) * 0.5 + (soon - target).max(0.0) * 2.0;
             controls.throttle *= demand.clamp(0.0, (0.30 + speed / 16.0).min(1.0));
             controls.throttle *= 1.0 - PLOUGHING * smoothstep(SLIPPING.0, SLIPPING.1, slip) * smoothstep(FLOWING.0, FLOWING.1, speed);
-            controls.boost = self.burning && speed > BOOSTING && slip < SLIPPING.0 && (duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (-THREAT..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
+            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < STRAIGHT && speed > BOOSTING && slip < SLIPPING.0 && controls.throttle > 0.95 && (located.s > track.length * SPARE && !pressed || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
         }
         controls
     }
@@ -581,9 +593,11 @@ impl Rival {
         let limit = if waiting { 0.0 } else { f32::MAX };
         let slant = near.get(me).map_or(0.0, |own| own.drift) / speed.max(CREEPING);
         let there = |g: f32| d + slant * g;
+        let turn = (1..=5).map(|k| k as f32 * 0.1).find(|ahead| track.at(s + speed * ahead).curvature.abs() > TURNING);
+        let crossed = |g: f32, o: &Near| speed > CREEPING * 2.0 && turn.is_some_and(|left| g - (speed - o.speed).max(0.0) * left > LENGTH * BEHIND) && (track.at(s + speed * 0.8).line - o.d) * (d - o.d) > 0.0;
         let brush = others()
-            .filter(|(g, o)| *g > LENGTH * 0.7 && *g < LENGTH + (speed - o.speed).max(0.0) * CLOSING + 0.5 && [o.d - d, soon(*g, o) - d, o.d - there(*g)].iter().any(|side| side.abs() < PASSING))
-            .map(|(_, o)| o.speed + BRUSH)
+            .filter(|(g, o)| *g > LENGTH * 0.7 && *g < LENGTH + (speed - o.speed).max(0.0) * CLOSING + 0.5 && [o.d - d, soon(*g, o) - d, o.d - there(*g)].iter().any(|side| side.abs() < if crossed(*g, o) { SQUEEZING } else { PASSING }))
+            .map(|(g, o)| if crossed(g, o) { o.speed - GIVING_WAY } else { o.speed + BRUSH })
             .fold(limit, f32::min);
         others()
             .filter(|(g, o)| *g > LENGTH * 0.8 && *g < sight * 1.3 && (o.d > left && o.d < right || soon(*g, o) > left && soon(*g, o) < right))

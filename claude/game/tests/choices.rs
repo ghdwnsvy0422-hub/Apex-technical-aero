@@ -6,7 +6,7 @@ use apex::profile::{Past, Profile, Summary};
 use apex::race::Phase;
 use apex::report::report;
 use apex::rival::Course;
-use apex::setup::{best, improve, Change, Setup};
+use apex::setup::{best, improve, proven, Change, Setup};
 use apex::sim::Controls;
 use apex::testing::{Bench, Ground};
 use apex::track::Track;
@@ -121,7 +121,8 @@ fn the_engineer_names_the_wrong_part_whatever_is_fitted() {
         menu.point(Item::Advise);
         menu.press(Press::Accept);
         let made = *menu.settings.setup();
-        assert_eq!((menu.settings.slot, made.aero, made.energy, made.balance), (1, 2, 0, 0.5));
+        assert_eq!((menu.settings.slot, made), (1, proven("monaco").unwrap()));
+        assert_eq!(made.aero, 2);
         assert_eq!((menu.settings.kit.setups[0], menu.settings.kit.setups[2]), (others[0], others[2]));
         assert!(menu.advice().unwrap().step.is_none(), "{:?}", menu.advice());
     }
@@ -164,7 +165,7 @@ fn the_result_tells_what_the_new_setup_did() {
     assert_eq!(before, Some(past));
     let mut summary = Summary::of(&second, None, 0, false, before).unwrap();
     let bench = Bench::default();
-    bench.want("monza", &summary.wishes(), summary.level);
+    bench.want("monza", &summary.wishes(), &summary.day);
     summary.learn(&bench);
     assert!(summary.testing && effect(&summary).unwrap().contains("시험 주행하고"));
     while summary.testing {
@@ -174,7 +175,7 @@ fn the_result_tells_what_the_new_setup_did() {
     let said = effect(&summary).unwrap();
     println!("{said}");
     let ground = Ground::new(Track::named("monza").unwrap());
-    let lap = |game: &Game| ground.drive(&game.setup, 60.0).unwrap().lap;
+    let lap = |game: &Game| ground.drive(&game.setup, 60.0, 0.0).unwrap().lap;
     let won = lap(&first) - lap(&second);
     assert!(won > 0.5 && said.contains(&format!("{won:.2}초 빨라졌습니다")), "{said}");
     let alike = Summary::of(&second, None, 0, false, Some(Past { lap: now.lap + 0.5, ..now })).unwrap();
@@ -199,13 +200,15 @@ fn the_garage_believes_what_was_driven() {
     wait(&mut menu);
     menu.advance(0.0);
     let ground = Ground::new(Track::named("budapest").unwrap());
-    let lap = |setup: &Setup| ground.drive(setup, 60.0).unwrap().lap;
+    let lap = |setup: &Setup| ground.drive(setup, 60.0, 0.0).unwrap().lap;
     let (own, right) = menu.outlook().unwrap();
     let before = *menu.settings.setup();
     assert_eq!(own.lap, lap(&before));
     assert_eq!(right.lap, lap(&menu.advice().unwrap().setup));
     let step = menu.advice().unwrap().step.unwrap();
-    assert!(step.gain > 0.05 && (own.lap - lap(&step.change.on(before)) - step.gain).abs() < 0.001, "{step:?}");
+    let race = |setup: &Setup| ground.test(setup, &menu.day()).unwrap().race();
+    assert!(step.gain > 0.05 && (race(&before) - race(&step.change.on(before)) - step.gain).abs() < 0.001, "{step:?}");
+    assert!((step.bends + step.straights + step.tyres - step.gain).abs() < 0.02, "{step:?}");
     menu.point(Item::Suspension);
     menu.press(Press::Right);
     let won = lap(&before) - lap(menu.settings.setup());
@@ -217,4 +220,23 @@ fn the_garage_believes_what_was_driven() {
     assert!(menu.said().unwrap().contains("시험 주행하고"));
     wait(&mut menu);
     assert!(menu.said().unwrap().contains("한 바퀴"));
+}
+
+#[test]
+fn the_garage_says_when_a_change_pays_off_only_over_the_race() {
+    let mut menu = Menu::new(Settings { circuit: "bahrain".into(), slot: 1, level: 60.0, laps: 5, ..Settings::default() });
+    menu.settings.kit.setups[1] = Setup { suspension: 1, ..proven("bahrain").unwrap() };
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    menu.open(Page::Garage);
+    let wait = |menu: &mut Menu| while menu.progress().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        menu.advance(0.0);
+    };
+    wait(&mut menu);
+    menu.point(Item::Suspension);
+    menu.press(Press::Right);
+    wait(&mut menu);
+    let said = menu.said().unwrap();
+    println!("{said}");
+    assert!(said.contains("한 바퀴") && said.contains("레이스 평균은"), "{said}");
 }

@@ -14,7 +14,7 @@ struct Run {
     weave: f32,
 }
 
-fn typist(name: &str, aids: Aids) -> Run {
+fn typist(name: &str, aids: Aids, sight: Option<f32>) -> Run {
     let track = Track::named(name).unwrap();
     let ladder = Ladder::new(&track);
     let start = track.length - 200.0;
@@ -30,7 +30,13 @@ fn typist(name: &str, aids: Aids) -> Run {
         let ahead = track.at(place.s + 8.0 + speed * 0.45);
         let to = ahead.pos + ahead.right * ahead.line - car.position;
         let side = to.dot(car.rotation * glam::Vec3::X) / to.length();
-        let safe = [0.3, 0.6].map(|away| ladder.speed(place.s + speed * away, 0.86)).into_iter().fold(f32::MAX, f32::min);
+        let safe = match sight {
+            Some(sight) => {
+                let bend = (0..=(sight * 10.0) as usize).map(|k| track.at(place.s + speed * 0.1 * k as f32).curvature.abs()).fold(0.0, f32::max);
+                if bend > 0.004 { (22.0 / bend).sqrt() } else { f32::MAX }
+            }
+            None => [0.3, 0.6].map(|away| ladder.speed(place.s + speed * away, 0.86)).into_iter().fold(f32::MAX, f32::min),
+        };
         late.push_back([side, (speed < safe) as u8 as f32, (speed > safe + 3.0) as u8 as f32]);
         let [side, throttle, brake] = late.pop_front().unwrap();
         let key = if side.abs() < 0.03 { 0.0 } else { side.signum() };
@@ -54,10 +60,25 @@ fn typist(name: &str, aids: Aids) -> Run {
 }
 
 #[test]
+fn a_newcomer_who_sees_the_corner_too_late_stays_off_the_walls_as_the_game_is_set_up() {
+    let names = ["monza", "spielberg", "monaco", "singapore"];
+    let runs: Vec<_> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = names.iter().map(|name| scope.spawn(move || typist(name, Aids::default(), Some(0.6)))).collect();
+        jobs.into_iter().map(|job| job.join().unwrap()).collect()
+    });
+    for (name, run) in names.iter().zip(&runs) {
+        println!("{name} {:?} outside {:.1} hardest {:.1}", run.lap, run.outside, run.hardest);
+    }
+    for (name, run) in names.iter().zip(&runs) {
+        assert!(run.lap.is_some() && run.hardest < 1.0 && run.outside < 1.0, "{name} outside {:.1} hardest {:.1}", run.outside, run.hardest);
+    }
+}
+
+#[test]
 fn the_keyboard_aid_keeps_a_late_typist_on_the_road() {
     let names = ["monza", "spielberg", "silverstone"];
     let runs: Vec<_> = std::thread::scope(|scope| {
-        let jobs: Vec<_> = names.iter().map(|name| scope.spawn(move || [true, false].map(|keys| typist(name, Aids { keys, ..Aids::default() })))).collect();
+        let jobs: Vec<_> = names.iter().map(|name| scope.spawn(move || [true, false].map(|keys| typist(name, Aids { keys, brake: false, ..Aids::default() }, None)))).collect();
         jobs.into_iter().map(|job| job.join().unwrap()).collect()
     });
     for (name, [helped, alone]) in names.iter().zip(&runs) {

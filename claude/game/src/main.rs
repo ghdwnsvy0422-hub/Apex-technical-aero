@@ -478,7 +478,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         game.alter(|car| car.soil = Soil { dust: *dust, mud: *mud });
     }
     options.wear.iter().filter_map(|id| catalogue().find(id)).for_each(|goods| game.dress.put(goods));
-    game.set_aids(Aids { line: options.line, auto: options.autopilot, ..game.aids });
+    game.set_aids(Aids { line: options.line, brake: options.line, auto: options.autopilot, ..game.aids });
     let (width, height) = options.size;
     renderer.resize(width, height);
     renderer.forget();
@@ -563,7 +563,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             renderer.hud.clear();
             if options.hud && shown.is_none() {
                 let board = game.board();
-                let status = Status { board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit, seconds: game.time };
+                let status = Status { slowing: game.slowing(), board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit, seconds: game.time };
                 renderer.hud.tint = Season::load()?.teams[game.team].tint();
                 renderer.hud.build(room, &status);
             }
@@ -604,7 +604,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             let mut summary = Summary::of(&game, Some(12.0), 108, false, sampled(&game));
             if let Some(summary) = summary.as_mut().filter(|_| menu.page() == Some(Page::Result)) {
                 let bench = Bench::default();
-                bench.want(&summary.circuit, &summary.wishes(), summary.level);
+                bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&bench);
                 while summary.testing {
                     std::thread::sleep(std::time::Duration::from_millis(20));

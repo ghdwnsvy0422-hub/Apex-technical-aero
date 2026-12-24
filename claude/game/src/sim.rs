@@ -563,13 +563,13 @@ impl Car {
         let speed = self.velocity.length();
         let share = smoothstep(0.0, RESERVE, self.charge);
         let usual = motor_torque(self.rpm, speed, false) * throttle * share;
-        let extra = if self.controls.boost && self.boost > 0.0 { (motor_torque(self.rpm, speed, true) * throttle * share - usual) * self.tune.surge } else { 0.0 };
+        let extra = if self.controls.boost && self.boost > 0.0 { (motor_torque(self.rpm, speed, true) - motor_torque(self.rpm, speed, false)) * throttle * self.tune.surge } else { 0.0 };
         self.boost = (self.boost - extra * self.rpm * TO_RADIANS / BOOST * TICK).max(0.0);
         let motor = usual + extra;
-        let spent = motor * self.rpm * TO_RADIANS;
+        let spent = usual * self.rpm * TO_RADIANS;
         let regained = self.wheels[2..].iter().map(|w| w.spin.abs()).sum::<f32>() * MAX_BRAKE * (1.0 - BRAKE_BALANCE - self.tune.balance) * 0.5 * self.controls.brake.clamp(0.0, 1.0);
         let coasting = if speed > 12.0 { HARVEST * (1.0 - smoothstep(0.55, 0.95, self.controls.throttle)) } else { 0.0 };
-        let gained = regained.min(MOTOR_POWER).max(coasting);
+        let gained = regained.min(MOTOR_POWER).max(coasting) * self.tune.recovery;
         self.charge = (self.charge + (gained - spent) / BATTERY * TICK).clamp(0.0, 1.0);
         let slip = self.wheels[2].slip_ratio.max(self.wheels[3].slip_ratio);
         let held = if self.aided || self.controls.device == Device::Keys { 1.0 - smoothstep(HOLD_SLIP * 0.7, HOLD_SLIP * 1.6, slip) } else { 1.0 };

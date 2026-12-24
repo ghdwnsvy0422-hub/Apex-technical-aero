@@ -1,7 +1,10 @@
+use crate::pits;
+use crate::race::{fading, TANK};
 use crate::rival::{Course, Forecast, Ladder, Rival};
-use crate::setup::{changes, Setup, Step};
+use crate::setup::{best, changes, Setup, Step};
 use crate::sim::{Car, TICK};
 use crate::track::Track;
+use crate::tyres::{Compound, Law, Tyres};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use std::thread;
@@ -12,22 +15,49 @@ const LAUNCH: f32 = 30.0;
 const SEED: u32 = 1;
 const DRIVERS: usize = 4;
 const WORTH: f32 = 0.05;
+const USUAL_LAPS: u32 = 5;
+const MOST_LAPS: u32 = 80;
 
 pub struct Ground {
     track: Track,
     bent: Vec<bool>,
+    law: Arc<Law>,
+    fades: Arc<Vec<f32>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Day {
+    pub level: f32,
+    pub laps: u32,
+    pub water: f32,
+}
+
+impl Day {
+    pub fn dry(level: f32, laps: u32) -> Day {
+        Day { level, laps, water: 0.0 }
+    }
 }
 
 impl Ground {
     pub fn new(track: Track) -> Ground {
-        Ground { bent: Course::new(&track).bent(), track }
+        let course = Course::new(&track);
+        let ladder = course.ladder(&best(&course).0.tune());
+        let stop = pits::loss(&track, &ladder);
+        let law = Arc::new(Law::new(&ladder, USUAL_LAPS, stop));
+        let fades = Arc::new((1..=MOST_LAPS).map(|laps| fading(&Law::new(&ladder, laps, stop), laps, stop)).collect());
+        Ground { bent: course.bent(), track, law, fades }
     }
 
-    pub fn drive(&self, setup: &Setup, level: f32) -> Option<Forecast> {
+    pub fn test(&self, setup: &Setup, day: &Day) -> Option<Forecast> {
+        self.drive(setup, day.level, day.water).map(|told| worn(told, &self.fades, day.laps))
+    }
+
+    pub fn drive(&self, setup: &Setup, level: f32, water: f32) -> Option<Forecast> {
         let (track, tune) = (&self.track, setup.tune());
         let mut rival = Rival::new(Arc::new(Arc::new(Ladder::tuned(track, &tune)).pace(level)), SEED);
         let mut car = Car::on_grid(track, 0.0, track.at(0.0).line);
-        car.tune = tune;
+        (car.tune, car.water) = (tune, water);
+        car.tyres = Tyres::new(if water > 0.0 { Compound::fitting(water) } else { Compound::Soft }, self.law.clone());
         car.velocity = car.forward() * LAUNCH;
         let mut last = 0.0;
         let mut lap: Option<Forecast> = None;
@@ -36,6 +66,7 @@ impl Ground {
             car.controls = rival.alone(&car, track);
             car.step(track);
             clock += TICK;
+            let used = std::mem::take(&mut car.tyres.used).iter().sum::<f32>() / 4.0;
             if clock > LONGEST {
                 return None;
             }
@@ -46,11 +77,13 @@ impl Ground {
                 if let Some(done) = lap.map(|lap| Forecast { lap: clock - over, ..lap }).filter(|done| best.is_none_or(|best| done.lap < best.lap)) {
                     best = Some(done);
                 }
-                (lap, clock, laps) = (Some(Forecast { lap: 0.0, top: 0.0, bends: 0.0, straights: 0.0 }), over, laps + 1);
+                (lap, clock, laps) = (Some(Forecast { lap: 0.0, top: 0.0, bends: 0.0, straights: 0.0, used: 0.0, tyres: 0.0 }), over, laps + 1);
+                car.boost = TANK * tune.surge;
             }
             last = s;
             if let Some(lap) = &mut lap {
                 lap.top = lap.top.max(speed);
+                lap.used += used;
                 *if self.bent[(s / track.step) as usize % self.bent.len()] { &mut lap.bends } else { &mut lap.straights } += TICK;
             }
         }
@@ -58,18 +91,23 @@ impl Ground {
     }
 }
 
+fn worn(told: Forecast, fades: &[f32], laps: u32) -> Forecast {
+    Forecast { tyres: fades[laps.clamp(1, MOST_LAPS) as usize - 1] * (told.used - 1.0), ..told }
+}
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 struct Wish {
     circuit: String,
     setup: [u32; 7],
     level: u32,
+    water: u32,
 }
 
 impl Wish {
-    fn new(circuit: &str, setup: &Setup, level: f32) -> Wish {
+    fn new(circuit: &str, setup: &Setup, day: &Day) -> Wish {
         let Setup { aero, gearbox, suspension, energy, wing, ratio, balance } = setup.sane();
         let trim = |value: f32| ((value + 1.0) * 100.0).round() as u32;
-        Wish { circuit: circuit.into(), setup: [aero as u32, gearbox as u32, suspension as u32, energy as u32, trim(wing), trim(ratio), trim(balance)], level: level.round() as u32 }
+        Wish { circuit: circuit.into(), setup: [aero as u32, gearbox as u32, suspension as u32, energy as u32, trim(wing), trim(ratio), trim(balance)], level: day.level.round() as u32, water: (day.water * 100.0).round() as u32 }
     }
 }
 
@@ -78,6 +116,7 @@ struct Board {
     waiting: Vec<(Wish, Setup)>,
     driving: HashSet<Wish>,
     done: HashMap<Wish, Option<Forecast>>,
+    fades: HashMap<String, Arc<Vec<f32>>>,
     closed: bool,
 }
 
@@ -117,10 +156,14 @@ fn work(shared: &Shared) {
             board.driving.insert(next.0.clone());
             next
         };
-        let found = std::panic::catch_unwind(|| ground(&wish.circuit).and_then(|ground| ground.drive(&setup, wish.level as f32))).ok().flatten();
+        let found = std::panic::catch_unwind(|| ground(&wish.circuit).map(|ground| (ground.drive(&setup, wish.level as f32, wish.water as f32 / 100.0), ground.fades.clone()))).ok().flatten();
         let mut board = locked(shared);
         board.driving.remove(&wish);
-        board.done.insert(wish, found);
+        let told = found.and_then(|(told, fades)| {
+            board.fades.insert(wish.circuit.clone(), fades);
+            told
+        });
+        board.done.insert(wish, told);
     }
 }
 
@@ -144,11 +187,11 @@ impl Drop for Bench {
 }
 
 impl Bench {
-    pub fn want(&self, circuit: &str, setups: &[Setup], level: f32) {
+    pub fn want(&self, circuit: &str, setups: &[Setup], day: &Day) {
         let mut board = locked(&self.0);
         board.waiting.clear();
         for setup in setups {
-            let wish = Wish::new(circuit, setup, level);
+            let wish = Wish::new(circuit, setup, day);
             if !board.done.contains_key(&wish) && !board.driving.contains(&wish) && board.waiting.iter().all(|(known, _)| *known != wish) {
                 board.waiting.push((wish, *setup));
             }
@@ -160,25 +203,27 @@ impl Bench {
         locked(&self.0).waiting.clear();
     }
 
-    pub fn told(&self, circuit: &str, setup: &Setup, level: f32) -> Option<Forecast> {
-        locked(&self.0).done.get(&Wish::new(circuit, setup, level)).copied().flatten()
+    pub fn told(&self, circuit: &str, setup: &Setup, day: &Day) -> Option<Forecast> {
+        let board = locked(&self.0);
+        let told = board.done.get(&Wish::new(circuit, setup, day)).copied().flatten()?;
+        Some(worn(told, board.fades.get(circuit)?, day.laps))
     }
 
-    pub fn has_tried(&self, circuit: &str, setup: &Setup, level: f32) -> bool {
-        locked(&self.0).done.contains_key(&Wish::new(circuit, setup, level))
+    pub fn has_tried(&self, circuit: &str, setup: &Setup, day: &Day) -> bool {
+        locked(&self.0).done.contains_key(&Wish::new(circuit, setup, day))
     }
 
     pub fn tried(&self) -> usize {
         locked(&self.0).done.len()
     }
 
-    pub fn step(&self, circuit: &str, setup: &Setup, level: f32) -> Option<Step> {
-        let own = self.told(circuit, setup, level)?;
+    pub fn step(&self, circuit: &str, setup: &Setup, day: &Day) -> Option<Step> {
+        let own = self.told(circuit, setup, day)?;
         changes(setup)
             .into_iter()
-            .filter_map(|change| Some((change, self.told(circuit, &change.on(*setup), level)?)))
-            .min_by(|a, b| a.1.lap.total_cmp(&b.1.lap))
-            .map(|(change, then)| Step { change, gain: own.lap - then.lap, bends: own.bends - then.bends, straights: own.straights - then.straights })
+            .filter_map(|change| Some((change, self.told(circuit, &change.on(*setup), day)?)))
+            .min_by(|a, b| a.1.race().total_cmp(&b.1.race()))
+            .map(|(change, then)| Step { change, gain: own.race() - then.race(), bends: own.bends - then.bends, straights: own.straights - then.straights, tyres: own.tyres - then.tyres })
             .filter(|step| step.gain > WORTH)
     }
 }

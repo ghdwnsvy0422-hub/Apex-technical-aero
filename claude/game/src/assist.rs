@@ -18,6 +18,10 @@ const TYPED_TURN: f32 = 0.6;
 const TYPED_PULL: f32 = 8.0;
 const CALMING: f32 = 0.35;
 const SLIPPING: (f32, f32) = (0.05, 0.16);
+const EARLY: f32 = 1.2;
+const CALLED: (f32, f32) = (7.0, 22.0);
+const CREEPING: f32 = 12.0;
+const PRESSED: f32 = 0.08;
 pub const GUIDES: usize = 96;
 const DASH: f32 = 2.6;
 const SPACING: f32 = 4.0;
@@ -41,7 +45,7 @@ pub struct Aids {
 
 impl Default for Aids {
     fn default() -> Aids {
-        Aids { brake: false, steer: false, grip: true, line: false, gears: true, keys: true, pits: true, auto: false }
+        Aids { brake: true, steer: false, grip: true, line: true, gears: true, keys: true, pits: true, auto: false }
     }
 }
 
@@ -53,6 +57,20 @@ impl Aids {
     pub fn none() -> Aids {
         Aids { brake: false, steer: false, grip: false, line: false, gears: false, keys: false, pits: false, auto: false }
     }
+}
+
+pub fn trusted(car: &Car, ladder: &Ladder, aids: &Aids) -> f32 {
+    let share = if aids.brake { ladder.grip(AIDED) * mix(SPARE.0, SPARE.1, smoothstep(15.0, 60.0, car.velocity.length())) } else { crate::rival::LIMIT * MARKED };
+    car.pace() * share
+}
+
+pub fn slowing(car: &Car, ladder: &Ladder, s: f32, grip: f32) -> f32 {
+    let speed = car.velocity.length();
+    if speed < CREEPING || car.controls.brake > PRESSED {
+        return 0.0;
+    }
+    let over = [0.0, 0.5, 1.0].map(|share| speed - ladder.speed(s + speed * share * EARLY, grip)).into_iter().fold(0.0, f32::max);
+    smoothstep(CALLED.0, CALLED.1, over)
 }
 
 pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Controls, limit: Option<f32>) -> Controls {
@@ -82,7 +100,7 @@ pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Cont
         given.steer = mix(wanted.steer, steer_along(car, track, &place, shift).steer, guidance).clamp(-1.0, 1.0);
     }
     if aids.brake {
-        let grip = car.pace() * ladder.grip(AIDED) * mix(SPARE.0, SPARE.1, smoothstep(15.0, 60.0, speed));
+        let grip = trusted(car, ladder, aids);
         let safe = [0.10, 0.30].map(|ahead| ladder.speed(place.s + speed * ahead, grip)).into_iter().fold(limit.unwrap_or(f32::MAX) * UNDER, f32::min);
         let over = speed - safe;
         if over > 0.0 {
@@ -95,7 +113,7 @@ pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Cont
     given
 }
 
-pub fn guide(track: &Track, ladder: &Ladder, s: f32, speed: f32) -> Vec<Mark> {
+pub fn guide(track: &Track, ladder: &Ladder, s: f32, speed: f32, grip: f32) -> Vec<Mark> {
     let sight = (speed * SIGHT).clamp(SHORTEST, GUIDES as f32 * SPACING);
     let first = ((s + NEAREST) / SPACING).ceil();
     let count = ((sight / SPACING) as usize).min(GUIDES);
@@ -110,7 +128,7 @@ pub fn guide(track: &Track, ladder: &Ladder, s: f32, speed: f32) -> Vec<Mark> {
             let away = from - s;
             let ((a, left), (b, right)) = (spot(from), spot(from + DASH));
             let shown = smoothstep(sight, sight * 0.6, away) * smoothstep(NEAREST - 1.0, NEAREST + 8.0, away) * 0.85;
-            let over = speed - ladder.speed(from, crate::rival::LIMIT * MARKED);
+            let over = speed - ladder.speed(from, grip);
             Mark {
                 from: a.into(),
                 kind: Print::Guide as u32 as f32,

@@ -36,8 +36,8 @@ const PARTS: [[&str; 3]; 4] = [
     ["민첩함", "균형", "안정감"],
     ["출력", "균형", "회생"],
 ];
-const FITTED: [&str; 3] = ["공력을", "변속기를", "서스펜션을"];
-const INTO: [[&str; 3]; 3] = [["저항 줄임으로", "균형으로", "다운포스로"], ["가속으로", "균형으로", "최고 속도로"], ["민첩함으로", "균형으로", "안정감으로"]];
+const FITTED: [&str; 4] = ["공력을", "변속기를", "서스펜션을", "에너지를"];
+const INTO: [[&str; 3]; 4] = [["저항 줄임으로", "균형으로", "다운포스로"], ["가속으로", "균형으로", "최고 속도로"], ["민첩함으로", "균형으로", "안정감으로"], ["출력으로", "균형으로", "회생으로"]];
 const FEELS: [(&str, usize, Item); 2] = [("안정감", 3, Item::Suspension), ("타이어 절약", 4, Item::Energy)];
 const RANKS: [&str; 7] = ["브론즈", "실버", "골드", "플래티넘", "다이아몬드", "마스터", "그랜드 챔피언"];
 const KINDS: [&str; 7] = ["차체 도색", "헬멧", "레이싱 슈트", "휠", "불꽃", "타이어 연기", "피트 크루"];
@@ -360,7 +360,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Aero => "다운포스는 코너가, 저항 줄임은 직선이 빠릅니다.",
         Item::Gearbox => "코너 탈출이 많으면 가속, 직선이 길면 최고 속도입니다.",
         Item::Suspension => "민첩하면 느린 코너가, 안정되면 연석과 타이어가 편합니다.",
-        Item::Energy => "출력은 부스트가 세고, 회생은 자주 쓸 수 있습니다.",
+        Item::Energy => "출력은 부스트가 세고, 회생은 배터리를 더 채웁니다.",
         Item::Wing => "+는 코너, -는 직선에서 빨라집니다.",
         Item::Ratio => "+는 최고 속도, -는 가속이 좋아집니다.",
         Item::Balance => "+는 앞바퀴, -는 뒷바퀴로 더 멈춥니다.",
@@ -372,10 +372,10 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Effects => "타이어, 바람, 충돌, 신호 소리입니다.",
         Item::Crowd => "관중석의 함성입니다.",
         Item::Preset => "보조 기능을 한꺼번에 고릅니다.",
-        Item::Brake => "코너 앞에서 대신 속도를 줄입니다.",
+        Item::Brake => "늦게 밟거나 안 밟으면 코너 앞에서 대신 줄입니다.",
         Item::Steer => "주행선을 따라가도록 핸들을 도와줍니다. 제동 보조도 켜면 피트까지 대신 들어갑니다.",
         Item::Grip => "바퀴가 헛돌거나 잠기지 않게 합니다. 키보드로 몰 때는 꺼도 늘 도와줍니다.",
-        Item::Line => "빠른 길과 멈출 곳을 도로 위에 보여 줍니다.",
+        Item::Line => "빠른 길을 도로 위에 보여 주고, 밟을 때를 화면에 알려 줍니다.",
         Item::Gears => "수동이면 직접 기어를 바꿉니다. 게임패드는 LB와 RB입니다.",
         Item::Scale => "작을수록 빠르고 흐립니다. 자동은 60 FPS에 맞춥니다.",
         Item::Detail => "그래픽 카드가 단계마다 쓰는 시간을 보여 줍니다.",
@@ -476,13 +476,14 @@ fn spent(seconds: f32) -> String {
     format!("{seconds:.2}s")
 }
 
-fn compared(own: &Forecast, right: &Forecast) -> [(&'static str, [String; 2], Option<bool>); 4] {
+fn compared(own: &Forecast, right: &Forecast) -> [(&'static str, [String; 2], Option<bool>); 5] {
     let row = |name, texts: [String; 2], gain: f32| {
         let better = (texts[0] != texts[1]).then_some(gain > 0.0);
         (name, texts, better)
     };
     [
         row("한 바퀴", [own.lap, right.lap].map(|lap| clock(lap)[..7].to_string()), right.lap - own.lap),
+        row("레이스 평균", [own.race(), right.race()].map(|lap| clock(lap)[..7].to_string()), right.race() - own.race()),
         row("최고 속도", [own.top, right.top].map(|top| format!("{:.0}", top * 3.6)), own.top - right.top),
         row("코너에서", [own.bends, right.bends].map(spent), right.bends - own.bends),
         row("직선에서", [own.straights, right.straights].map(spent), right.straights - own.straights),
@@ -495,7 +496,7 @@ fn sides(step: &Step) -> String {
         (won != 0.0).then(|| (won, format!("{place} {:.2}초", won.abs())))
     };
     let (mut won, mut lost) = (Vec::new(), Vec::new());
-    for (gain, words) in [side("코너에서", step.bends), side("직선에서", step.straights)].into_iter().flatten() {
+    for (gain, words) in [side("코너에서", step.bends), side("직선에서", step.straights), side("타이어로", step.tyres)].into_iter().flatten() {
         if gain > 0.0 { &mut won } else { &mut lost }.push(words);
     }
     match (won.join(", "), lost.join(", ")) {
@@ -533,6 +534,7 @@ fn remedy(change: Change) -> String {
         Change::Part(part, choice) => format!("{} {} 바꾸면", FITTED[part], INTO[part][choice]),
         Change::Wing(wing) => trim("날개 각도를", wing),
         Change::Ratio(ratio) => trim("기어비를", ratio),
+        Change::Balance(balance) => trim("제동 균형을", balance),
     }
 }
 
@@ -1115,7 +1117,7 @@ impl View<'_> {
             canvas.text("지금", grid.at(mine, 112.0), Face::Text, 22.0 * u, 1.0, soft);
             canvas.text("추천", grid.at(theirs, 112.0), Face::Text, 22.0 * u, 1.0, soft);
             for (k, (name, [own, right], better)) in compared(&own, &right).into_iter().enumerate() {
-                let y = 158.0 + k as f32 * 44.0;
+                let y = 150.0 + k as f32 * 36.0;
                 canvas.text(name, grid.at(inset, y - 1.0), Face::Text, 24.0 * u, 0.0, soft);
                 let colour = match better {
                     Some(true) => hex(GOOD, 1.0),
@@ -1140,7 +1142,7 @@ impl View<'_> {
         let x = x + w + 20.0;
         let inset = x + 28.0;
         self.card(canvas, grid.area(x, 72.0, w, h));
-        let gain = outlook.map_or(0.0, |(own, right)| own.lap - right.lap);
+        let gain = outlook.map_or(0.0, |(own, right)| own.race() - right.race());
         let fitted = menu.page() == Some(Page::Prepare);
         let testing = menu.progress();
         let title = match advice.step {

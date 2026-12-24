@@ -214,6 +214,24 @@ fn the_boost_is_worth_speed_on_a_straight_and_runs_out() {
 }
 
 #[test]
+fn the_boost_works_with_an_empty_battery() {
+    let track = Track::named("monza").unwrap();
+    let run = |boost: bool| {
+        let mut car = rolling(&track, 60.0, 0.0, 70.0);
+        (car.boost, car.charge) = (0.5, 0.05);
+        for _ in 0..(4.0 / TICK) as usize {
+            car.controls = Controls { throttle: 1.0, boost, ..apex::driver::steer_along(&car, &track, &track.locate(car.position.x, car.position.z, Some(car.track_index())), 0.0) };
+            car.step(&track);
+        }
+        (car.speed_kph(), car.boost, car.charge)
+    };
+    let (plain, boosted) = (run(false), run(true));
+    println!("{plain:?} {boosted:?}");
+    assert!(boosted.0 > plain.0 + 4.0, "{plain:?} {boosted:?}");
+    assert!(boosted.1 < 0.3 && boosted.2 > plain.2 - 0.02);
+}
+
+#[test]
 fn the_boost_comes_back_every_lap_and_more_so_behind_another_car() {
     let track = Track::aurora();
     let mut race = green(&track, 3, None, 4);

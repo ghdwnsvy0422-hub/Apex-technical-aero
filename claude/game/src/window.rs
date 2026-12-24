@@ -689,6 +689,7 @@ impl App {
                     prompt: prompt.as_ref(),
                     inside: game.view == View::Cockpit,
                     board: board.as_ref(),
+                    slowing: game.slowing(),
                     seconds: game.time,
                 };
                 renderer.hud.tint = self.season.teams[game.team].tint();
@@ -1169,7 +1170,7 @@ impl App {
             }
             self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked), self.record, past);
             if let Some(summary) = &mut self.summary {
-                self.bench.want(&summary.circuit, &summary.wishes(), summary.level);
+                self.bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&self.bench);
             }
             self.ended = Some(0.0);

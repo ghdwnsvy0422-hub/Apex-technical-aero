@@ -177,6 +177,24 @@ fn a_quick_car_does_not_run_into_the_car_ahead_while_both_cross_the_road() {
 }
 
 #[test]
+fn rivals_spend_their_boost_on_every_lap() {
+    let track = Track::named("bahrain").unwrap();
+    let mut race = apex::race::Race::new(&track, 4, None, 70.0, 4, 3);
+    let mut left = vec![vec![f32::MAX; 5]; 4];
+    while race.phase() != apex::race::Phase::Over {
+        race.step(&track, Controls::default());
+        for (k, racer) in race.racers.iter().enumerate() {
+            if racer.s < track.length * 0.98 {
+                let lap = racer.lap(track.length) as usize;
+                left[k][lap.min(4)] = racer.car.boost / racer.car.tune.surge;
+            }
+        }
+    }
+    println!("{left:?}");
+    assert!(left.iter().all(|laps| laps[2..=3].iter().all(|tank| *tank < 0.15)), "{left:?}");
+}
+
+#[test]
 fn rivals_run_wide_now_and_then_and_more_often_under_pressure() {
     let track = Track::named("bahrain").unwrap();
     let slips = |level: f32, pressed: bool| {

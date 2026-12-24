@@ -16,7 +16,7 @@ fn board(cars: usize) -> Board {
 }
 
 fn draw(hud: &mut Hud, size: Vec2, game: &Game, board: Option<&Board>, seconds: f32, radio: Option<&Message>) {
-    let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: Some(60.0), costs: None, note: None, radio, prompt: None, inside: false, board, seconds };
+    let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: Some(60.0), costs: None, note: None, radio, prompt: None, inside: false, slowing: 0.6, board, seconds };
     hud.build(size, &status);
 }
 
@@ -174,7 +174,7 @@ fn korean_words_on_the_hud_have_letters_and_fit_their_panels() {
         (board.over, board.waiting) = (k > 4, (k == 2).then_some(12.0));
         let prompt = Prompt { step: 1, steps: 13, text: "휠을 왼쪽으로 90도 돌린 채 기다리세요", held: 0.5 };
         let radio = Message { text: "타이어가 다 닳았습니다. 피트로 들어오세요".into(), age: 1.0 };
-        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: Some("한 번 더 누르면 이 레이스를 버리고 새로 시작합니다"), radio: Some(&radio), prompt: Some(&prompt), inside: false, board: Some(&board), seconds: k as f32 };
+        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: Some("한 번 더 누르면 이 레이스를 버리고 새로 시작합니다"), radio: Some(&radio), prompt: Some(&prompt), inside: false, slowing: 0.6, board: Some(&board), seconds: k as f32 };
         hud.build(Vec2::new(1280.0, 720.0), &status);
         hud.caption(&mut canvas);
         for caption in &hud.captions {

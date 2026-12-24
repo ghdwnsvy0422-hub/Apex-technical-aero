@@ -82,12 +82,13 @@ fn summary() -> Summary {
         beaten: Some(false),
         record: true,
         carried: true,
-        step: Some(Step { change: Change::Part(2, 0), gain: 0.38, bends: 0.88, straights: -0.88 }),
+        step: Some(Step { change: Change::Part(2, 0), gain: 0.38, bends: 0.88, straights: -0.88, tyres: -0.88 }),
         told: 118.888,
         now: Some(past(118.888, 0)),
         past: Some(past(128.888, 2)),
         hoped: -0.88,
         level: 60.0,
+        day: apex::testing::Day::dry(60.0, 5),
         alike: true,
         testing: false,
     }
@@ -561,6 +562,7 @@ fn a_preset_sets_every_aid_and_single_aids_make_it_custom() {
     choose(&mut menu, Item::Aids);
     let aids = |menu: &Menu| { let a = menu.settings.aids; [a.brake, a.steer, a.grip, a.line] };
     to(&mut menu, Item::Preset);
+    assert_eq!(aids(&menu), [true, false, true, true]);
     menu.press(Press::Left);
     assert_eq!(aids(&menu), [true; 4]);
     menu.press(Press::Left);
@@ -584,6 +586,19 @@ fn a_finished_race_shows_its_result_and_can_be_run_again() {
     let mut menu = Menu::driving(Settings::default(), Mode::Race);
     menu.open(Page::Result);
     assert_eq!(menu.press(Press::Back), Some(Act::Resume));
+}
+
+#[test]
+fn settings_kept_from_before_get_the_easier_brakes_once() {
+    let before = json!({ "brake": false, "steer": false, "grip": true, "line": false, "gears": true, "keys": true, "pits": true, "auto": true });
+    let read = Settings::read(&json!({ "aids": before }));
+    assert!(read.aids.brake && read.aids.line && read.aids.auto && read.eased);
+    let mut chosen = before.clone();
+    chosen["gears"] = json!(false);
+    let kept = Settings::read(&json!({ "aids": chosen }));
+    assert!(!kept.aids.brake && !kept.aids.line);
+    let again = Settings::read(&json!({ "aids": before, "eased": true }));
+    assert!(!again.aids.brake && !again.aids.line);
 }
 
 #[test]

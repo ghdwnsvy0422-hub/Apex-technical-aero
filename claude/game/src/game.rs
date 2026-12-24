@@ -1,5 +1,5 @@
 use crate::broadcast;
-use crate::assist::{guide, help, Aids};
+use crate::assist::{guide, help, slowing, trusted, Aids};
 use crate::cockpit;
 use crate::crew::{self, Works};
 use crate::driver::{autopilot, LapTimer, Smoother};
@@ -292,10 +292,17 @@ impl Game {
         fresh.then(|| Reference { length: self.track.length, marks: self.timer.marks().to_vec(), trail, wheels })
     }
 
+    pub fn slowing(&self) -> f32 {
+        let racing = self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid && race.player.is_some_and(|own| !race.racers[own].pitting && race.racers[own].finish.is_none()));
+        let Some(ladder) = self.ladder.as_ref().filter(|_| racing && self.aids.line && !self.autopilot && !self.back && !self.is_driven()) else { return 0.0 };
+        let place = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
+        slowing(&self.car, ladder, place.s, trusted(&self.car, ladder, &self.aids))
+    }
+
     pub fn guide(&self) -> Vec<Mark> {
         let Some(ladder) = self.ladder.as_ref().filter(|_| self.aids.line) else { return Vec::new() };
         let place = self.track.locate(self.shown.position.x, self.shown.position.z, Some(self.shown.track_index()));
-        guide(&self.track, ladder, place.s, self.shown.velocity.length())
+        guide(&self.track, ladder, place.s, self.shown.velocity.length(), trusted(&self.car, ladder, &self.aids))
     }
 
     pub fn restart(&mut self) {

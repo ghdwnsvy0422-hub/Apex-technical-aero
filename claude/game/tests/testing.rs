@@ -1,7 +1,7 @@
 use apex::course::BUNDLED;
 use apex::rival::Course;
 use apex::setup::{best, changes, proven, Setup};
-use apex::testing::Ground;
+use apex::testing::{Day, Ground};
 use apex::track::Track;
 use std::sync::Mutex;
 
@@ -13,9 +13,9 @@ fn prove() {
     std::thread::scope(|scope| for _ in 0..3 { scope.spawn(|| loop {
         let Some(name) = jobs.lock().unwrap().pop() else { return };
         let track = Track::named(name).unwrap();
-        let first = best(&Course::new(&track)).0;
+        let first = proven(name).unwrap_or_else(|| best(&Course::new(&track)).0);
         let ground = Ground::new(track);
-        let lap = |setup: &Setup| ground.drive(setup, 60.0).map_or(f32::MAX, |told| told.lap);
+        let lap = |setup: &Setup| ground.test(setup, &Day::dry(60.0, 5)).map_or(f32::MAX, |told| told.race());
         let climb = |start: Setup| {
             let (mut own, mut now) = (start, lap(&start));
             for _ in 0..12 {
@@ -26,19 +26,18 @@ fn prove() {
             (own, now)
         };
         let (from, told) = (lap(&first), climb(first));
-        let other = climb(Setup { energy: first.energy, ..Setup::default() });
-        let (setup, found) = if other.1 < told.1 { other } else { told };
-        println!("PROVED {name} {} was {from:.2} now {found:.2} (other start {:.2})", serde_json::to_string(&setup).unwrap(), other.1.max(told.1));
+        let (setup, found) = told;
+        println!("PROVED {name} {} was {from:.2} now {found:.2}", serde_json::to_string(&setup).unwrap());
     }); });
 }
 
 #[test]
 fn a_test_drive_gives_the_same_answer_twice() {
     let ground = Ground::new(Track::aurora());
-    let told = ground.drive(&Setup::default(), 60.0).unwrap();
-    assert_eq!(ground.drive(&Setup::default(), 60.0), Some(told));
+    let told = ground.drive(&Setup::default(), 60.0, 0.0).unwrap();
+    assert_eq!(ground.drive(&Setup::default(), 60.0, 0.0), Some(told));
     assert!((told.bends + told.straights - told.lap).abs() < 0.02 && told.top > 60.0, "{told:?}");
-    assert!(ground.drive(&Setup::default(), 90.0).unwrap().lap < told.lap);
+    assert!(ground.drive(&Setup::default(), 90.0, 0.0).unwrap().lap < told.lap);
 }
 
 #[test]
@@ -48,11 +47,47 @@ fn no_single_change_beats_a_proven_setup() {
     }
     for name in ["budapest", "monza"] {
         let (ground, right) = (Ground::new(Track::named(name).unwrap()), proven(name).unwrap());
-        let lap = |setup: &Setup| ground.drive(setup, 60.0).unwrap().lap;
+        let lap = |setup: &Setup| ground.test(setup, &Day::dry(60.0, 5)).unwrap().race();
         let told = lap(&right);
         for change in changes(&right) {
             let other = lap(&change.on(right));
             assert!(other > told - 0.03, "{name} {change:?} {:.3}", other - told);
         }
     }
+}
+
+#[test]
+fn a_softer_car_saves_its_tyres_and_that_counts_over_the_race() {
+    let ground = Ground::new(Track::named("bahrain").unwrap());
+    let told = |suspension: usize, laps: u32| ground.test(&Setup { suspension, ..Setup::default() }, &Day::dry(60.0, laps)).unwrap();
+    for laps in [5, 57] {
+        let (stiff, soft) = (told(0, laps), told(2, laps));
+        println!("{laps} {stiff:?} {soft:?}");
+        assert!(soft.used < stiff.used * 0.92 && soft.tyres < stiff.tyres - 0.05, "{laps}");
+        assert!((stiff.race() - stiff.lap - stiff.tyres).abs() < 1e-4);
+    }
+}
+
+#[test]
+fn the_energy_part_has_a_different_answer_on_different_circuits() {
+    let won = std::thread::scope(|scope| {
+        let runs = ["monza", "monaco"].map(|name| scope.spawn(move || {
+            let ground = Ground::new(Track::named(name).unwrap());
+            let lap = |energy: usize| ground.test(&Setup { energy, ..proven(name).unwrap() }, &Day::dry(60.0, 5)).unwrap().race();
+            lap(2) - lap(0)
+        }));
+        runs.map(|run| run.join().unwrap())
+    });
+    println!("{won:?}");
+    assert!(won[0] > 0.02 && won[1] < -0.02, "{won:?}");
+}
+
+#[test]
+fn rain_makes_the_lap_slower_and_grip_worth_more() {
+    let ground = Ground::new(Track::named("silverstone").unwrap());
+    let lap = |aero: usize, water: f32| ground.test(&Setup { aero, ..Setup::default() }, &Day { water, ..Day::dry(60.0, 5) }).unwrap().race();
+    let (dry, wet) = ([lap(0, 0.0), lap(2, 0.0)], [lap(0, 0.6), lap(2, 0.6)]);
+    println!("{dry:?} {wet:?}");
+    assert!(wet[0] > dry[0] + 5.0);
+    assert!(wet[0] - wet[1] > dry[0] - dry[1] + 0.1, "{dry:?} {wet:?}");
 }

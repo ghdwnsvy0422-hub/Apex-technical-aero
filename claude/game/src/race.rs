@@ -3,7 +3,7 @@ use crate::pits::{self, Lane, REACH, SERVICE, STALLS, TOLERANCE};
 use crate::report::{corners, Corner, Trace};
 use crate::rival::{Course, Ladder, Near, Pace, Rival, LAPPED};
 use crate::rules::Conduct;
-use crate::setup::{best, Setup, Tune};
+use crate::setup::{best, proven, Setup, Tune};
 use crate::sim::{collide, overlap, Car, Controls, FRONT_AXLE_Z, TICK};
 use crate::track::{mix, smoothstep, Track};
 use crate::tyres::{Compound, Law, Tyres};
@@ -30,7 +30,9 @@ const STUCK_SECONDS: f32 = 4.0;
 const GHOSTLY: f32 = 4.0;
 const SETTLING: f32 = 10.0;
 const GENTLE: f32 = 2.0;
-const TANK: f32 = 0.5;
+pub const TANK: f32 = 0.5;
+const SAVING: f32 = 0.08;
+const SAMPLES: usize = 12;
 const CLOSE: f32 = 1.0;
 const RUN_UP: f32 = 160.0;
 const QUEUE: f32 = 45.0;
@@ -368,10 +370,26 @@ fn strategy(law: &Law, laps: u32, stop: f32, seed: u32) -> (Compound, Vec<(u32, 
     (best.1, best.2)
 }
 
+pub fn fading(law: &Law, laps: u32, stop: f32) -> f32 {
+    let (start, plan) = strategy(law, laps.max(1), stop, 0);
+    let cost = |used: f32| {
+        let (mut compound, mut worn, mut sum) = (start, 0, 0.0);
+        for lap in 0..laps.max(1) {
+            if let Some((_, next)) = plan.iter().find(|(at, _)| *at == lap) {
+                (compound, worn) = (*next, 0);
+            }
+            sum += law.loss(compound, (worn as f32 + 0.5) * used);
+            worn += 1;
+        }
+        sum
+    };
+    (cost(1.0 + SAVING) - cost(1.0 - SAVING)) / (2.0 * SAVING * laps.max(1) as f32)
+}
+
 impl Race {
     pub fn new(track: &Track, count: usize, player: Option<usize>, difficulty: f32, laps: u32, seed: u32) -> Race {
         let course = Course::new(track);
-        let right = best(&course).0;
+        let right = proven(&track.id).unwrap_or_else(|| best(&course).0);
         let tune = right.tune();
         let ladder = Arc::new(course.ladder(&tune));
         let stop = pits::loss(track, &ladder);
@@ -746,6 +764,11 @@ impl Race {
         suited(&self.law, &self.racers[k], self.laps, self.needs_two_compounds(), self.ladder.length, self.toll)
     }
 
+    pub fn mean_water(&self) -> f32 {
+        let whole = self.ladder.lap(1.0) * self.laps as f32;
+        (0..SAMPLES).map(|k| self.weather.water(whole * (k as f32 + 0.5) / SAMPLES as f32)).sum::<f32>() / SAMPLES as f32
+    }
+
     pub fn nemesis(&self) -> Option<usize> {
         self.player?;
         let away = |racer: &Racer| racer.rival.as_ref().map(|rival| (rival.pace.difficulty - self.difficulty).abs());
@@ -1042,7 +1065,7 @@ impl Race {
                 let speed = racer.car.velocity.length();
                 let chasing = near.iter().any(|other| (0.1..speed * CLOSE).contains(&(other.distance - racer.distance + moved)));
                 racer.car.chasing = chasing;
-                racer.car.boost = if chasing { TANK * 2.0 } else { TANK } * racer.car.tune.recovery;
+                racer.car.boost = if chasing { TANK * 2.0 } else { TANK } * racer.car.tune.surge;
             }
             if grid && !racer.jumped && (place.s - racer.slot).abs() > JUMP {
                 racer.jumped = true;

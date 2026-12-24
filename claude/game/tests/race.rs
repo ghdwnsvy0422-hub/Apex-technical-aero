@@ -129,27 +129,26 @@ fn nobody_moves_before_the_lights_go_out() {
 
 #[test]
 fn eight_cars_race_cleanly_and_change_places() {
-    let results = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|scope| {
-        for (id, difficulty, seed) in [("aurora_speedway", 80.0, 1), ("monaco", 60.0, 2), ("monza", 40.0, 3)] {
-            let results = &results;
-            scope.spawn(move || {
-                let track = Track::named(id).unwrap();
-                let o = hold(&track, difficulty, 8, 3, seed);
-                println!("{id} finished {} order {:?} passes {} hardest {:.1} rescues {} leader {:.1}", o.finished, o.places, o.passes, o.hardest, o.rescues, o.leader);
-                results.lock().unwrap().push((id, o));
-            });
-        }
+    let races: Vec<(&str, f32, u32)> = [("aurora_speedway", 80.0), ("monaco", 60.0), ("monza", 40.0)].into_iter().flat_map(|(id, level)| (1..5).map(move |seed| (id, level, seed))).collect();
+    let results: Vec<(&str, u32, Outcome)> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..4)
+            .map(|part| {
+                let races = &races;
+                scope.spawn(move || races.iter().skip(part).step_by(4).map(|(id, level, seed)| (*id, *seed, hold(&Track::named(id).unwrap(), *level, 8, 3, *seed))).collect::<Vec<_>>())
+            })
+            .collect();
+        jobs.into_iter().flat_map(|job| job.join().unwrap()).collect()
     });
-    let results = results.into_inner().unwrap();
-    assert_eq!(results.len(), 3);
-    for (id, o) in results {
-        assert!(o.finished == 8, "{id} {}", o.finished);
-        assert!(o.rescues == 0, "{id} {}", o.rescues);
-        assert!(o.hardest < 12.5, "{id} {}", o.hardest);
-        if id != "monaco" {
-            assert!(o.passes >= 3, "{id} {}", o.passes);
-        }
+    assert_eq!(results.len(), 12);
+    for (id, seed, o) in &results {
+        println!("{id} {seed} finished {} order {:?} passes {} hardest {:.1} rescues {} leader {:.1}", o.finished, o.places, o.passes, o.hardest, o.rescues, o.leader);
+        assert!(o.finished == 8, "{id} {seed} {}", o.finished);
+        assert!(o.rescues == 0, "{id} {seed} {}", o.rescues);
+        assert!(o.hardest < 12.5, "{id} {seed} {}", o.hardest);
+    }
+    for id in ["aurora_speedway", "monza"] {
+        let passes: usize = results.iter().filter(|(name, ..)| *name == id).map(|(_, _, o)| o.passes).sum();
+        assert!(passes >= 3 * 4, "{id} {passes}");
     }
 }
 
@@ -211,7 +210,7 @@ fn the_pace_can_be_shared_and_swapped_during_a_race() {
     let mut race = Race::new(&track, 4, Some(3), 20.0, 3, 1);
     race.set_difficulty(90.0);
     let course = apex::rival::Course::new(&track);
-    let expected = std::sync::Arc::new(course.ladder(&apex::setup::best(&course).0.tune())).pace(90.0).lap;
+    let expected = std::sync::Arc::new(course.ladder(&apex::setup::proven(&track.id).unwrap().tune())).pace(90.0).lap;
     let fastest = race.racers.iter().filter_map(|r| r.rival.as_ref()).map(|r| r.pace.lap).fold(f32::MAX, f32::min);
     assert!((fastest / expected - 1.0).abs() < 0.01, "{fastest} {expected}");
     assert!(race.racers[3].rival.is_none());

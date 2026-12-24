@@ -8,12 +8,12 @@ use crate::lesson::{CIRCUIT, LESSONS};
 use crate::light::hours;
 use crate::rival::{Course as Road, Forecast, HARDEST};
 use crate::setup::{advise, changes, choices, fit, outlook, proven, step, Advice, Kit, Setup};
-use crate::testing::Bench;
+use crate::testing::{Bench, Day};
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
 use crate::track::Track;
 use crate::tyres::Compound;
-use crate::weather::Sky;
+use crate::weather::{Sky, Weather};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -143,6 +143,7 @@ pub struct Settings {
     pub field: u32,
     pub scale: u32,
     pub keys: Keys,
+    pub eased: bool,
 }
 
 impl Default for Settings {
@@ -185,6 +186,7 @@ impl Default for Settings {
             field: FIELD as u32,
             scale: 0,
             keys: Keys::default(),
+            eased: true,
         }
     }
 }
@@ -200,7 +202,12 @@ impl Settings {
                 }
             }
         }
-        serde_json::from_value(all).map(Settings::sane).unwrap_or_default()
+        let mut read: Settings = serde_json::from_value(all).map(Settings::sane).unwrap_or_default();
+        let auto = read.aids.auto;
+        if kept.get("eased").is_none() && read.aids == (Aids { brake: false, line: false, auto, ..Aids::default() }) {
+            read.aids = Aids { auto, ..Aids::default() };
+        }
+        read
     }
 
     pub fn load(store: &Store) -> Settings {
@@ -553,7 +560,7 @@ pub struct Menu {
     pack: usize,
     asking: Option<Action>,
     said: Option<String>,
-    terms: Option<f32>,
+    terms: Option<Terms>,
     season: Option<String>,
     seat: Option<(usize, usize)>,
     stood: Option<(usize, usize)>,
@@ -696,7 +703,7 @@ impl Menu {
     pub fn follow(&mut self, season: Option<&Championship>) {
         self.season = season.and_then(Championship::next).map(String::from);
         self.seat = season.map(|season| (season.team, season.driver));
-        self.terms = season.map(|season| season.terms.level);
+        self.terms = season.map(|season| season.terms);
     }
 
     pub fn found(&self) -> Championship {
@@ -724,8 +731,8 @@ impl Menu {
     }
 
     pub fn progress(&self) -> Option<(usize, usize)> {
-        let (bench, circuit, level) = (self.bench.as_ref()?, &self.circuit().id, self.level());
-        let done = self.wishes.iter().filter(|setup| bench.has_tried(circuit, setup, level)).count();
+        let (bench, circuit, day) = (self.bench.as_ref()?, &self.circuit().id, self.day());
+        let done = self.wishes.iter().filter(|setup| bench.has_tried(circuit, setup, &day)).count();
         (done < self.wishes.len()).then_some((done, self.wishes.len()))
     }
 
@@ -738,7 +745,14 @@ impl Menu {
     }
 
     fn level(&self) -> f32 {
-        self.terms.filter(|_| self.is_in_season()).unwrap_or(self.settings.level)
+        self.terms.filter(|_| self.is_in_season()).map_or(self.settings.level, |terms| terms.level)
+    }
+
+    pub fn day(&self) -> Day {
+        let settings = &self.settings;
+        let water = if settings.weather == Sky::Rain && !self.is_in_season() { Weather::sample(Sky::Rain).water(0.0) } else { 0.0 };
+        let laps = self.terms.filter(|_| self.is_in_season()).map_or(settings.laps, |terms| terms.laps(self.circuit().laps));
+        Day { level: self.level(), laps, water }
     }
 
     pub fn advance(&mut self, dt: f32) -> Option<Act> {
@@ -775,8 +789,7 @@ impl Menu {
         self.advice = survey(&self.circuit().id).map(|course| if fitted { advise(&course, kit) } else { fit(&course, kit, slot) });
         let right = proven(&self.circuit().id).filter(|_| !fitted);
         if let (Some(advice), Some(right)) = (&mut self.advice, right) {
-            let own = kit.setups[advice.pick];
-            advice.setup = Setup { energy: own.energy, balance: own.balance, ..right };
+            advice.setup = right;
         }
         self.outlook = self.outlook.filter(|_| self.since.is_some());
         self.weigh();
@@ -784,31 +797,31 @@ impl Menu {
 
     fn weigh(&mut self) {
         let course = survey(&self.circuit().id);
-        let level = self.level();
+        let (level, day) = (self.level(), self.day());
         let fitted = self.page() == Some(Page::Prepare);
         let own = *self.settings.setup();
         if let (Some(bench), Some(course), Some(advice)) = (self.bench.clone(), &course, &mut self.advice) {
             let circuit = &self.matched.as_ref().map_or(&self.settings.circuit, |found| &found.circuit).clone();
             let others = if fitted { choices(course, &self.settings.kit).to_vec() } else { changes(&own).into_iter().map(|change| change.on(own)).collect() };
             self.wishes = [own, advice.setup].into_iter().chain(self.since).chain(others.iter().copied()).collect();
-            bench.want(circuit, &self.wishes, level);
-            let lap = |setup: &Setup| bench.told(circuit, setup, level).map(|told| told.lap);
+            bench.want(circuit, &self.wishes, &day);
+            let lap = |setup: &Setup| bench.told(circuit, setup, &day).map(|told| told.race());
             let best = [advice.setup, own].into_iter().chain(others.iter().copied()).filter_map(|setup| Some((setup, lap(&setup)?))).min_by(|a, b| a.1.total_cmp(&b.1));
-            let done = others.iter().all(|setup| bench.has_tried(circuit, setup, level));
+            let done = others.iter().all(|setup| bench.has_tried(circuit, setup, &day));
             if let Some((setup, _)) = best.filter(|_| done) {
                 advice.pick = if fitted { others.iter().position(|other| *other == setup).unwrap_or(advice.pick) } else { advice.pick };
                 advice.setup = setup;
             }
-            if let (Some(mine), Some(right)) = (bench.told(circuit, &own, level), bench.told(circuit, &advice.setup, level)) {
-                advice.step = if fitted || !done { None } else { bench.step(circuit, &own, level) };
+            if let (Some(mine), Some(right)) = (bench.told(circuit, &own, &day), bench.told(circuit, &advice.setup, &day)) {
+                advice.step = if fitted || !done { None } else { bench.step(circuit, &own, &day) };
                 self.outlook = Some((mine, right));
-                if let Some(before) = self.since.and_then(|since| bench.told(circuit, &since, level)) {
+                if let Some(before) = self.since.and_then(|since| bench.told(circuit, &since, &day)) {
                     self.since = None;
                     self.compare(Some(before));
                 }
                 return;
             }
-            if [own, advice.setup].iter().all(|setup| lap(setup).is_some() || !bench.has_tried(circuit, setup, level)) {
+            if [own, advice.setup].iter().all(|setup| lap(setup).is_some() || !bench.has_tried(circuit, setup, &day)) {
                 advice.step = None;
                 return;
             }
@@ -837,6 +850,8 @@ impl Menu {
             0.0 => String::new(),
             top => format!(" 최고 속도는 {:.0}km/h {}.", top.abs(), words(-top)),
         };
+        let race = ((after.race() - before.race()) * 100.0).round() / 100.0;
+        let faster = if (race - lap).abs() < 0.015 { faster } else { format!("{faster} 타이어까지 보면 레이스 평균은 {}", if race == 0.0 { "그대로입니다.".into() } else { format!("{:.2}초 {}.", race.abs(), words(race)) }) };
         let from = if self.is_midrace() { "다음 레이스부터 " } else { "" };
         self.tell(match lap {
             0.0 => format!("{from}한 바퀴 기록은 그대로입니다.{faster}"),

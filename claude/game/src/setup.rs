@@ -107,12 +107,12 @@ impl Setup {
             drag: of([0.89, 1.0, 1.11], safe.aero) * (1.0 + 0.0275 * safe.wing),
             gearing: of([1.06, 1.0, 0.95], safe.gearbox) * (1.0 - 0.02 * ratio),
             thrust: of([0.11, 0.0, -0.11], safe.gearbox) - 0.03 * ratio,
-            mechanical: of([0.02, 0.0, -0.02], safe.suspension),
+            mechanical: of([0.032, 0.0, -0.032], safe.suspension),
             springs: of([1.15, 1.0, 0.88], safe.suspension),
             kerbs: of([0.93, 1.0, 1.05], safe.suspension),
-            wear: of([1.07, 1.0, 0.92], safe.suspension),
-            surge: of([1.35, 1.0, 0.80], safe.energy),
-            recovery: of([0.82, 1.0, 1.25], safe.energy),
+            wear: of([1.04, 1.0, 0.955], safe.suspension),
+            surge: of([1.5, 1.0, 0.65], safe.energy),
+            recovery: of([0.972, 1.0, 1.021], safe.energy),
             balance: 0.03 * safe.balance,
         }
     }
@@ -123,11 +123,11 @@ impl Setup {
         let against = |value: f32, usual: f32, reach: f32| (0.5 + (value / usual - 1.0) / reach * 0.5).clamp(0.0, 1.0);
         let slip = pull(82.0, &tune) - pull(82.0, &plain);
         [
-            (0.5 + slip * 0.24).clamp(0.0, 1.0),
+            (0.5 + slip * 0.24 + 0.6 * (tune.recovery - 1.0)).clamp(0.0, 1.0),
             against(pull(38.0, &tune) * (1.0 + 0.06 * (tune.surge - 1.0)), pull(38.0, &plain), 0.14),
             against(0.65 * cornering(18.0, &tune) / cornering(18.0, &plain) + 0.35 * cornering(58.0, &tune) / cornering(58.0, &plain), 1.0, 0.08),
             against(tune.kerbs * tune.downforce, 1.0, 0.24),
-            against(1.0 / tune.wear + 0.12 * (tune.recovery - 1.0) + 0.3 * (tune.downforce - 1.0), 1.0, 0.18),
+            against(1.0 / tune.wear + 0.3 * (tune.downforce - 1.0), 1.0, 0.18),
         ]
     }
 }
@@ -151,6 +151,7 @@ pub enum Change {
     Part(usize, usize),
     Wing(f32),
     Ratio(f32),
+    Balance(f32),
 }
 
 impl Change {
@@ -159,14 +160,15 @@ impl Change {
             Change::Part(part, choice) => setup.set(part, choice),
             Change::Wing(wing) => setup.wing = wing,
             Change::Ratio(ratio) => setup.ratio = ratio,
+            Change::Balance(balance) => setup.balance = balance,
         }
         setup
     }
 }
 
 pub fn changes(setup: &Setup) -> Vec<Change> {
-    let parts = (0..3).flat_map(|part| (0..3).map(move |choice| Change::Part(part, choice)));
-    let trims = TRIMS.into_iter().flat_map(|trim| [Change::Wing(trim), Change::Ratio(trim)]);
+    let parts = (0..PARTS).flat_map(|part| (0..3).map(move |choice| Change::Part(part, choice)));
+    let trims = TRIMS.into_iter().flat_map(|trim| [Change::Wing(trim), Change::Ratio(trim), Change::Balance(trim)]);
     parts.chain(trims).filter(|change| change.on(*setup) != *setup).collect()
 }
 
@@ -185,12 +187,13 @@ pub struct Step {
     pub gain: f32,
     pub bends: f32,
     pub straights: f32,
+    pub tyres: f32,
 }
 
 pub fn step(course: &Course, setup: &Setup, level: f32) -> Option<Step> {
     let (change, gain) = improve(course, setup, level)?;
     let (now, then) = outlook(course, setup, &change.on(*setup), level);
-    Some(Step { change, gain, bends: now.bends - then.bends, straights: now.straights - then.straights })
+    Some(Step { change, gain, bends: now.bends - then.bends, straights: now.straights - then.straights, tyres: 0.0 })
 }
 
 pub fn outlook(course: &Course, own: &Setup, right: &Setup, level: f32) -> (Forecast, Forecast) {
@@ -227,7 +230,7 @@ fn trimmed(course: &Course, setup: Setup) -> (Setup, f32) {
 }
 
 pub fn best(course: &Course) -> (Setup, f32) {
-    let energy = if course.straights(LONG_STRAIGHT) > 2 { 2 } else { 0 };
+    let energy = if course.straights(LONG_STRAIGHT) > 2 { 0 } else { 2 };
     let mut setup = Setup { energy, ..Setup::default() };
     for _ in 0..2 {
         for part in 0..3 {
@@ -264,9 +267,8 @@ pub fn advise(course: &Course, kit: &Kit) -> Advice {
 
 pub fn fit(course: &Course, kit: &Kit, slot: usize) -> Advice {
     let pick = slot.min(kit.setups.len() - 1);
-    let own = kit.setups[pick];
     let (right, lap) = best(course);
-    told(course, pick, Setup { energy: own.energy, balance: own.balance, ..right }, lap)
+    told(course, pick, right, lap)
 }
 
 fn told(course: &Course, pick: usize, setup: Setup, lap: f32) -> Advice {

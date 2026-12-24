@@ -123,8 +123,8 @@ fn the_driving_line_warns_before_a_corner_only_when_too_fast() {
     let ladder = Ladder::new(&track);
     let slow = (0..track.length as usize).min_by(|a, b| ladder.fastest(*a as f32).total_cmp(&ladder.fastest(*b as f32))).unwrap() as f32;
     let from = slow - 150.0;
-    let fast = guide(&track, &ladder, from, 75.0);
-    let calm = guide(&track, &ladder, from, 12.0);
+    let fast = guide(&track, &ladder, from, 75.0, 0.7);
+    let calm = guide(&track, &ladder, from, 12.0, 0.7);
     assert!(fast.len() > 20 && fast.len() <= GUIDES);
     let near = |marks: &[Mark]| marks.iter().map(|m| m.along).fold(0.0, f32::max);
     assert!(near(&fast) > 0.95 && near(&calm) < 0.05, "{} {}", near(&fast), near(&calm));
@@ -140,8 +140,8 @@ fn the_driving_line_warns_before_a_corner_only_when_too_fast() {
 fn the_dashes_stay_where_they_are_on_the_road() {
     let track = Track::aurora();
     let ladder = Ladder::new(&track);
-    let first = guide(&track, &ladder, 100.0, 40.0);
-    let next = guide(&track, &ladder, 101.0, 40.0);
+    let first = guide(&track, &ladder, 100.0, 40.0, 0.7);
+    let next = guide(&track, &ladder, 101.0, 40.0, 0.7);
     assert!(next.iter().filter(|m| first.iter().any(|old| old.from == m.from)).count() > next.len() - 3);
 }
 
@@ -198,4 +198,32 @@ fn full_aids_take_the_car_through_the_pit_stop_the_rules_ask_for() {
             });
         }
     });
+}
+
+#[test]
+fn the_screen_calls_for_the_brake_before_the_game_has_to_step_in() {
+    let mut game = apex::game::Game::on(Track::named("monza").unwrap(), Some(200.0));
+    game.set_aids(Aids::default());
+    let flat = Controls { throttle: 1.0, device: Device::Stick, ..Default::default() };
+    let (mut called, mut helped) = (None, None);
+    for frame in 0..60 * 30 {
+        game.advance(flat, 1.0 / 60.0);
+        let now = frame as f32 / 60.0;
+        if called.is_none() && game.slowing() > 0.0 {
+            called = Some(now);
+        }
+        if game.car.controls.brake > 0.1 {
+            helped = Some(now);
+            break;
+        }
+        assert!(called.is_some() || game.slowing() == 0.0);
+    }
+    let (called, helped) = (called.expect("a call"), helped.expect("help"));
+    println!("called {called:.2} helped {helped:.2}");
+    assert!(called > 3.0 && (0.4..1.2).contains(&(helped - called)), "{called} {helped}");
+    game.set_aids(Aids { line: false, ..Aids::default() });
+    assert_eq!(game.slowing(), 0.0);
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    game.advance(flat, 1.0 / 60.0);
+    assert_eq!(game.slowing(), 0.0);
 }

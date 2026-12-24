@@ -26,6 +26,12 @@ pub struct Terms {
     pub share: u32,
 }
 
+impl Terms {
+    pub fn laps(&self, whole: u32) -> u32 {
+        ((whole * self.share + 50) / 100).max(SHORTEST).min(whole)
+    }
+}
+
 impl Default for Terms {
     fn default() -> Terms {
         Terms { level: 60.0, share: SHARES[0] }
@@ -194,7 +200,7 @@ impl Championship {
     }
 
     pub fn laps(&self, whole: u32) -> u32 {
-        ((whole * self.terms.share + 50) / 100).max(SHORTEST).min(whole)
+        self.terms.laps(whole)
     }
 
     pub fn champion(&self) -> Option<usize> {
