@@ -1,6 +1,8 @@
 use crate::crowd::{extra, Crowd, Order, View, EXTRAS, LEVELS};
 use crate::people::{self, Cast, Person, Shape, Skinned, FRAMES, SHEET, SHEET_LEVELS, SLOTS};
 use crate::render::{coat_packed, settle, texture, write_coat, write_level, Quality};
+use crate::crew::Works;
+use crate::limbs::{halved, Rig};
 use crate::{assets, crew, detail, wear};
 use glam::{Mat4, Vec3};
 use std::ops::Range;
@@ -31,6 +33,8 @@ pub struct Troupe {
     indices: Buffer,
     shapes: Vec<(i32, Range<u32>)>,
     group: BindGroup,
+    rigs: Vec<Option<Rig>>,
+    palette: Texture,
     lists: [List; 3],
 }
 
@@ -83,14 +87,17 @@ impl Troupe {
         if indices.len() % 2 == 1 {
             indices.push(0);
         }
+        let rigs = Rig::all(&cast, "suit");
         let moves: Vec<u16> = cast.figures.iter().flat_map(|figure| &figure.moves).copied().collect();
         let across = FRAMES * SLOTS * 3;
         let rows = (moves.len() / (across * 4)) as u32;
-        let palette = texture(device, across as u32, rows, 1, 1, 1, TextureFormat::Rgba16Float, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
+        assert_eq!(rows as usize, people::count_of_rows());
+        let led = (crew::MOST * crew::EACH) as u32;
+        let palette = texture(device, across as u32, rows + led, 1, 1, 1, TextureFormat::Rgba16Float, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
         write_level(queue, &palette, 0, 0, across as u32, rows, 8, bytemuck::cast_slice(&moves));
         let [colour, relief] = sheets(device, queue, cast.stamp, skip)?;
-        let palette = palette.create_view(&Default::default());
-        let views = [&colour, &relief, &palette];
+        let sight = palette.create_view(&Default::default());
+        let views = [&colour, &relief, &sight];
         let entries: Vec<BindGroupEntry> = views.iter().enumerate().map(|(k, view)| BindGroupEntry { binding: k as u32, resource: BindingResource::TextureView(view) }).collect();
         let fixed = |contents: &[u8], usage| device.create_buffer_init(&util::BufferInitDescriptor { label: Some("people"), contents, usage });
         let list = || List {
@@ -107,12 +114,16 @@ impl Troupe {
             vertices: fixed(bytemuck::cast_slice(&vertices), BufferUsages::VERTEX),
             indices: fixed(bytemuck::cast_slice(&indices), BufferUsages::INDEX),
             shapes,
+            rigs,
+            palette,
             group: device.create_bind_group(&BindGroupDescriptor { label: Some("people"), layout, entries: &entries }),
             lists: [list(), list(), list()],
         })
     }
 
-    pub fn gather(&mut self, queue: &Queue, quality: &Quality, matrix: &Mat4, eye: Vec3, fov: f32, guests: &[Person]) {
+    pub fn gather(&mut self, queue: &Queue, quality: &Quality, matrix: &Mat4, eye: Vec3, fov: f32, works: &Works) {
+        self.lead(queue, works);
+        let guests = &works.people;
         let zoom = 1.0 / (detail::apparent(1.0, fov) * quality.plainness);
         let views = [
             View { eye, matrix: Some(*matrix), zoom, finest: 0, reach: quality.view_distance },
@@ -123,6 +134,20 @@ impl Troupe {
             let Order { instances, runs } = self.crowd.order(view, guests);
             queue.write_buffer(&list.buffer, 0, bytemuck::cast_slice(&instances));
             list.runs = runs;
+        }
+    }
+
+    fn lead(&self, queue: &Queue, works: &Works) {
+        let first = people::count_of_rows() as u32;
+        for (k, (person, motion)) in works.people.iter().zip(&works.motions).enumerate() {
+            let Some(rig) = &self.rigs[person.figure()] else { continue };
+            let cells: Vec<u16> = rig.pose(person, motion).palette.iter().flatten().map(|value| halved(*value)).collect();
+            queue.write_texture(
+                TexelCopyTextureInfo { texture: &self.palette, mip_level: 0, origin: Origin3d { x: 0, y: first + k as u32, z: 0 }, aspect: TextureAspect::All },
+                bytemuck::cast_slice(&cells),
+                TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(cells.len() as u32 * 2), rows_per_image: None },
+                Extent3d { width: cells.len() as u32 / 4, height: 1, depth_or_array_layers: 1 },
+            );
         }
     }
 

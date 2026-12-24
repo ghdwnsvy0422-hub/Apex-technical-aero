@@ -144,6 +144,8 @@ pub struct Racer {
     pub used: Vec<Compound>,
     pub service: Option<f32>,
     pub work: f32,
+    pub crewed: f32,
+    pub gone: f32,
     pub coming: Option<Compound>,
     pub shed: Option<Compound>,
     pub pitting: bool,
@@ -183,10 +185,14 @@ impl Racer {
 
     fn attend(&mut self, lane: &Lane, clear: bool, advised: impl Fn(&Racer) -> Compound) {
         let along = lane.along(self.s);
+        if self.crewed > 0.0 {
+            self.crewed += TICK;
+            self.gone += if self.service.is_none() { TICK } else { 0.0 };
+        }
         if !lane.holds(self.s, self.d) {
             self.served = false;
             self.service = None;
-            (self.coming, self.shed) = (None, None);
+            self.coming = None;
             return;
         }
         let speed = self.car.velocity.length();
@@ -195,6 +201,7 @@ impl Racer {
         if !self.served && self.service.is_none() && speed < 0.6 && miss < REACH && ((self.d - d).abs() < ASTRAY || self.rival.is_some()) {
             self.work = SERVICE + self.car.damage.repair() + (miss - TOLERANCE).max(0.0) * CARELESS;
             self.service = Some(self.work);
+            (self.crewed, self.gone) = (TICK, 0.0);
         }
         if let Some(left) = self.service.map(|left| left - TICK) {
             self.service = Some(left);
@@ -430,6 +437,8 @@ impl Race {
                     used: vec![Compound::Medium],
                     service: None,
                     work: 0.0,
+                    crewed: 0.0,
+                    gone: 0.0,
                     coming: None,
                     shed: None,
                     pitting: false,

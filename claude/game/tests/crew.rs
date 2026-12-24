@@ -127,7 +127,7 @@ fn the_crew_waits_at_the_box_and_nobody_is_driven_over() {
                 let gap = Vec3::new((at.x.abs() - 1.0).max(0.0), 0.0, (at.z - 2.5).max(-2.95 - at.z).max(0.0)).length();
                 if gap < nearest {
                     nearest = gap;
-                    culprit = format!("{t:.2} s, x {:.2} z {:.2}", at.x, at.z);
+                    culprit = format!("{t:.2} s, x {:.2} z {:.2}, person {}", at.x, at.z, works.people.iter().position(|other| other.spot() == person.spot()).unwrap());
                 }
             }
         });

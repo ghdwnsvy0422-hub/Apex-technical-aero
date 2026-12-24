@@ -1,7 +1,7 @@
 use crate::assets;
 use crate::mesh::{fingerprint, Frame, Mesh};
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::sync::OnceLock;
 
 pub const FRAMES: usize = 32;
@@ -57,6 +57,10 @@ fn rows() -> &'static [usize] {
         let counts = table().figures.iter().map(|dress| clips_for(dress).count());
         counts.scan(0, |next, count| Some(std::mem::replace(next, *next + count))).collect()
     })
+}
+
+pub fn count_of_rows() -> usize {
+    rows().last().copied().unwrap_or(0) + table().figures.last().map_or(0, |dress| clips_for(dress).count())
 }
 
 fn wearing(kind: &str) -> Vec<usize> {
@@ -302,6 +306,16 @@ impl Person {
         };
         person.perform(figure, pose.clip);
         person
+    }
+
+    pub fn led(frame: Frame, who: &Who, number: usize) -> Person {
+        let person = Person::new(frame, who, &Pose::crouching());
+        Person { act: [(count_of_rows() + number) as f32, 0.0, person.act[2], 0.0], ..person }
+    }
+
+    pub fn stance(&self) -> Mat4 {
+        let (sin, cos) = self.place[3].sin_cos();
+        Mat4::from_cols(Vec4::new(cos, 0.0, sin, 0.0), Vec4::Y, Vec4::new(-sin, 0.0, cos, 0.0), self.spot().extend(1.0))
     }
 
     fn perform(&mut self, figure: usize, name: &str) {

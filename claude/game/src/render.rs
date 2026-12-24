@@ -2049,7 +2049,7 @@ impl Renderer {
             self.workshop.ask(wanted);
         }
         self.choose_near_trees(&view_proj, camera.eye);
-        self.troupe.gather(&self.queue, &self.quality, &view_proj, camera.eye, camera.fov, &scene.works.people);
+        self.troupe.gather(&self.queue, &self.quality, &view_proj, camera.eye, camera.fov, scene.works);
         let cars = if self.quality.bare { &[] } else { scene.cars };
         let draws = self.upload_objects(scene, cars);
         let panel_count = self.hud.panel.len().min(MAX_PANEL as usize);
