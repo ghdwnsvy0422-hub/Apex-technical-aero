@@ -58,6 +58,9 @@ const HUNTING: f32 = 60.0;
 const STRETCH: f32 = 50.0;
 const WIDE: f32 = 0.9;
 const CREEPING: f32 = 15.0;
+const NEARBY: f32 = 40.0;
+const PASSING: f32 = 2.7;
+const BRUSH: f32 = 2.5;
 const LOOKING_BACK: usize = 3;
 const LESSON: f32 = 0.96;
 const SLIPPING: (f32, f32) = (0.088, 0.125);
@@ -507,7 +510,10 @@ impl Rival {
         self.wait = (self.wait - TICK).max(0.0);
         let line = track.at(s + speed * 0.5).line;
         let room = track.half_width - ROOM;
-        let gap = |other: &Near| (other.s - s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5;
+        let gap = |other: &Near| {
+            let gap = (other.s - s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5;
+            if gap.abs() > NEARBY { gap } else { gap * (1.0 - track.at(s + gap * 0.5).curvature * (d + other.d) * 0.5).max(0.3) }
+        };
         let done = done(near, me);
         let others = || near.iter().enumerate().filter(move |(k, o)| *k != me && (o.distance - done).abs() < track.length * LAPPED).map(|(_, o)| (gap(o), o));
         let mut wanted = line + if self.wait > 0.0 { self.aim } else { 0.0 } - if self.slipped > 0.0 { line.signum() * RUN_WIDE } else { 0.0 };
@@ -573,6 +579,10 @@ impl Rival {
         let waiting = d.abs() > track.half_width + 0.6 && speed < REJOINING && others().any(|(g, o)| o.speed > REJOINING && (-o.speed * GAP_TO_REJOIN..LENGTH).contains(&g) && o.d.abs() < track.half_width + 1.0);
         let soon = |g: f32, o: &Near| if o.speed < speed - 1.0 { o.d + o.drift * (g / (speed - o.speed)).min(if o.speed < speed * 0.5 { 1.5 } else { FORESIGHT }) } else { o.d };
         let limit = if waiting { 0.0 } else { f32::MAX };
+        let brush = others()
+            .filter(|(g, o)| *g > LENGTH * 0.7 && *g < LENGTH + (speed - o.speed).max(0.0) * CLOSING + 0.5 && ((o.d - d).abs() < PASSING || (soon(*g, o) - d).abs() < PASSING))
+            .map(|(_, o)| o.speed + BRUSH)
+            .fold(limit, f32::min);
         others()
             .filter(|(g, o)| *g > LENGTH * 0.8 && *g < sight * 1.3 && (o.d > left && o.d < right || soon(*g, o) > left && soon(*g, o) < right))
             .map(|(g, o)| {
@@ -584,7 +594,7 @@ impl Rival {
                     false => safe,
                 }
             })
-            .fold(limit, f32::min)
+            .fold(brush, f32::min)
             .max(0.0)
     }
 

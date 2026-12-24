@@ -1,3 +1,5 @@
+use apex::assist::Aids;
+use apex::game::Game;
 use glam::{Quat, Vec3};
 use apex::driver::{autopilot, LapTimer};
 use apex::race::{Phase, Race};
@@ -254,4 +256,32 @@ fn a_rival_beside_the_road_comes_back_even_past_a_train_of_cars() {
             assert!(hit < 12.0, "{id}: came back into a car at {hit:.1} m/s from {s:.0} m");
         }
     }
+}
+
+#[test]
+fn few_cars_break_on_each_other() {
+    let jobs: Vec<(&str, u32)> = ["spa", "budapest", "monaco"].into_iter().flat_map(|name| (1..5).map(move |seed| (name, seed))).collect();
+    let broken = |name: &str, seed: u32| {
+        let mut game = Game::on(Track::named(name).unwrap(), None);
+        game.level = 60.0;
+        game.set_aids(Aids { auto: true, ..Aids::default() });
+        game.line_up(20, 60.0, 2, seed);
+        let mut worst = [0u8; 20];
+        let mut hits = 0;
+        for _ in 0..200 * 60 {
+            game.advance(Controls::default(), 1.0 / 60.0);
+            for (racer, worst) in game.race.as_ref().unwrap().racers.iter().zip(&mut worst) {
+                let now = racer.car.damage.wing + racer.car.damage.suspension * 10;
+                hits += (now > *worst) as u32;
+                *worst = now;
+            }
+        }
+        hits
+    };
+    let hits: Vec<u32> = std::thread::scope(|scope| {
+        let hands: Vec<_> = jobs.chunks(4).map(|part| scope.spawn(move || part.iter().map(|(name, seed)| broken(name, *seed)).collect::<Vec<_>>())).collect();
+        hands.into_iter().flat_map(|hand| hand.join().unwrap()).collect()
+    });
+    println!("{hits:?}");
+    assert!(hits.iter().sum::<u32>() < 20, "{hits:?}");
 }
