@@ -563,7 +563,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             renderer.hud.clear();
             if options.hud && shown.is_none() {
                 let board = game.board();
-                let status = Status { slowing: game.slowing(), board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit, seconds: game.time };
+                let status = Status { slowing: game.slowing(), helping: game.is_helping(), brake_key: game.brake_key, board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit, seconds: game.time };
                 renderer.hud.tint = Season::load()?.teams[game.team].tint();
                 renderer.hud.build(room, &status);
             }

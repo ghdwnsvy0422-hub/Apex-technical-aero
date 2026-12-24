@@ -36,6 +36,7 @@ const SECTOR_SECONDS: f32 = 3.5;
 const HURRIED: usize = 480;
 const HOLDING: f32 = 0.6;
 const STANDING: f32 = 0.8;
+const HELPED: (f32, f32) = (0.12, 0.35);
 const LONGEST_FRAME: f32 = 0.1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -115,6 +116,8 @@ pub struct Game {
     pub field: f32,
     pub pit_key: &'static str,
     pub reset_key: &'static str,
+    pub brake_key: &'static str,
+    helped: f32,
     pub free: bool,
     eventful: bool,
     pub formed: bool,
@@ -188,6 +191,8 @@ impl Game {
             field: cockpit::FIELD,
             pit_key: "P",
             reset_key: "R",
+            brake_key: "S",
+            helped: 0.0,
             free: true,
             eventful: false,
             formed: false,
@@ -292,9 +297,16 @@ impl Game {
         fresh.then(|| Reference { length: self.track.length, marks: self.timer.marks().to_vec(), trail, wheels })
     }
 
+    pub fn is_helping(&self) -> bool {
+        self.helped > 0.0 && self.is_steered()
+    }
+
+    fn is_steered(&self) -> bool {
+        self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid && race.player.is_some_and(|own| !race.racers[own].pitting && race.racers[own].finish.is_none()))
+    }
+
     pub fn slowing(&self) -> f32 {
-        let racing = self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid && race.player.is_some_and(|own| !race.racers[own].pitting && race.racers[own].finish.is_none()));
-        let Some(ladder) = self.ladder.as_ref().filter(|_| racing && self.aids.line && !self.autopilot && !self.back && !self.is_driven()) else { return 0.0 };
+        let Some(ladder) = self.ladder.as_ref().filter(|_| self.is_steered() && self.aids.line && !self.autopilot && !self.back && !self.is_driven()) else { return 0.0 };
         let place = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
         slowing(&self.car, ladder, &self.track, place.s, trusted(&self.car, ladder, &self.aids))
     }
@@ -639,6 +651,7 @@ impl Game {
         let mut before = None;
         while self.leftover >= TICK {
             self.leftover -= TICK;
+            self.helped -= TICK;
             if self.car.needs_rescue() {
                 self.reset();
             }
@@ -652,7 +665,11 @@ impl Game {
                 self.choose_direction(&wanted);
                 match &self.ladder {
                     _ if self.back => Controls { throttle: wanted.brake, brake: wanted.throttle, back: true, ..wanted },
-                    Some(ladder) => help(&self.car, &self.track, ladder, &self.aids, wanted, self.race.as_ref().and_then(|race| [race.allowed(self.safe), race.held_up(&self.track)].into_iter().flatten().min_by(f32::total_cmp))),
+                    Some(ladder) => {
+                        let given = help(&self.car, &self.track, ladder, &self.aids, wanted, self.race.as_ref().and_then(|race| [race.allowed(self.safe), race.held_up(&self.track)].into_iter().flatten().min_by(f32::total_cmp)));
+                        self.helped = if given.brake > wanted.brake + HELPED.0 { HELPED.1 } else { self.helped };
+                        given
+                    }
                     None => wanted,
                 }
             };

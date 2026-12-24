@@ -16,7 +16,7 @@ use crate::rating::{artificial, PLACEMENTS};
 use crate::render::{Camera, CarView};
 use crate::report::{Loss, Tip};
 use crate::rival::Forecast;
-use crate::setup::{Change, Step};
+use crate::setup::{Change, Setup, Step};
 use crate::teams::Season;
 use crate::weather::Sky;
 use glam::{Vec2, Vec3};
@@ -416,7 +416,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
 
 fn row(item: Item, page: Page) -> (f32, f32) {
     match page {
-        Page::Main => (58.0, 35.0),
+        Page::Main => (53.0, 33.0),
         Page::Pause | Page::Result => (84.0, 40.0),
         Page::Race if item == Item::Go => (62.0, 31.0),
         Page::Race => (49.0, 26.0),
@@ -490,38 +490,71 @@ fn compared(own: &Forecast, right: &Forecast) -> [(&'static str, [String; 2], Op
     ]
 }
 
-fn sides(step: &Step) -> String {
+fn balance([bends, straights, tyres]: [f32; 3]) -> (String, String) {
     let side = |place: &str, won: f32| {
         let won = (won * 100.0).round() / 100.0;
         (won != 0.0).then(|| (won, format!("{place} {:.2}초", won.abs())))
     };
     let (mut won, mut lost) = (Vec::new(), Vec::new());
-    for (gain, words) in [side("코너에서", step.bends), side("직선에서", step.straights), side("타이어로", step.tyres)].into_iter().flatten() {
+    for (gain, words) in [side("코너에서", bends), side("직선에서", straights), side("타이어로", tyres)].into_iter().flatten() {
         if gain > 0.0 { &mut won } else { &mut lost }.push(words);
     }
     match (won.join(", "), lost.join(", ")) {
-        (won, lost) if lost.is_empty() => format!("{won} 빨라집니다."),
-        (won, lost) => format!("{won} 벌고 {lost} 잃습니다."),
+        (won, lost) if lost.is_empty() => (format!("{won} 벌어"), format!("{won} 빨라집니다.")),
+        (won, lost) if won.is_empty() => (format!("{lost} 잃어"), format!("{lost} 느려집니다.")),
+        (won, lost) => (format!("{won} 벌고 {lost} 잃어"), format!("{won} 벌고 {lost} 잃습니다.")),
     }
 }
 
-pub fn effect(summary: &Summary) -> Option<String> {
+fn sides(step: &Step) -> String {
+    balance([step.bends, step.straights, step.tyres]).1
+}
+
+fn swapped(before: &Setup, now: &Setup) -> String {
+    let parts = (0..PARTS.len()).filter(|part| before.get(*part) != now.get(*part)).map(|part| {
+        let [was, is] = [before, now].map(|setup| PARTS[part][setup.get(part)]);
+        format!("{} {was} → {is}", FITTED[part].trim_end_matches(['을', '를']))
+    });
+    let click = |value: f32| match (value * 4.0).round() as i32 {
+        steps if steps > 0 => format!("+{steps}"),
+        steps => steps.to_string(),
+    };
+    let trims = [("날개 각도", before.wing, now.wing), ("기어비", before.ratio, now.ratio), ("제동 균형", before.balance, now.balance)];
+    parts.chain(trims.into_iter().filter(|(_, was, is)| was != is).map(|(name, was, is)| format!("{name} {} → {}", click(was), click(is)))).collect::<Vec<_>>().join(", ")
+}
+
+pub fn effect(summary: &Summary) -> Option<[String; 3]> {
     let now = summary.now?;
+    let changed = summary.past.filter(|past| past.setup != now.setup);
+    let title = changed.map_or("이번 세팅".to_string(), |past| swapped(&past.setup, &now.setup));
     if summary.testing {
-        return Some("이번 세팅으로 빈 트랙을 시험 주행하고 있습니다.".into());
+        return Some([title, "이번 세팅으로 빈 트랙을 시험 주행하고 있습니다.".into(), String::new()]);
     }
-    if summary.past.is_some_and(|past| past.setup != now.setup) {
+    if changed.is_some() {
         let won = (summary.hoped * -100.0).round() / 100.0;
-        return Some(match won {
-            0.0 => "세팅을 바꾼 효과: 빈 트랙에서는 기록이 같습니다.".into(),
-            won => format!("세팅을 바꾼 효과: 빈 트랙에서 한 바퀴 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
-        });
+        let whole = (summary.hoped + summary.sides[2]) * -(summary.day.laps as f32);
+        let race = if whole.abs() < 0.05 { String::new() } else { format!("{}바퀴에 {:.1}초 {}", summary.day.laps, whole.abs(), if whole > 0.0 { "이득" } else { "손해" }) };
+        let said = match won {
+            0.0 => "빈 트랙에서는 기록이 같습니다.".into(),
+            won => format!("{} 한 바퀴 {:.2}초 {}.", balance(summary.sides.map(|side| -side)).0, won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
+        };
+        return Some([title, said, race]);
     }
-    let Some(past) = summary.past.filter(|_| summary.alike) else { return Some(format!("이 세팅은 빈 트랙에서 {}, 이번 레이스에서는 {}입니다.", clock(summary.told), clock(now.lap))) };
+    let Some(past) = summary.past.filter(|_| summary.alike) else { return Some([title, format!("빈 트랙에서 {}, 이번 레이스에서는 {}입니다.", clock(summary.told), clock(now.lap)), String::new()]) };
     let won = ((past.lap - now.lap) * 100.0).round() / 100.0;
-    Some(match won {
+    Some([title, match won {
         0.0 => "지난 레이스와 같은 세팅, 같은 기록입니다.".into(),
         won => format!("지난 레이스와 같은 세팅으로 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
+    }, String::new()])
+}
+
+pub fn lesson(summary: &Summary) -> Option<String> {
+    let loss = summary.report.worst.as_ref()?;
+    Some(match loss.tip {
+        Tip::Traffic => loss.tip.text().into(),
+        _ if summary.carried => slower(loss),
+        Tip::BrakeLater if summary.aided => "제동 보조가 일찍 줄인 곳입니다.".into(),
+        tip => tip.text().into(),
     })
 }
 
@@ -546,7 +579,7 @@ fn order(change: Change) -> String {
 
 fn slower(loss: &Loss) -> String {
     let late = loss.slower * 3.6;
-    if late >= 1.0 { format!("코너 속도가 {late:.0}km/h 낮았습니다.") } else { "코너를 나올 때 속도가 늦게 붙었습니다.".into() }
+    if late >= 1.0 { format!("코너 속도가 {late:.0}km/h 낮았습니다.") } else { "코너를 늦게 빠져나왔습니다.".into() }
 }
 
 pub fn framing(size: Vec2, yaw: f32, distance: f32, fov: f32) -> Vec3 {
@@ -1325,33 +1358,33 @@ impl View<'_> {
         canvas.text(&best, grid.at(x + w - 32.0, 276.0), Face::Number, 38.0 * u, 1.0, if summary.record { hex(GOOD, 1.0) } else { white });
         let mut y = 328.0;
         if let Some(gained) = summary.gained {
-            self.card(canvas, grid.area(x, y, w, 90.0));
-            canvas.text("등급 점수", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
+            self.card(canvas, grid.area(x, y, w, 66.0));
+            canvas.text("등급 점수", grid.at(inset, y + 43.0), Face::Text, 23.0 * u, 0.0, soft);
             let sign = format!("{gained:+.0}");
             let end = x + w - 32.0;
-            let used = canvas.text(&sign, grid.at(end, y + 60.0), Face::Number, 40.0 * u, 1.0, hex(if gained < 0.0 { BAD } else { GOOD }, 1.0)) / u;
-            canvas.text(&format!("{:.0}", self.profile.rating.value), grid.at(end - used - 22.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
-            y += 110.0;
+            let used = canvas.text(&sign, grid.at(end, y + 47.0), Face::Number, 40.0 * u, 1.0, hex(if gained < 0.0 { BAD } else { GOOD }, 1.0)) / u;
+            canvas.text(&format!("{:.0}", self.profile.rating.value), grid.at(end - used - 22.0, y + 47.0), Face::Number, 40.0 * u, 1.0, white);
+            y += 80.0;
         }
         if let (Some(beaten), Some(rival)) = (summary.beaten, summary.rows.iter().find(|row| row.nemesis)) {
-            self.card(canvas, grid.area(x, y, w, 90.0));
-            canvas.text("라이벌", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
+            self.card(canvas, grid.area(x, y, w, 66.0));
+            canvas.text("라이벌", grid.at(inset, y + 43.0), Face::Text, 23.0 * u, 0.0, soft);
             let words = if beaten { "보다 앞" } else { "보다 뒤" };
             let end = x + w - 32.0;
-            let used = canvas.text(words, grid.at(end, y + 57.0), Face::Title, 28.0 * u, 1.0, hex(if beaten { GOOD } else { BAD }, 1.0)) / u;
-            canvas.text(&rival.code, grid.at(end - used - 6.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
-            y += 110.0;
+            let used = canvas.text(words, grid.at(end, y + 44.0), Face::Title, 28.0 * u, 1.0, hex(if beaten { GOOD } else { BAD }, 1.0)) / u;
+            canvas.text(&rival.code, grid.at(end - used - 6.0, y + 47.0), Face::Number, 40.0 * u, 1.0, white);
+            y += 80.0;
         }
-        self.card(canvas, grid.area(x, y, w, 90.0));
-        canvas.text("받은 크레딧", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
-        canvas.text(&format!("+{}", grouped((summary.credits as f32 * self.flow.grow()).round() as u32)), grid.at(x + w - 32.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
-        y += 110.0;
+        self.card(canvas, grid.area(x, y, w, 66.0));
+        canvas.text("받은 크레딧", grid.at(inset, y + 43.0), Face::Text, 23.0 * u, 0.0, soft);
+        canvas.text(&format!("+{}", grouped((summary.credits as f32 * self.flow.grow()).round() as u32)), grid.at(x + w - 32.0, y + 47.0), Face::Number, 40.0 * u, 1.0, white);
+        y += 80.0;
         self.card(canvas, grid.area(x, y, w, if report.worst.is_some() { 346.0 } else { 196.0 }));
         let ahead = summary.ahead.as_deref().unwrap_or("-");
         let lines = match &report.worst {
             Some(loss) => {
                 self.lost(canvas, crate::menu::circuit(&summary.circuit), grid.area(inset, y + 186.0, w - 64.0, 136.0), u, loss.place);
-                ["가장 손해 본 코너".to_string(), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), if summary.carried && loss.tip != Tip::Traffic { slower(loss) } else { loss.tip.text().to_string() }]
+                ["가장 손해 본 코너".to_string(), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), lesson(summary).unwrap_or_default()]
             }
             None if report.best.is_none() => ["코너 비교".to_string(), "끝까지 달린 바퀴가 없어".to_string(), "비교할 기록이 없습니다.".to_string()],
             None => ["손해 본 코너가 없습니다".to_string(), format!("{ahead}보다 느린 곳이 없었습니다."), if summary.carried { "세팅이 잘 맞았습니다." } else { "이대로 달리세요." }.to_string()],
@@ -1360,6 +1393,16 @@ impl View<'_> {
             let (face, size) = if k == 0 { (Face::Title, 29.0) } else { (Face::Text, 24.0) };
             let size = canvas.fit(line, face, size * u, room);
             canvas.text(line, grid.at(inset, y + 56.0 + k as f32 * 50.0), face, size, 0.0, white);
+        }
+        if let Some([title, said, race]) = effect(summary) {
+            let wide = w + 20.0 + table;
+            self.card(canvas, grid.area(x, 956.0, wide, 100.0));
+            let won = hex(if race.ends_with("이득") { GOOD } else { BAD }, 1.0);
+            let taken = canvas.text(&race, grid.at(x + wide - 32.0, 1000.0), Face::Title, 29.0 * u, 1.0, won) / u;
+            for (words, face, y, room, colour) in [(title, Face::Title, 998.0, wide - 94.0 - taken, clear(tint)), (said, Face::Text, 1036.0, wide - 64.0, white)] {
+                let size = canvas.fit(&words, face, 25.0 * u, room * u);
+                canvas.text(&words, grid.at(inset, y), face, size, 0.0, colour);
+            }
         }
     }
 
@@ -1404,11 +1447,11 @@ impl View<'_> {
             }
         }
         let next = match summary.step {
-            _ if summary.testing => "부품을 하나씩 바꿔 가며 더 빠른 세팅을 찾고 있습니다.".to_string(),
-            Some(step) => format!("{} {}", remedy(step.change), sides(&step)),
-            None => "이 서킷에 가장 빠른 세팅으로 달렸습니다.".to_string(),
+            _ if summary.testing => ["엔지니어가 더 빠른 세팅을 찾고 있습니다.".to_string(), "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".to_string()],
+            Some(step) => [format!("다음에 {}", remedy(step.change)), sides(&step)],
+            None => ["이 서킷에 가장 빠른 세팅입니다.".to_string(), "부품을 바꿔도 더 빨라지지 않습니다.".to_string()],
         };
-        for (words, y) in effect(summary).into_iter().zip([874.0]).chain([(next, 912.0)]) {
+        for (words, y) in next.into_iter().zip([878.0, 916.0]) {
             let size = canvas.fit(&words, Face::Title, 27.0 * u, 640.0 * u);
             canvas.text(&words, grid.at(MARGIN, y), Face::Title, size, 0.0, white);
         }

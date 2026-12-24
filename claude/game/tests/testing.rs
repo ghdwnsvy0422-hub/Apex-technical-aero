@@ -91,3 +91,15 @@ fn rain_makes_the_lap_slower_and_grip_worth_more() {
     assert!(wet[0] > dry[0] + 5.0);
     assert!(wet[0] - wet[1] > dry[0] - dry[1] + 0.1, "{dry:?} {wet:?}");
 }
+
+#[test]
+fn a_whole_race_is_slower_per_lap_than_one_lap_on_fresh_tyres() {
+    for name in ["monza", "aurora_speedway"] {
+        let ground = Ground::new(Track::named(name).unwrap());
+        for laps in [3, 5, 20] {
+            let told = ground.test(&Setup::default(), &Day::dry(60.0, laps)).unwrap();
+            println!("{name} {laps} lap {:.2} race {:.2}", told.lap, told.race());
+            assert!((0.02..4.0).contains(&(told.race() - told.lap)), "{name} {laps} {told:?}");
+        }
+    }
+}

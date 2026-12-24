@@ -150,7 +150,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            level: 60.0,
+            level: 15.0,
             circuit: BUNDLED[0].0.into(),
             team: 0,
             driver: 0,
@@ -165,7 +165,7 @@ impl Default for Settings {
             fitted: false,
             qualifying: true,
             kit: Kit::default(),
-            slot: 1,
+            slot: 0,
             aids: Aids::default(),
             force: 60,
             flipped: false,
@@ -339,8 +339,8 @@ pub enum Page {
     Founding,
 }
 
-const MAIN: [Item; 9] = [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit];
-const MAIN_RENEWED: [Item; 10] = [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Renew, Item::Quit];
+const MAIN: [Item; 10] = [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::Garage, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit];
+const MAIN_RENEWED: [Item; 11] = [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::Garage, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Renew, Item::Quit];
 
 impl Page {
     pub fn is_indoors(self) -> bool {
@@ -374,10 +374,10 @@ impl Page {
     fn items(self, mode: Mode) -> &'static [Item] {
         match self {
             Page::Pause if mode == Mode::Ranked => &[Item::Resume, Item::Auto, Item::Settings, Item::Leave],
-            Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Leave],
+            Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Garage, Item::Leave],
             Page::Pause if matches!(mode, Mode::School(_)) => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
             Page::Pause if mode == Mode::Season => &[Item::Resume, Item::Restart, Item::Auto, Item::Settings, Item::Leave],
-            Page::Result if mode == Mode::Season => &[Item::Season, Item::Leave],
+            Page::Result if mode == Mode::Season => &[Item::Season, Item::Garage, Item::Leave],
             Page::Season => &[Item::Team, Item::Driver, Item::Qualifying, Item::Tyre, Item::Garage, Item::Auto, Item::Go, Item::Fresh, Item::Back],
             Page::Founding => &[Item::Team, Item::Driver, Item::Level, Item::Cars, Item::Rounds, Item::Distance, Item::Go, Item::Back],
             Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Leave],

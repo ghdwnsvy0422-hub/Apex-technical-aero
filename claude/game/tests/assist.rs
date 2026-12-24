@@ -224,9 +224,12 @@ fn the_screen_calls_for_the_brake_before_the_game_has_to_step_in() {
             break;
         }
         assert!(called.is_some() || game.slowing() == 0.0);
+        assert!(!game.is_helping());
     }
     let (called, helped) = (called.expect("a call"), helped.expect("help"));
     println!("called {called:.2} helped {helped:.2}");
+    game.advance(flat, 1.0 / 60.0);
+    assert!(game.is_helping());
     assert!(called > 3.0 && (0.4..1.2).contains(&(helped - called)), "{called} {helped}");
     game.set_aids(Aids { line: false, ..Aids::default() });
     assert_eq!(game.slowing(), 0.0);

@@ -94,6 +94,8 @@ fn lifted(colour: [f32; 3]) -> [f32; 4] {
 const WHITE: [f32; 4] = [0.92, 0.93, 0.95, 1.0];
 const MUTED: [f32; 4] = [0.50, 0.53, 0.57, 1.0];
 const PANEL: [f32; 4] = [0.0016, 0.0016, 0.0016, 0.97];
+const BRAKED: [f32; 4] = [0.10, 0.36, 0.72, 1.0];
+const CALL_HEIGHT: f32 = 0.31;
 const SIGNAL: [f32; 4] = [0.85, 0.07, 0.02, 1.0];
 const GREEN: [f32; 4] = [0.05, 0.62, 0.20, 1.0];
 const AMBER: [f32; 4] = [0.85, 0.42, 0.02, 1.0];
@@ -145,6 +147,8 @@ pub struct Status<'a> {
     pub inside: bool,
     pub board: Option<&'a Board>,
     pub slowing: f32,
+    pub helping: bool,
+    pub brake_key: &'a str,
     pub seconds: f32,
 }
 
@@ -392,7 +396,7 @@ impl Hud {
         if !status.inside {
             self.dash(status.car);
         }
-        self.brake(status.slowing, status.inside);
+        self.brake(status.slowing, status.helping, status.brake_key);
         self.map(status);
         if let Some(board) = status.board {
             self.standings(board);
@@ -916,18 +920,19 @@ impl Hud {
         }
     }
 
-    fn brake(&mut self, due: f32, inside: bool) {
-        if due <= 0.0 {
+    fn brake(&mut self, due: f32, helping: bool, key: &str) {
+        if due <= 0.0 && !helping {
             return;
         }
         let u = self.unit;
         let share = self.arrive("brake");
-        let (w, h) = (230.0 * u, 48.0 * u);
-        let (x, y) = (self.size.x * 0.5 - w * 0.5, if inside { self.size.y * 0.515 } else { self.size.y - 290.0 * u });
+        let (w, h) = (270.0 * u, 52.0 * u);
+        let (x, y) = (self.size.x * 0.5 - w * 0.5, self.size.y * CALL_HEIGHT);
+        let words = if helping { "자동 제동 중".to_string() } else { format!("브레이크  {key}").trim_end().to_string() };
         self.seen = share;
         self.slant(x, y, w, h, PANEL);
-        self.slant(x, y, w * (0.3 + 0.7 * due), h, SIGNAL);
-        self.text("브레이크", self.size.x * 0.5, y + 35.0 * u, 1, 32.0 * u, 0.5, WHITE);
+        self.slant(x, y, w * if helping { 1.0 } else { 0.3 + 0.7 * due }, h, if helping { BRAKED } else { SIGNAL });
+        self.text(&words, self.size.x * 0.5, y + 37.0 * u, 1, 32.0 * u, 0.5, WHITE);
         self.seen = 1.0;
     }
 

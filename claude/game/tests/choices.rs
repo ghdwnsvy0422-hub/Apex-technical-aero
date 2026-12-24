@@ -167,24 +167,26 @@ fn the_result_tells_what_the_new_setup_did() {
     let bench = Bench::default();
     bench.want("monza", &summary.wishes(), &summary.day);
     summary.learn(&bench);
-    assert!(summary.testing && effect(&summary).unwrap().contains("시험 주행하고"));
+    assert!(summary.testing && effect(&summary).unwrap().concat().contains("시험 주행하고"));
     while summary.testing {
         std::thread::sleep(std::time::Duration::from_millis(20));
         summary.learn(&bench);
     }
-    let said = effect(&summary).unwrap();
-    println!("{said}");
+    let [title, said, race] = effect(&summary).unwrap();
+    println!("{title} / {said} / {race}");
+    assert_eq!(title, "공력 다운포스 → 저항 줄임, 날개 각도 +4 → 0");
+    assert!(said.contains("직선에서") && said.contains("벌고") && race.contains("3바퀴에"), "{said} {race}");
     let ground = Ground::new(Track::named("monza").unwrap());
     let lap = |game: &Game| ground.drive(&game.setup, 60.0, 0.0).unwrap().lap;
     let won = lap(&first) - lap(&second);
-    assert!(won > 0.5 && said.contains(&format!("{won:.2}초 빨라졌습니다")), "{said}");
+    assert!(won > 0.5 && said.contains(&format!("한 바퀴 {won:.2}초 빨라졌습니다")), "{said}");
     let alike = Summary::of(&second, None, 0, false, Some(Past { lap: now.lap + 0.5, ..now })).unwrap();
-    assert_eq!(effect(&alike).unwrap(), "지난 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
+    assert_eq!(effect(&alike).unwrap()[1], "지난 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
     let harder = Summary::of(&second, None, 0, false, Some(Past { level: 90.0, ..past })).unwrap();
     assert!(!harder.alike);
-    assert!(effect(&harder).unwrap().contains("세팅을 바꾼 효과"));
+    assert!(effect(&harder).unwrap()[0].contains("→"));
     let longer = Summary::of(&second, None, 0, false, Some(Past { laps: 50, ..now })).unwrap();
-    assert!(!longer.alike && effect(&longer).unwrap().contains("이번 레이스에서는"));
+    assert!(!longer.alike && effect(&longer).unwrap()[1].contains("이번 레이스에서는"));
 }
 
 #[test]

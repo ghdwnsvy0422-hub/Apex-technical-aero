@@ -167,3 +167,21 @@ fn a_corner_taken_behind_another_car_is_told_apart_from_a_slow_one() {
     };
     assert_eq!((held(false), held(true)), (0.0, 1.0));
 }
+
+#[test]
+fn one_accident_does_not_decide_which_corner_was_the_worst() {
+    let track = Track::aurora();
+    let corners = corners(&track);
+    let mut trace = Trace::default();
+    let mut car = Car::on_grid(&track, 0.0, 0.0);
+    car.roll(50.0);
+    let stuck = (corners[0].from + 30.0) as usize;
+    for k in 0..(track.length * 4.2) as usize {
+        let ticks = if k == track.length as usize + stuck { 60 * 240 } else { 1 };
+        for _ in 0..ticks {
+            trace.record(&corners, track.length, (k as f32).rem_euclid(track.length), &car, false, true, false);
+        }
+    }
+    let usual = trace.passage(1).unwrap().time;
+    assert!(trace.passage(0).unwrap().time < usual * 4.0 + 5.0, "{:?} {usual}", trace.passage(0));
+}

@@ -60,6 +60,7 @@ const CREEPING: f32 = 15.0;
 const NEARBY: f32 = 40.0;
 const PASSING: f32 = 2.7;
 const BRUSH: f32 = 2.5;
+const LAST_ENTRY: f32 = 25.0;
 const GIVING_WAY: f32 = 2.5;
 const BEHIND: f32 = 0.75;
 const TURNING: f32 = 0.006;
@@ -453,6 +454,19 @@ impl Rival {
         let speed = car.velocity.length();
         let drift = DRIFT * TICK;
         self.shift -= self.shift.clamp(-drift, drift);
+        let entry = |s: f32| lane.path(lane.along(s), track.at(s).line, track.half_width, Some(stall));
+        let across = entry(located.s + speed * 0.5) - located.d;
+        let beside = near
+            .iter()
+            .enumerate()
+            .filter(|(k, other)| *k != me && along < -LAST_ENTRY)
+            .map(|(_, other)| ((other.s - located.s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5, other))
+            .filter(|(gap, other)| (-LENGTH - 1.0..LENGTH + 2.0).contains(gap) && (0.0..SQUEEZING).contains(&((other.d - located.d) * across.signum())))
+            .map(|(_, other)| other.speed - GIVING_WAY)
+            .fold(f32::MAX, f32::min);
+        if beside < f32::MAX {
+            self.shift = located.d - entry(located.s);
+        }
         let shift = if along < 0.0 { self.shift } else { 0.0 };
         let path = |s: f32| lane.path(lane.along(s), track.at(s).line, track.half_width, Some(stall)) + shift;
         let mut controls = steer_towards(car, track, &located, (along > -20.0) as u8 as f32, path);
@@ -465,7 +479,7 @@ impl Rival {
             .map(|(gap, other)| (other.speed.powi(2) + 2.0 * EASY_BRAKING * (gap - LENGTH - 1.5).max(0.0)).sqrt())
             .fold(f32::MAX, f32::min);
         let pace = self.pace.with(located.s + speed * 0.12, car.pace()) * 0.97;
-        let target = lane.speed(along + speed * 0.05, (!served).then_some(stall)).min(queue).min(pace);
+        let target = lane.speed(along + speed * 0.05, (!served).then_some(stall)).min(queue).min(pace).min(beside);
         if speed > target + 0.1 || target < 0.4 {
             controls.brake = ((speed - target) * 0.35 + if target < 1.0 { 0.4 } else { 0.0 }).clamp(0.0, 1.0);
             controls.throttle = 0.0;

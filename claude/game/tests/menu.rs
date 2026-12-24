@@ -7,7 +7,7 @@ use apex::input::{menu_key, Command, Keyboard};
 use apex::lesson::{CIRCUIT, LESSONS};
 use apex::menu::{circuits, Act, Item, Menu, Mode, Page, Press, Repeat, Settings};
 use apex::pads::{Devices, Part, Signal};
-use apex::pages::{hit, slots, stage, Standing, View};
+use apex::pages::{hit, lesson, slots, stage, Standing, View};
 use apex::profile::{Line, Outcome, Past, Profile, Summary};
 use apex::setup::{Change, Step};
 use apex::report::{Measured, Loss, Report, Tip};
@@ -91,6 +91,8 @@ fn summary() -> Summary {
         now: Some(past(118.888, 0)),
         past: Some(past(128.888, 2)),
         hoped: -0.88,
+        sides: [0.10, -0.98, 0.02],
+        aided: true,
         level: 60.0,
         day: apex::testing::Day::dry(60.0, 5),
         alike: true,
@@ -102,7 +104,7 @@ fn summary() -> Summary {
 fn a_fresh_menu_starts_a_race_or_a_free_drive() {
     let mut menu = menu();
     assert_eq!(menu.page(), Some(Page::Main));
-    assert_eq!(menu.items(), [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit]);
+    assert_eq!(menu.items(), [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::Garage, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit]);
     assert_eq!(choose(&mut menu, Item::Race), None);
     assert_eq!(menu.page(), Some(Page::Race));
     assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(Mode::Race)));
@@ -958,4 +960,44 @@ fn the_preparation_advises_for_the_ranked_race() {
     menu.reveal("monza", 75.0);
     let laps = ranked_laps(&std::sync::Arc::new(Ladder::new(&Track::named("monza").unwrap())));
     assert_eq!(menu.day(), Day { level: 75.0, laps, water: 0.0 });
+}
+
+#[test]
+fn the_garage_is_one_step_from_the_start_and_from_every_result() {
+    let mut menu = menu();
+    choose(&mut menu, Item::Garage);
+    assert_eq!(menu.page(), Some(Page::Garage));
+    menu.open(Page::Result);
+    assert!(menu.items().contains(&Item::Garage));
+    menu.reveal("monza", 60.0);
+    assert_eq!(menu.mode(), Mode::Ranked);
+    menu.open(Page::Result);
+    assert!(menu.items().contains(&Item::Garage));
+    let season = menu.found();
+    menu.follow(Some(&season));
+    menu.show_season();
+    assert_eq!(menu.mode(), Mode::Season);
+    menu.open(Page::Result);
+    assert!(menu.items().contains(&Item::Garage));
+}
+
+#[test]
+fn a_first_race_is_against_rivals_a_newcomer_can_meet() {
+    let fresh = Settings::default();
+    assert!(fresh.level <= 20.0);
+    let ground = apex::testing::Ground::new(Track::named(&fresh.circuit).unwrap());
+    let lap = |setup: &Setup| ground.test(setup, &Day::dry(fresh.level, fresh.laps)).unwrap().race();
+    let laps = fresh.kit.setups.each_ref().map(lap);
+    assert_eq!(laps[fresh.slot], laps.iter().copied().fold(f32::MAX, f32::min), "{laps:?}");
+}
+
+#[test]
+fn a_driver_with_the_brake_aid_is_not_told_to_brake_later() {
+    let mut summary = summary();
+    summary.carried = false;
+    summary.report.worst.as_mut().unwrap().tip = Tip::BrakeLater;
+    summary.aided = true;
+    assert!(!lesson(&summary).unwrap().contains("더 늦게"));
+    summary.aided = false;
+    assert!(lesson(&summary).unwrap().contains("더 늦게"));
 }

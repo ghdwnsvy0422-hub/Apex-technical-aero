@@ -370,7 +370,7 @@ fn strategy(law: &Law, laps: u32, stop: f32, seed: u32) -> (Compound, Vec<(u32, 
     (best.1, best.2)
 }
 
-pub fn fading(law: &Law, laps: u32, stop: f32) -> f32 {
+pub fn fading(law: &Law, laps: u32, stop: f32) -> (f32, f32) {
     let (start, plan) = strategy(law, laps.max(1), stop, 0);
     let cost = |used: f32| {
         let (mut compound, mut worn, mut sum) = (start, 0, 0.0);
@@ -383,7 +383,8 @@ pub fn fading(law: &Law, laps: u32, stop: f32) -> f32 {
         }
         sum
     };
-    (cost(1.0 + SAVING) - cost(1.0 - SAVING)) / (2.0 * SAVING * laps.max(1) as f32)
+    let count = laps.max(1) as f32;
+    ((cost(1.0) / count - law.loss(Compound::Soft, 0.0)).max(0.0), (cost(1.0 + SAVING) - cost(1.0 - SAVING)) / (2.0 * SAVING * count))
 }
 
 impl Race {

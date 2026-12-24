@@ -110,7 +110,7 @@ impl Launch {
         game.free = mode == Mode::Race;
         game.formed = mode == Mode::Season;
         game.cast = if game.formed { self.cast.clone() } else { Vec::new() };
-        (game.pit_key, game.reset_key) = (chosen.keys.name(Action::Pit), chosen.keys.name(Action::Reset));
+        (game.pit_key, game.reset_key, game.brake_key) = (chosen.keys.name(Action::Pit), chosen.keys.name(Action::Reset), chosen.keys.name(Action::Brake));
         game.sky = if mode == Mode::Race { chosen.weather } else { Sky::Forecast };
         let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
         if !mode.is_alone() && self.start.is_none() {
@@ -203,6 +203,7 @@ struct App {
     again: bool,
     news: Option<Receiver<Word>>,
     dawn: Option<Receiver<Result<(Time, assets::Sky), String>>>,
+    warned: bool,
     called: Option<String>,
     hushed: f32,
     renderer: Option<Renderer>,
@@ -290,6 +291,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         again: false,
         news: None,
         dawn: None,
+        warned: false,
         called: None,
         hushed: 0.0,
         renderer: None,
@@ -566,6 +568,11 @@ impl App {
             let controller = self.devices.controls().filter(|_| self.focused);
             self.game.advance(choose(self.keyboard.controls(), controller), dt);
             self.sound.hear(&self.game);
+            let due = self.game.slowing() > 0.0;
+            if due && !self.warned {
+                self.sound.ring(Chime::Brake);
+            }
+            self.warned = due;
             push = self.feel.watch(&self.game.car, dt);
             if self.radio.listen(&self.game, dt) {
                 self.sound.ring(Chime::Radio);
@@ -690,6 +697,8 @@ impl App {
                     inside: game.view == View::Cockpit,
                     board: board.as_ref(),
                     slowing: game.slowing(),
+                    helping: game.is_helping(),
+                    brake_key: if self.devices.controls().is_some() { "" } else { game.brake_key },
                     seconds: game.time,
                 };
                 renderer.hud.tint = self.season.teams[game.team].tint();
@@ -1109,7 +1118,7 @@ impl App {
         self.game.field = self.menu.settings.field as f32;
         self.stretch();
         let name = |action| self.menu.settings.keys.name(action);
-        (self.game.pit_key, self.game.reset_key) = (name(Action::Pit), name(Action::Reset));
+        (self.game.pit_key, self.game.reset_key, self.game.brake_key) = (name(Action::Pit), name(Action::Reset), name(Action::Brake));
         self.keyboard.keys = self.menu.settings.keys.clone();
         if self.sound.is_muted() != self.menu.settings.muted {
             self.sound.toggle_mute();
@@ -1154,8 +1163,9 @@ impl App {
             let past = Past::of(&self.game).and_then(|now| self.profile.remember(&outcome.circuit, now));
             let gained = self.profile.finish(&outcome, ranked);
             self.keep_profile();
-            if let (Mode::School(_), Some(level)) = (self.menu.mode(), outcome.pace) {
-                if self.profile.taught(level) {
+            if let (Mode::School(_) | Mode::Race, Some(level)) = (self.menu.mode(), outcome.pace) {
+                let first = self.menu.mode() != Mode::Race || self.profile.races == 1;
+                if first && self.profile.taught(level) {
                     let before = self.menu.settings.clone();
                     self.menu.suggest(level);
                     self.settle(&before);

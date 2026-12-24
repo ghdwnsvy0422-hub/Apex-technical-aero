@@ -3,6 +3,8 @@ use std::sync::LazyLock;
 
 const RECORDED: f32 = 44_100.0;
 const VOICES: usize = 4;
+const BEEP: f32 = 0.055;
+const PITCH: f32 = 1320.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Chime {
@@ -12,13 +14,14 @@ pub enum Chime {
     Back,
     Radio,
     Start,
+    Brake,
 }
 
 impl Chime {
-    pub const ALL: [Chime; 6] = [Chime::Move, Chime::Change, Chime::Accept, Chime::Back, Chime::Radio, Chime::Start];
+    pub const ALL: [Chime; 7] = [Chime::Move, Chime::Change, Chime::Accept, Chime::Back, Chime::Radio, Chime::Start, Chime::Brake];
 }
 
-static SAMPLES: LazyLock<[Vec<f32>; 6]> = LazyLock::new(|| {
+static SAMPLES: LazyLock<[Vec<f32>; 7]> = LazyLock::new(|| {
     [
         decoded(include_bytes!("../../data/sound/menu_move.pcm")),
         decoded(include_bytes!("../../data/sound/menu_change.pcm")),
@@ -26,12 +29,18 @@ static SAMPLES: LazyLock<[Vec<f32>; 6]> = LazyLock::new(|| {
         decoded(include_bytes!("../../data/sound/menu_back.pcm")),
         decoded(include_bytes!("../../data/sound/menu_radio.pcm")),
         decoded(include_bytes!("../../data/sound/menu_start.pcm")),
+        beeps(),
     ]
 });
 
+fn beeps() -> Vec<f32> {
+    let one = |t: f32| if (0.0..BEEP).contains(&t) { (t * PITCH * std::f32::consts::TAU).sin() * (t / BEEP * std::f32::consts::PI).sin().powf(0.4) } else { 0.0 };
+    (0..(BEEP * 2.6 * RECORDED) as usize).map(|k| k as f32 / RECORDED).map(|t| (one(t) + one(t - BEEP * 1.5)) * 0.10).collect()
+}
+
 pub struct Bell {
     step: f32,
-    samples: &'static [Vec<f32>; 6],
+    samples: &'static [Vec<f32>; 7],
     voices: [Option<(Chime, f32)>; VOICES],
     turn: usize,
 }

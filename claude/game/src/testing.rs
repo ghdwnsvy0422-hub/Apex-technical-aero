@@ -22,7 +22,7 @@ pub struct Ground {
     track: Track,
     bent: Vec<bool>,
     law: Arc<Law>,
-    fades: Arc<Vec<f32>>,
+    fades: Arc<Vec<(f32, f32)>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -91,8 +91,9 @@ impl Ground {
     }
 }
 
-fn worn(told: Forecast, fades: &[f32], laps: u32) -> Forecast {
-    Forecast { tyres: fades[laps.clamp(1, MOST_LAPS) as usize - 1] * (told.used - 1.0), ..told }
+fn worn(told: Forecast, fades: &[(f32, f32)], laps: u32) -> Forecast {
+    let (usual, more) = fades[laps.clamp(1, MOST_LAPS) as usize - 1];
+    Forecast { tyres: usual + more * (told.used - 1.0), ..told }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -116,7 +117,7 @@ struct Board {
     waiting: Vec<(Wish, Setup)>,
     driving: HashSet<Wish>,
     done: HashMap<Wish, Option<Forecast>>,
-    fades: HashMap<String, Arc<Vec<f32>>>,
+    fades: HashMap<String, Arc<Vec<(f32, f32)>>>,
     closed: bool,
 }
 

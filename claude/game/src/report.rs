@@ -45,10 +45,10 @@ impl Tip {
     pub fn text(self) -> &'static str {
         match self {
             Tip::BrakeLater => "브레이크를 더 늦게 밟으세요.",
-            Tip::BrakeEarlier => "조금 일찍 멈추고 빨리 다시 밟으세요.",
+            Tip::BrakeEarlier => "일찍 줄이고 일찍 가속하세요.",
             Tip::MoreSpeed => "코너 가운데 속도를 더 높이세요.",
             Tip::PowerEarlier => "가속 페달을 더 일찍 밟으세요.",
-            Tip::Traffic => "앞차에 막혀 늦었습니다. 세팅 탓이 아닙니다.",
+            Tip::Traffic => "앞차에 막힌 코너입니다.",
         }
     }
 }
@@ -114,7 +114,7 @@ pub struct Trace {
     current: Option<usize>,
     now: Passage,
     whole: bool,
-    passages: Vec<(f32, Passage)>,
+    passages: Vec<Vec<Passage>>,
     top: f32,
     spent: [f32; 2],
     fastest: Option<Measured>,
@@ -131,24 +131,7 @@ impl Trace {
             if let (Some(k), true) = (self.current, self.whole) {
                 self.now.held /= self.now.time.max(TICK);
                 self.passages.resize(corners.len(), Default::default());
-                let (weight, mean) = &mut self.passages[k];
-                *weight += 1.0;
-                let blend = |old: f32, new: f32| old + (new - old) / *weight;
-                let place = |old: Option<f32>, new: Option<f32>| match (old, new) {
-                    (Some(old), Some(new)) => Some(blend(old, new)),
-                    (old, new) => new.or(old),
-                };
-                *mean = if *weight == 1.0 {
-                    self.now
-                } else {
-                    Passage {
-                        time: blend(mean.time, self.now.time),
-                        slowest: blend(mean.slowest, self.now.slowest),
-                        brake: place(mean.brake, self.now.brake),
-                        power: place(mean.power, self.now.power),
-                        held: blend(mean.held, self.now.held),
-                    }
-                };
+                self.passages[k].push(self.now);
             }
             self.whole = self.current.is_some();
             self.current = Some(here);
@@ -184,7 +167,9 @@ impl Trace {
     }
 
     pub fn passage(&self, corner: usize) -> Option<Passage> {
-        self.passages.get(corner).filter(|(weight, _)| *weight > 0.0).map(|(_, passage)| *passage)
+        let mut known = self.passages.get(corner)?.clone();
+        known.sort_by(|a, b| a.time.total_cmp(&b.time));
+        known.get(known.len().saturating_sub(1) / 2).copied()
     }
 }
 

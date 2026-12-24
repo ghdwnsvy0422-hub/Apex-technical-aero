@@ -127,6 +127,8 @@ pub struct Summary {
     pub now: Option<Past>,
     pub past: Option<Past>,
     pub hoped: f32,
+    pub sides: [f32; 3],
+    pub aided: bool,
     pub level: f32,
     pub day: Day,
     pub alike: bool,
@@ -165,7 +167,7 @@ impl Summary {
         let lap = |setup: &Setup| course.forecast(&setup.tune(), game.level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, level: game.level, day, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {
@@ -176,15 +178,16 @@ impl Summary {
 
     pub fn learn(&mut self, bench: &Bench) {
         let Some(now) = self.now else { return };
-        let of = |setup: &Setup| bench.told(&self.circuit, setup, &self.day).map(|told| told.lap);
+        let of = |setup: &Setup| bench.told(&self.circuit, setup, &self.day);
         self.testing = self.wishes().iter().any(|setup| !bench.has_tried(&self.circuit, setup, &self.day));
         if self.testing && bench.is_idle() {
             bench.want(&self.circuit, &self.wishes(), &self.day);
         }
         let Some(told) = of(&now.setup).filter(|_| !self.testing) else { return };
-        (self.told, self.step) = (told, bench.step(&self.circuit, &now.setup, &self.day));
+        (self.told, self.step) = (told.lap, bench.step(&self.circuit, &now.setup, &self.day));
         if let Some(before) = self.past.and_then(|past| of(&past.setup)) {
-            self.hoped = told - before;
+            self.hoped = told.lap - before.lap;
+            self.sides = [told.bends - before.bends, told.straights - before.straights, told.tyres - before.tyres];
         }
     }
 }
