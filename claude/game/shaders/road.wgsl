@@ -190,6 +190,8 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   let blotch = noise(uv * vec2f(1.7, 0.6) + 11.0) * 0.6 + noise(uv * vec2f(4.3, 2.1) + 5.0) * 0.4;
   base *= mix(1.0, mix(0.80, 1.20, blotch), 1.0 - smoothstep(0.12, 0.60, soft));
   base *= mix(0.86, 1.14, layered_noise(vec2f(uv.x * 0.6, uv.y * 0.09)));
+  let streak = noise(vec2f(uv.x * 3.1, uv.y * 0.021)) * 0.55 + noise(vec2f(uv.x * 8.7 + 4.0, uv.y * 0.047)) * 0.45;
+  base *= mix(1.0, mix(0.74, 1.22, streak), 1.0 - smoothstep(0.10, 0.45, pw.x));
   var colour = vec3f(1.0, 0.978, 0.945) * base * clamp(mix(1.0, grain, 0.58 * near + 0.06), 0.50, 1.40);
   var fine = Chips(0.5, 0.3, vec2f(0.0));
   var coarse = fine;
@@ -226,7 +228,7 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   rough = mix(rough, 0.50, paint);
   relief = mix(relief, 0.7, paint);
 
-  let rubbed = worn.x * mix(1.0, 0.80 + 0.35 * fine.tone, fine_seen);
+  let rubbed = worn.x * mix(0.72, 1.30, streak) * mix(1.0, 0.80 + 0.35 * fine.tone, fine_seen);
   let gripping = clamp(rubbed * 1.75 * mix(1.0, 0.70 + 0.4 * grain, near), 0.0, 0.86) * (1.0 - paint * 0.72);
   colour *= mix(1.0, mix(1.20, 0.92, smoothstep(0.02, 0.22, worn.x)), is_road * (1.0 - paint));
   colour = mix(colour, vec3f(0.0170, 0.0166, 0.0170) * mix(1.0, grain, 0.45 * near), gripping * 0.86);
@@ -238,7 +240,8 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   rough = mix(rough, 0.95, settled);
 
   let roll = vec3f(noise(uv * vec2f(0.55, 0.16)) - 0.5, 0.0, noise(uv * vec2f(0.4, 0.22) + 30.0) - 0.5) * 0.022;
-  s.albedo = colour;
+  s.metallic = 0.55 * (1.0 - paint) * (1.0 - settled * 0.5);
+  s.albedo = colour * mix(1.0, 1.30, s.metallic);
   s.roughness = rough;
   let dome = (fine.lean * fine_seen * 0.42 + coarse.lean * coarse_seen * 0.20) * relief;
   let facet = normalize(stone.normal + vec3f(dome, 0.0));

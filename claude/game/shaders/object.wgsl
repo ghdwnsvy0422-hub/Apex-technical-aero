@@ -1460,9 +1460,10 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let bent = normalize(ln - vec3f(1.0, 0.0, 0.0) * slope.x + around * slope.y);
       s.normal = normalize((object.model * vec4f(bent, 0.0)).xyz);
       let unworn = band(across, mix(0.375, 0.440, age), 0.50, 0.012);
-      let rubber = mix(vec3f(0.034, 0.033, 0.032), vec3f(0.056, 0.053, 0.049), wear.y);
-      s.albedo = mix(mix(rubber, vec3f(0.024), unworn * 0.75), vec3f(0.022), wall);
+      let rubber = mix(vec3f(0.0150, 0.0147, 0.0145), vec3f(0.0300, 0.0286, 0.0268), wear.y);
+      s.albedo = mix(mix(rubber, vec3f(0.013), unworn * 0.75), vec3f(0.018), wall);
       s.roughness = mix(mix(mix(0.98, 0.74, wear.z), 0.60, unworn * 0.8), 0.60, wall);
+      s.metallic = 0.70 * (1.0 - wall);
       s.occlusion *= mix(1.0, 0.72 + 0.28 * smoothstep(-0.0009, 0.0003, wear.x), 1.0 - wall);
       let pw = max(fwidth(radius), 0.0003);
       let text = coat_strip(p, vec4f(900.0, 848.0, 2048.0, 128.0), 0.2493, 0.3522, spin, pw).r * wall * step(0.2493, radius);
@@ -1470,6 +1471,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       s.albedo = mix(s.albedo, compound, text * 0.92);
       let clung = clamp(object.soil.y * mix(0.25, 1.1, noise(vec2f(round * 90.0, p.x * 26.0))) * mix(0.75, 1.0, wall) + object.soil.x * wall * 0.22, 0.0, 0.8);
       s.albedo = mix(s.albedo, vec3f(0.140, 0.108, 0.070), clung);
+      s.metallic *= 1.0 - clung;
       s.roughness = mix(s.roughness, 0.95, clung);
     }
     case 3u: {
