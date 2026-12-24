@@ -8,6 +8,7 @@ use apex::report::report;
 use apex::rival::Course;
 use apex::setup::{best, improve, Change, Setup};
 use apex::sim::Controls;
+use apex::testing::{Bench, Ground};
 use apex::track::Track;
 
 fn driven(track: &str, setup: Setup, level: f32) -> Game {
@@ -85,8 +86,7 @@ fn the_report_measures_where_the_time_went() {
     let (own, other) = (report.own.unwrap(), report.other.unwrap());
     println!("{own:?} {other:?} best {:?}", report.best);
     assert!(own.top + 1.0 < other.top);
-    let mean = own.bends + own.straights;
-    assert!(mean > report.best.unwrap() * 0.99 && mean < report.best.unwrap() * 1.15);
+    assert!((own.bends + own.straights - report.best.unwrap()).abs() < 0.02, "the parts of the best lap do not add up");
     assert!(own.straights > other.straights);
 }
 
@@ -162,17 +162,59 @@ fn the_result_tells_what_the_new_setup_did() {
     let now = Past::of(&second).unwrap();
     let before = profile.remember("monza", now);
     assert_eq!(before, Some(past));
-    let summary = Summary::of(&second, None, 0, false, before).unwrap();
+    let mut summary = Summary::of(&second, None, 0, false, before).unwrap();
+    let bench = Bench::default();
+    bench.want("monza", &summary.wishes(), summary.level);
+    summary.learn(&bench);
+    assert!(summary.testing && effect(&summary).unwrap().contains("시험 주행하고"));
+    while summary.testing {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        summary.learn(&bench);
+    }
     let said = effect(&summary).unwrap();
     println!("{said}");
-    assert!(now.lap < past.lap);
-    assert!(said.contains(&format!("실제 {:+.2}초", now.lap - past.lap)), "{said}");
-    let course = Course::new(&second.track);
-    let hoped = course.forecast(&second.setup.tune(), 60.0).lap - course.forecast(&first.setup.tune(), 60.0).lap;
-    assert!(hoped < -0.1 && said.contains(&format!("예상 {hoped:+.2}초")), "{said}");
+    let ground = Ground::new(Track::named("monza").unwrap());
+    let lap = |game: &Game| ground.drive(&game.setup, 60.0).unwrap().lap;
+    let won = lap(&first) - lap(&second);
+    assert!(won > 0.5 && said.contains(&format!("{won:.2}초 빨라졌습니다")), "{said}");
     let alike = Summary::of(&second, None, 0, false, Some(Past { lap: now.lap + 0.5, ..now })).unwrap();
     assert_eq!(effect(&alike).unwrap(), "지난 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
     let harder = Summary::of(&second, None, 0, false, Some(Past { level: 90.0, ..past })).unwrap();
-    assert_eq!(harder.past, None);
-    assert!(effect(&harder).unwrap().contains("예상 기록"));
+    assert!(!harder.alike);
+    assert!(effect(&harder).unwrap().contains("세팅을 바꾼 효과"));
+    let longer = Summary::of(&second, None, 0, false, Some(Past { laps: 50, ..now })).unwrap();
+    assert!(!longer.alike && effect(&longer).unwrap().contains("이번 레이스에서는"));
+}
+
+#[test]
+fn the_garage_believes_what_was_driven() {
+    let mut menu = Menu::new(Settings { circuit: "budapest".into(), slot: 1, level: 60.0, ..Settings::default() });
+    menu.settings.kit.setups[1] = Setup { aero: 2, gearbox: 1, suspension: 0, wing: 1.0, ratio: -1.0, ..Setup::default() };
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    menu.open(Page::Garage);
+    let wait = |menu: &mut Menu| while menu.progress().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        menu.advance(0.0);
+    };
+    wait(&mut menu);
+    menu.advance(0.0);
+    let ground = Ground::new(Track::named("budapest").unwrap());
+    let lap = |setup: &Setup| ground.drive(setup, 60.0).unwrap().lap;
+    let (own, right) = menu.outlook().unwrap();
+    let before = *menu.settings.setup();
+    assert_eq!(own.lap, lap(&before));
+    assert_eq!(right.lap, lap(&menu.advice().unwrap().setup));
+    let step = menu.advice().unwrap().step.unwrap();
+    assert!(step.gain > 0.05 && (own.lap - lap(&step.change.on(before)) - step.gain).abs() < 0.001, "{step:?}");
+    menu.point(Item::Suspension);
+    menu.press(Press::Right);
+    let won = lap(&before) - lap(menu.settings.setup());
+    let said = menu.said().unwrap();
+    assert!(said.contains(&format!("{:.2}초 {}", won.abs(), if won > 0.0 { "빨라집니다" } else { "느려집니다" })), "{won} {said}");
+    menu.press(Press::Right);
+    menu.point(Item::Aero);
+    menu.press(Press::Right);
+    assert!(menu.said().unwrap().contains("시험 주행하고"));
+    wait(&mut menu);
+    assert!(menu.said().unwrap().contains("한 바퀴"));
 }

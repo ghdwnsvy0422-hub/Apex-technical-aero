@@ -7,7 +7,8 @@ use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{CIRCUIT, LESSONS};
 use crate::light::times;
 use crate::rival::{Course as Road, Forecast, HARDEST};
-use crate::setup::{advise, fit, outlook, step, Advice, Kit, Setup};
+use crate::setup::{advise, changes, choices, fit, outlook, proven, step, Advice, Kit, Setup};
+use crate::testing::Bench;
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
 use crate::track::Track;
@@ -551,6 +552,10 @@ pub struct Menu {
     seat: Option<(usize, usize)>,
     stood: Option<(usize, usize)>,
     renewed: bool,
+    bench: Option<Arc<Bench>>,
+    wishes: Vec<Setup>,
+    heard: usize,
+    since: Option<Setup>,
 }
 
 #[derive(Clone)]
@@ -585,7 +590,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, seat: None, stood: None, renewed: false }
+        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -708,7 +713,30 @@ impl Menu {
         self.matched.as_ref().filter(|_| self.page() == Some(Page::Prepare)).map(|found| found.left)
     }
 
+    pub fn hire(&mut self, bench: Arc<Bench>) {
+        self.bench = Some(bench);
+    }
+
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        let (bench, circuit, level) = (self.bench.as_ref()?, &self.circuit().id, self.level());
+        let done = self.wishes.iter().filter(|setup| bench.has_tried(circuit, setup, level)).count();
+        (done < self.wishes.len()).then_some((done, self.wishes.len()))
+    }
+
+    fn listen(&mut self) {
+        let tried = self.bench.as_ref().map_or(0, |bench| bench.tried());
+        if tried != self.heard && matches!(self.page(), Some(Page::Garage | Page::Prepare)) {
+            self.heard = tried;
+            self.weigh();
+        }
+    }
+
+    fn level(&self) -> f32 {
+        self.terms.filter(|_| self.is_in_season()).unwrap_or(self.settings.level)
+    }
+
     pub fn advance(&mut self, dt: f32) -> Option<Act> {
+        self.listen();
         self.left()?;
         let found = self.matched.as_mut()?;
         found.left -= dt;
@@ -739,18 +767,60 @@ impl Menu {
         let fitted = self.page() == Some(Page::Prepare);
         let (kit, slot) = (&self.settings.kit, self.settings.slot);
         self.advice = survey(&self.circuit().id).map(|course| if fitted { advise(&course, kit) } else { fit(&course, kit, slot) });
+        let right = proven(&self.circuit().id).filter(|_| !fitted);
+        if let (Some(advice), Some(right)) = (&mut self.advice, right) {
+            let own = kit.setups[advice.pick];
+            advice.setup = Setup { energy: own.energy, balance: own.balance, ..right };
+        }
+        self.outlook = self.outlook.filter(|_| self.since.is_some());
         self.weigh();
     }
 
     fn weigh(&mut self) {
         let course = survey(&self.circuit().id);
-        let level = self.terms.filter(|_| self.is_in_season()).unwrap_or(self.settings.level);
+        let level = self.level();
         let fitted = self.page() == Some(Page::Prepare);
         let own = *self.settings.setup();
+        if let (Some(bench), Some(course), Some(advice)) = (self.bench.clone(), &course, &mut self.advice) {
+            let circuit = &self.matched.as_ref().map_or(&self.settings.circuit, |found| &found.circuit).clone();
+            let others = if fitted { choices(course, &self.settings.kit).to_vec() } else { changes(&own).into_iter().map(|change| change.on(own)).collect() };
+            self.wishes = [own, advice.setup].into_iter().chain(self.since).chain(others.iter().copied()).collect();
+            bench.want(circuit, &self.wishes, level);
+            let lap = |setup: &Setup| bench.told(circuit, setup, level).map(|told| told.lap);
+            let best = [advice.setup, own].into_iter().chain(others.iter().copied()).filter_map(|setup| Some((setup, lap(&setup)?))).min_by(|a, b| a.1.total_cmp(&b.1));
+            let done = others.iter().all(|setup| bench.has_tried(circuit, setup, level));
+            if let Some((setup, _)) = best.filter(|_| done) {
+                advice.pick = if fitted { others.iter().position(|other| *other == setup).unwrap_or(advice.pick) } else { advice.pick };
+                advice.setup = setup;
+            }
+            if let (Some(mine), Some(right)) = (bench.told(circuit, &own, level), bench.told(circuit, &advice.setup, level)) {
+                advice.step = if fitted || !done { None } else { bench.step(circuit, &own, level) };
+                self.outlook = Some((mine, right));
+                if let Some(before) = self.since.and_then(|since| bench.told(circuit, &since, level)) {
+                    self.since = None;
+                    self.compare(Some(before));
+                }
+                return;
+            }
+            if [own, advice.setup].iter().all(|setup| lap(setup).is_some() || !bench.has_tried(circuit, setup, level)) {
+                advice.step = None;
+                return;
+            }
+        }
         self.outlook = course.zip(self.advice.as_mut()).map(|(course, advice)| {
             advice.step = step(&course, &own, level).filter(|_| !fitted);
             outlook(&course, &own, &advice.setup, level)
         });
+    }
+
+    fn weigh_against(&mut self, was: Setup, before: Option<Forecast>) {
+        if self.bench.is_none() {
+            self.consult();
+            return self.compare(before);
+        }
+        self.since = Some(self.since.unwrap_or(was));
+        self.tell("빈 트랙에서 시험 주행하고 있습니다.".into());
+        self.consult();
     }
 
     fn compare(&mut self, before: Option<Forecast>) {
@@ -893,11 +963,11 @@ impl Menu {
             Item::Records => self.open(Page::Records),
             Item::Advise => {
                 if let Some(advice) = &self.advice {
+                    let was = *self.settings.setup();
                     self.settings.slot = advice.pick;
                     self.settings.kit.setups[advice.pick] = advice.setup;
                     let before = self.outlook.map(|(own, _)| own);
-                    self.weigh();
-                    self.compare(before);
+                    self.weigh_against(was, before);
                 }
             }
             Item::Ranked => return Some(Act::Match),
@@ -956,6 +1026,7 @@ impl Menu {
             _ => {}
         }
         let longest = self.circuit().laps;
+        let was = *self.settings.setup();
         let chosen = &mut self.settings;
         let louder = |value: &mut u32| *value = stepped(*value as usize, by * STEP as i32, (0, LOUDEST as usize)) as u32;
         let part = |value: &mut usize| *value = turned(*value, 3, by);
@@ -1033,12 +1104,9 @@ impl Menu {
         }
         let before = self.outlook.map(|(own, _)| own);
         match item {
-            Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy | Item::Slot | Item::Balance => self.consult(),
-            Item::Wing | Item::Ratio => self.weigh(),
-            _ => return,
-        }
-        if !matches!(item, Item::Energy | Item::Balance) {
-            self.compare(before);
+            Item::Energy | Item::Balance => return self.consult(),
+            Item::Aero | Item::Gearbox | Item::Suspension | Item::Slot | Item::Wing | Item::Ratio => self.weigh_against(was, before),
+            _ => {}
         }
     }
 }

@@ -68,3 +68,10 @@ fn zandvoort_lies_in_dunes_with_scrub_and_few_trees() {
     let scrub = world.trees.iter().flat_map(|p| &p.plants).filter(|p| p.kind >= 6.0).count();
     assert!(trees(&world) < 1500 && scrub > 6_000, "{} trees, {scrub} bushes", trees(&world));
 }
+
+#[test]
+fn no_tall_wood_grows_in_the_desert() {
+    let world = World::build(&Track::named("bahrain").unwrap());
+    let tall = world.trees.iter().flat_map(|patch| &patch.plants).filter(|plant| plant.kind < 4.0).count();
+    assert_eq!(tall, 0);
+}

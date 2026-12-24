@@ -8,6 +8,7 @@ use apex::canvas::Canvas;
 use apex::game::{orbit, parade, Game, View};
 use apex::forge::Forge;
 use apex::hall::Look as Seat;
+use apex::testing::Bench;
 use apex::update::{self, Begin};
 use apex::gpu::Gpu;
 use apex::hud::Status;
@@ -254,7 +255,7 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
 }
 
 fn sampled(game: &Game) -> Option<Past> {
-    let setup = Setup { aero: 2 - game.setup.aero, ..game.setup };
+    let setup = Setup { aero: (game.setup.aero + 1) % 3, ..game.setup };
     Past::of(game).map(|now| Past { setup, lap: now.lap + 0.42, ..now })
 }
 
@@ -283,6 +284,7 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
     let Some(name) = &options.menu else { return Ok(None) };
     let settings = options.asked.over(Settings { circuit: track.id.clone(), ..Default::default() });
     let mut menu = Menu::driving(settings, if options.cars.is_some_and(|cars| cars < 2) { Mode::Free } else { Mode::Race });
+    menu.hire(std::sync::Arc::new(Bench::default()));
     menu.open(Page::Main);
     menu.open(Page::named(name)?);
     (0..options.row).for_each(|_| _ = menu.press(Press::Down));
@@ -554,7 +556,20 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         if let Some(Shown { menu, canvas, overlay, season, flow }) = shown.as_mut().filter(|_| options.hud) {
             canvas.begin();
             let standing = Standing::of(&game);
-            let summary = Summary::of(&game, Some(12.0), 108, false, sampled(&game));
+            while menu.progress().is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                menu.advance(0.0);
+            }
+            let mut summary = Summary::of(&game, Some(12.0), 108, false, sampled(&game));
+            if let Some(summary) = summary.as_mut().filter(|_| menu.page() == Some(Page::Result)) {
+                let bench = Bench::default();
+                bench.want(&summary.circuit, &summary.wishes(), summary.level);
+                summary.learn(&bench);
+                while summary.testing {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    summary.learn(&bench);
+                }
+            }
             let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile { championship: Some(sample(options)), ..Default::default() }, summary: summary.as_ref(), flow };
             pages.draw(canvas, menu);
             if let Some((phase, side)) = flow.wipe() {

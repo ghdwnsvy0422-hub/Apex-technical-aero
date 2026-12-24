@@ -192,7 +192,8 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
       s.coat_normal = base;
       var colour = texel.rgb;
       if (!hair && !head) {
-        let mask = texel.a;
+        var mask = texel.a;
+        var folds = texel.r * 4.0;
         var dye = cloth.colour;
         if (crew) {
           let suit = in.look.w % 4.0 > 2.5;
@@ -213,6 +214,9 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
             let collar = smoothstep(-0.236 - fine, -0.236 + fine, rest.y - side * 0.16) * step(side, 0.105);
             let opening = band(side, 0.0085, 0.0100, fine) * step(-0.385, rest.y) * step(in.rest.w, 0.0);
             let button = (1.0 - smoothstep(0.0036, 0.0036 + fine, length(vec2f(side, (fract(rest.y / 0.042) - 0.5) * 0.042)))) * step(-0.375, rest.y) * step(in.rest.w, 0.0);
+            let covered = trunk * step(side, 0.17) * step(rest.y - side * 0.16, -0.215) * (1.0 - mask);
+            folds = mix(folds, 1.0, covered);
+            mask = max(mask, covered);
             dye = mix(dye, dark, collar);
             dye = mix(dye * (1.0 - opening * 0.55), vec3f(0.55), button * (1.0 - collar) * 0.4);
           }
@@ -223,7 +227,7 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
           let wide = vec2f(length(vec2f(dx.z, dy.z)) / 0.19, length(vec2f(dx.y, dy.y)) / 0.60);
           if (torso.y > 0.0 && torso.y < 1.0 && abs(torso.x) < 1.0) { dye = printed_shirt(torso, shirt_pick(in.look), wide); }
         }
-        colour = mix(colour, dye * texel.r * 4.0, mask);
+        colour = mix(colour, dye * folds, mask);
         s.roughness = mix(0.72, 0.86, mask);
         if (cloth.team >= 0.0 && mask > 0.4) {
           let forward = in.rest.w < 0.0;

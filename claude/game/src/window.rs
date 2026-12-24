@@ -24,6 +24,7 @@ use crate::pads::{Devices, Signal};
 use crate::pages::{hit, scene, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::forge::Forge;
+use crate::testing::Bench;
 use crate::update::{self, Word};
 use crate::render::{Glass, Kit, Quality, Renderer, Scene};
 use crate::assist::Aids;
@@ -205,6 +206,7 @@ struct App {
     steady: u32,
     failures: u32,
     care: Start,
+    bench: Arc<Bench>,
     error: Option<String>,
 }
 
@@ -228,6 +230,8 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     let mode = if launch.menu.is_some() { Mode::Free } else { launch.asked.mode() };
     let game = launch.game(track, &chosen, mode);
     let mut menu = Menu::driving(chosen, launch.asked.mode());
+    let bench = Arc::new(Bench::default());
+    menu.hire(bench.clone());
     if let Some(page) = launch.menu {
         menu.open(Page::Main);
         menu.open(page);
@@ -289,6 +293,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         steady: 0,
         failures: 0,
         care,
+        bench,
         error: None,
     };
     app.collect();
@@ -517,6 +522,9 @@ impl App {
             self.open()?;
         }
         self.hear_news();
+        if let Some(summary) = self.summary.as_mut().filter(|summary| summary.testing) {
+            summary.learn(&self.bench);
+        }
         self.loaded()?;
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
@@ -1148,6 +1156,10 @@ impl App {
                 }
             }
             self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked), self.record, past);
+            if let Some(summary) = &mut self.summary {
+                self.bench.want(&summary.circuit, &summary.wishes(), summary.level);
+                summary.learn(&self.bench);
+            }
             self.ended = Some(0.0);
         }
     }

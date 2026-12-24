@@ -32,7 +32,7 @@ const PARTS: [[&str; 3]; 4] = [
     ["저항 줄임", "균형", "다운포스"],
     ["가속", "균형", "최고 속도"],
     ["민첩함", "균형", "안정감"],
-    ["출력", "균형", "회수"],
+    ["출력", "균형", "회생"],
 ];
 const FITTED: [&str; 3] = ["공력을", "변속기를", "서스펜션을"];
 const INTO: [[&str; 3]; 3] = [["저항 줄임으로", "균형으로", "다운포스로"], ["가속으로", "균형으로", "최고 속도로"], ["민첩함으로", "균형으로", "안정감으로"]];
@@ -266,7 +266,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Others => "다른 차",
         Item::Effects => "효과음",
         Item::Crowd => "관중",
-        Item::Preset => "묶음",
+        Item::Preset => "프리셋",
         Item::Brake => "제동 보조",
         Item::Steer => "조향 보조",
         Item::Grip => "미끄럼 방지",
@@ -279,16 +279,16 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Ready => "준비 끝",
         Item::Shop => "상점",
         Item::Kind => "종류",
-        Item::Goods => "물건",
-        Item::Deal => "사기",
-        Item::Pay => "사기",
+        Item::Goods => "상품",
+        Item::Deal => "구매",
+        Item::Pay => "구매",
         Item::Credits => "크레딧 충전",
         Item::Pack => "묶음",
         Item::Order => "시험 결제하기",
         Item::Full => "화면",
         Item::Field => "시야각",
         Item::Shake => "화면 움직임",
-        Item::Blur => "움직임 흐림",
+        Item::Blur => "모션 블러",
         Item::Typed => "키보드 보정",
         Item::Auto => "자동 운전",
         Item::Opening => "레이스 오프닝",
@@ -355,7 +355,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Aero => "다운포스는 코너가, 저항 줄임은 직선이 빠릅니다.",
         Item::Gearbox => "코너 탈출이 많으면 가속, 직선이 길면 최고 속도입니다.",
         Item::Suspension => "민첩하면 느린 코너가, 안정되면 연석과 타이어가 편합니다.",
-        Item::Energy => "출력은 부스트가 세고, 회수는 자주 쓸 수 있습니다.",
+        Item::Energy => "출력은 부스트가 세고, 회생은 자주 쓸 수 있습니다.",
         Item::Wing => "+는 코너, -는 직선에서 빨라집니다.",
         Item::Ratio => "+는 최고 속도, -는 가속이 좋아집니다.",
         Item::Balance => "+는 앞바퀴, -는 뒷바퀴로 더 멈춥니다.",
@@ -399,7 +399,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Shop => "차와 드라이버를 꾸밉니다. 빨라지지는 않습니다.",
         Item::Kind => "내 차에 바로 입혀서 보여 줍니다.",
         Item::Goods => "불꽃과 연기는 달릴 때 나타납니다.",
-        Item::Deal => "산 물건은 쓰거나 벗을 수 있습니다.",
+        Item::Deal => "산 상품은 쓰거나 벗을 수 있습니다.",
         Item::Pay => "크레딧이 바로 빠집니다.",
         Item::Credits => "레이스를 마쳐도 크레딧을 받습니다.",
         Item::Pack => "담긴 크레딧과 값을 모두 보여 줍니다.",
@@ -498,11 +498,18 @@ fn sides(step: &Step) -> String {
 
 pub fn effect(summary: &Summary) -> Option<String> {
     let now = summary.now?;
-    let Some(past) = summary.past else { return Some(format!("차고의 예상 기록은 {}, 실제는 {}입니다.", clock(summary.told), clock(now.lap))) };
-    let won = ((past.lap - now.lap) * 100.0).round() / 100.0;
-    if past.setup != now.setup {
-        return Some(format!("세팅을 바꾼 효과: 예상 {:+.2}초, 실제 {:+.2}초", summary.hoped, now.lap - past.lap));
+    if summary.testing {
+        return Some("이번 세팅으로 빈 트랙을 시험 주행하고 있습니다.".into());
     }
+    if summary.past.is_some_and(|past| past.setup != now.setup) {
+        let won = (summary.hoped * -100.0).round() / 100.0;
+        return Some(match won {
+            0.0 => "세팅을 바꾼 효과: 빈 트랙에서는 기록이 같습니다.".into(),
+            won => format!("세팅을 바꾼 효과: 빈 트랙에서 한 바퀴 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
+        });
+    }
+    let Some(past) = summary.past.filter(|_| summary.alike) else { return Some(format!("이 세팅은 빈 트랙에서 {}, 이번 레이스에서는 {}입니다.", clock(summary.told), clock(now.lap))) };
+    let won = ((past.lap - now.lap) * 100.0).round() / 100.0;
     Some(match won {
         0.0 => "지난 레이스와 같은 세팅, 같은 기록입니다.".into(),
         won => format!("지난 레이스와 같은 세팅으로 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
@@ -1009,7 +1016,7 @@ impl View<'_> {
         match menu.goods() {
             Some(goods) if wallet.wears(&goods.id) => "벗기",
             Some(goods) if wallet.owns(&goods.id) => "쓰기",
-            _ => "사기",
+            _ => "구매",
         }
     }
 
@@ -1122,7 +1129,9 @@ impl View<'_> {
         self.card(canvas, grid.area(x, 72.0, w, h));
         let gain = outlook.map_or(0.0, |(own, right)| own.lap - right.lap);
         let fitted = menu.page() == Some(Page::Prepare);
+        let testing = menu.progress();
         let title = match advice.step {
+            _ if testing.is_some() => testing.map(|(done, all)| format!("엔지니어: 시험 주행 중 {done}/{all}")).unwrap_or_default(),
             Some(step) => format!("엔지니어: {}", order(step.change)),
             None if fitted => format!("엔지니어: {}번 세팅을 추천합니다", advice.pick + 1),
             None if gain > 0.005 => "엔지니어: 추천 세팅을 쓰세요".to_string(),
@@ -1140,7 +1149,7 @@ impl View<'_> {
             Some(step) => sides(&step),
             None => wing.to_string(),
         };
-        let gain = if gain > 0.005 { format!("{} 한 바퀴 {gain:.2}초 빨라집니다.", if fitted { "추천을 쓰면" } else { "추천을 모두 쓰면" }) } else { "지금 세팅이 추천만큼 빠릅니다.".to_string() };
+        let gain = if testing.is_some() { "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".to_string() } else if gain > 0.005 { format!("{} 한 바퀴 {gain:.2}초 빨라집니다.", if fitted { "추천을 쓰면" } else { "추천을 모두 쓰면" }) } else { "지금 세팅이 추천만큼 빠릅니다.".to_string() };
         let lines = [menu.circuit().place.to_string(), format!("{straights}."), reason, gain];
         for (k, line) in lines.iter().enumerate() {
             let size = canvas.fit(line, Face::Text, 24.0 * u, (w - 56.0) * u);
@@ -1312,10 +1321,10 @@ impl View<'_> {
         if let (Some(beaten), Some(rival)) = (summary.beaten, summary.rows.iter().find(|row| row.nemesis)) {
             self.card(canvas, grid.area(x, y, w, 90.0));
             canvas.text("라이벌", grid.at(inset, y + 56.0), Face::Text, 23.0 * u, 0.0, soft);
-            let words = if beaten { "이겼습니다" } else { "졌습니다" };
+            let words = if beaten { "보다 앞" } else { "보다 뒤" };
             let end = x + w - 32.0;
             let used = canvas.text(words, grid.at(end, y + 57.0), Face::Title, 28.0 * u, 1.0, hex(if beaten { GOOD } else { BAD }, 1.0)) / u;
-            canvas.text(&rival.code, grid.at(end - used - 22.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
+            canvas.text(&rival.code, grid.at(end - used - 6.0, y + 60.0), Face::Number, 40.0 * u, 1.0, white);
             y += 110.0;
         }
         self.card(canvas, grid.area(x, y, w, 90.0));
@@ -1359,7 +1368,7 @@ impl View<'_> {
             if let (Some(_), Some(ahead)) = (other, &summary.ahead) {
                 canvas.text(ahead, grid.at(theirs, 713.0), Face::Number, 27.0 * u, 1.0, soft);
             }
-            let past = summary.past.and_then(|past| past.measured);
+            let past = summary.past.filter(|_| summary.alike).and_then(|past| past.measured);
             if past.is_some() {
                 canvas.text("지난 레이스", grid.at(before, 712.0), Face::Text, 22.0 * u, 1.0, soft);
             }
@@ -1380,6 +1389,7 @@ impl View<'_> {
             }
         }
         let next = match summary.step {
+            _ if summary.testing => "부품을 하나씩 바꿔 가며 더 빠른 세팅을 찾고 있습니다.".to_string(),
             Some(step) => format!("{} {}", remedy(step.change), sides(&step)),
             None => "이 서킷에 가장 빠른 세팅으로 달렸습니다.".to_string(),
         };

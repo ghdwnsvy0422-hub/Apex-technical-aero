@@ -938,9 +938,10 @@ impl Race {
                 }
             }
             if crossing {
-                if let Some(began) = racer.began.filter(|_| racer.finish.is_none() && racer.clean) {
-                    racer.best = Some(racer.best.map_or(now - began, |best| best.min(now - began)));
-                }
+                let done = racer.began.filter(|_| racer.finish.is_none() && racer.clean).map(|began| now - began);
+                let quickest = done.is_some_and(|lap| racer.best.is_none_or(|best| lap < best));
+                racer.trace.lap(quickest);
+                racer.best = if quickest { done } else { racer.best };
                 (racer.began, racer.clean) = (Some(now), true);
             }
             if crossing && laps >= 0.0 {

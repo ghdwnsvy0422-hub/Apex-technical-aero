@@ -1,6 +1,8 @@
 use crate::rival::{Course, Forecast};
 use crate::sim::{cornering, pull};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 pub const PARTS: usize = 4;
 pub const STATS: usize = 5;
@@ -162,13 +164,16 @@ impl Change {
     }
 }
 
-pub fn improve(course: &Course, setup: &Setup, level: f32) -> Option<(Change, f32)> {
-    let now = course.forecast(&setup.tune(), level).lap;
+pub fn changes(setup: &Setup) -> Vec<Change> {
     let parts = (0..3).flat_map(|part| (0..3).map(move |choice| Change::Part(part, choice)));
     let trims = TRIMS.into_iter().flat_map(|trim| [Change::Wing(trim), Change::Ratio(trim)]);
-    parts
-        .chain(trims)
-        .filter(|change| change.on(*setup) != *setup)
+    parts.chain(trims).filter(|change| change.on(*setup) != *setup).collect()
+}
+
+pub fn improve(course: &Course, setup: &Setup, level: f32) -> Option<(Change, f32)> {
+    let now = course.forecast(&setup.tune(), level).lap;
+    changes(setup)
+        .into_iter()
         .map(|change| (change, now - course.forecast(&change.on(*setup).tune(), level).lap))
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .filter(|(_, gain)| *gain > WORTH)
@@ -238,11 +243,19 @@ pub fn best(course: &Course) -> (Setup, f32) {
     trimmed(course, setup)
 }
 
+pub fn proven(circuit: &str) -> Option<Setup> {
+    static KNOWN: LazyLock<BTreeMap<String, Setup>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/setups.json")).unwrap_or_default());
+    KNOWN.get(circuit).copied()
+}
+
+pub fn choices(course: &Course, kit: &Kit) -> [Setup; 3] {
+    kit.setups.map(|setup| trimmed(course, setup).0)
+}
+
 pub fn advise(course: &Course, kit: &Kit) -> Advice {
-    let (pick, (setup, lap)) = kit
-        .setups
-        .iter()
-        .map(|setup| trimmed(course, *setup))
+    let (pick, (setup, lap)) = choices(course, kit)
+        .into_iter()
+        .map(|setup| (setup, course.lap(&setup.tune())))
         .enumerate()
         .min_by(|a, b| a.1 .1.total_cmp(&b.1 .1))
         .expect("three setups");

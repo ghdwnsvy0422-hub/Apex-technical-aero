@@ -1598,7 +1598,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
         let shown = textureSampleLevel(mirrors, clamped, vec2f(clamp(at.x, half_cell.x + inset.x, half_cell.y - inset.x), at.y), 0.0).rgb;
         s.albedo = vec3f(0.0);
         s.metallic = 0.0;
-        s.roughness = 0.2;
+        s.roughness = 1.0;
         s.emission = shown * vec3f(0.84, 0.87, 0.88);
       }
     }

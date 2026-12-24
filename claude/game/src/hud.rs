@@ -731,7 +731,7 @@ impl Hud {
             Some(Verdict::Gained(seconds)) => format!("코스를 가로질러 이득  +{seconds}초"),
             Some(Verdict::CausedCollision(seconds)) => format!("충돌 유발  +{seconds}초"),
             Some(Verdict::PassedUnderYellow) => "황색기 추월  +5초".to_string(),
-            Some(Verdict::TooFast(seconds)) => format!("세이프티카 속도 위반  +{seconds}초"),
+            Some(Verdict::TooFast(seconds)) => format!("가상 세이프티카 속도 위반  +{seconds}초"),
             Some(Verdict::OneCompound) => "타이어 한 종류만 사용  +30초".to_string(),
             None => return,
         };

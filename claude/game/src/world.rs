@@ -463,6 +463,8 @@ fn canopy(track: &Track, x: f32, z: f32) -> f32 {
     woodland(track, x, z) + track.surroundings.forest.max(0.0) * 0.34
 }
 
+const DESERT_TREE: f32 = 5.0;
+
 fn tree(place: [f32; 3], firs: f32, old: f32, random: &mut Random) -> Plant {
     let conifer = value_noise(place[0] * 0.005 + 50.0, place[2] * 0.005) < firs;
     let pick = random.next();
@@ -512,10 +514,16 @@ fn trees(track: &Track, relief: &Relief) -> Vec<PlantPatch> {
         }
         plants.push(tree([x, height - 0.15, z], firs, forest.max(0.0), &mut random));
     }
-    let sparse = if track.sand() > 0.5 { 20 } else { 1 };
+    let desert = track.sand() > 0.5;
+    if desert {
+        for plant in &mut plants {
+            (plant.kind, plant.size) = (DESERT_TREE, 0.5 + 0.5 * plant.tint);
+        }
+    }
+    let sparse = if desert { 20 } else { 1 };
     for p in track.scene.iter().flat_map(|scene| &scene.trees).step_by(sparse) {
         if let Some((height, _)) = open_ground(track, p.x, p.y, 5.0) {
-            let (kind, size) = if random.next() < 0.6 { (3.0, random.range(0.45, 0.8)) } else { (5.0, random.range(1.1, 2.0)) };
+            let (kind, size) = if desert { (DESERT_TREE, random.range(0.5, 1.0)) } else if random.next() < 0.6 { (3.0, random.range(0.45, 0.8)) } else { (5.0, random.range(1.1, 2.0)) };
             plants.push(planted([p.x, height - 0.15, p.y], kind, size, &mut random));
         }
     }

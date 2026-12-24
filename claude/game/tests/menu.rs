@@ -67,7 +67,7 @@ fn raced() -> Profile {
 }
 
 fn past(lap: f32, aero: usize) -> Past {
-    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }) }
+    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }) }
 }
 
 fn summary() -> Summary {
@@ -87,6 +87,9 @@ fn summary() -> Summary {
         now: Some(past(118.888, 0)),
         past: Some(past(128.888, 2)),
         hoped: -0.88,
+        level: 60.0,
+        alike: true,
+        testing: false,
     }
 }
 

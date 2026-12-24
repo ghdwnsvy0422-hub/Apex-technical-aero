@@ -5,7 +5,8 @@ use crate::hud::clock;
 use crate::rating::{artificial, Rating};
 use crate::report::{report, Measured, Report};
 use crate::rival::{Course, HARDEST};
-use crate::setup::{step, Setup, Step};
+use crate::setup::{changes, step, Setup, Step};
+use crate::testing::Bench;
 use crate::shop::Wallet;
 use crate::store::Store;
 use crate::teams::Season;
@@ -40,6 +41,8 @@ pub struct Past {
     pub lap: f32,
     pub level: f32,
     pub carried: bool,
+    pub laps: u32,
+    pub cars: usize,
     pub measured: Option<Measured>,
 }
 
@@ -47,11 +50,11 @@ impl Past {
     pub fn of(game: &Game) -> Option<Past> {
         let race = game.race.as_ref()?;
         let own = &race.racers[race.player?];
-        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), measured: own.trace.measured(&race.bent, race.step) })
+        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), measured: own.trace.fastest() })
     }
 
     fn is_like(&self, other: &Past) -> bool {
-        self.carried == other.carried && (self.level - other.level).abs() < ALIKE
+        self.carried == other.carried && self.laps == other.laps && self.cars == other.cars && (self.level - other.level).abs() < ALIKE
     }
 }
 
@@ -124,6 +127,9 @@ pub struct Summary {
     pub now: Option<Past>,
     pub past: Option<Past>,
     pub hoped: f32,
+    pub level: f32,
+    pub alike: bool,
+    pub testing: bool,
 }
 
 impl Summary {
@@ -152,12 +158,29 @@ impl Summary {
             penalty: race.racers[order[k]].conduct.penalty,
         };
         let now = Past::of(game);
-        let past = past.filter(|past| now.is_some_and(|now| now.is_like(past)));
+        let alike = past.zip(now).is_some_and(|(past, now)| now.is_like(&past));
         let course = Course::new(&game.track);
         let lap = |setup: &Setup| course.forecast(&setup.tune(), game.level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, level: game.level, alike, testing: false })
+    }
+
+    pub fn wishes(&self) -> Vec<Setup> {
+        let Some(now) = &self.now else { return Vec::new() };
+        let others = changes(&now.setup).into_iter().map(|change| change.on(now.setup));
+        std::iter::once(now.setup).chain(self.past.map(|past| past.setup)).chain(others).collect()
+    }
+
+    pub fn learn(&mut self, bench: &Bench) {
+        let Some(now) = self.now else { return };
+        let of = |setup: &Setup| bench.told(&self.circuit, setup, self.level).map(|told| told.lap);
+        self.testing = self.wishes().iter().any(|setup| !bench.has_tried(&self.circuit, setup, self.level));
+        let Some(told) = of(&now.setup).filter(|_| !self.testing) else { return };
+        (self.told, self.step) = (told, bench.step(&self.circuit, &now.setup, self.level));
+        if let Some(before) = self.past.and_then(|past| of(&past.setup)) {
+            self.hoped = told - before;
+        }
     }
 }
 
