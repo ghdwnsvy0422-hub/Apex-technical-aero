@@ -46,7 +46,7 @@ pub fn crowd_faces(crowd: &Crowd, eye: Vec3) -> (usize, usize) {
         assert_eq!(all.len(), shapes());
         all
     });
-    let order = crowd.order(&View { eye, matrix: None, zoom: 1.0, finest: 0, reach: f32::MAX });
+    let order = crowd.order(&View { eye, matrix: None, zoom: 1.0, finest: 0, reach: f32::MAX }, &[]);
     let people = order.runs.iter().filter(|(shape, _)| *shape < cast().figures.len() * LEVELS).map(|(_, range)| range.len()).sum();
     (people, order.runs.iter().map(|(shape, range)| each[*shape] * range.len()).sum())
 }

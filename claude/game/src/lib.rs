@@ -9,6 +9,7 @@ pub mod championship;
 pub mod city;
 pub mod cockpit;
 pub mod course;
+pub mod crew;
 pub mod crowd;
 pub mod damage;
 pub mod desktop;

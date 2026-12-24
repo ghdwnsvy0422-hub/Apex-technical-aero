@@ -129,7 +129,7 @@ fn a_person_near_the_eye_is_drawn_in_full_and_a_far_one_plainly() {
     let crowd = Crowd::new(&[3.0, 8.0, 20.0, 40.0, 100.0, 400.0, 5000.0].map(place));
     let matrix = Mat4::perspective_infinite_reverse_rh(0.8, 1.5, 0.1) * Mat4::look_to_rh(Vec3::ZERO, Vec3::X, Vec3::Y);
     let view = View { eye: Vec3::Y, matrix: Some(matrix), zoom: 1.0, finest: 0, reach: f32::MAX };
-    let levels = |view: &View| crowd.order(view).runs.iter().filter(|(shape, _)| *shape < cast().figures.len() * LEVELS).map(|(shape, range)| (shape % LEVELS, range.len())).collect::<Vec<_>>();
+    let levels = |view: &View| crowd.order(view, &[]).runs.iter().filter(|(shape, _)| *shape < cast().figures.len() * LEVELS).map(|(shape, range)| (shape % LEVELS, range.len())).collect::<Vec<_>>();
     assert_eq!(levels(&view), [(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1)]);
     assert_eq!(levels(&View { zoom: 6.0, ..view }), [(0, 3), (1, 1), (2, 1), (4, 1), (5, 1)]);
     assert_eq!(levels(&View { finest: 3, matrix: None, reach: 90.0, ..view }), [(3, 4)]);

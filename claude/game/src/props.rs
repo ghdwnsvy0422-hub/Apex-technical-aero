@@ -507,7 +507,7 @@ impl Props<'_> {
                 _ if slot == 2 => [(3.4, bench, FRAC_PI_2), (5.6, bench, FRAC_PI_2), (6.2, 0.6, PI)],
                 _ => [(5.0, bench, FRAC_PI_2), (6.4, bench, FRAC_PI_2), (4.9, 0.9, 0.0)],
             };
-            let at = if k == 3 { b(-0.55 - x * 0.5, 0.0, 0.9 + z * 1.1) } else { b(posts[k].0 + (x - 0.5) * 0.4, 0.03, posts[k].1 + (z - 0.5) * 0.12) };
+            let at = if k == 3 { b(1.25 + x * 0.4, 0.03, 0.9 + z * 1.1) } else { b(posts[k].0 + (x - 0.5) * 0.4, 0.03, posts[k].1 + (z - 0.5) * 0.12) };
             let turn = if k == 3 { (turn - 0.5) * 1.2 } else { posts[k].2 + (turn - 0.5) * 0.5 };
             let pose = if k == 3 { Pose::working(tone * 7.3) } else { Pose::busy(tone * 7.3) };
             figure(kit.mesh, turned(frame, at, turn), &Who::crew(tone, team as f32), &pose);

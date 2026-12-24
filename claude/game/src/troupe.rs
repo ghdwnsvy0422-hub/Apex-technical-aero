@@ -1,7 +1,7 @@
 use crate::crowd::{extra, Crowd, Order, View, EXTRAS, LEVELS};
 use crate::people::{self, Cast, Person, Shape, Skinned, FRAMES, SHEET, SHEET_LEVELS, SLOTS};
 use crate::render::{coat_packed, settle, texture, write_coat, write_level, Quality};
-use crate::{assets, detail, wear};
+use crate::{assets, crew, detail, wear};
 use glam::{Mat4, Vec3};
 use std::ops::Range;
 use wgpu::util::DeviceExt;
@@ -96,7 +96,7 @@ impl Troupe {
         let list = || List {
             buffer: device.create_buffer(&BufferDescriptor {
                 label: Some("people seen"),
-                size: (people.len().max(1) * EACH * std::mem::size_of::<Person>()) as u64,
+                size: ((people.len() + crew::MOST * crew::EACH) * EACH * std::mem::size_of::<Person>()) as u64,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -112,7 +112,7 @@ impl Troupe {
         })
     }
 
-    pub fn gather(&mut self, queue: &Queue, quality: &Quality, matrix: &Mat4, eye: Vec3, fov: f32) {
+    pub fn gather(&mut self, queue: &Queue, quality: &Quality, matrix: &Mat4, eye: Vec3, fov: f32, guests: &[Person]) {
         let zoom = 1.0 / (detail::apparent(1.0, fov) * quality.plainness);
         let views = [
             View { eye, matrix: Some(*matrix), zoom, finest: 0, reach: quality.view_distance },
@@ -120,7 +120,7 @@ impl Troupe {
             View { eye, matrix: None, zoom: 1.0, finest: 2, reach: SHADED },
         ];
         for (list, view) in self.lists.iter_mut().zip(&views) {
-            let Order { instances, runs } = self.crowd.order(view);
+            let Order { instances, runs } = self.crowd.order(view, guests);
             queue.write_buffer(&list.buffer, 0, bytemuck::cast_slice(&instances));
             list.runs = runs;
         }

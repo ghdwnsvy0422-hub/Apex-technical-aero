@@ -123,13 +123,13 @@ fn a_planned_second_stop_is_kept_when_the_aids_change_after_the_first() {
     let track = Track::named("spielberg").unwrap();
     let plan = (0..60).find_map(|seed| {
         let mut other = Race::new(&track, 4, Some(0), 60.0, 60, seed);
-        other.lead_to_the_pits(true);
+        other.lead_to_the_pits(true, true);
         (other.racers[0].plan.len() == 2).then_some(other)
     });
     let mut race = plan.expect("a plan with two stops");
     race.racers[0].stops = 1;
-    race.lead_to_the_pits(false);
-    race.lead_to_the_pits(true);
+    race.lead_to_the_pits(false, false);
+    race.lead_to_the_pits(true, true);
     assert_eq!(race.racers[0].plan.len(), 1);
 }
 

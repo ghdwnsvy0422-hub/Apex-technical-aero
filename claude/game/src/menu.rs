@@ -390,7 +390,7 @@ impl Page {
                 Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Back,
             ],
             Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
-            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Typed, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
+            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Typed, Item::Pits, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
             Page::Records => &[Item::Back],
             Page::Result => &[Item::Again, Item::Garage, Item::Change, Item::Leave],
         }
@@ -463,6 +463,7 @@ pub enum Item {
     Shake,
     Blur,
     Typed,
+    Pits,
     Auto,
     Opening,
     Keys,
@@ -514,7 +515,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Auto | Opening | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance
         )
     }
 
@@ -1099,6 +1100,7 @@ impl Menu {
             Item::Frames => chosen.frames = !chosen.frames,
             Item::Shake => chosen.shake = !chosen.shake,
             Item::Blur => chosen.blur = turned(chosen.blur as usize, BLURS.len(), by) as u32,
+            Item::Pits => chosen.aids.pits = !chosen.aids.pits,
             Item::Typed => chosen.aids.keys = !chosen.aids.keys,
             Item::Auto => chosen.aids.auto = !chosen.aids.auto,
             Item::Opening => chosen.opening = !chosen.opening,

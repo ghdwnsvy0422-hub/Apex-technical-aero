@@ -709,11 +709,13 @@ impl App {
                 bays.retain(|car| renderer.has_bodies(&[*car]));
                 cars.extend(bays);
             }
+            let works = if staged || still.is_some() { Default::default() } else { game.works(camera.eye) };
             let guide = if staged || still.is_some() { Vec::new() } else { game.guide() };
             renderer.hud.display(&game.car, &game.timer);
             renderer.render(&target, size, &Scene {
                 camera,
                 cars: &cars,
+                works: &works,
                 particles: if still.is_some() { &[] } else { &game.particles },
                 skids: &game.skids,
                 guide: &guide,

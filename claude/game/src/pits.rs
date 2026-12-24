@@ -15,6 +15,7 @@ const SHORTEST_MERGE: f32 = 55.0;
 const APRON: f32 = 12.0;
 const HUG: f32 = 90.0;
 const SWING: f32 = 20.0;
+const STRAIGHT: f32 = 5.0;
 const EDGE: f32 = 1.7;
 const FAST_LANE: f32 = 8.4;
 const STALL: f32 = 14.4;
@@ -114,7 +115,7 @@ impl Lane {
         let inside = smoothstep(0.0, self.walled.0, along) * (1.0 - smoothstep(self.walled.1, self.end, along));
         let base = mix(edge, lane, inside);
         let Some((place, d)) = stall.map(|stall| self.stall(stall)) else { return base };
-        let near = smoothstep(place - SWING, place - 3.0, along) * (1.0 - smoothstep(place + 3.0, place + SWING, along));
+        let near = smoothstep(place - SWING, place - 3.0, along) * (1.0 - smoothstep(place + STRAIGHT, place + STRAIGHT + SWING, along));
         mix(base, d, near)
     }
 

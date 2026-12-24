@@ -64,33 +64,35 @@ impl Crowd {
         Crowd { people: all, patches }
     }
 
-    pub fn order(&self, view: &View) -> Order {
+    pub fn order(&self, view: &View, guests: &[Person]) -> Order {
         let reach = &table().reach;
         let last = view.reach.min(reach[LEVELS - 1] * view.zoom);
         let mut groups: Vec<Vec<Person>> = vec![Vec::new(); shapes()];
         let seen = |bounds: &Bounds, away: f32| away < CLOSE || view.matrix.is_none_or(|matrix| bounds.touches(&matrix));
+        let mut place = |person: &Person| {
+            let away = person.spot().distance(view.eye);
+            if away >= last || !seen(&around(person), away) {
+                return;
+            }
+            let level = reach.iter().position(|far| away < far * view.zoom).unwrap_or(LEVELS - 1).max(view.finest);
+            groups[person.figure() * LEVELS + level].push(*person);
+            if level > LAST_EXTRA {
+                return;
+            }
+            let worn = [Head::Cap, Head::Headset, Head::Helmet].iter().position(|head| *head == person.head());
+            let held = [Held::Phone, Held::Cup, Held::Flag].iter().position(|held| *held == person.held()).map(|k| k + 3);
+            for kind in [worn, held].into_iter().flatten() {
+                groups[extra(kind, level >= PLAIN_EXTRA)].push(*person);
+            }
+        };
         for (range, bounds) in &self.patches {
             let away = view.eye.clamp(bounds.low, bounds.high).distance(view.eye);
             if away >= last || !seen(bounds, away) {
                 continue;
             }
-            for person in &self.people[range.clone()] {
-                let away = person.spot().distance(view.eye);
-                if away >= last || !seen(&around(person), away) {
-                    continue;
-                }
-                let level = reach.iter().position(|far| away < far * view.zoom).unwrap_or(LEVELS - 1).max(view.finest);
-                groups[person.figure() * LEVELS + level].push(*person);
-                if level > LAST_EXTRA {
-                    continue;
-                }
-                let worn = [Head::Cap, Head::Headset, Head::Helmet].iter().position(|head| *head == person.head());
-                let held = [Held::Phone, Held::Cup, Held::Flag].iter().position(|held| *held == person.held()).map(|k| k + 3);
-                for kind in [worn, held].into_iter().flatten() {
-                    groups[extra(kind, level >= PLAIN_EXTRA)].push(*person);
-                }
-            }
+            self.people[range.clone()].iter().for_each(|person| place(person));
         }
+        guests.iter().for_each(|person| place(person));
         let mut order = Order { instances: Vec::new(), runs: Vec::new() };
         for (shape, group) in groups.into_iter().enumerate().filter(|(_, group)| !group.is_empty()) {
             let from = order.instances.len() as u32;

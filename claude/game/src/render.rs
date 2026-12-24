@@ -4,6 +4,7 @@ use crate::opening::Look;
 use crate::people::{Person, Skinned};
 use crate::troupe::{Troupe, Watched};
 use crate::cockpit::{self, Layout};
+use crate::crew::{self, Works};
 use crate::detail;
 use crate::forge::{Forge, Moulds, Recipe, DEPTH, HDR};
 use crate::light::{jitter, Effects, LampGrid, Time};
@@ -198,6 +199,7 @@ pub struct Scene<'a> {
     pub look: Look,
     pub fresh: bool,
     pub wet: Wet,
+    pub works: &'a Works,
 }
 
 struct Draw {
@@ -1097,6 +1099,7 @@ impl Kit {
                 car_spans.insert(COCKPIT + k + (level + 1) * SIMPLER, mesh_span(device, mesh));
             }
         }
+        car_spans.extend(crew::tools().iter().map(|(part, mesh)| (*part, mesh_span(device, mesh))));
         let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
         let sheets = [coats[0].0.clone(), coats[1].0.clone()];
         let workshop = body_workshop(device.clone(), queue.clone(), sheets, season.teams.clone(), wheels, quality.body_cell, quality.sparing);
@@ -1836,6 +1839,16 @@ impl Renderer {
                 place(inner + 1 + k % 2, car.body * *arm, Vec4::new(0.0, 0.0, 0.0, paint), [Vec4::ZERO; 2], near);
             }
         }
+        let extra = scene.works.wheels.iter().map(|(k, model, compound)| (*k, *model, *compound)).chain(scene.works.guns.iter().map(|model| (crew::GUN, *model, 0.0))).chain(scene.works.jacks.iter().map(|model| (crew::JACK, *model, 0.0)));
+        for (part, model, compound) in extra.take(MAX_OBJECTS as usize - matrices.len()) {
+            let centre = model.w_axis.truncate();
+            let bounds = Bounds { low: centre - Vec3::splat(1.8), high: centre + Vec3::splat(1.8) };
+            let part = if part < 4 { part + detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness, scene.camera.fov) * SIMPLER } else { part };
+            let slot = matrices.len();
+            write(slot, model, model, Vec4::new(0.0, 0.0, compound, 0.0), Vec4::ZERO, [Vec4::Y, Vec4::new(0.0, 0.0, 2.0, 0.0)]);
+            matrices.push(model);
+            draws.push(Draw { part, offset: (slot as u64 * OBJECT_STRIDE) as u32, bounds, own: false, ghost: false });
+        }
         self.queue.write_buffer(&self.object_buffer, 0, &data);
         self.previous_objects = matrices;
         draws
@@ -2031,7 +2044,7 @@ impl Renderer {
             self.workshop.ask(wanted);
         }
         self.choose_near_trees(&view_proj, camera.eye);
-        self.troupe.gather(&self.queue, &self.quality, &view_proj, camera.eye, camera.fov);
+        self.troupe.gather(&self.queue, &self.quality, &view_proj, camera.eye, camera.fov, &scene.works.people);
         let cars = if self.quality.bare { &[] } else { scene.cars };
         let draws = self.upload_objects(scene, cars);
         let panel_count = self.hud.panel.len().min(MAX_PANEL as usize);

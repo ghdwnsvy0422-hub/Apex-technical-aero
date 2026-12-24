@@ -1,12 +1,13 @@
 use crate::broadcast;
 use crate::assist::{guide, help, Aids};
 use crate::cockpit;
+use crate::crew::{self, Works};
 use crate::driver::{autopilot, LapTimer, Smoother};
 use crate::hud::{Board, PitCall, Row, Sign};
 use crate::mesh::{update_particles, Particle};
 use crate::profile::Outcome;
 use crate::phantom::{Phantom, Reference};
-use crate::race::{Kind, Phase, Race};
+use crate::race::{Kind, Phase, Race, Racer};
 use crate::setup::{Setup, Tune};
 use crate::rival::{Ladder, Rival};
 use crate::skids::{Mark, Skids};
@@ -23,6 +24,8 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 const PASSING: f32 = 4.0;
+const APPROACH: f32 = 188.0;
+const APPROACH_SPEED: f32 = 45.0;
 const START_BACK: f32 = 12.0;
 const HEAD_LEAN: f32 = 0.06;
 const LONGEST_LEAN: f32 = 0.03;
@@ -104,6 +107,7 @@ pub struct Game {
     leftover: f32,
     heading: Vec3,
     lag: Vec3,
+    raised: f32,
     spray: Spray,
     pub skids: Skids,
     pub dress: Dress,
@@ -141,6 +145,7 @@ impl Game {
             fresh: false,
             heading: car.forward(),
             lag: Vec3::ZERO,
+            raised: 0.0,
             race: None,
             level: 60.0,
             easiest: 60.0,
@@ -420,7 +425,7 @@ impl Game {
             if auto {
                 race.racers[race.player.unwrap_or(0)].car.manual = false;
             }
-            race.lead_to_the_pits(self.aids.steer && self.aids.brake && !auto);
+            race.lead_to_the_pits(self.aids.pits && !auto, self.aids.steer && self.aids.brake && !auto);
         }
         self.car.manual &= !auto;
     }
@@ -601,6 +606,7 @@ impl Game {
         self.shown = self.car.clone();
         self.heading = self.car.forward();
         self.lag = Vec3::ZERO;
+        self.raised = 0.0;
         self.particles.clear();
     }
 
@@ -701,6 +707,8 @@ impl Game {
         let drawn = 0.35 * crate::track::smoothstep(5.0, 12.0, speed);
         let along = self.car.forward().lerp(self.car.velocity / speed.max(1.0), drawn).normalize();
         self.heading = self.heading.lerp(along, 1.0 - (-dt * 7.5).exp()).normalize();
+        let halted = self.race.as_ref().and_then(|race| race.racers[race.player?].service).is_some();
+        self.raised += (halted as u8 as f32 - self.raised) * (1.0 - (-dt * if halted { 5.0 } else { 2.5 }).exp());
         self.lag = self.lag.lerp(self.car.acceleration * 0.011, 1.0 - (-dt * 5.0).exp());
     }
 
@@ -716,7 +724,37 @@ impl Game {
     }
 
     pub fn car_view(&self) -> CarView {
-        portrait(&self.shown, (self.team, self.driver), self.compound())
+        let mut view = portrait(&self.shown, (self.team, self.driver), self.compound());
+        if let Some(racer) = self.race.as_ref().and_then(|race| Some(&race.racers[race.player?])) {
+            crew::handle(&mut view, racer);
+        }
+        view
+    }
+
+    pub fn approach_the_pits(&mut self) {
+        let (Some(race), Some(lane)) = (&mut self.race, &self.track.lane) else { return };
+        let racer = &mut race.racers[race.player.unwrap_or(0)];
+        racer.put(&self.track, lane.at(-APPROACH), 0.0);
+        racer.car.roll(APPROACH_SPEED);
+        self.car = racer.car.clone();
+        self.before = self.car.clone();
+        self.shown = self.car.clone();
+    }
+
+    pub fn wheel(&self, k: usize) -> Mat4 {
+        self.shown.wheel_transform(k)
+    }
+
+    pub fn works(&self, eye: Vec3) -> Works {
+        let mut works = Works::default();
+        let (Some(race), Some(lane)) = (&self.race, &self.track.lane) else { return works };
+        let place = |racer: &Racer| self.track.at(lane.at(lane.stall(racer.stall).0)).pos.distance(eye);
+        let mut busy: Vec<(usize, f32)> = race.racers.iter().enumerate().filter(|(_, racer)| crew::is_wanted(racer, lane)).map(|(k, racer)| (k, place(racer))).collect();
+        busy.sort_by(|a, b| a.1.total_cmp(&b.1));
+        for (k, _) in busy.into_iter().take(crew::MOST) {
+            crew::gang(&mut works, &self.track, lane, &race.racers[k], self.seat(k).0, eye);
+        }
+        works
     }
 
     pub fn views(&self) -> Vec<CarView> {
@@ -730,7 +768,9 @@ impl Game {
         let share = self.leftover / TICK;
         for (k, (racer, before)) in race.racers.iter().zip(&self.others).enumerate() {
             if Some(k) != race.player && !(racer.retired && race.neutral().is_none()) {
-                cars.push(portrait(&before.towards(&racer.car, share), self.seat(k), racer.car.tyres.compound.index()));
+                let mut view = portrait(&before.towards(&racer.car, share), self.seat(k), racer.car.tyres.compound.index());
+                crew::handle(&mut view, racer);
+                cars.push(view);
             }
         }
         cars
@@ -752,9 +792,10 @@ impl Game {
             View::Chase => {
                 let flat = Vec3::new(self.heading.x, self.heading.y * 0.6, self.heading.z).normalize();
                 let shake = Vec3::new((self.time * 71.0).sin(), (self.time * 93.0).sin(), 0.0) * harsh * 0.006;
+                let aside = flat.cross(Vec3::Y) * -self.track.lane.map_or(0.0, |lane| lane.sign());
                 Camera {
-                    eye: origin - flat * (5.35 + speed * 0.006) + Vec3::Y * 1.62 - self.lag + shake,
-                    target: origin + flat * 4.0 + Vec3::Y * (0.28 + 0.34 * (speed / 45.0).min(1.0)),
+                    eye: origin - flat * (5.35 + speed * 0.006 + self.raised * 0.5) + aside * self.raised * 2.4 + Vec3::Y * (1.62 + self.raised * 1.9) - self.lag + shake,
+                    target: origin + flat * (4.0 - self.raised * 3.6) + Vec3::Y * (0.28 + 0.34 * (speed / 45.0).min(1.0)),
                     up: Vec3::Y,
                     fov: ((50.0 + speed * 0.13) * wide).to_radians(),
                 }

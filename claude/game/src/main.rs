@@ -15,6 +15,7 @@ use apex::gpu::Gpu;
 use apex::hud::Status;
 use apex::light::{Effects, Time};
 use apex::opening::{Look, Opening};
+use apex::race::Phase;
 use apex::menu::{Asked, Menu, Mode, Page, Press, Settings};
 use apex::flow::Flow;
 use apex::overlay::Overlay;
@@ -40,6 +41,7 @@ use glam::{Vec2, Vec3};
 use std::time::{Duration, Instant};
 use wgpu::*;
 
+const LONGEST_VISIT: f32 = 90.0;
 const HANDOVER: Duration = Duration::from_secs(8);
 const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
@@ -56,6 +58,7 @@ struct Options {
     hud: bool,
     quality: String,
     autopilot: bool,
+    pit: Option<f32>,
     line: bool,
     costs: bool,
     wear: Vec<String>,
@@ -105,6 +108,7 @@ fn defaults() -> Options {
         hud: true,
         quality: "high".into(),
         autopilot: false,
+        pit: None,
         line: false,
         costs: false,
         wear: Vec::new(),
@@ -204,6 +208,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--worn" => options.worn = value.parse().ok(),
             "--soil" => options.soil = Some(value.split(',').filter_map(|v| v.parse().ok()).collect()),
             "--wear" => options.wear = value.split(',').map(String::from).collect(),
+            "--pit" => options.pit = value.parse().ok(),
             "--costs" => options.costs = value == "1",
             "--line" => options.line = true,
             "--weather" if weather::Sky::named(value).is_none() => eprintln!("unknown weather {value}"),
@@ -410,6 +415,7 @@ fn reel(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 camera: still.camera,
                 cars: &cars,
                 particles: &[],
+                works: &Default::default(),
                 skids: &game.skids,
                 guide: &[],
                 dress: &game.dress,
@@ -500,7 +506,27 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             radio.listen(&game, frame);
         }
     }
-    let moving = steps > 0 || !options.inputs.is_empty();
+    if let Some(after) = options.pit.filter(|_| game.race.is_some()) {
+        while game.race.as_ref().is_some_and(|race| race.phase() == Phase::Grid) {
+            game.advance(held, frame);
+        }
+        game.approach_the_pits();
+        game.call_pit();
+        let place = |game: &Game| game.race.as_ref().and_then(|race| race.racers[race.player?].service);
+        let waiting = (0..(LONGEST_VISIT / frame) as usize).find(|_| {
+            let mut ahead = place(&game).is_some();
+            if !ahead {
+                game.advance(held, frame);
+                ahead = place(&game).is_some();
+            }
+            ahead
+        });
+        waiting.ok_or("피트에 서지 못했습니다")?;
+        for _ in 0..(after / frame) as usize {
+            game.advance(held, frame);
+        }
+    }
+    let moving = options.pit.is_some() || steps > 0 || !options.inputs.is_empty();
     let target = canvas_texture(renderer, options.size);
     let view = target.create_view(&Default::default());
     let passes = options.settle;
@@ -532,6 +558,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 renderer.load_bodies(&cars);
             }
             let guide = game.guide();
+            let works = if staged { Default::default() } else { game.works(camera.eye) };
             renderer.hud.display(&game.car, &game.timer);
             renderer.hud.clear();
             if options.hud && shown.is_none() {
@@ -544,6 +571,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 camera,
                 cars: &cars,
                 particles: &game.particles,
+                works: &works,
                 skids: &game.skids,
                 guide: &guide,
                 dress: &game.dress,

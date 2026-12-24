@@ -46,7 +46,7 @@ fn counted(quality: &str, view: View) -> usize {
         mirrors: false,
         glass: Default::default(),
         look: Look::default(),
-        fresh: true,
+        fresh: true, wet: Default::default(), works: &Default::default(),
     });
     renderer.car_triangles()
 }

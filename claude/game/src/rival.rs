@@ -434,7 +434,7 @@ impl Rival {
         controls
     }
 
-    pub fn visit(&mut self, car: &Car, track: &Track, lane: &Lane, stall: Option<usize>, near: &[Near], me: usize) -> Controls {
+    pub fn visit(&mut self, car: &Car, track: &Track, lane: &Lane, stall: usize, served: bool, near: &[Near], me: usize) -> Controls {
         let located = track.locate(car.position.x, car.position.z, Some(car.track_index()));
         self.settled = false;
         let along = lane.along(located.s);
@@ -442,18 +442,19 @@ impl Rival {
         let drift = DRIFT * TICK;
         self.shift -= self.shift.clamp(-drift, drift);
         let shift = if along < 0.0 { self.shift } else { 0.0 };
-        let path = |s: f32| lane.path(lane.along(s), track.at(s).line, track.half_width, stall) + shift;
+        let path = |s: f32| lane.path(lane.along(s), track.at(s).line, track.half_width, Some(stall)) + shift;
         let mut controls = steer_towards(car, track, &located, (along > -20.0) as u8 as f32, path);
         let queue = near
             .iter()
             .enumerate()
             .filter(|(k, _)| *k != me)
             .map(|(_, other)| (lane.along(other.s) - along, other))
+            .filter(|(gap, other)| !(served && other.speed < 1.0 && (other.d - path(other.s)).abs() > 2.3 && *gap > LENGTH + 2.0))
             .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && ((other.d - located.d).abs() < 2.3 || (other.d + other.drift - located.d).abs() < 2.3))
             .map(|(gap, other)| (other.speed.powi(2) + 2.0 * EASY_BRAKING * (gap - LENGTH - 1.5).max(0.0)).sqrt())
             .fold(f32::MAX, f32::min);
         let pace = self.pace.with(located.s + speed * 0.12, car.pace()) * 0.97;
-        let target = lane.speed(along + speed * 0.05, stall).min(queue).min(pace);
+        let target = lane.speed(along + speed * 0.05, (!served).then_some(stall)).min(queue).min(pace);
         if speed > target + 0.1 || target < 0.4 {
             controls.brake = ((speed - target) * 0.35 + if target < 1.0 { 0.4 } else { 0.0 }).clamp(0.0, 1.0);
             controls.throttle = 0.0;
