@@ -209,7 +209,7 @@
     [-13.41, -5.7, 6.79], [-8.81, -3.74, 6.85], [-4.21, -1.79, 6.92]
   ],
   "surroundings": {
-    "kind": "street",
+    "kind": "street", "limestone": true,
     "dry": 0.35,
     "stands": [
       {"at_m": 78, "length_m": 192, "gap_m": 4.0, "rows": 16, "side": "right"},

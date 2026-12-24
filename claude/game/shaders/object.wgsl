@@ -938,7 +938,16 @@ struct Shaded {
   alpha: f32,
 }
 
+fn is_limestone() -> bool {
+  return frame.runoff.w < -0.5;
+}
+
+fn limestone(seed: f32) -> vec3f {
+  return mix(vec3f(0.47, 0.37, 0.235), vec3f(0.60, 0.51, 0.37), hash21(vec2f(seed, 27.0))) * mix(0.82, 1.08, hash21(vec2f(seed, 63.0)));
+}
+
 fn plaster_tone(seed: f32) -> vec3f {
+  if (is_limestone()) { return limestone(seed); }
   let tones = array<vec3f, 8>(
     vec3f(0.62, 0.55, 0.42), vec3f(0.66, 0.60, 0.50), vec3f(0.60, 0.45, 0.32), vec3f(0.68, 0.65, 0.60),
     vec3f(0.64, 0.50, 0.40), vec3f(0.62, 0.53, 0.33), vec3f(0.70, 0.68, 0.64), vec3f(0.55, 0.42, 0.34));
@@ -946,6 +955,7 @@ fn plaster_tone(seed: f32) -> vec3f {
 }
 
 fn shutter_tone(seed: f32) -> vec3f {
+  if (is_limestone()) { return limestone(seed) * 0.80; }
   return array<vec3f, 6>(vec3f(0.045, 0.13, 0.085), vec3f(0.11, 0.18, 0.21), vec3f(0.20, 0.115, 0.065), vec3f(0.36, 0.35, 0.32), vec3f(0.05, 0.09, 0.055), vec3f(0.16, 0.20, 0.19))[u32(seed) % 6u];
 }
 
@@ -1116,6 +1126,17 @@ fn cloth(nation: u32, at: vec2f) -> vec3f {
   }
 }
 
+fn festoon(s: ptr<function, Surface>, uv: vec2f, n: vec3f) {
+  let night = clamp(frame.lens.w / 3.0, 0.0, 1.0);
+  let turn = fract(uv.x * 2.0 - frame.options.z * 0.02) * 6.2832;
+  let party = 0.5 + 0.5 * cos(vec3f(turn, turn - 2.09, turn + 2.09));
+  let glow = mix(vec3f(1.0, 0.86, 0.66), mix(party, vec3f(0.35, 0.10, 1.0), 0.35), step(0.5, uv.y));
+  (*s).albedo = vec3f(0.62, 0.62, 0.61);
+  (*s).roughness = 0.45;
+  (*s).normal = n;
+  (*s).emission = glow * night * mix(1.6, 3.4, step(0.5, uv.y));
+}
+
 fn lit_globe(s: ptr<function, Surface>, uv: vec2f, n: vec3f) {
   let time = frame.options.z;
   let pw = max(fwidth(uv.x) * 480.0, fwidth(uv.y) * 160.0);
@@ -1240,7 +1261,7 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   let dirt = stains(in.world, max(level, 0.0) + 0.05);
   let rough_cast = untiled(vec2f(bay * 3.3, level * 3.1) * 0.35, 10, 0.12);
   let grain = clamp(grey(rough_cast.colour.rgb) / max(grey(mean_colour(10)), 1e-3), 0.6, 1.35);
-  let pale = select(vec3f(0.68, 0.67, 0.64), mix(tone, vec3f(0.66, 0.62, 0.55), 0.5), hash21(vec2f(seed, 11.0)) > 0.55);
+  let pale = select(select(vec3f(0.68, 0.67, 0.64), limestone(seed + 7.0), is_limestone()), mix(tone, vec3f(0.66, 0.62, 0.55), 0.5), hash21(vec2f(seed, 11.0)) > 0.55);
   var wall = mix(tone, pale, select(0.0, 1.0, style > 0.5)) * mix(1.0, grain, 0.7);
   if (style > 1.5 && style < 2.5) {
     let coating = array<vec3f, 5>(wall, vec3f(0.115, 0.135, 0.155), vec3f(0.175, 0.135, 0.095), vec3f(0.36, 0.38, 0.39), vec3f(0.060, 0.090, 0.110));
@@ -1988,7 +2009,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let along = in.uv.x - shade_index * 8.0;
       let stripe = step(0.5, fract(along / 0.36));
       let dye = array<vec3f, 4>(vec3f(0.03, 0.11, 0.07), vec3f(0.33, 0.03, 0.025), vec3f(0.03, 0.07, 0.20), vec3f(0.38, 0.24, 0.07))[u32(shade_index) % 4u];
-      s.albedo = mix(dye, select(vec3f(0.60, 0.58, 0.52), dye, shade_index > 3.5), mix(stripe, 0.5, smoothstep(0.1, 0.4, fwidth(along))));
+      s.albedo = mix(select(dye, vec3f(0.070, 0.045, 0.030), is_limestone() && shade_index < 15.5), select(vec3f(0.60, 0.58, 0.52), select(dye, vec3f(0.085, 0.056, 0.038), is_limestone()), shade_index > 3.5 || is_limestone()), mix(stripe, 0.5, smoothstep(0.1, 0.4, fwidth(along))));
       if (shade_index > 15.5) { s.albedo = cloth(u32(shade_index) - 16u, vec2f((along - 0.6) / 3.84, in.uv.y)); }
       s.roughness = 0.9;
       s.translucency = 0.35;
@@ -2073,7 +2094,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       }
     }
     case 68u: {
-      if (in.uv.x > 1.5) { flame_wall(&s, vec2f(in.uv.x - 2.0, in.uv.y), in.world, n); } else { lit_globe(&s, in.uv, n); }
+      if (in.uv.x > 9.5) { festoon(&s, in.uv - vec2f(10.0, 0.0), n); } else if (in.uv.x > 1.5) { flame_wall(&s, vec2f(in.uv.x - 2.0, in.uv.y), in.world, n); } else { lit_globe(&s, in.uv, n); }
     }
     case 69u: { alpha = emblem(&s, in.uv, in.world); }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }

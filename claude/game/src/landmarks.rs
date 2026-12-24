@@ -10,6 +10,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 const STOREY: f32 = 3.1;
 const BAY: f32 = 3.3;
 const FLAMING: f32 = 2.0;
+const GLOWING: f32 = 10.0;
 const TOWER_GAP: f32 = 62.0;
 
 pub fn build(track: &Track, city: &City) -> Vec<Chunk<Vertex>> {
@@ -66,6 +67,13 @@ fn globe(frame: Frame, mark: &Landmark) -> Mesh {
     mesh
 }
 
+fn glow(mesh: &mut Mesh, from: usize, hue: f32, party: bool) {
+    for vertex in &mut mesh.vertices[from..] {
+        vertex.material = m::GLOBE;
+        vertex.uv = [GLOWING + hue, party as u32 as f32];
+    }
+}
+
 fn wheel(frame: Frame, mark: &Landmark) -> Mesh {
     let mut mesh = Mesh::default();
     let (radius, high) = (mark.size, mark.tall - mark.size - 2.0);
@@ -76,7 +84,9 @@ fn wheel(frame: Frame, mark: &Landmark) -> Mesh {
     for i in 0..steps {
         let (a, b) = (i as f32 / steps as f32 * TAU, (i + 1) as f32 / steps as f32 * TAU);
         for x in [-2.4, 2.4] {
+            let from = mesh.vertices.len();
             mesh.rod(at(a, radius, x * stout), at(b, radius, x * stout), 0.55 * stout, 8, m::WHITE);
+            glow(&mut mesh, from, i as f32 / steps as f32, true);
             mesh.rod(at(a, radius - 3.0 * stout, x * 0.4 * stout), at(b, radius, x * stout), 0.16, 5, m::WHITE);
         }
         mesh.rod(at(a, radius - 3.0 * stout, 0.0), at(b, radius - 3.0 * stout, 0.0), 0.35 * stout, 6, m::WHITE);
@@ -202,9 +212,13 @@ fn deck(ground: f32, mark: &Landmark) -> Mesh {
     let layer = |i: usize, inward: f32, y: f32| up(ring[i % n] + across(i % n) * inward, ground + y);
     let shape = [(9.0, 193.5), (5.0, 195.5), (1.5, 199.0), (0.0, 203.0), (0.0, mark.tall)];
     for i in 0..n {
-        for pair in shape.windows(2) {
+        for (k, pair) in shape.windows(2).enumerate() {
             let ((in0, y0), (in1, y1)) = (pair[0], pair[1]);
+            let from = mesh.vertices.len();
             mesh.panel([layer(i + 1, in0, y0), layer(i, in0, y0), layer(i, in1, y1), layer(i + 1, in1, y1)], m::CLADDING);
+            if k < 2 {
+                glow(&mut mesh, from, 0.0, false);
+            }
         }
     }
     for (inward, y) in [(9.0, 193.5), (0.0, mark.tall - 1.2)] {
