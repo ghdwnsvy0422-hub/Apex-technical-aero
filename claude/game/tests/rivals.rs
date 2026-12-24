@@ -155,6 +155,28 @@ fn a_much_faster_rival_comes_through_the_field() {
 }
 
 #[test]
+fn a_quick_car_does_not_run_into_the_car_ahead_while_both_cross_the_road() {
+    let jobs = [10, 11, 12, 13].map(|seed| {
+        Box::new(move || {
+            let track = Track::named("silverstone").unwrap();
+            let mut race = apex::race::Race::new(&track, 8, None, 60.0, 5, seed);
+            race.racers[7].rival = Some(Rival::new(Arc::new(race.ladder.pace(90.0)), 36));
+            let (mut hits, mut before) = (0, 0.0);
+            while race.phase() != apex::race::Phase::Over {
+                race.step(&track, Controls::default());
+                let own = &race.racers[7];
+                let now = own.car.damage.repair();
+                hits += (now > before + 0.1 && (3500.0..3650.0).contains(&own.s)) as usize;
+                before = now;
+            }
+            hits
+        }) as Box<dyn Fn() -> usize + Send + Sync>
+    });
+    let hits = together(jobs.into());
+    assert!(hits.iter().sum::<usize>() <= 1, "{hits:?}");
+}
+
+#[test]
 fn rivals_run_wide_now_and_then_and_more_often_under_pressure() {
     let track = Track::named("bahrain").unwrap();
     let slips = |level: f32, pressed: bool| {

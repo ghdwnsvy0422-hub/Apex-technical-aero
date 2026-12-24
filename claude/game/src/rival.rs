@@ -449,7 +449,6 @@ impl Rival {
             .enumerate()
             .filter(|(k, _)| *k != me)
             .map(|(_, other)| (lane.along(other.s) - along, other))
-            .filter(|(gap, other)| !(served && other.speed < 1.0 && (other.d - path(other.s)).abs() > 2.3 && *gap > LENGTH + 2.0))
             .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && ((other.d - located.d).abs() < 2.3 || (other.d + other.drift - located.d).abs() < 2.3))
             .map(|(gap, other)| (other.speed.powi(2) + 2.0 * EASY_BRAKING * (gap - LENGTH - 1.5).max(0.0)).sqrt())
             .fold(f32::MAX, f32::min);
@@ -580,14 +579,16 @@ impl Rival {
         let waiting = d.abs() > track.half_width + 0.6 && speed < REJOINING && others().any(|(g, o)| o.speed > REJOINING && (-o.speed * GAP_TO_REJOIN..LENGTH).contains(&g) && o.d.abs() < track.half_width + 1.0);
         let soon = |g: f32, o: &Near| if o.speed < speed - 1.0 { o.d + o.drift * (g / (speed - o.speed)).min(if o.speed < speed * 0.5 { 1.5 } else { FORESIGHT }) } else { o.d };
         let limit = if waiting { 0.0 } else { f32::MAX };
+        let slant = near.get(me).map_or(0.0, |own| own.drift) / speed.max(CREEPING);
+        let there = |g: f32| d + slant * g;
         let brush = others()
-            .filter(|(g, o)| *g > LENGTH * 0.7 && *g < LENGTH + (speed - o.speed).max(0.0) * CLOSING + 0.5 && ((o.d - d).abs() < PASSING || (soon(*g, o) - d).abs() < PASSING))
+            .filter(|(g, o)| *g > LENGTH * 0.7 && *g < LENGTH + (speed - o.speed).max(0.0) * CLOSING + 0.5 && [o.d - d, soon(*g, o) - d, o.d - there(*g)].iter().any(|side| side.abs() < PASSING))
             .map(|(_, o)| o.speed + BRUSH)
             .fold(limit, f32::min);
         others()
             .filter(|(g, o)| *g > LENGTH * 0.8 && *g < sight * 1.3 && (o.d > left && o.d < right || soon(*g, o) > left && soon(*g, o) < right))
             .map(|(g, o)| {
-                let clear = (o.d - d).abs() > ENOUGH && (o.d - lane).abs() > ENOUGH;
+                let clear = (o.d - d).abs() > ENOUGH && (o.d - there(g)).abs() > ENOUGH && (o.d - lane).abs() > ENOUGH;
                 let slack = g - LENGTH - 0.8;
                 let safe = (o.speed.powi(2) + 2.0 * EASY_BRAKING * slack.max(0.0)).sqrt().max(o.speed + slack * CLOSING);
                 match slack < 1.5 && !clear {
