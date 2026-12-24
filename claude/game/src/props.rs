@@ -841,17 +841,40 @@ impl Props<'_> {
         lamps
     }
 
-    fn sign_lamps(&self) -> Vec<Lamp> {
+    fn sign_lamps(&mut self) -> Vec<Lamp> {
         let track = self.track;
         let count = if track.surroundings.neon { (track.length / SIGN_GAP) as usize } else { 0 };
-        (0..count).map(|k| {
-            let s = (k as f32 + 0.5) * track.length / count as f32;
-            let side = k % 2;
+        let mut lamps = Vec::new();
+        for k in 0..count {
+            let middle = (k as f32 + 0.5) * track.length / count as f32;
+            let places = [k % 2, 1 - k % 2].into_iter().flat_map(|side| (0..25).map(move |j| (middle + if j % 2 == 0 { 1.5 } else { -1.5 } * (j as f32 / 2.0).ceil(), side)));
+            let hue = (value_noise(k as f32 * 0.41, 3.0) * 11.99) as usize % SIGN_HUES.len();
+            let Some((s, side)) = places.into_iter().find(|(s, side)| self.sign_fits(*s, *side)) else { continue };
             let (foot, sample) = self.wall_point(s, side, 3.0);
             let toward = sample.right * if side == 0 { 1.0 } else { -1.0 };
-            let hue = SIGN_HUES[(value_noise(k as f32 * 0.41, 3.0) * 11.99) as usize % SIGN_HUES.len()];
-            Lamp::new(foot + Vec3::Y * 6.5, foot + toward * 8.0, 40.0, Vec3::from(hue), 0.50)
-        }).collect()
+            self.neon_sign(s, foot, toward, hue);
+            lamps.push(Lamp::new(foot + Vec3::Y * 6.5 + toward * 0.3, foot + toward * 8.0, 40.0, Vec3::from(SIGN_HUES[hue]), 0.50));
+        }
+        lamps
+    }
+
+    fn sign_fits(&self, s: f32, side: usize) -> bool {
+        let track = self.track;
+        let (foot, sample) = self.wall_point(s, side, 3.0);
+        let stood = track.surroundings.stands.iter().any(|stand| stand.side.index() == side && (s - stand.at_m + 6.0).rem_euclid(track.length) < stand.length_m + 12.0);
+        !stood && track.pit_share(&sample, side) <= 0.0 && !track.roads_block(foot.x, foot.z, 2.6)
+    }
+
+    fn neon_sign(&mut self, s: f32, foot: Vec3, toward: Vec3, hue: usize) {
+        let frame = Frame { origin: foot, right: toward.cross(Vec3::Y), back: toward };
+        let mesh = self.bucket(s);
+        for x in [-1.7, 1.7] {
+            mesh.rod(frame.at(Vec3::new(x, -0.6, -0.14)), frame.at(Vec3::new(x, 7.0, -0.14)), 0.09, 8, m::DARK);
+        }
+        mesh.block(frame, Vec3::new(-2.4, 5.4, -0.12), Vec3::new(2.4, 7.4, 0.12), m::DARK);
+        let at = |x: f32, y: f32| frame.at(Vec3::new(x, y, 0.125));
+        let uv = |x: f32, y: f32| Vec2::new(hue as f32 * 8.0 + x, y);
+        mesh.quad([at(-2.4, 5.4), at(2.4, 5.4), at(2.4, 7.4), at(-2.4, 7.4)], [uv(0.0, 0.0), uv(4.8, 0.0), uv(4.8, 2.0), uv(0.0, 2.0)], m::NEON);
     }
 
     fn floodlights(&mut self) -> Vec<Lamp> {

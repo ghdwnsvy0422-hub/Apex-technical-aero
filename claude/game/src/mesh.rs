@@ -116,6 +116,7 @@ pub mod material {
     pub const RAIL: u32 = 67;
     pub const GLOBE: u32 = 68;
     pub const EMBLEM: u32 = 69;
+    pub const NEON: u32 = 70;
 }
 
 #[derive(Default, Clone)]

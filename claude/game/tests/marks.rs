@@ -71,3 +71,18 @@ fn neighbouring_layers_meet_without_a_seam() {
         assert_eq!(row(layer, ROWS - 1), row(next, 2 * GUARD - 1), "layer {layer}");
     }
 }
+
+#[test]
+fn a_spin_leaves_a_smooth_curve() {
+    let (_, marks) = aurora();
+    let bytes = COLUMNS * 2;
+    let mut steps = 0;
+    for layer in 0..marks.layers {
+        for row in GUARD..ROWS - GUARD {
+            let at = |row: usize, column: usize| marks.data[(layer * ROWS + row) * bytes + column * 2] as i32;
+            steps += (0..COLUMNS).filter(|c| (at(row, *c) - at(row + 1, *c)).abs() > 110).count();
+        }
+    }
+    println!("steps {steps}");
+    assert!(steps < 2500, "{steps}");
+}

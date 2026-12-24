@@ -1155,6 +1155,36 @@ fn festoon(s: ptr<function, Surface>, uv: vec2f, n: vec3f) {
   (*s).emission = glow * night * mix(1.6, 3.4, step(0.5, uv.y));
 }
 
+const NEON_HUES = array<vec3f, 6>(vec3f(1.0, 0.10, 0.46), vec3f(0.08, 0.52, 1.0), vec3f(1.0, 0.46, 0.08), vec3f(0.50, 0.14, 1.0), vec3f(1.0, 0.13, 0.08), vec3f(0.10, 0.95, 0.60));
+
+fn tube(distance: f32, pw: f32) -> vec2f {
+  let core = (1.0 - smoothstep(0.022, 0.034 + pw, distance)) * 0.034 / (0.034 + pw * 0.5);
+  return vec2f(core, exp(-max(distance, 0.0) * 7.0));
+}
+
+fn neon_sign(s: ptr<function, Surface>, uv: vec2f, n: vec3f) {
+  let kind = min(u32(uv.x / 8.0), 5u);
+  let hue = NEON_HUES[kind];
+  let p = vec2f(uv.x - f32(kind) * 8.0 - 2.4, uv.y - 1.0);
+  let pw = fwidth(uv.y);
+  let q = abs(p) - vec2f(1.94, 0.56);
+  let ring = abs(length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - 0.24);
+  let step_x = fract((p.x + 1.8) / 0.72) * 0.72 - 0.36;
+  let place = floor((p.x + 1.8) / 0.72);
+  let arrow = select(9.0, abs(step_x - 0.14 + abs(p.y) * 0.62) * 0.85, abs(p.y) < 0.42 && place >= 0.0 && place < 5.0);
+  let bars = select(9.0, min(abs(p.y - 0.20), abs(p.y + 0.20)), abs(p.x) < 1.6);
+  let disc = min(abs(length(p) - 0.42), min(abs(length(p - vec2f(1.15, 0.0)) - 0.30), abs(length(p + vec2f(1.15, 0.0)) - 0.30)));
+  let inner = select(select(disc, bars, kind % 3u == 1u), arrow, kind % 3u == 0u);
+  let chase = 0.45 + 0.55 * step(0.5, fract(frame.options.z * 0.7 - place * 0.2));
+  let outline = tube(ring, pw);
+  let figure = tube(inner, pw) * select(1.0, chase, kind % 3u == 0u);
+  let night = clamp(frame.lens.w / 3.0, 0.0, 1.0);
+  (*s).albedo = vec3f(0.018, 0.019, 0.022) + vec3f(0.35) * max(outline.x, figure.x);
+  (*s).roughness = 0.4;
+  (*s).normal = n;
+  (*s).emission = ((hue + vec3f(0.35)) * outline.x * 5.0 + hue * outline.y * 0.8 + vec3f(1.0, 0.92, 0.84) * figure.x * 4.0 + hue * figure.y * 0.6) * mix(0.06, 1.0, night);
+}
+
 fn lit_globe(s: ptr<function, Surface>, uv: vec2f, n: vec3f) {
   let time = frame.options.z;
   let pw = max(fwidth(uv.x) * 480.0, fwidth(uv.y) * 160.0);
@@ -2127,6 +2157,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       if (in.uv.x > 9.5) { festoon(&s, in.uv - vec2f(10.0, 0.0), n); } else if (in.uv.x > 1.5) { flame_wall(&s, vec2f(in.uv.x - 2.0, in.uv.y), in.world, n); } else { lit_globe(&s, in.uv, n); }
     }
     case 69u: { alpha = emblem(&s, in.uv, in.world); }
+    case 70u: { neon_sign(&s, in.uv, n); }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }
   }
   s.coat_normal = lacquer;

@@ -188,6 +188,17 @@ fn neon_signs_colour_the_road_only_where_the_town_has_them() {
 }
 
 #[test]
+fn a_neon_sign_stands_wherever_coloured_light_comes_from() {
+    let world = World::build(&Track::named("las_vegas").unwrap());
+    let signs: Vec<Vec3> = world.props.iter().flat_map(|chunk| &chunk.vertices).filter(|v| v.material == apex::mesh::material::NEON).map(|v| v.pos.into()).collect();
+    let coloured: Vec<Vec3> = world.lamps.iter().filter(|lamp| Vec3::from(lamp.colour).min_element() < Vec3::from(lamp.colour).max_element() * 0.6).map(|lamp| lamp.pos.into()).collect();
+    assert!(coloured.len() > 60, "{}", coloured.len());
+    for lamp in coloured {
+        assert!(signs.iter().any(|sign| sign.distance(lamp) < 3.0), "{lamp:?}");
+    }
+}
+
+#[test]
 fn the_sun_stands_where_it_stands_at_each_grand_prix() {
     let day = Time::named("day").unwrap();
     let mut heights = Vec::new();

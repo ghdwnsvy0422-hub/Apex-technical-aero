@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <vector>
 
 #include "noise.h"
@@ -11,9 +12,11 @@ namespace {
 constexpr float kHalfTrack = 0.80f;
 constexpr float kTyre = 0.17f;
 constexpr int kCars = 70;
+constexpr float kDragged = 2.2f;
 
 struct Stamp {
   float centre, half, strength;
+  int stroke = 0;
 };
 
 struct Lap {
@@ -43,6 +46,16 @@ struct Painter {
   void stamp(float s, Stamp mark) {
     int row = int(std::floor(s / step));
     stamps[size_t(((row % rows) + rows) % rows)].push_back(mark);
+  }
+
+  void drag(float s, Stamp mark) {
+    float at = s / step - 0.5f;
+    float part = at - std::floor(at);
+    for (int k = 0; k < 2; k++) {
+      Stamp share = mark;
+      share.strength *= k ? part : 1.0f - part;
+      stamp((std::floor(at) + float(k) + 0.5f) * step, share);
+    }
   }
 
   void stripe(float from, float length, float centre, float drift, float half, float strength, float fade) {
@@ -106,7 +119,7 @@ struct Painter {
           for (float z : {-1.8f, 1.8f}) {
             float px = x * std::cos(yaw) - z * std::sin(yaw), pz = x * std::sin(yaw) + z * std::cos(yaw);
             float wide = 0.10f + 0.09f * std::fabs(std::sin(yaw));
-            stamp(along + pz, {across + px, wide, (z < 0 ? 0.34f : 0.20f) * bite});
+            drag(along + pz, {across + px, wide, (z < 0 ? 0.34f : 0.20f) * bite, k * 4 + (x > 0) + (z > 0) * 2 + 1});
           }
         }
       }
@@ -139,7 +152,7 @@ extern "C" void apex_marks(const Station* stations, uint32_t count, float length
   painter.spins(dice);
   painter.launches(dice, grid_line);
   const float cell = half_span * 2 / float(columns);
-  std::vector<float> rubber(columns), dust(columns);
+  std::vector<float> rubber(columns), dust(columns), dragged(columns);
   auto column = [&](float d) { return (d + half_span) / cell - 0.5f; };
   auto strip = [&](float s, const Stamp& mark, uint32_t seed) {
     float low = column(mark.centre - mark.half) - 1, high = column(mark.centre + mark.half) + 1;
@@ -149,7 +162,12 @@ extern "C" void apex_marks(const Station* stations, uint32_t count, float length
       float body = clampf((1.0f - std::fabs(across)) * mark.half / cell + 0.5f, 0, 1);
       float shoulder = 0.62f + 0.38f * smooth(0.25f, 0.9f, std::fabs(across));
       float worn = 0.55f + 0.45f * field(d * 23.0f, s * 0.16f, seed);
-      cover(rubber[size_t(c)], mark.strength * body * shoulder * worn);
+      float amount = mark.strength * body * shoulder * worn;
+      if (mark.stroke) {
+        dragged[size_t(c)] = std::max(dragged[size_t(c)], amount);
+      } else {
+        cover(rubber[size_t(c)], amount);
+      }
     }
   };
   for (uint32_t row = first; row < last; row++) {
@@ -183,7 +201,17 @@ extern "C" void apex_marks(const Station* stations, uint32_t count, float length
       if (strength < 0.004f) continue;
       for (float wheel : {-kHalfTrack, kHalfTrack}) strip(s, {here.line + wander + wheel, kTyre + 0.03f * lattice(car, 5, 9), strength}, seed);
     }
-    for (const Stamp& mark : painter.stamps[row]) strip(s, mark, 71);
+    std::vector<Stamp>& marks = painter.stamps[row];
+    std::stable_sort(marks.begin(), marks.end(), [](const Stamp& a, const Stamp& b) { return a.stroke < b.stroke; });
+    for (size_t k = 0; k < marks.size(); k++) {
+      strip(s, marks[k], 71);
+      bool ends = k + 1 == marks.size() || marks[k + 1].stroke != marks[k].stroke;
+      if (!marks[k].stroke || !ends) continue;
+      for (uint32_t c = 0; c < columns; c++) {
+        cover(rubber[c], dragged[c] * kDragged);
+        dragged[c] = 0;
+      }
+    }
     for (uint32_t c = 0; c < columns; c++) {
       uint8_t* p = out + (size_t(row - first) * columns + c) * 2;
       p[0] = uint8_t(clampf(rubber[c], 0, 1) * 255 + 0.5f);
