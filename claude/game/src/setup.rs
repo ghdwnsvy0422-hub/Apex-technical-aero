@@ -112,18 +112,19 @@ impl Setup {
         let safe = self.sane();
         let of = |values: [f32; 3], choice: usize| values[choice];
         let Setup { wing, ratio, balance, .. } = safe;
+        let load = 2.0 * (safe.aero as f32 - 1.0) + 0.8 * wing;
         Tune {
-            downforce: of([0.94, 1.0, 1.06], safe.aero) * (1.0 + 0.03 * wing),
-            drag: of([0.935, 1.0, 1.09], safe.aero) * (1.0 + 0.04 * wing + 0.01 * wing * wing),
+            downforce: of([0.94, 1.0, 1.06], safe.aero) * (1.0 + 0.024 * wing),
+            drag: 1.0 + 0.0387 * load + 0.004 * load * load,
             gearing: of([1.05, 1.0, 0.96], safe.gearbox) * (1.0 - 0.01 * ratio),
             thrust: of([0.14, 0.0, -0.14], safe.gearbox) - 0.06 * ratio,
-            waste: of([0.003, 0.0, 0.003], safe.gearbox) + 0.002 * (ratio * ratio + balance * balance),
-            mechanical: of([0.036, 0.0, -0.065], safe.suspension),
+            waste: of([0.003, 0.0, 0.003], safe.gearbox) + 0.004 * ratio * ratio + 0.002 * balance * balance,
+            mechanical: of([0.036, 0.0, -0.077], safe.suspension),
             springs: of([1.15, 1.0, 0.88], safe.suspension),
             kerbs: of([0.95, 1.0, 1.01], safe.suspension),
             wear: of([1.04, 1.0, 0.955], safe.suspension),
-            surge: of([1.8, 1.0, 0.45], safe.energy),
-            recovery: of([0.937, 1.0, 1.029], safe.energy),
+            surge: of([3.0, 1.0, 0.2], safe.energy),
+            recovery: of([0.872, 1.0, 1.056], safe.energy),
             balance: 0.05 * balance,
         }
     }
@@ -135,7 +136,7 @@ impl Setup {
         let slip = pull(82.0, &tune) - pull(82.0, &plain);
         [
             (0.5 + slip * 0.24 + 0.6 * (tune.recovery - 1.0)).clamp(0.0, 1.0),
-            against(pull(38.0, &tune) * (1.0 + 0.06 * (tune.surge - 1.0)), pull(38.0, &plain), 0.14),
+            against(pull(38.0, &tune) * (1.0 + 0.03 * (tune.surge - 1.0)), pull(38.0, &plain), 0.14),
             against(0.65 * cornering(18.0, &tune) / cornering(18.0, &plain) + 0.35 * cornering(58.0, &tune) / cornering(58.0, &plain), 1.0, 0.08),
             against(tune.kerbs * tune.downforce, 1.0, 0.24),
             against(1.0 / tune.wear + 0.3 * (tune.downforce - 1.0), 1.0, 0.18),
@@ -262,25 +263,6 @@ fn leaning(setup: Setup, right: &Setup) -> Setup {
     let wing = right.wing + 2.0 * apart(setup.aero, right.aero);
     let ratio = right.ratio - apart(setup.gearbox, right.gearbox);
     Setup { wing, ratio, balance: right.balance, ..setup }.sane()
-}
-
-#[derive(Deserialize)]
-struct Losses {
-    parts: [[f32; 3]; PARTS],
-    trims: [[f32; TRIMS.len()]; 3],
-}
-
-pub fn loss(circuit: &str, setup: &Setup) -> Option<f32> {
-    static KNOWN: LazyLock<BTreeMap<String, Losses>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/losses.json")).unwrap_or_default());
-    let known = KNOWN.get(circuit)?;
-    let setup = setup.sane();
-    let parts: f32 = known.parts.iter().enumerate().map(|(part, lost)| lost[setup.get(part)]).sum();
-    let between = |lost: &[f32; TRIMS.len()], value: f32| {
-        let place = (value + 1.0) * 0.5 * (TRIMS.len() - 1) as f32;
-        let low = (place as usize).min(TRIMS.len() - 2);
-        lost[low] + (lost[low + 1] - lost[low]) * (place - low as f32)
-    };
-    Some(parts + known.trims.iter().zip([setup.wing, setup.ratio, setup.balance]).map(|(lost, value)| between(lost, value)).sum::<f32>())
 }
 
 pub fn choices(course: &Course, kit: &Kit, right: Option<&Setup>) -> Vec<(usize, Setup)> {

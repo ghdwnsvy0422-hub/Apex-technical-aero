@@ -229,6 +229,18 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
         }
         colour = mix(colour, dye * folds, mask);
         s.roughness = mix(0.72, 0.86, mask);
+        if (crew && in.look.w % 4.0 > 2.5) {
+          let bare = 1.0 - smoothstep(0.35, 0.65, mask);
+          let hand = bare * smoothstep(0.235, 0.24, abs(rest.z)) * step(-0.80, rest.y);
+          let foot = bare * step(rest.y, -0.80);
+          let shade = clamp(dot(texel.rgb, vec3f(0.3, 0.6, 0.1)) * 2.2, 0.35, 1.3);
+          let knuckle = smoothstep(0.35, 0.65, fract(rest.z * 38.0)) * smoothstep(0.35, 0.65, fract(rest.y * 38.0));
+          colour = mix(colour, mix(vec3f(0.026, 0.027, 0.031), vec3f(0.060, 0.062, 0.068), knuckle) * shade, hand);
+          colour = mix(colour, vec3f(0.022, 0.023, 0.027) * shade, foot);
+          s.roughness = mix(s.roughness, 0.62, max(hand, foot));
+          let neck = bare * step(-0.36, rest.y) * (1.0 - smoothstep(0.200, 0.235, abs(rest.z)));
+          colour = mix(colour, vec3f(0.030, 0.031, 0.036) * shade, neck);
+        }
         if (cloth.team >= 0.0 && mask > 0.4) {
           let forward = in.rest.w < 0.0;
           let size = select(select(vec2f(0.20, 0.10), vec2f(0.24, 0.12), !forward), vec2f(0.26, 0.13), in.look.w % 4.0 > 2.5);
@@ -242,6 +254,11 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
       } else if (head) {
         s.roughness = 0.50;
         s.translucency = 0.05;
+        if (crew && in.look.w % 4.0 > 2.5) {
+          colour = vec3f(0.030, 0.031, 0.036);
+          s.roughness = 0.92;
+          s.translucency = 0.0;
+        }
       } else {
         s.roughness = 0.62;
       }
@@ -267,7 +284,7 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
       }
     }
     case 2: { s.albedo = vec3f(0.016, 0.017, 0.019); s.roughness = 0.38; }
-    case 3: { s.albedo = vec3f(0.010, 0.012, 0.016); s.roughness = 0.05; s.coat = 1.0; }
+    case 3: { s.albedo = vec3f(0.085, 0.100, 0.135); s.metallic = 0.75; s.roughness = 0.07; s.coat = 1.0; }
     case 4: { s.albedo = mix(vec3f(0.60, 0.60, 0.58), cloth.colour, band(rest.y, -0.02, 0.03, 0.002)); s.roughness = 0.6; }
     case 5: {
       let side = select(cloth.team, floor(in.look.x * 10.99), cloth.team < 0.0);

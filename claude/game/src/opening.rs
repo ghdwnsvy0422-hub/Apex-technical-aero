@@ -222,6 +222,34 @@ fn high(track: &Track, eye: Vec3) -> Vec3 {
     eye.with_y(eye.y.max(track.terrain_height(eye.x, eye.z).0 + OVER_WALLS))
 }
 
+impl Reel {
+    fn spot(&self, pick: usize) -> &Spot {
+        &self.spots[pick % self.spots.len()]
+    }
+
+    fn view(&self, track: &Track, pick: usize, share: f32) -> (Vec3, Vec3, f32, f32) {
+        match self.sights.get(pick) {
+            Some(Sight { eye, drift, look, fov, straight, .. }) => {
+                let [s, d, h] = std::array::from_fn(|k| eye[k] + drift[k] * share);
+                (high(track, if *straight { place(track, look[0], d, h) + track.at(look[0]).tangent * (s - look[0]) } else { place(track, s, d, h) }), place(track, look[0], look[1], look[2]), *fov, look[0])
+            }
+            None => {
+                let s = self.spot([1, 3, 6][pick % 3]).0;
+                let away = if track.street { 0.0 } else { if track.at(s).curvature > 0.0 { -1.0 } else { 1.0 } };
+                let eye = place(track, s - 125.0 + 45.0 * share, away * 16.0, 44.0 - 16.0 * share);
+                (high(track, eye), place(track, s + 8.0, 0.0, 0.0), 46.0, s)
+            }
+        }
+    }
+}
+
+pub fn views(track: &Track) -> Vec<(Vec3, Vec3, f32)> {
+    let moments = || (0..3).flat_map(|pick| (0..=8).map(move |k| (pick, k as f32 / 8.0)));
+    REELS.circuits.get(&track.id).map_or(Vec::new(), |reel| {
+        moments().map(|(pick, share)| reel.view(track, pick, share)).map(|(eye, target, fov, _)| (eye, target, fov.to_radians())).collect()
+    })
+}
+
 impl Opening {
     pub fn new(game: &Game) -> Option<Opening> {
         let race = game.race.as_ref()?;
@@ -344,13 +372,9 @@ impl Opening {
     fn name(&self, cut: &Cut) -> String {
         match (cut.shot, self.reel.sights.get(cut.pick)) {
             (Shot::Sight, Some(sight)) => sight.name.clone(),
-            (Shot::Sight, None) => self.spot([1, 3, 6][cut.pick % 3]).1.clone(),
-            _ => self.spot(cut.pick).1.clone(),
+            (Shot::Sight, None) => self.reel.spot([1, 3, 6][cut.pick % 3]).1.clone(),
+            _ => self.reel.spot(cut.pick).1.clone(),
         }
-    }
-
-    fn spot(&self, pick: usize) -> &Spot {
-        &self.reel.spots[pick % self.reel.spots.len()]
     }
 
     fn view(&self, game: &Game, number: usize, cut: &Cut, share: f32, length: f32) -> Framing {
@@ -367,18 +391,7 @@ impl Opening {
     fn sight(&self, game: &Game, pick: usize, share: f32) -> Framing {
         let track = &game.track;
         let speed = |s: f32| track.at(s).speed.clamp(SPEEDS.0, SPEEDS.1);
-        let (eye, target, fov, s) = match self.reel.sights.get(pick) {
-            Some(Sight { eye, drift, look, fov, straight, .. }) => {
-                let [s, d, h] = std::array::from_fn(|k| eye[k] + drift[k] * share);
-                (high(track, if *straight { place(track, look[0], d, h) + track.at(look[0]).tangent * (s - look[0]) } else { place(track, s, d, h) }), place(track, look[0], look[1], look[2]), *fov, look[0])
-            }
-            None => {
-                let s = self.spot([1, 3, 6][pick % 3]).0;
-                let away = if track.street { 0.0 } else { if track.at(s).curvature > 0.0 { -1.0 } else { 1.0 } };
-                let eye = place(track, s - 125.0 + 45.0 * share, away * 16.0, 44.0 - 16.0 * share);
-                (high(track, eye), place(track, s + 8.0, 0.0, 0.0), 46.0, s)
-            }
-        };
+        let (eye, target, fov, s) = self.reel.view(track, pick, share);
         let own = seats(game);
         let cars = (0..own.len().min(6)).map(|k| running(track, own[k].0, own[k].1, s - 40.0 - 19.0 * k as f32 + speed(s) * share * 1.6, 0.0, speed(s))).collect();
         Framing { eye, target, up: Vec3::Y, fov: fov.to_radians(), blur: 0.0, cars, indoors: false }
@@ -386,7 +399,7 @@ impl Opening {
 
     fn drive(&self, game: &Game, number: usize, cut: &Cut, share: f32, length: f32) -> Framing {
         let track = &game.track;
-        let at = self.spot(cut.pick).0;
+        let at = self.reel.spot(cut.pick).0;
         let sample = track.at(at);
         let speed = sample.speed.clamp(SPEEDS.0, SPEEDS.1);
         let pace = match cut.trick {

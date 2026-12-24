@@ -267,7 +267,7 @@ fn no_tree_stands_in_front_of_a_sight() {
         let world = World::build(&game.track);
         for (at, still) in stills.iter().filter(|(_, still)| still.shot == Shot::Sight) {
             if let Some((wide, crown)) = blocked(&world, &still.camera) {
-                panic!("{id} {at:.2} {:?} a tree {wide:.2} wide at {crown} hides the view", still.place);
+                panic!("{id} {at:.2} {:?} a tree {wide:.2} wide at {crown} hides the view from {} to {}", still.place, still.camera.eye, still.camera.target);
             }
         }
     });

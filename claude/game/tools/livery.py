@@ -178,6 +178,8 @@ class Painter:
             slope = item.get("slope", 0)
             cx = item.get("fx", x + layer.width / 2)
             full = full.transform(SCENE, Image.AFFINE, (-1, 0, 2 * cx, -2 * slope, 1, 2 * slope * cx), Image.BICUBIC)
+        if "shift" in item:
+            full = ImageChops.offset(full, *item["shift"])
         if (self.sx, self.sy) != (1, 1):
             full = full.transform(SCENE, Image.AFFINE, (1 / self.sx, 0, -self.tx / self.sx, 0, 1 / self.sy, -self.ty / self.sy), Image.BICUBIC)
         top = np.asarray(full).astype(float)

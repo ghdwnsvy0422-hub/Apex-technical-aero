@@ -932,7 +932,9 @@ impl Props<'_> {
     }
 
     fn oasis(&mut self) {
-        if self.track.street || self.track.sand() < 0.5 {
+        let lush = crate::world::Grove::at(&self.track.id).map_or(0.0, |grove| grove.palms);
+        let desert = self.track.sand() >= 0.5;
+        if self.track.street || !desert && lush == 0.0 {
             return;
         }
         let track = self.track;
@@ -942,8 +944,8 @@ impl Props<'_> {
             let s = i as f32 * 11.0;
             let sample = track.at(s);
             for (side, sign) in [(0, -1.0), (1, 1.0)] {
-                let row = value_noise(s * 0.004, 7.0 + side as f32 * 31.0) > 0.56;
-                let stray = random.next() < 0.10;
+                let row = value_noise(s * 0.004, 7.0 + side as f32 * 31.0) > if desert { 0.56 } else { 1.0 - 0.7 * lush };
+                let stray = random.next() < if desert { 0.10 } else { 0.2 * lush };
                 let away = if row { 9.0 } else { random.range(12.0, 60.0) };
                 let p = sample.pos + sample.right * sign * (sample.barrier[side] + away);
                 let foot = Vec2::new(p.x, p.z);
@@ -954,6 +956,9 @@ impl Props<'_> {
                 stood.push(foot);
                 crate::street::palm(self.bucket(s), &mut random, foot, height);
             }
+        }
+        if !desert {
+            return;
         }
         let planted = track.scene.iter().flat_map(|scene| &scene.trees);
         let near = planted.filter_map(|foot| {

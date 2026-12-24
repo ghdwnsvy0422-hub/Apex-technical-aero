@@ -3,9 +3,13 @@ use crate::render::CarView;
 use crate::marks::Marks;
 use crate::screens::Screens;
 use crate::mesh::{Bounds, GroundVertex};
+use crate::opening;
 use crate::track::{mix, smoothstep, value_noise, Track, KERB_WIDTH, STRIP};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 const COVERED: f32 = 36.0;
 const RIM: f32 = 0.10;
@@ -31,7 +35,7 @@ pub struct Plant {
     pub kind: f32,
     pub turn: f32,
     pub tint: f32,
-    pub spare: f32,
+    pub dye: f32,
 }
 
 pub struct PlantPatch {
@@ -464,6 +468,38 @@ fn canopy(track: &Track, x: f32, z: f32) -> f32 {
 }
 
 const DESERT_TREE: f32 = 5.0;
+const BROAD: std::ops::RangeInclusive<f32> = 3.0..=5.0;
+const DYES: f32 = 63.0;
+const BUSHES: f32 = 6.0;
+const STRONGEST: f32 = 1.6;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Grove {
+    tall: f32,
+    kinds: [f32; 3],
+    leaves: Vec<[f32; 3]>,
+    pub palms: f32,
+}
+
+impl Grove {
+    pub fn at(circuit: &str) -> Option<&'static Grove> {
+        static KNOWN: LazyLock<HashMap<String, Grove>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/woods.json")).expect("data/woods.json"));
+        KNOWN.get(circuit)
+    }
+
+    fn grow(&self, plant: &mut Plant, random: &mut Random) {
+        let [x, _, z] = plant.pos;
+        if BROAD.contains(&plant.kind) {
+            let pick = value_noise(x * 0.02 + 70.0, z * 0.02) * 0.4 + random.next() * 0.8 - 0.1;
+            let last = self.kinds.iter().scan(0.0, |sum, share| { *sum += share; Some(*sum) }).position(|sum| pick < sum).unwrap_or(2);
+            plant.kind = 3.0 + last as f32;
+            plant.size *= self.tall;
+        }
+        let place = value_noise(x * 0.012 + 31.0, z * 0.012) * 0.6 + random.next() * 0.4;
+        let colour = self.leaves[((place * self.leaves.len() as f32) as usize).min(self.leaves.len() - 1)];
+        plant.dye = colour.iter().rev().fold(0.0, |packed, part| packed * (DYES + 1.0) + (part / STRONGEST * DYES).round().clamp(0.0, DYES));
+    }
+}
 
 fn tree(place: [f32; 3], firs: f32, old: f32, random: &mut Random) -> Plant {
     let conifer = value_noise(place[0] * 0.005 + 50.0, place[2] * 0.005) < firs;
@@ -480,6 +516,22 @@ fn tree(place: [f32; 3], firs: f32, old: f32, random: &mut Random) -> Plant {
         (5.0, random.range(0.95, 1.40))
     };
     planted(place, kind, size * (1.0 + 0.5 * old), random)
+}
+
+fn hides(plant: &Plant, (eye, target, fov): (Vec3, Vec3, f32)) -> bool {
+    static SPANS: LazyLock<Vec<f32>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/trees.json")).expect("data/trees.json"));
+    let tall = SPANS[plant.kind as usize] * plant.size;
+    let crown = Vec3::from(plant.pos) + Vec3::Y * tall * 0.62 - eye;
+    let ahead = (target - eye).normalize_or_zero();
+    let depth = crown.dot(ahead);
+    if depth <= 0.0 || crown.length() > eye.distance(target) * 0.88 {
+        return false;
+    }
+    let half = (fov * 0.5).tan();
+    let right = ahead.cross(Vec3::Y).normalize_or_zero();
+    let (x, y) = (crown.dot(right) / (depth * half * 16.0 / 9.0), crown.dot(right.cross(ahead)) / (depth * half));
+    let wide = tall * 0.30 / (crown.length() * half);
+    wide > 0.40 && x.abs() < 0.55 + wide * 0.45 && y.abs() < 0.65 + wide * 0.65
 }
 
 fn trees(track: &Track, relief: &Relief) -> Vec<PlantPatch> {
@@ -555,16 +607,21 @@ fn trees(track: &Track, relief: &Relief) -> Vec<PlantPatch> {
         plants.push(planted([p.x, height - 0.08, p.z], kind, size, &mut random));
         bushes += 1;
     }
+    if let Some(grove) = Grove::at(&track.id) {
+        plants.iter_mut().for_each(|plant| grove.grow(plant, &mut random));
+    }
     for plant in &mut plants {
         if let Some(height) = relief.lowest(plant.pos[0], plant.pos[2], 0.25) {
             plant.pos[1] = plant.pos[1].min(height - 0.08);
         }
     }
+    let views = opening::views(track);
+    plants.retain(|plant| plant.kind >= BUSHES || !views.iter().any(|view| hides(plant, *view)));
     patches(plants, 160.0, 14.0)
 }
 
 pub fn planted(pos: [f32; 3], kind: f32, size: f32, random: &mut Random) -> Plant {
-    Plant { pos, size, kind, turn: random.next() * std::f32::consts::TAU, tint: random.next(), spare: 0.0 }
+    Plant { pos, size, kind, turn: random.next() * std::f32::consts::TAU, tint: random.next(), dye: 0.0 }
 }
 
 fn grass(track: &Track) -> Vec<PlantPatch> {
@@ -605,7 +662,7 @@ fn grass(track: &Track) -> Vec<PlantPatch> {
             kind: random.next(),
             turn: random.next() * std::f32::consts::TAU,
             tint: random.next(),
-            spare: 0.0,
+            dye: 0.0,
         });
     }
     patches(plants, 24.0, 0.3)

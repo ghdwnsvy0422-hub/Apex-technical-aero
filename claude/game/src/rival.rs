@@ -85,6 +85,13 @@ const TIGHT: f32 = 42.0;
 const CLUMSY: (f32, f32) = (0.030, 0.003);
 const SLIP_SECONDS: f32 = 2.4;
 const COMMIT: f32 = 1.2;
+const FILES: f32 = 1.6;
+const FILED: f32 = 1.5;
+const SETTLED: f32 = 1.0;
+const STAYING: f32 = 8.0;
+const BUNCH: (usize, f32) = (4, 30.0);
+const BUNCHING: f32 = 42.0;
+const HAIRPIN: f32 = 24.0;
 pub const LAPPED: f32 = 0.6;
 const BEND_REACH: usize = 6;
 
@@ -332,6 +339,11 @@ fn done(near: &[Near], me: usize) -> f32 {
     near.get(me).map_or(f32::MIN, |own| own.distance)
 }
 
+fn file(track: &Track, s: f32, side: f32) -> f32 {
+    let most = (track.half_width - ROOM - FILES).max(0.0);
+    track.at(s).line.clamp(-most, most) + side * FILES
+}
+
 fn bends(track: &Track) -> Vec<f32> {
     let n = track.samples.len();
     let line = |i: usize| track.samples[i % n].line_pos;
@@ -388,11 +400,14 @@ pub struct Rival {
     slipped: f32,
     waited: f32,
     turning: bool,
+    file: Option<f32>,
+    filed: f32,
+    moved: f32,
 }
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false }
+        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, file: None, filed: 0.0, moved: 0.0 }
     }
 
     pub fn aim_for(&mut self, difficulty: f32) {
@@ -408,15 +423,16 @@ impl Rival {
         self.settle(located.s);
         if !self.settled {
             self.settled = true;
-            self.shift = located.d - track.at(located.s).line;
+            self.shift = located.d - self.base(track, located.s);
         }
         let speed = car.velocity.length();
+        self.line_up(track, near, me, &located, speed);
         let pressed = near.iter().any(|other| (1.0..speed * PRESSING).contains(&(done(near, me) - other.distance)));
         self.slip(track, &located, speed, pressed);
         let limit = self.look(track, near, me, &located, speed, car.pace() * self.form);
         let drift = (0.4 + speed * 0.10).min(DRIFT) * TICK;
         self.shift += (self.aim - self.shift).clamp(-drift, drift);
-        let missed = located.d - track.at(located.s).line - self.shift;
+        let missed = located.d - self.base(track, located.s) - self.shift;
         let nearer = missed - missed.clamp(-CHASING, CHASING);
         let making_room = near.iter().enumerate().any(|(k, other)| k != me && (other.distance - done(near, me)).abs() < LENGTH + 2.5 && (0.0..SQUEEZING).contains(&((other.d - located.d) * nearer.signum())));
         if !making_room {
@@ -429,7 +445,7 @@ impl Rival {
         let mine = done(near, me);
         let crowd = near.iter().enumerate().filter(|(k, other)| *k != me && (other.distance - mine).abs() < PACKED).count();
         let care = care * (1.0 - CROWDED * crowd.saturating_sub(1).min(4) as f32);
-        let error = located.d - track.at(located.s).line - self.shift;
+        let error = located.d - self.base(track, located.s) - self.shift;
         let bend = [0.25, 0.6, 1.0].map(|ahead| track.at(located.s + speed * ahead).curvature.abs()).into_iter().fold(0.0, f32::max);
         let care = care * (1.0 - MISSING * (error.abs() - MISSED).clamp(0.0, 4.0) * smoothstep(BENDING.0, BENDING.1, bend));
         let limit = limit.min(self.remember(&located, track, speed));
@@ -448,11 +464,11 @@ impl Rival {
             steer_towards(car, track, &located, 0.0, |s| located.d + (track.at(s).line - located.d) * back)
         } else {
             self.waited = 0.0;
-            let pull = track.at(located.s).line + self.shift - located.d;
+            let pull = self.base(track, located.s) + self.shift - located.d;
             let straight = [0.0, 0.3].iter().all(|ahead| track.at(located.s + speed * ahead).curvature.abs() < TURNING);
             let beside = straight && near.iter().enumerate().any(|(k, other)| k != me && (other.distance - mine).abs() < LENGTH + 1.5 && (other.d - located.d).abs() < SQUEEZING && (other.d - located.d) * pull > 0.0);
             let room = |s: f32| (track.half_width - ROOM).max(track.at(s).line.abs());
-            steer_towards(car, track, &located, 0.0, |s| if beside && s == located.s { located.d } else { (track.at(s).line + self.shift).clamp(-room(s), room(s)) })
+            steer_towards(car, track, &located, 0.0, |s| if beside && s == located.s { located.d } else { (self.base(track, s) + self.shift).clamp(-room(s), room(s)) })
         };
         let slip = (car.wheels[0].slip_angle + car.wheels[1].slip_angle).abs() * 0.5;
         if speed - target > 0.4 {
@@ -462,7 +478,7 @@ impl Rival {
             let demand = (soon.max(target) - speed) * 0.5 + (soon - target).max(0.0) * 2.0;
             controls.throttle *= demand.clamp(0.0, (0.30 + speed / 16.0).min(1.0));
             controls.throttle *= 1.0 - PLOUGHING * smoothstep(SLIPPING.0, SLIPPING.1, slip) * smoothstep(FLOWING.0, FLOWING.1, speed);
-            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < STRAIGHT && speed > BOOSTING && slip < SLIPPING.0 && controls.throttle > 0.95 && (located.s > track.length * SPARE && !pressed || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
+            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < STRAIGHT && speed > BOOSTING && slip < SLIPPING.0 && controls.throttle > 0.95 && (located.s > track.length * (1.0 - (1.0 - SPARE) * car.tune.surge.max(1.0).sqrt()) && !pressed || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
         }
         controls
     }
@@ -555,7 +571,7 @@ impl Rival {
     fn look(&mut self, track: &Track, near: &[Near], me: usize, place: &Located, speed: f32, tyres: f32) -> f32 {
         let (s, d) = (place.s, place.d);
         self.wait = (self.wait - TICK).max(0.0);
-        let line = track.at(s + speed * 0.5).line;
+        let line = self.base(track, s + speed * 0.5);
         let room = track.half_width - ROOM;
         let gap = |other: &Near| {
             let gap = (other.s - s + track.length * 1.5).rem_euclid(track.length) - track.length * 0.5;
@@ -572,7 +588,7 @@ impl Rival {
             let closing = speed - other.speed;
             let free = self.pace.with(s + speed * 0.3, tyres) * self.nerve;
             let quicker = free > other.speed + 1.5 || other.speed < 8.0;
-            if self.raid.is_none() && self.wait <= 0.0 && other.speed > CREEPING {
+            if self.raid.is_none() && self.wait <= 0.0 && other.speed > CREEPING && self.file.is_none() {
                 if let Some((zone, apex, inside)) = self.braking(track, s) {
                     let seconds = zone / speed.max(1.0);
                     let left = g - LENGTH - closing.max(0.0) * seconds;
@@ -648,6 +664,40 @@ impl Rival {
             })
             .fold(brush, f32::min)
             .max(0.0)
+    }
+
+    fn base(&self, track: &Track, s: f32) -> f32 {
+        self.file.map_or_else(|| track.at(s).line, |side| file(track, s, side))
+    }
+
+    fn line_up(&mut self, track: &Track, near: &[Near], me: usize, place: &Located, speed: f32) {
+        self.filed = (self.filed - TICK).max(0.0);
+        self.moved = (self.moved - TICK).max(0.0);
+        let done = done(near, me);
+        let others = || near.iter().enumerate().filter(move |(k, o)| *k != me && !o.pitting && (o.distance - done).abs() < BUNCH.1).map(move |(_, o)| (o.distance - done, o));
+        let tight = || (0..=6).any(|k| self.pace.at(place.s + k as f32 * 20.0) < HAIRPIN);
+        if speed < BUNCHING && others().count() >= BUNCH.0 && tight() {
+            self.filed = FILED;
+        }
+        let before = self.base(track, place.s);
+        if self.filed <= 0.0 {
+            self.file = None;
+        } else if self.moved <= 0.0 {
+            let worth = |side: f32| {
+                let own = |gap: f32, other: &Near| (other.d - file(track, place.s + gap, side)).abs() < FILES;
+                let ahead = others().filter(|(gap, other)| *gap > 0.0 && own(*gap, other)).map(|(gap, _)| gap).fold(BUNCH.1, f32::min);
+                let taken = others().any(|(gap, other)| gap.abs() < LENGTH + 1.0 && own(gap, other));
+                let kept = if self.file == Some(side) { STAYING } else { 0.0 };
+                ahead + kept - if taken { BUNCH.1 } else { 0.0 } - 3.0 * (place.d - file(track, place.s, side)).abs()
+            };
+            let side = if worth(-1.0) > worth(1.0) { -1.0 } else { 1.0 };
+            if self.file != Some(side) {
+                (self.file, self.moved) = (Some(side), SETTLED);
+            }
+        }
+        let jump = before - self.base(track, place.s);
+        self.shift += jump;
+        self.aim += jump;
     }
 
     fn braking(&self, track: &Track, s: f32) -> Option<(f32, f32, f32)> {

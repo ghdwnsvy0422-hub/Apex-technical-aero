@@ -569,7 +569,7 @@ impl Car {
         let speed = self.velocity.length();
         let share = smoothstep(0.0, RESERVE, self.charge);
         let usual = motor_torque(self.rpm, speed, false) * throttle * share;
-        let extra = if self.controls.boost && self.boost > 0.0 { (motor_torque(self.rpm, speed, true) - motor_torque(self.rpm, speed, false)) * throttle * self.tune.surge } else { 0.0 };
+        let extra = if self.controls.boost && self.boost > 0.0 { (motor_torque(self.rpm, speed, true) - motor_torque(self.rpm, speed, false)) * throttle } else { 0.0 };
         self.boost = (self.boost - extra * self.rpm * TO_RADIANS / BOOST * TICK).max(0.0);
         let motor = usual + extra;
         let spent = usual * self.rpm * TO_RADIANS;

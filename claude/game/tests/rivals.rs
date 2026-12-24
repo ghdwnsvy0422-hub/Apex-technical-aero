@@ -345,3 +345,31 @@ fn a_rival_far_from_its_line_comes_back_without_swinging_across_the_road() {
         assert!(hardest < 16.0, "from {aside} m aside at {s} m it crosses the road at {hardest:.1} m/s");
     }
 }
+
+#[test]
+fn the_field_keeps_rolling_through_the_first_corners() {
+    let jobs = ["monza", "bahrain", "spielberg"].into_iter().flat_map(|id| (1..=3).map(move |seed| (id, seed)));
+    let slow = together(jobs.map(|(id, seed)| {
+        Box::new(move || {
+            let track = Track::named(id).unwrap();
+            let ladder = Ladder::new(&track);
+            let mut race = apex::race::Race::new(&track, 16, None, 60.0, 3, seed);
+            while race.phase() == apex::race::Phase::Grid {
+                race.step(&track, Controls::default());
+            }
+            let mut crawled = [0.0; 16];
+            for tick in 0..240 * 45 {
+                race.step(&track, Controls::default());
+                for (k, racer) in race.racers.iter().enumerate().filter(|_| tick > 240 * 6) {
+                    if racer.car.velocity.length() < ladder.speed(racer.s, 0.8) * 0.45 {
+                        crawled[k] += apex::sim::TICK;
+                    }
+                }
+            }
+            crawled.sort_by(f32::total_cmp);
+            crawled[8]
+        }) as Box<dyn Fn() -> f32 + Send + Sync>
+    }).collect());
+    println!("{slow:.1?}");
+    assert!(slow.iter().sum::<f32>() / slow.len() as f32 <= 1.2, "{slow:?}");
+}

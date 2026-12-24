@@ -75,3 +75,35 @@ fn no_tall_wood_grows_in_the_desert() {
     let tall = world.trees.iter().flat_map(|patch| &patch.plants).filter(|plant| plant.kind < 4.0).count();
     assert_eq!(tall, 0);
 }
+
+#[test]
+fn every_open_circuit_grows_its_own_trees() {
+    let mut seen = std::collections::BTreeMap::new();
+    std::thread::scope(|scope| {
+        let made: Vec<_> = ["monza", "silverstone", "melbourne", "austin", "interlagos", "budapest"].map(|id| (id, scope.spawn(move || {
+            let track = Track::named(id).unwrap();
+            let world = World::build(&track);
+            let plants: Vec<_> = world.trees.iter().flat_map(|patch| &patch.plants).filter(|plant| plant.kind < 5.5).map(|plant| (plant.kind as usize, plant.size, plant.dye)).collect();
+            (plants, fronds(&world))
+        }))).into();
+        for (id, job) in made {
+            seen.insert(id, job.join().unwrap());
+        }
+    });
+    let mut looks = Vec::new();
+    for (id, (plants, fronds)) in &seen {
+        let broad: Vec<_> = plants.iter().filter(|(kind, ..)| *kind > 2).collect();
+        let share = |kind: usize| broad.iter().filter(|plant| plant.0 == kind).count() as f32 / broad.len() as f32;
+        let colours: std::collections::BTreeSet<u32> = broad.iter().map(|plant| plant.2 as u32).collect();
+        println!("{id} {} trees, kinds {:.2} {:.2} {:.2}, colours {colours:?}, fronds {fronds}", plants.len(), share(3), share(4), share(5));
+        assert!(colours.len() >= 2 && !colours.contains(&0), "{id}");
+        looks.extend(colours);
+    }
+    let all = looks.len();
+    looks.sort();
+    looks.dedup();
+    assert_eq!(looks.len(), all, "two circuits share a leaf colour");
+    let kind = |id: &str, kind: usize| seen[id].0.iter().filter(|plant| plant.0 == kind).count();
+    assert!(kind("melbourne", 4) > kind("melbourne", 3) && kind("monza", 3) > kind("monza", 5) * 3);
+    assert!(seen["melbourne"].1 > 100 && seen["interlagos"].1 > 100 && seen["monza"].1 == 0);
+}
