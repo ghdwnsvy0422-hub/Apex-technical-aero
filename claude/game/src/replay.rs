@@ -175,11 +175,17 @@ pub struct Replay {
     clock: f32,
     post: Option<(usize, usize, Vec3)>,
     podium: Option<([usize; 3], [CarView; 3])>,
+    honour: bool,
 }
 
 impl Replay {
     pub fn of(game: &Game) -> Replay {
         Replay { podium: game.race.as_ref().and_then(|race| Replay::winners(game, race)), ..Default::default() }
+    }
+
+    pub fn ceremony(game: &Game) -> Option<Replay> {
+        let podium = game.race.as_ref().and_then(|race| Replay::winners(game, race).filter(|(first, _)| race.player.is_some_and(|player| first.contains(&player))))?;
+        Some(Replay { at: game.tape.clips.len(), podium: Some(podium), honour: true, ..Default::default() })
     }
 
     fn winners(game: &Game, race: &Race) -> Option<([usize; 3], [CarView; 3])> {
@@ -197,7 +203,11 @@ impl Replay {
     }
 
     pub fn is_first(&self) -> bool {
-        self.at == 0
+        self.at == 0 || self.honour
+    }
+
+    pub fn is_ceremony(&self) -> bool {
+        self.honour
     }
 
     pub fn since(&self) -> f32 {

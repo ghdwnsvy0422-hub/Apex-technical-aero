@@ -208,6 +208,7 @@ pub struct Board {
     pub lap: u32,
     pub laps: u32,
     pub lights: f32,
+    pub grid: bool,
     pub over: bool,
     pub done: bool,
     pub free: bool,
@@ -648,7 +649,7 @@ impl Hud {
             if entry.penalty > 0.0 {
                 self.text(&format!("+{:.0}S", entry.penalty), x + 194.0 * u, base, 0, 17.0 * u, 1.0, if entry.player { soft } else { AMBER });
             }
-            let gap = if board.qualifying { entry.time.map_or("-".to_string(), |time| if k == 0 { clock(time) } else { format!("+{:.3}", entry.gap) }) } else if entry.out { "OUT".to_string() } else if entry.pitting { "PIT".to_string() } else if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else if entry.lapped > 0 { format!("+{} LAP", entry.lapped) } else { format!("+{:.1}", entry.gap) };
+            let gap = if board.qualifying { entry.time.map_or("-".to_string(), |time| if k == 0 { clock(time) } else { format!("+{:.3}", entry.gap) }) } else if board.grid { String::new() } else if entry.out { "OUT".to_string() } else if entry.pitting { "PIT".to_string() } else if k == 0 { (if entry.finished { "WINNER" } else { "LEADER" }).to_string() } else if entry.lapped > 0 { format!("+{} LAP", entry.lapped) } else { format!("+{:.1}", entry.gap) };
             self.text(&gap, x + 286.0 * u, base, 0, 20.0 * u, 1.0, if entry.player { main } else if entry.finished { GREEN } else { soft });
         }
     }

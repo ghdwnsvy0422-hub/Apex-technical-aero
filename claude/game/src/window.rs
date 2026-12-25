@@ -1362,9 +1362,12 @@ impl App {
     }
 
     fn show_result(&mut self) {
-        self.ended = None;
-        self.menu.open(Page::Result);
-        self.show_cursor();
+        let ended = self.ended.take().is_some();
+        self.replay = Replay::ceremony(&self.game).filter(|_| ended && !self.menu.is_open());
+        if self.replay.is_none() {
+            self.menu.open(Page::Result);
+            self.show_cursor();
+        }
     }
 
     fn go_on(&mut self) {
@@ -1423,9 +1426,11 @@ impl App {
     }
 
     fn end_replay(&mut self) {
-        self.replay = None;
+        let asked = self.replay.take().is_some_and(|replay| !replay.is_ceremony());
         self.menu.open(Page::Result);
-        self.menu.point(Item::Replay);
+        if asked {
+            self.menu.point(Item::Replay);
+        }
         self.show_cursor();
     }
 

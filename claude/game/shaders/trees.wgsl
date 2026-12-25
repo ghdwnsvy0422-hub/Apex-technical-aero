@@ -16,6 +16,7 @@ struct NearTreeOut {
   @location(3) extra: vec2f,
   @location(4) @interpolate(flat) look: vec4f,
   @location(5) @interpolate(flat) fade: f32,
+  @location(8) @interpolate(flat) root: f32,
   @location(6) now: vec4f,
   @location(7) before: vec4f,
 }
@@ -44,6 +45,7 @@ fn swayed(p: vec3f, flex: f32, root: vec3f, time: f32) -> vec3f {
   out.uv = in.uv;
   out.extra = in.extra;
   out.look = in.look;
+  out.root = in.root.y;
   out.fade = min(2.0 - 2.0 * tree_fade(in.root), 1.0);
   out.clip = frame.view_proj * vec4f(out.world, 1.0);
   out.now = out.clip;
@@ -75,6 +77,15 @@ fn leaf_surface(colour: vec3f, normal: vec3f, open: f32) -> Surface {
   return s;
 }
 
+fn bark_tone(raw: vec3f, look: vec4f, up: f32, world: vec3f, level: f32) -> vec3f {
+  let light = dot(raw, vec3f(0.30, 0.55, 0.15));
+  let pine = mix(vec3f(0.80, 0.74, 0.70), vec3f(1.20, 0.82, 0.58), smoothstep(3.0, 9.0, up));
+  let grey = mix(vec3f(0.92, 0.90, 0.84), vec3f(1.02, 0.86, 0.70), fract(look.z * 7.3));
+  let tone = light * select(grey, pine, look.x < 2.5) * mix(0.55, 0.95, look.z);
+  let moss = smoothstep(0.42, 0.70, noise(world.xz * 1.7 + world.y * 1.1)) * (1.0 - smoothstep(0.4, 3.2, up)) + max(level, 0.0) * 0.4;
+  return mix(tone, light * vec3f(0.52, 0.70, 0.26), clamp(moss, 0.0, 1.0) * 0.6);
+}
+
 @fragment fn near_tree_fragment(in: NearTreeOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let sun_side = in.world + frame.sun_direction.xyz * 2.4;
   if (in.extra.y <= 0.0) {
@@ -85,7 +96,7 @@ fn leaf_surface(colour: vec3f, normal: vec3f, open: f32) -> Surface {
     let bark = textureSample(surface_colour, tiled, uv * 0.9, 16);
     let bumps = unpack_normal(textureSample(surface_normal, tiled, uv * 0.9, 16).xy);
     var s = plain_surface(perturb(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), side), bumps, 1.2));
-    s.albedo = bark.rgb * mix(0.55, 0.95, in.look.z);
+    s.albedo = bark_tone(bark.rgb, in.look, in.world.y - in.root, in.world, n.y);
     s.roughness = 0.9;
     s.occlusion = in.extra.x;
     s.coat_normal = n;

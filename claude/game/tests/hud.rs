@@ -345,3 +345,19 @@ fn the_qualifying_card_and_the_handover_fit_every_screen() {
         }
     }
 }
+
+#[test]
+fn the_tower_shows_no_gaps_until_the_race_is_on() {
+    let size = Vec2::new(1920.0, 1080.0);
+    let mut game = Game::on(Track::named("monza").unwrap(), None);
+    game.begin(6, 60.0, 3, 3, false);
+    let mut hud = hud();
+    draw(&mut hud, size, &game, game.board().as_ref(), 0.0, None);
+    let gaps = |hud: &Hud| hud.written.iter().filter(|(_, text)| text.starts_with('+') || text == "LEADER").count();
+    assert_eq!(gaps(&hud), 0);
+    for _ in 0..60 * 30 {
+        game.advance(Default::default(), 1.0 / 60.0);
+    }
+    draw(&mut hud, size, &game, game.board().as_ref(), 0.0, None);
+    assert!(gaps(&hud) > 3);
+}

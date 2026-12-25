@@ -141,3 +141,24 @@ fn the_podium_fits_between_the_walls_of_every_circuit() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[test]
+fn a_player_on_the_podium_is_honoured_at_once_and_others_are_not() {
+    let mut met = [false; 2];
+    for cars in [3, 12] {
+        let game = raced(cars, 1);
+        let race = game.race.as_ref().unwrap();
+        let place = race.order().iter().position(|k| Some(*k) == race.player).unwrap();
+        let ceremony = Replay::ceremony(&game);
+        assert_eq!(ceremony.is_some(), place < 3, "{place}");
+        met[(place < 3) as usize] = true;
+        let Some(mut ceremony) = ceremony else { continue };
+        assert!(ceremony.is_on_podium(&game.tape) && ceremony.is_first());
+        assert!(ceremony.still(&game.tape, &game.track).is_some());
+        for _ in 0..(podium::SECONDS * 60.0) as usize + 2 {
+            ceremony.advance(&game.tape, 1.0 / 60.0);
+        }
+        assert!(ceremony.is_over(&game.tape));
+    }
+    assert_eq!(met, [true; 2]);
+}
