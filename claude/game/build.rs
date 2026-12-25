@@ -1,7 +1,7 @@
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
-const SHIPPED: (u64, u64) = (0x49506cfce774fa67, 0x5c454de250881cac);
+const SHIPPED: (u64, u64) = (0x0fad3021472850fe, 0x5c454de250881cac);
 
 fn key(variable: &str, names: &[PathBuf], known: Option<(u64, u64)>) {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();

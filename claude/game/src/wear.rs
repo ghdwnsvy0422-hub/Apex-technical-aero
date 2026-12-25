@@ -166,16 +166,23 @@ fn helmet(plain: bool) -> Shape {
     let (across, up) = if plain { (6, 1) } else { (20, 5) };
     let rows: Vec<Vec<Vec3>> = (0..=up)
         .map(|j| {
-            let y = -0.044 + 0.088 * j as f32 / up as f32;
+            let high = j as f32 / up as f32 * 2.0 - 1.0;
+            let (y, round) = (0.044 * high, 0.0075 * (1.0 - high * high));
             (0..=across)
                 .map(|i| {
                     let (s, c) = ((i as f32 / across as f32 * 2.0 - 1.0) * 1.45).sin_cos();
-                    v(-0.006 - c * 0.1505, y, s * 0.1325)
+                    v(-0.006 - c * (0.1505 + round), y, s * (0.1325 + round))
                 })
                 .collect()
         })
         .collect();
     made.sheet(&rows, VISOR, |p| p.with_y(0.0));
+    if !plain {
+        for side in [-1.0, 1.0] {
+            let hinge = |out: f32, r: f32| Ring { centre: v(-0.012, -0.002, side * out), u: v(r, 0.0, 0.0), v: v(0.0, r, 0.0) };
+            made.loft(&[hinge(0.124, 0.024), hinge(0.139, 0.022), hinge(0.142, 0.017), hinge(0.142, 0.0)], 14, PLASTIC);
+        }
+    }
     made.shape
 }
 

@@ -225,6 +225,18 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
             dye = mix(dye, dark, collar);
             dye = mix(dye * (1.0 - opening * 0.55), vec3f(0.55), button * (1.0 - collar) * 0.4);
           }
+          if (suit) {
+            let below = 1.0 - smoothstep(-0.846 - fine, -0.846 + fine, rest.y + side * 0.10);
+            let flank = smoothstep(-fine, fine, side - 0.118 - smoothstep(-0.70, -0.32, rest.y) * 0.045) * trunk;
+            let sleeve = smoothstep(0.42 - fine, 0.42 + fine, side) * arm;
+            let trouser = below * (1.0 - arm);
+            let mark = band(side, 0.146, 0.158, fine) * trouser;
+            let knee = band(rest.y, -1.130, -1.020, fine) * trouser * step(in.rest.w, 0.0);
+            dye = mix(dye, dark, max(max(trouser, flank * 0.92), sleeve));
+            dye = mix(dye, cloth.colour, mark);
+            dye = mix(dye, vec3f(0.040, 0.041, 0.046), knee);
+            dye = mix(dye, vec3f(0.013, 0.014, 0.017), band(rest.y + side * 0.10, -0.846, -0.812, fine) * trunk);
+          }
           dye *= mix(0.62, 1.10, creases(vec3f(rest.z, rest.y * 0.5, rest.y * 0.8 + in.look.x) * 0.75));
         }
         if (cloth.team < 0.0 && in.rest.w < 0.0) {
@@ -293,7 +305,16 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
       }
     }
     case 2: { s.albedo = vec3f(0.016, 0.017, 0.019); s.roughness = 0.38; }
-    case 3: { s.albedo = vec3f(0.085, 0.100, 0.135); s.metallic = 0.75; s.roughness = 0.07; s.coat = 1.0; }
+    case 3: {
+      let sight = reflect(heading(in.world - frame.eye.xyz, vec3f(0.0, 0.0, -1.0)), base);
+      let film = mix(vec3f(0.30, 0.36, 0.55), vec3f(0.62, 0.42, 0.24), smoothstep(-0.5, 0.7, sight.y + sight.x * 0.35));
+      let horizon = smoothstep(-0.06, 0.05, sight.y);
+      let seal = smoothstep(0.0375, 0.0400, abs(rest.y));
+      s.albedo = mix(film * mix(0.42, 1.0, horizon * smoothstep(-0.05, 0.6, sight.y)), vec3f(0.012), seal);
+      s.metallic = 1.0 - seal;
+      s.roughness = mix(0.10, 0.5, seal);
+      s.coat = 1.0 - seal;
+    }
     case 4: { s.albedo = mix(vec3f(0.60, 0.60, 0.58), cloth.colour, band(rest.y, -0.02, 0.03, 0.002)); s.roughness = 0.6; }
     case 5: {
       let side = select(cloth.team, floor(in.look.x * 10.99), cloth.team < 0.0);

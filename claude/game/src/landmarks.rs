@@ -137,16 +137,16 @@ fn lattice(frame: Frame, mark: &Landmark) -> Mesh {
             for k in 0..4 {
                 let (a, b) = (corner(k, outer0, leg0, low), corner(k + 1, outer0, leg0, low));
                 let (c, d) = (corner(k, outer1, leg1, high), corner(k + 1, outer1, leg1, high));
-                mesh.rod(a, c, 0.42, 5, m::GALVANISED);
-                mesh.rod(a, d, 0.17, 4, m::GALVANISED);
-                mesh.rod(b, c, 0.17, 4, m::GALVANISED);
-                mesh.rod(c, d, 0.20, 4, m::GALVANISED);
+                mesh.rod(a, c, 0.42, 5, m::GILDED);
+                mesh.rod(a, d, 0.17, 4, m::GILDED);
+                mesh.rod(b, c, 0.17, 4, m::GILDED);
+                mesh.rod(c, d, 0.20, 4, m::GILDED);
             }
         }
     }
     for (h, wide, tall) in [(57.0, 38.0, 5.0), (115.0, 22.0, 4.0), (276.0, 8.5, 4.0)] {
-        mesh.block(frame, Vec3::new(-wide, h, -wide) * whole, Vec3::new(wide, h + tall, wide) * whole, m::CLADDING);
-        mesh.block(frame, Vec3::new(-wide - 1.5, h + tall, -wide - 1.5) * whole, Vec3::new(wide + 1.5, h + tall + 0.8, wide + 1.5) * whole, m::GALVANISED);
+        mesh.block(frame, Vec3::new(-wide, h, -wide) * whole, Vec3::new(wide, h + tall, wide) * whole, m::GILDED);
+        mesh.block(frame, Vec3::new(-wide - 1.5, h + tall, -wide - 1.5) * whole, Vec3::new(wide + 1.5, h + tall + 0.8, wide + 1.5) * whole, m::GILDED);
     }
     for side in 0..4 {
         let arch = |t: f32, r: f32| {
@@ -158,12 +158,12 @@ fn lattice(frame: Frame, mark: &Landmark) -> Mesh {
         };
         for k in 0..18 {
             let (a, b) = (k as f32 / 18.0, (k + 1) as f32 / 18.0);
-            mesh.rod(arch(a, 37.0), arch(b, 37.0), 0.36, 5, m::GALVANISED);
-            mesh.rod(arch(a, 41.0), arch(b, 41.0), 0.30, 5, m::GALVANISED);
-            mesh.rod(arch(a, 37.0), arch(b, 41.0), 0.13, 4, m::GALVANISED);
+            mesh.rod(arch(a, 37.0), arch(b, 37.0), 0.36, 5, m::GILDED);
+            mesh.rod(arch(a, 41.0), arch(b, 41.0), 0.30, 5, m::GILDED);
+            mesh.rod(arch(a, 37.0), arch(b, 41.0), 0.13, 4, m::GILDED);
         }
     }
-    mesh.rod(point(0.0, 298.0, 0.0), point(0.0, 330.0, 0.0), 0.5, 8, m::GALVANISED);
+    mesh.rod(point(0.0, 298.0, 0.0), point(0.0, 330.0, 0.0), 0.5, 8, m::GILDED);
     mesh
 }
 

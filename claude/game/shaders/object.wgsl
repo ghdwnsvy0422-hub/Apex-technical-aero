@@ -2173,6 +2173,12 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     }
     case 69u: { alpha = emblem(&s, in.uv, in.world); }
     case 70u: { neon_sign(&s, in.uv, n); }
+    case 71u: {
+      s.albedo = vec3f(0.130, 0.088, 0.054);
+      s.roughness = 0.55;
+      let bulb = step(0.93, hash21(floor(in.world.xz * 0.8) + floor(in.world.y * 0.8) * 7.31));
+      s.emission = after_dark() * vec3f(1.0, 0.56, 0.19) * (0.42 + 0.30 * clamp(-n.y, 0.0, 1.0) + bulb * 2.4);
+    }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }
   }
   s.coat_normal = lacquer;
