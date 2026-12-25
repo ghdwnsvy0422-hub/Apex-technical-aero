@@ -21,10 +21,12 @@ fn qualifying_leads_to_the_grid_and_the_race() {
     game.tyre = 2;
     game.begin(4, 80.0, 3, 5, true);
     let board = game.board().unwrap();
-    assert!(board.qualifying && board.waiting.is_none());
+    assert!(board.qualifying && board.waiting.is_some() && board.briefing.is_some());
     assert_eq!(game.race.as_ref().unwrap().kind, Kind::Qualifying);
     assert_eq!(game.car.tyres.compound, Compound::Soft);
-    assert!(game.car.velocity.length() > 20.0);
+    game.proceed();
+    run(&mut game, 0.1);
+    assert!(game.car.velocity.length() > 20.0 && game.board().unwrap().waiting.is_none());
     while game.race.as_ref().unwrap().phase() != Phase::Over {
         run(&mut game, 1.0);
         assert!(game.time < 200.0);
@@ -66,6 +68,7 @@ fn sectors_are_compared_with_the_others() {
     let mut game = Game::on(Track::aurora(), None);
     game.autopilot = true;
     game.begin(4, 40.0, 3, 5, true);
+    game.proceed();
     let mut seen = Vec::new();
     for _ in 0..(70 * 60) {
         game.advance(Controls::default(), 1.0 / 60.0);

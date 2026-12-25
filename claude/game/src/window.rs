@@ -110,6 +110,7 @@ impl Launch {
         game.field = chosen.field as f32;
         game.pillar = PILLARS[chosen.pillar];
         game.free = mode == Mode::Race;
+        game.strict = mode == Mode::Ranked;
         game.formed = mode == Mode::Season;
         game.cast = if game.formed { self.cast.clone() } else { Vec::new() };
         (game.pit_key, game.reset_key, game.brake_key) = (chosen.keys.name(Action::Pit), chosen.keys.name(Action::Reset), chosen.keys.name(Action::Brake));

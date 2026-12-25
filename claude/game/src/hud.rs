@@ -67,6 +67,8 @@ const LEAN: f32 = 0.21;
 const FEATHER: f32 = 1.0;
 const ROW_RATE: f32 = 9.0;
 const NOTE_SECONDS: f32 = 0.28;
+const COUNTED: f32 = 3.0;
+const SHADE: [f32; 4] = [0.0, 0.0, 0.0, 0.45];
 const DARK_SECONDS: f32 = 1.4;
 const LAMP_REACH: f32 = 2.2;
 const LAMPS: [&str; 5] = ["lamp 1", "lamp 2", "lamp 3", "lamp 4", "lamp 5"];
@@ -180,6 +182,14 @@ pub struct PitCall {
     pub limited: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Briefing {
+    pub first: f32,
+    pub middle: f32,
+    pub own: Option<f32>,
+    pub optional: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Board {
     pub rows: Vec<Row>,
@@ -187,6 +197,9 @@ pub struct Board {
     pub verdict: Option<Verdict>,
     pub qualifying: bool,
     pub waiting: Option<f32>,
+    pub briefing: Option<Briefing>,
+    pub handover: Option<f32>,
+    pub driven: bool,
     pub sector: Option<Sector>,
     pub lap: u32,
     pub laps: u32,
@@ -405,7 +418,10 @@ impl Hud {
         }
         self.map(status);
         if let Some(board) = status.board {
-            self.standings(board, status.inside);
+            match &board.briefing {
+                Some(briefing) => self.briefing(board, briefing),
+                None => self.standings(board, status.inside),
+            }
             self.start(board);
             let below = self.session(board);
             let below = self.pit_call(&board.pit, below);
@@ -705,10 +721,61 @@ impl Hud {
         top + tall + 10.0 * u
     }
 
+    fn briefing(&mut self, board: &Board, briefing: &Briefing) {
+        let u = self.unit;
+        let (w, h) = (980.0 * u, 420.0 * u);
+        let (x, y) = ((self.size.x - w) * 0.5, self.size.y * 0.5 - h * 0.5);
+        let own = self.own();
+        self.seen = self.arrive("briefing");
+        self.rect(0.0, 0.0, self.size.x, self.size.y, SHADE);
+        self.rect(x, y, w, h, PANEL);
+        self.rect(x, y, 10.0 * u, h, own);
+        let left = x + 56.0 * u;
+        self.text("예선", left, y + 88.0 * u, 2, 74.0 * u, 0.0, WHITE);
+        self.text("출발선부터 한 바퀴를 재서, 빠른 순서대로 결승 자리를 정합니다.", left, y + 138.0 * u, 0, 27.0 * u, 0.0, WHITE);
+        let who = if board.driven { "자동 운전이 켜져 있어 차가 끝까지 스스로 달립니다." } else { "출발선까지는 차가 스스로 달리고, 3초를 센 뒤 운전을 넘겨줍니다." };
+        self.text(who, left, y + 176.0 * u, 0, 27.0 * u, 0.0, WHITE);
+        let figures = [("예상 1위", Some(briefing.first)), ("예상 중간", Some(briefing.middle)), ("내 최고 기록", briefing.own)];
+        for (k, (name, time)) in figures.into_iter().enumerate() {
+            let at = left + k as f32 * 292.0 * u;
+            self.text(name, at, y + 236.0 * u, 0, 23.0 * u, 0.0, MUTED);
+            let told = time.filter(|time| *time > 0.0).map_or("--".into(), clock);
+            self.text(&told, at, y + 288.0 * u, 1, 46.0 * u, 0.0, if k == 0 { PURPLE } else { WHITE });
+        }
+        self.rect(left, y + 322.0 * u, w - 112.0 * u, 2.0 * u, EDGE);
+        let skip = if briefing.optional { format!("     {} 예선 건너뛰기", board.pit_key) } else { String::new() };
+        self.text(&format!("Enter 시작{skip}"), left, y + 374.0 * u, 1, 32.0 * u, 0.0, WHITE);
+        let wait = board.waiting.unwrap_or(0.0).ceil();
+        self.text(&format!("{wait:.0}초 뒤 자동으로 시작"), x + w - 56.0 * u, y + 374.0 * u, 0, 23.0 * u, 1.0, MUTED);
+        self.seen = 1.0;
+    }
+
+    fn hand_over(&mut self, left: f32, driven: bool, top: f32) -> f32 {
+        let dark = 1.0 - self.arrive("rolling");
+        if dark > 0.0 {
+            self.rect(0.0, 0.0, self.size.x, self.size.y, [0.0, 0.0, 0.0, dark]);
+        }
+        let (title, note) = match (left > 0.0, driven) {
+            (true, false) => ("곧 운전을 넘겨드립니다", "차가 출발선까지 스스로 달립니다"),
+            (true, true) => ("출발선으로 가는 중", "자동 운전으로 달립니다"),
+            (false, false) => ("직접 운전하세요", "기록을 재고 있습니다"),
+            (false, true) => ("기록을 재고 있습니다", "자동 운전으로 달립니다"),
+        };
+        if left > 0.0 && left <= COUNTED {
+            let count = left.ceil();
+            let size = (150.0 + 60.0 * (left - count + 1.0)) * self.unit;
+            self.text(&format!("{count:.0}"), self.size.x * 0.5, self.size.y * 0.42, 2, size, 0.5, WHITE);
+        }
+        self.banner(if left > 0.0 { "coming" } else { "yours" }, top, if left > 0.0 { AMBER } else { GREEN }, title, Some(note))
+    }
+
     fn session(&mut self, board: &Board) -> f32 {
         let top = 156.0 * self.unit;
         let own = board.rows.iter().position(|row| row.player);
-        let (title, colour, note) = if let Some(left) = board.waiting {
+        if let Some(left) = board.handover {
+            return self.hand_over(left, board.driven, top);
+        }
+        let (title, colour, note) = if let Some(left) = board.waiting.filter(|_| !board.qualifying) {
             let compound = own.and_then(|k| board.rows[k].compound).unwrap_or_default();
             let name = ["소프트", "미디엄", "하드", "인터미디어트", "웨트"][compound.index()];
             (format!("그리드 P{}   {name} 타이어", own.unwrap_or(0) + 1), rubber(compound), format!("{} 타이어 바꾸기     Enter 바로 출발     {left:.0}초", board.pit_key))

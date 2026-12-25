@@ -139,7 +139,7 @@ impl Lesson {
         let racer = &race.racers[race.player?];
         let lap = racer.lap(game.track.length);
         if race.kind == Kind::Qualifying {
-            return (race.phase() != Phase::Over).then(|| "예선입니다. 한 바퀴 기록으로 출발 순서를 정하니 도로 밖으로 나가지 마세요.".into());
+            return (race.phase() != Phase::Over && race.handover().is_none()).then(|| "예선입니다. 한 바퀴 기록으로 출발 순서를 정하니 도로 밖으로 나가지 마세요.".into());
         }
         if race.phase() == Phase::Grid {
             return Some(match race.waiting() {

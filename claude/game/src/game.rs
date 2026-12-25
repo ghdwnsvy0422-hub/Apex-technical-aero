@@ -3,7 +3,7 @@ use crate::assist::{guide, help_beside, slowing, trusted, Aids, FREE};
 use crate::cockpit;
 use crate::crew::{self, Works};
 use crate::driver::{autopilot, LapTimer, Smoother};
-use crate::hud::{Board, PitCall, Row, Sign};
+use crate::hud::{Board, Briefing, PitCall, Row, Sign};
 use crate::mesh::{update_particles, Particle};
 use crate::profile::Outcome;
 use crate::phantom::{Phantom, Reference};
@@ -32,6 +32,7 @@ const HEAD_LEAN: f32 = 0.06;
 const LONGEST_LEAN: f32 = 0.03;
 const FORESIGHT: f32 = 600.0;
 const CHOOSING: f32 = 15.0;
+const BRIEFING: f32 = 30.0;
 const READING: f32 = 9.0;
 const SECTOR_SECONDS: f32 = 3.5;
 const HURRIED: usize = 480;
@@ -124,6 +125,7 @@ pub struct Game {
     pub brake_key: &'static str,
     helped: f32,
     pub free: bool,
+    pub strict: bool,
     eventful: bool,
     pub formed: bool,
     pub cast: Vec<usize>,
@@ -201,6 +203,7 @@ impl Game {
             brake_key: "S",
             helped: 0.0,
             free: true,
+            strict: false,
             eventful: false,
             formed: false,
             cast: Vec::new(),
@@ -226,10 +229,11 @@ impl Game {
         self.line_up(count, level, laps, seed);
         self.opening = Some((laps, seed, qualifying));
         self.eventful = true;
+        self.after = qualifying.then_some(laps);
         if qualifying {
-            self.after = Some(laps);
             let mut race = Race::qualifying(&self.track, count, Some(count - 1), level, seed);
             race.expect(self.weather.at_first());
+            race.prepare(BRIEFING);
             self.enter(race);
         } else if let Some(mut race) = self.race.take() {
             race.place_by_setup(&self.track, lost(&self.track.id, &self.setup, level).unwrap_or(0.0));
@@ -244,6 +248,8 @@ impl Game {
         if race.kind == Kind::Race {
             race.skip();
             self.hurry = race.is_done();
+        } else if race.is_resting() {
+            race.skip();
         } else if race.phase() == Phase::Over {
             if let Some(laps) = self.after.take() {
                 let mut next = race.grid(&self.track, laps);
@@ -469,6 +475,7 @@ impl Game {
 
     pub fn shift(&mut self, by: i32) {
         match &mut self.race {
+            Some(race) if race.is_guided() => {}
             Some(race) => race.racers[race.player.unwrap_or(0)].car.shift(by),
             None => self.car.shift(by),
         }
@@ -476,6 +483,15 @@ impl Game {
 
     pub fn call_pit(&mut self) -> Option<Compound> {
         let race = self.race.as_mut()?;
+        if race.is_resting() {
+            let optional = !self.strict;
+            if let Some((laps, seed, _)) = self.opening.filter(|_| optional) {
+                let count = race.racers.len();
+                self.begin(count, self.level, laps, seed, false);
+                self.opening = Some((laps, seed, true));
+            }
+            return None;
+        }
         if race.phase() == Phase::Grid {
             let player = race.player?;
             let choice = race.choice();
@@ -574,6 +590,11 @@ impl Game {
         self.names.get(team).map_or(String::new(), |seats| seats[driver].0.clone())
     }
 
+    fn briefing(&self, race: &Race) -> Option<Briefing> {
+        let (first, middle) = race.hopes();
+        race.is_resting().then(|| Briefing { first, middle, own: self.timer.goal(), optional: !self.strict })
+    }
+
     pub fn board(&self) -> Option<Board> {
         let race = self.race.as_ref()?;
         let order = race.order();
@@ -612,7 +633,7 @@ impl Game {
             }
         });
         let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
-        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, sign: self.sign() })
+        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), briefing: self.briefing(race), handover: race.handover(), driven: self.is_driven(), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, sign: self.sign() })
     }
 
     pub fn reset(&mut self) {
@@ -676,8 +697,10 @@ impl Game {
                 if self.race.is_some() { Controls::default() } else { chauffeur.alone(&self.car, &self.track) }
             } else {
                 let wanted = self.smoother.advance(wanted, TICK);
+                let guided = self.race.as_ref().is_some_and(Race::is_guided);
                 self.choose_direction(&wanted);
                 match &self.ladder {
+                    _ if guided => wanted,
                     _ if self.back => Controls { throttle: wanted.brake, brake: wanted.throttle, back: true, ..wanted },
                     Some(ladder) => {
                         let free = self.race.as_ref().map_or(FREE, |race| race.free(&self.track));

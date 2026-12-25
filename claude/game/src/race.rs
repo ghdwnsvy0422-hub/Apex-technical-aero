@@ -43,7 +43,12 @@ pub const TANK: f32 = 0.5;
 const SAVING: f32 = 0.08;
 const SAMPLES: usize = 12;
 const CLOSE: f32 = 1.0;
-const RUN_UP: f32 = 160.0;
+const RUN_UP: f32 = 7.0;
+const RUN_UP_STEP: f32 = 5.0;
+const TOUCHED: f32 = 0.05;
+const GRACE: f32 = 3.0;
+const WELCOMED: f32 = 2.5;
+const CATCHING_UP: f32 = 2.0;
 const QUEUE: f32 = 45.0;
 pub const SECTORS: usize = 3;
 const CRAWLING: f32 = 9.0;
@@ -268,6 +273,8 @@ pub struct Race {
     pub player: Option<usize>,
     driven: bool,
     usher: Option<Rival>,
+    guide: Option<Rival>,
+    resting: bool,
     led: bool,
     pub laps: u32,
     pub clock: f32,
@@ -524,7 +531,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, usher: None, led: false }
+        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, usher: None, guide: None, resting: false, led: false }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -532,21 +539,67 @@ impl Race {
         session.kind = Kind::Qualifying;
         session.hold = 0.0;
         let first = session.player.unwrap_or(0);
+        session.guide = session.player.map(|_| Rival::new(Arc::new(session.ladder.pace(difficulty)), seed));
+        let run_up = session.run_up(track.length);
         for k in 0..count {
-            let behind = RUN_UP + ((k + count - first) % count) as f32 * QUEUE;
+            let behind = run_up + ((k + count - first) % count) as f32 * QUEUE;
             let s = track.length - behind;
-            let speed = session.ladder.fastest(s) * CARELESS;
             session.fit(k, Compound::Soft);
             let racer = &mut session.racers[k];
             racer.put(track, s, track.at(s).line);
-            racer.car.roll(speed);
             (racer.s, racer.d, racer.distance) = (s, track.at(s).line, -behind);
             racer.plan.clear();
             racer.rival.iter_mut().for_each(|rival| rival.form = 1.0);
             racer.ghost = f32::INFINITY;
             racer.conduct.strict = true;
         }
+        session.roll();
         session
+    }
+
+    fn run_up(&self, length: f32) -> f32 {
+        let steps = (1..).map(|k| k as f32 * RUN_UP_STEP);
+        let mut left = RUN_UP;
+        steps.take_while(|back| *back < length * 0.5).find(|back| {
+            left -= RUN_UP_STEP / (self.ladder.fastest(length - back) * CARELESS);
+            left <= 0.0
+        }).unwrap_or(length * 0.5)
+    }
+
+    fn roll(&mut self) {
+        for racer in &mut self.racers {
+            racer.car.roll(self.ladder.fastest(racer.s) * CARELESS);
+        }
+        self.resting = false;
+    }
+
+    pub fn is_guided(&self) -> bool {
+        self.guide.is_some() && !self.driven
+    }
+
+    pub fn is_resting(&self) -> bool {
+        self.resting
+    }
+
+    pub fn handover(&self) -> Option<f32> {
+        let own = &self.racers[self.player.filter(|_| self.kind == Kind::Qualifying && !self.resting)?];
+        if own.distance >= 0.0 {
+            return own.began.map(|began| began - self.clock).filter(|gone| *gone > -WELCOMED);
+        }
+        let mut speed = own.car.velocity.length().max(1.0);
+        let steps = (-own.distance / RUN_UP_STEP).ceil();
+        let step = -own.distance / steps;
+        let left = (0..steps as usize).map(|k| {
+            speed += (self.ladder.fastest(own.s + k as f32 * step) * CARELESS - speed) * (step / (speed * CATCHING_UP)).min(1.0);
+            step / speed.max(1.0)
+        });
+        Some(left.sum())
+    }
+
+    pub fn hopes(&self) -> (f32, f32) {
+        let mut laps: Vec<f32> = (0..self.racers.len()).filter(|k| Some(*k) != self.player).map(|k| self.ladder.pace(self.difficulty - self.racers[k].rank as f32 * SPREAD).lap).collect();
+        laps.sort_by(f32::total_cmp);
+        (laps.first().copied().unwrap_or(0.0), laps.get(laps.len() / 2).copied().unwrap_or(0.0))
     }
 
     pub fn grid(&self, track: &Track, laps: u32) -> Race {
@@ -577,6 +630,10 @@ impl Race {
     pub fn prepare(&mut self, seconds: f32) {
         self.hold += seconds;
         self.prepared = seconds;
+        if self.kind == Kind::Qualifying {
+            self.resting = true;
+            self.racers.iter_mut().for_each(|racer| racer.car.roll(0.0));
+        }
     }
 
     pub fn skip(&mut self) {
@@ -587,7 +644,7 @@ impl Race {
     }
 
     pub fn recover(&mut self, track: &Track) {
-        let grid = self.phase() == Phase::Grid;
+        let grid = self.phase() == Phase::Grid || self.is_guided();
         let Some(racer) = self.racers.get_mut(self.player.unwrap_or(0)).filter(|racer| !grid && racer.service.is_none()) else { return };
         let line = track.at(racer.s).line * 0.5;
         let lane = track.lane.filter(|lane| lane.holds(racer.s, racer.d));
@@ -1066,6 +1123,12 @@ impl Race {
 
     pub fn step(&mut self, track: &Track, player: Controls) {
         self.tick();
+        if self.resting {
+            if self.phase() == Phase::Grid {
+                return;
+            }
+            self.roll();
+        }
         self.follow();
         self.bump = 0.0;
         let qualifying = self.kind == Kind::Qualifying;
@@ -1115,6 +1178,11 @@ impl Race {
         let letting_in = self.let_in(track, &near, &boxed);
         let sees: Vec<bool> = (0..self.racers.len()).map(|j| self.racers[j].rival.is_some() || Some(j) == self.player && self.usher.is_some()).collect();
         let mut usher = self.usher.take();
+        let mut guide = self.guide.take().filter(|_| {
+            let own = &self.racers[self.player.unwrap_or(0)];
+            let touched = player.throttle.max(player.brake).max(player.steer.abs()) > TOUCHED;
+            own.distance < 0.0 || own.rival.is_none() && !touched && own.began.is_none_or(|began| self.clock - began < GRACE)
+        });
         for (k, racer) in self.racers.iter_mut().enumerate() {
             if racer.retired && !slowing {
                 continue;
@@ -1155,6 +1223,7 @@ impl Race {
                 Some(rival) if qualifying => rival.alone(&racer.car, track),
                 Some(rival) if racer.ghost > 0.0 => rival.drive(&racer.car, track, &moving, k),
                 Some(rival) => rival.drive(&racer.car, track, &near, k),
+                None if own && guide.is_some() => guide.as_mut().expect("guide").alone(&racer.car, track),
                 None => match (&track.lane, &mut usher) {
                     (Some(lane), Some(usher)) if racer.pitting && !racer.broken => usher.visit(&racer.car, track, lane, racer.stall, racer.served, &near, k),
                     _ => player,
@@ -1215,9 +1284,12 @@ impl Race {
                 }
                 leaving[k] = racer.is_leaving(lane);
             }
+            let manual = racer.car.manual;
+            racer.car.manual &= !own || guide.is_none();
             racer.car.step(track);
+            racer.car.manual = manual;
         }
-        self.usher = usher;
+        (self.usher, self.guide) = (usher, guide);
         for k in 1..self.racers.len() {
             let (before, rest) = self.racers.split_at_mut(k);
             let solid = rest[0].ghost <= 0.0;
@@ -1272,6 +1344,10 @@ impl Race {
                 let chasing = near.iter().any(|other| (0.1..speed * CLOSE).contains(&(other.distance - racer.distance + moved)));
                 racer.car.chasing = chasing;
                 racer.car.boost = if chasing { TANK * 2.0 } else { TANK } * racer.car.tune.surge;
+            }
+            if crossing && qualifying && laps < 0.0 {
+                (racer.car.charge, racer.car.boost) = (1.0, TANK * racer.car.tune.surge);
+                racer.car.tyres.used = [0.0; 4];
             }
             if grid && !racer.jumped && (place.s - racer.slot).abs() > JUMP {
                 racer.jumped = true;

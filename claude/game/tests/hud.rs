@@ -304,3 +304,28 @@ fn the_broadcast_view_shows_a_plate_instead_of_the_drivers_instruments() {
         }
     }
 }
+
+#[test]
+fn the_qualifying_card_and_the_handover_fit_every_screen() {
+    let game = Game::on(Track::aurora(), None);
+    let mut plan = Game::on(Track::aurora(), None);
+    plan.begin(22, 60.0, 3, 1, true);
+    let waiting = plan.board().unwrap();
+    plan.proceed();
+    (0..12).for_each(|_| plan.advance(apex::sim::Controls::default(), 1.0 / 60.0));
+    let rolling = plan.board().unwrap();
+    assert!(waiting.briefing.is_some() && rolling.briefing.is_none() && rolling.handover.is_some());
+    for (w, h) in SIZES {
+        for (board, words) in [(&waiting, "Enter 시작"), (&rolling, "곧 운전을")] {
+            let mut hud = hud();
+            draw(&mut hud, Vec2::new(w, h), &game, Some(board), 0.0, None);
+            assert!(hud.written.iter().any(|(_, text)| text.contains(words)), "{words} is missing on {w}x{h}");
+            for (k, (area, text)) in hud.written.iter().enumerate() {
+                assert!(area.x >= 0.0 && area.y >= 0.0 && area.x + area.w <= w && area.y + area.h <= h, "{text} {area:?} on {w}x{h}");
+                for (other, second) in &hud.written[..k] {
+                    assert!(!area.meets(other), "{w}x{h}: {text} {area:?} over {second} {other:?}");
+                }
+            }
+        }
+    }
+}

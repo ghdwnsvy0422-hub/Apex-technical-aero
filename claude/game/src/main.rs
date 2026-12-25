@@ -81,6 +81,7 @@ struct Options {
     cars: Option<usize>,
     laps: u32,
     level: Option<f32>,
+    qualifying: Option<f32>,
     asked: Asked,
     drive: bool,
     circuit: Option<String>,
@@ -131,6 +132,7 @@ fn defaults() -> Options {
         cars: None,
         laps: 5,
         level: None,
+        qualifying: None,
         asked: Asked::default(),
         drive: false,
         circuit: None,
@@ -200,6 +202,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--inputs" => options.inputs = value.split(';').filter_map(step).collect(),
             "--settle" => options.settle = value.parse().unwrap_or(3).max(1),
             "--cars" => options.cars = value.parse().ok(),
+            "--qualifying" => options.qualifying = value.parse().ok(),
             "--laps" => options.laps = value.parse().unwrap_or(5).max(1),
             "--level" => options.level = value.parse().ok(),
             "--autopilot" => options.autopilot = true,
@@ -465,6 +468,13 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     if let Some(cars) = options.cars.filter(|cars| *cars > 1) {
         game.team = options.teams.first().copied().unwrap_or(0);
         game.line_up(cars.min(22), options.level.unwrap_or(60.0), options.laps, 1);
+        if let Some(since) = options.qualifying {
+            game.begin(cars.min(22), options.level.unwrap_or(60.0), options.laps, 1, true);
+            if since >= 0.0 {
+                game.proceed();
+            }
+            (0..(since.max(0.5) * 60.0) as usize).for_each(|_| game.advance(Controls::default(), 1.0 / 60.0));
+        }
     }
     if let [rain, water, ..] = options.rain[..] {
         game.endure(Weather::steady(rain, water));
