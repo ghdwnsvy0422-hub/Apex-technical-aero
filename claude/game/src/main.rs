@@ -304,9 +304,14 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
     menu.open(Page::named(name)?);
     (0..options.row).for_each(|_| _ = menu.press(Press::Down));
     (0..options.turn.abs()).for_each(|_| _ = menu.press(if options.turn > 0 { Press::Right } else { Press::Left }));
-    if menu.page() == Some(Page::Season) {
+    if matches!(menu.page(), Some(Page::Season | Page::Develop)) {
+        let row = menu.item();
         menu.follow(Some(&sample(options)));
-        menu.show_season();
+        if menu.page() == Some(Page::Season) {
+            menu.show_season();
+        } else if let Some(row) = row {
+            menu.point(row);
+        }
     }
     while options.settle > 3 && menu.progress().is_some() {
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -670,6 +675,7 @@ fn start(options: &Options, proving: bool) -> Result<(), String> {
             drop_device: options.drop_device,
             proving,
             cast: Vec::new(),
+            growth: Default::default(),
             pads: options.pads.clone(),
             effects: Effects::without(&options.without)?,
             track: options.circuit.as_deref().map(Track::named).transpose()?,

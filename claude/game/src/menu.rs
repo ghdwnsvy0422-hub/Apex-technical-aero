@@ -348,6 +348,7 @@ pub enum Page {
     School,
     Season,
     Founding,
+    Develop,
 }
 
 const MAIN: [Item; 11] = [Item::Next, Item::Ranked, Item::Season, Item::Race, Item::Free, Item::Garage, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit];
@@ -355,7 +356,7 @@ const MAIN_RENEWED: [Item; 12] = [Item::Next, Item::Ranked, Item::Season, Item::
 
 impl Page {
     pub fn is_indoors(self) -> bool {
-        !matches!(self, Page::Race | Page::Free | Page::Prepare | Page::Pause | Page::Result | Page::Season)
+        !matches!(self, Page::Race | Page::Free | Page::Prepare | Page::Pause | Page::Result | Page::Season | Page::Develop)
     }
 
     pub fn named(name: &str) -> Result<Page, String> {
@@ -378,7 +379,8 @@ impl Page {
             "school" => Ok(Page::School),
             "season" => Ok(Page::Season),
             "founding" => Ok(Page::Founding),
-            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits, keys, school, season, founding")),
+            "develop" => Ok(Page::Develop),
+            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits, keys, school, season, founding, develop")),
         }
     }
 
@@ -389,7 +391,8 @@ impl Page {
             Page::Pause if matches!(mode, Mode::School(_)) => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
             Page::Pause if mode == Mode::Season => &[Item::Resume, Item::Restart, Item::Auto, Item::Settings, Item::Leave],
             Page::Result if mode == Mode::Season => &[Item::Season, Item::Garage, Item::Compare, Item::Leave],
-            Page::Season => &[Item::Team, Item::Driver, Item::Qualifying, Item::Tyre, Item::Garage, Item::Auto, Item::Go, Item::Fresh, Item::Back],
+            Page::Season => &[Item::Team, Item::Driver, Item::Qualifying, Item::Tyre, Item::Garage, Item::Develop, Item::Auto, Item::Go, Item::Fresh, Item::Back],
+            Page::Develop => &[Item::Area(0), Item::Area(1), Item::Area(2), Item::Area(3), Item::Back],
             Page::Founding => &[Item::Team, Item::Driver, Item::Level, Item::Cars, Item::Rounds, Item::Distance, Item::Go, Item::Back],
             Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Compare, Item::Leave],
             Page::School => &[Item::Lesson(ORDER[0]), Item::Lesson(ORDER[1]), Item::Lesson(ORDER[2]), Item::Lesson(ORDER[3]), Item::Back],
@@ -420,6 +423,8 @@ impl Page {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
     Next,
+    Develop,
+    Area(usize),
     Race,
     Free,
     Settings,
@@ -552,6 +557,7 @@ impl Item {
 pub enum Act {
     Match,
     Found,
+    Develop(usize),
     Deal(&'static str),
     Buy(&'static str),
     Order(&'static str),
@@ -579,6 +585,7 @@ pub struct Menu {
     said: Option<String>,
     terms: Option<Terms>,
     season: Option<String>,
+    ready: bool,
     seat: Option<(usize, usize)>,
     stood: Option<(usize, usize)>,
     renewed: bool,
@@ -647,7 +654,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, studying: false, comparing: false, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, studying: false, comparing: false, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -776,6 +783,7 @@ impl Menu {
         self.season = season.and_then(Championship::next).map(String::from);
         self.seat = season.map(|season| (season.team, season.driver));
         self.terms = season.map(|season| season.terms);
+        self.ready = season.is_some_and(|season| !season.is_over() && season.growth.is_ready());
     }
 
     pub fn found(&self) -> Championship {
@@ -1084,12 +1092,17 @@ impl Menu {
             Item::Season => {
                 let over = self.page() == Some(Page::Result);
                 self.show_season();
+                if over && self.ready {
+                    self.point(Item::Develop);
+                }
                 return over.then_some(Act::Leave);
             }
             Item::Fresh => {
                 self.stood = self.seat;
                 self.open(Page::Founding);
             }
+            Item::Develop => self.open(Page::Develop),
+            Item::Area(area) => return Some(Act::Develop(area)),
             Item::Settings => self.open(Page::Settings),
             Item::Change => self.open(if self.mode == Mode::Free { Page::Free } else { Page::Race }),
             Item::Back => return self.back(),

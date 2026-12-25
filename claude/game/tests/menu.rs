@@ -26,8 +26,8 @@ use apex::tyres::Compound;
 use glam::{Mat4, Vec2, Vec3};
 use serde_json::json;
 
-const PAGES: [Page; 18] = [
-    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits, Page::Keys, Page::School, Page::Season, Page::Founding,
+const PAGES: [Page; 19] = [
+    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits, Page::Keys, Page::School, Page::Season, Page::Founding, Page::Develop,
 ];
 const SIZES: [(f32, f32); 7] = [(1280.0, 720.0), (1920.0, 1080.0), (3840.0, 2160.0), (3440.0, 1440.0), (5120.0, 1440.0), (1024.0, 768.0), (800.0, 1200.0)];
 
@@ -88,6 +88,7 @@ fn summary() -> Summary {
         ahead: Some("HUL".into()),
         gained: Some(-28.4),
         credits: 180,
+        grown: 9,
         beaten: Some(false),
         record: true,
         carried: true,

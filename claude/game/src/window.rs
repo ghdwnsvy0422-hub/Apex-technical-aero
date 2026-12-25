@@ -5,6 +5,7 @@ use crate::course::Course;
 use crate::desktop;
 use crate::driver::autopilot;
 use crate::game::{parade, Game, View};
+use crate::growth::Growth;
 use crate::gpu::Gpu;
 use crate::hud::Status;
 use crate::assets;
@@ -97,6 +98,7 @@ pub struct Launch {
     pub fresh: bool,
     pub proving: bool,
     pub cast: Vec<usize>,
+    pub growth: [Growth; 2],
 }
 
 impl Launch {
@@ -107,6 +109,9 @@ impl Launch {
         game.driver = chosen.driver;
         game.tyre = chosen.tyre;
         game.level = chosen.level;
+        if mode == Mode::Season {
+            [game.growth, game.opposed] = self.growth;
+        }
         game.set_setup(*chosen.setup());
         game.set_aids(Aids { auto: chosen.aids.auto || self.autopilot, ..chosen.aids });
         game.shake = chosen.shake;
@@ -946,6 +951,17 @@ impl App {
                 self.menu.follow(self.profile.championship.as_ref());
                 self.menu.show_season();
             }
+            Some(Act::Develop(area)) => {
+                let Some(season) = &mut self.profile.championship else { return };
+                if season.growth.raise(area) {
+                    self.menu.follow(self.profile.championship.as_ref());
+                    self.keep_profile();
+                } else if season.growth.price(area).is_some() {
+                    self.menu.tell("개발 점수가 모자랍니다. 그랑프리를 마치면 받습니다.".into());
+                } else {
+                    self.menu.tell("이미 끝까지 개발했습니다.".into());
+                }
+            }
             Some(Act::Renew) => match update::again() {
                 Ok(()) => self.over = true,
                 Err(error) => self.menu.tell(error),
@@ -1126,6 +1142,7 @@ impl App {
                 self.keep_view();
                 self.launch.start = None;
                 self.launch.cast = self.profile.championship.as_ref().and_then(Championship::field).unwrap_or_default();
+                self.launch.growth = self.profile.championship.as_ref().map_or_else(Default::default, |season| [season.growth, season.rivals()]);
                 self.game = self.launch.game(track, &agreed, mode);
                 self.recall();
                 if mode == Mode::Ranked {
@@ -1265,14 +1282,18 @@ impl App {
                     self.keep_profile();
                 }
             }
+            let mut grown = 0;
             if let (Mode::Season, Some(season)) = (self.menu.mode(), &mut self.profile.championship) {
                 let (order, finished) = self.game.seats();
+                let before = season.growth.points;
                 if season.score(&self.game.track.id, &order, finished) {
+                    grown = season.growth.points - before;
                     self.settle_season();
                 }
             }
             self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked), self.record, past);
             if let Some(summary) = &mut self.summary {
+                summary.grown = grown;
                 self.bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&self.bench);
             }

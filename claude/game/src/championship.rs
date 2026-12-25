@@ -1,4 +1,5 @@
 use crate::course::BUNDLED;
+use crate::growth::{Growth, FIELD};
 use crate::rival::HARDEST;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -47,6 +48,8 @@ pub struct Championship {
     pub terms: Terms,
     pub circuits: Vec<String>,
     pub rounds: Vec<Round>,
+    pub growth: Growth,
+    field: u32,
     tried: u32,
     underway: Vec<usize>,
     paid: bool,
@@ -67,7 +70,7 @@ impl Championship {
         let real = BUNDLED.len() - INVENTED;
         let length = (length as usize).clamp(2, real);
         let circuits = (0..length).map(|k| BUNDLED[INVENTED + (k * (real - 1) + (length - 1) / 2) / (length - 1)].0.to_string()).collect();
-        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), tried: 0, underway: Vec::new(), paid: false }
+        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), growth: Growth::default(), field: 0, tried: 0, underway: Vec::new(), paid: false }
     }
 
     pub fn is_sound(&self, teams: usize) -> bool {
@@ -77,6 +80,7 @@ impl Championship {
             && self.driver < 2
             && (2..=seats).contains(&self.cars)
             && self.terms.level.is_finite()
+            && self.growth.is_sound()
             && !self.circuits.is_empty()
             && self.circuits.iter().all(known)
             && self.rounds.len() <= self.circuits.len()
@@ -121,11 +125,18 @@ impl Championship {
     pub fn score(&mut self, circuit: &str, order: &[usize], finished: usize) -> bool {
         let counts = self.next() == Some(circuit);
         if counts {
+            let place = order.iter().position(|seat| *seat == self.own()).unwrap_or(order.len());
+            self.growth.points += Growth::earned(place, finished);
+            self.field += FIELD;
             self.rounds.push(Round { order: order.to_vec(), finished });
             self.tried = 0;
             self.underway.clear();
         }
         counts
+    }
+
+    pub fn rivals(&self) -> Growth {
+        Growth::spread(self.field)
     }
 
     pub fn retries(&self) -> u32 {

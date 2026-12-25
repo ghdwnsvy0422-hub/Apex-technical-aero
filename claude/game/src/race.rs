@@ -1,5 +1,6 @@
 use crate::assist::FREE;
 use crate::damage::Damage;
+use crate::growth::Growth;
 use crate::pits::{self, Lane, REACH, SERVICE, STALLS, TOLERANCE};
 use crate::report::{corners, Corner, Trace};
 use crate::rival::{Course, Ladder, Near, Pace, Rival, LAPPED};
@@ -287,6 +288,7 @@ pub struct Race {
     pub bent: Vec<bool>,
     pub step: f32,
     difficulty: f32,
+    growth: Growth,
     prepared: f32,
     pub ladder: Arc<Ladder>,
     hold: f32,
@@ -531,7 +533,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, usher: None, guide: None, resting: false, led: false }
+        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, usher: None, guide: None, resting: false, led: false }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -604,6 +606,7 @@ impl Race {
 
     pub fn grid(&self, track: &Track, laps: u32) -> Race {
         let mut race = Race::new(track, self.racers.len(), self.player, self.difficulty, laps, self.seed);
+        race.develop(track, self.growth);
         race.seat(track, &self.order());
         race
     }
@@ -861,7 +864,23 @@ impl Race {
     }
 
     pub fn again(&self, track: &Track, difficulty: f32) -> Race {
-        Race::new(track, self.racers.len(), self.player, difficulty, self.laps, self.seed.wrapping_add(1))
+        let mut race = Race::new(track, self.racers.len(), self.player, difficulty, self.laps, self.seed.wrapping_add(1));
+        race.develop(track, self.growth);
+        race
+    }
+
+    pub fn develop(&mut self, track: &Track, growth: Growth) {
+        if growth.levels == self.growth.levels {
+            return;
+        }
+        let course = Course::new(track);
+        let right = proven_at(&track.id, self.difficulty).unwrap_or_else(|| best(&course).0);
+        self.growth = growth;
+        self.ladder = Arc::new(course.ladder(&growth.on(right.tune())));
+        for (_, racer) in self.racers.iter_mut().enumerate().filter(|(k, _)| Some(*k) != self.player) {
+            racer.car.fit(growth.on(racer.car.tune));
+        }
+        self.set_difficulty(self.difficulty);
     }
 
     pub fn fit(&mut self, racer: usize, compound: Compound) {

@@ -23,6 +23,7 @@ pub mod forge;
 pub mod game;
 pub mod gear;
 pub mod gpu;
+pub mod growth;
 pub mod hall;
 pub mod hud;
 pub mod input;

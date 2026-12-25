@@ -127,6 +127,7 @@ pub struct Summary {
     pub ahead: Option<String>,
     pub gained: Option<f32>,
     pub credits: u32,
+    pub grown: u32,
     pub beaten: Option<bool>,
     pub record: bool,
     pub carried: bool,
@@ -172,10 +173,10 @@ impl Summary {
         let day = Day { level: game.level, laps: race.laps, water: race.mean_water() };
         let alike = past.zip(now).is_some_and(|(past, now)| now.is_like(&past));
         let course = Course::new(&game.track);
-        let lap = |setup: &Setup| course.forecast(&setup.tune(), game.level).lap;
+        let lap = |setup: &Setup| course.forecast(&game.tuned(setup), game.level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, grown: 0, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {

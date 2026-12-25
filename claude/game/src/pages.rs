@@ -3,6 +3,7 @@ use crate::championship::Championship;
 use crate::canvas::{hex, Area, Canvas, Colour, Face};
 use crate::flow::{ease, Flow};
 use crate::game::{parade, Game};
+use crate::growth::PRICES;
 use crate::hall::{self, Look};
 use crate::hud::{clock, rubber};
 use crate::input::Action;
@@ -36,6 +37,12 @@ const PARTS: [[&str; 3]; 4] = [
     ["가속", "균형", "최고 속도"],
     ["민첩함", "균형", "안정감"],
     ["출력", "균형", "회생"],
+];
+const AREAS: [(&str, &str); crate::growth::AREAS] = [
+    ("공력", "코너가 많은 서킷에서 빨라집니다"),
+    ("엔진", "긴 직선에서 빨라집니다"),
+    ("차체", "느린 코너가 빨라지고 타이어가 오래갑니다"),
+    ("에너지", "부스트와 회생이 늘어납니다"),
 ];
 const AEROS: [&str; 3] = ["곧은 길이 빠르고 코너가 느림", "치우치지 않음", "코너가 빠르고 곧은 길이 느림"];
 const FITTED: [&str; 4] = ["공력을", "변속기를", "서스펜션을", "에너지를"];
@@ -157,7 +164,7 @@ impl Grid {
 
 pub fn rim(page: Page) -> f32 {
     match page {
-        Page::Records | Page::Prepare | Page::Season | Page::Founding | Page::Garage | Page::Result => 862.0,
+        Page::Records | Page::Prepare | Page::Season | Page::Founding | Page::Develop | Page::Garage | Page::Result => 862.0,
         _ => FOOT + FRAME.y * LEAN,
     }
 }
@@ -211,6 +218,7 @@ fn heading(page: Page, mode: Mode) -> &'static str {
         Page::School => "연습",
         Page::Season => "시즌",
         Page::Founding => "새 시즌",
+        Page::Develop => "차 개발",
         Page::Sound => "소리",
         Page::Aids => "운전 보조",
         Page::Records => "기록",
@@ -223,6 +231,8 @@ fn heading(page: Page, mode: Mode) -> &'static str {
 fn label(item: Item, mode: Mode, page: Page) -> &'static str {
     match item {
         Item::Next => "",
+        Item::Develop => "차 개발",
+        Item::Area(area) => AREAS[area].0,
         Item::Race => "레이스",
         Item::Free => "자유 주행",
         Item::Settings => "설정",
@@ -322,6 +332,8 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
 
 fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
     match item {
+        Item::Develop => "그랑프리에서 받은 개발 점수로 차를 빠르게 만듭니다.",
+        Item::Area(_) => "서킷마다 이득이 다릅니다. 상대 차도 경기마다 조금씩 빨라집니다.",
         Item::Race => "서킷과 상대를 골라 순위를 겨룹니다.",
         Item::Free => "혼자서 원하는 만큼 달립니다.",
         Item::Settings => "화면, 소리, 표시 방식을 바꿉니다.",
@@ -781,6 +793,11 @@ impl View<'_> {
                 Some(season) => self.championship(canvas, season, grid, tint),
                 None => self.entry(canvas, menu, grid, tint),
             },
+            Page::Develop => {
+                if let Some(season) = &self.profile.championship {
+                    self.develop(canvas, season, focus, grid, tint);
+                }
+            }
             Page::Shop | Page::Confirm => self.shop(canvas, menu, grid),
             Page::Credits => self.credits(canvas, menu, grid),
             Page::Result => {
@@ -934,7 +951,9 @@ impl View<'_> {
             let name = if waiting { "..." } else { menu.settings.keys.name(action) };
             canvas.text(name, Vec2::new(area.x + area.w - inset, baseline), Face::Title, height * u, 1.0, mixed(white, on, near));
         }
+        let points = self.profile.championship.as_ref().filter(|season| slot.item == Item::Develop && season.growth.points > 0).map(|season| format!("{}점", season.growth.points));
         let tag = match slot.item {
+            Item::Develop => points.as_deref().map(|points| (points, if self.profile.championship.as_ref().is_some_and(|season| season.growth.is_ready()) { hex(GOOD, 1.0) } else { soft })),
             Item::Lesson(number) if self.profile.lessons.contains(&number) => Some(("마침", hex(GOOD, 1.0))),
             _ => None,
         };
@@ -1354,6 +1373,54 @@ impl View<'_> {
         }
     }
 
+    fn develop(&self, canvas: &mut Canvas, season: &Championship, focus: Item, grid: Grid, tint: Colour) {
+        let u = grid.unit;
+        let (white, soft, good) = (hex(WHITE, 1.0), hex(SOFT, 1.0), hex(GOOD, 1.0));
+        let (w, tall) = (900.0, 150.0);
+        let x = grid.from_right(MARGIN + w);
+        let end = x + w - 36.0;
+        let next = season.next().map(crate::menu::circuit);
+        let growth = &season.growth;
+        self.card(canvas, grid.area(x, 72.0, w, tall));
+        canvas.text("개발 점수", grid.at(x + 36.0, 120.0), Face::Text, 24.0 * u, 0.0, soft);
+        canvas.text(&growth.points.to_string(), grid.at(x + 36.0, 194.0), Face::Number, 84.0 * u, 0.0, if growth.is_ready() { good } else { white });
+        if let Some(next) = next {
+            canvas.text(next.place, grid.at(end, 120.0), Face::Text, 24.0 * u, 1.0, soft);
+            for (k, (name, gain)) in [("내 차", growth.gain(&next.id)), ("상대 차", season.rivals().gain(&next.id))].into_iter().enumerate() {
+                let y = 158.0 + k as f32 * 38.0;
+                canvas.text(name, grid.at(end - 260.0, y - 2.0), Face::Text, 24.0 * u, 1.0, soft);
+                canvas.text(&format!("한 바퀴 {gain:.2}초 단축"), grid.at(end, y - 2.0), Face::Text, 24.0 * u, 1.0, white);
+            }
+        }
+        for (area, (name, told)) in AREAS.into_iter().enumerate() {
+            let top = 72.0 + (area + 1) as f32 * (tall + 14.0);
+            let on = focus == Item::Area(area);
+            self.arrive(canvas, 3 + area);
+            self.card(canvas, grid.area(x, top, w, tall));
+            if on {
+                canvas.fill(grid.area(x, top, w, tall - 22.0), hex(WHITE, 0.08));
+                canvas.fill(grid.area(x, top, 8.0, tall), tint);
+            }
+            canvas.text(name, grid.at(x + 36.0, top + 52.0), Face::Title, 36.0 * u, 0.0, if on { white } else { soft });
+            let size = canvas.fit(told, Face::Text, 24.0 * u, 480.0 * u);
+            canvas.text(told, grid.at(x + 36.0, top + 86.0), Face::Text, size, 0.0, soft);
+            for step in 0..PRICES.len() {
+                let bar = grid.area(x + 36.0 + step as f32 * 82.0, top + 106.0, 74.0, 16.0);
+                let colour = if step < growth.levels[area] { clear(tint) } else { hex(WHITE, 0.14) };
+                canvas.slant(bar, LEAN, [colour, colour]);
+            }
+            let Some(price) = growth.price(area) else {
+                canvas.text("개발 끝", grid.at(end, top + 88.0), Face::Title, 34.0 * u, 1.0, good);
+                continue;
+            };
+            if let Some(next) = next {
+                canvas.text(&format!("한 바퀴 {:.2}초 단축", crate::growth::worth(&next.id)[area]), grid.at(end, top + 52.0), Face::Text, 26.0 * u, 1.0, white);
+            }
+            canvas.text(&format!("{price}점"), grid.at(end, top + 108.0), Face::Title, 42.0 * u, 1.0, if growth.can(area) { good } else { soft });
+        }
+        canvas.rest();
+    }
+
     fn championship(&self, canvas: &mut Canvas, season: &Championship, grid: Grid, tint: Colour) {
         let u = grid.unit;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
@@ -1526,6 +1593,12 @@ impl View<'_> {
             let end = x + w - 32.0;
             let used = canvas.text(words, grid.at(end, y + 44.0), Face::Title, 28.0 * u, 1.0, hex(if beaten { GOOD } else { BAD }, 1.0)) / u;
             canvas.text(&rival.code, grid.at(end - used - 6.0, y + 47.0), Face::Number, 40.0 * u, 1.0, white);
+            y += 80.0;
+        }
+        if summary.grown > 0 {
+            self.card(canvas, grid.area(x, y, w, 66.0));
+            canvas.text("받은 개발 점수", grid.at(inset, y + 43.0), Face::Text, 23.0 * u, 0.0, soft);
+            canvas.text(&format!("+{}", summary.grown), grid.at(x + w - 32.0, y + 47.0), Face::Number, 40.0 * u, 1.0, hex(GOOD, 1.0));
             y += 80.0;
         }
         self.card(canvas, grid.area(x, y, w, 66.0));
