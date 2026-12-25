@@ -139,6 +139,7 @@ pub struct Driver {
     pub code: String,
     pub number: u32,
     pub rank: u32,
+    pub face: usize,
     pub helmet: [String; 4],
 }
 

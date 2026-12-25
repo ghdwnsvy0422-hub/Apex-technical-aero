@@ -2,8 +2,8 @@ use crate::setup::{Setup, TRIMS};
 use serde::Deserialize;
 
 const SHIFT: f32 = 1.0;
-const LEAST: f32 = -2.8;
-const MOST: f32 = 2.8;
+const LEAST: f32 = -3.4;
+const MOST: f32 = 3.4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -46,12 +46,8 @@ impl Style {
     }
 }
 
-fn load(aero: usize, wing: f32) -> f32 {
-    2.0 * (aero as f32 - 1.0) + 0.8 * wing
-}
-
 fn trimmed(right: Setup, shift: f32) -> Setup {
-    let wanted = (load(right.aero, right.wing) + shift).clamp(LEAST, MOST);
-    let miss = |setup: &Setup| (load(setup.aero, setup.wing) - wanted).abs() + if setup.aero == right.aero { 0.0 } else { 0.05 };
+    let wanted = (right.load() + shift).clamp(LEAST, MOST);
+    let miss = |setup: &Setup| (setup.load() - wanted).abs() + if setup.aero == right.aero { 0.0 } else { 0.05 };
     (0..3).flat_map(|aero| TRIMS.map(|wing| Setup { aero, wing, ..right })).min_by(|a, b| miss(a).total_cmp(&miss(b))).unwrap_or(right)
 }

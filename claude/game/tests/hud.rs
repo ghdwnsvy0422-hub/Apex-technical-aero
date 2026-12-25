@@ -122,6 +122,11 @@ fn the_flag_is_shown_as_soon_as_the_player_crosses_the_line() {
     draw(&mut hud, size, &game, Some(&board), 1.0, None);
     assert!(!says(&hud, "완주"));
     board.done = true;
+    let own = board.rows.iter().position(|row| row.player).unwrap();
+    board.rows[own].finished = false;
+    draw(&mut hud, size, &game, Some(&board), 1.05, None);
+    assert!(says(&hud, "경기 종료") && !says(&hud, "완주"));
+    board.rows[own].finished = true;
     draw(&mut hud, size, &game, Some(&board), 1.1, None);
     assert!(says(&hud, "완주") && says(&hud, "건너뛰기") && !says(&hud, "새 레이스"));
     (board.over, board.free) = (true, true);

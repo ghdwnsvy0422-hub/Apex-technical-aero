@@ -61,7 +61,7 @@ const CRAWL: f32 = 3.0;
 const SHIFT_COOLDOWN: f32 = 0.30;
 const MAX_BRAKE: f32 = 15_000.0;
 const HOLD_SLIP: f32 = 0.075;
-pub const BRAKE_BALANCE: f32 = 0.58;
+pub const BRAKE_BALANCE: f32 = 0.61;
 const DOWNFORCE_AREA: f32 = 4.95;
 const DRAG_AREA: f32 = 1.12;
 const OPEN_DRAG: f32 = 0.64;
@@ -680,7 +680,7 @@ impl Car {
         if demand.length() > 1.0 {
             demand = demand.normalize();
         }
-        let feel = if surface == Surface::Kerb { self.tune.kerbs } else { 1.0 } * self.tune.hold(velocity.length());
+        let feel = if surface == Surface::Kerb { self.tune.kerbs } else { 1.0 } * self.tune.hold(velocity.length()) * self.tune.clear(track.rough, self.water);
         let friction = TYRE_FRICTION * surface.grip() * surface.slippery(self.water) * feel * self.tyres.grip(index) * self.damage.hold();
         let limit = friction * REFERENCE_LOAD * (load / REFERENCE_LOAD).powf(LOAD_SENSITIVITY);
         let arrest = MASS * 0.25 * 0.5 * side_speed.abs() / TICK;
@@ -700,7 +700,7 @@ impl Car {
         wheel.sliding = (settled * settled + side_speed * side_speed).sqrt() * (load / REFERENCE_LOAD).min(2.0);
         let rubbed = longitudinal.abs() * settled.abs() + lateral.abs() * side_speed.abs();
         let strain = wheel.strain();
-        self.tyres.care = self.tune.wear * self.haste;
+        (self.tyres.care, self.tyres.flex) = (self.tune.wear * self.haste, self.tune.flex);
         self.tyres.work(index, load, forward_speed.abs(), rubbed, strain, self.water);
         let plough = -along * surface.drag() * load * (forward_speed / 5.0).clamp(-1.0, 1.0);
         let total = up * load + along * longitudinal + across * lateral + plough;

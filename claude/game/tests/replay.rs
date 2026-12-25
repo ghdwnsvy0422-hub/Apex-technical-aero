@@ -123,6 +123,12 @@ fn the_podium_fits_between_the_walls_of_every_circuit() {
             walls[side] - near.d.abs() - spare
         };
         let at = podium::place(&game.track);
+        if let Some(pit) = &game.track.pit {
+            let along = (game.track.locate(at.w_axis.x, at.w_axis.z, None).s - pit.building_at_m).rem_euclid(game.track.length);
+            if !(8.0..pit.garages as f32 * pit.bay_m - 8.0).contains(&along) {
+                wrong.push(format!("{name}: the podium stands away from the pit building, {along:.0} m along"));
+            }
+        }
         for x in [-4.3, 4.3] {
             let left = inside(at.transform_point3(Vec3::new(x, 0.0, -1.9)), 0.0);
             if left < 0.0 {

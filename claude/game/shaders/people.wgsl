@@ -191,8 +191,10 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
   let pale = crew && dot(base_tone, vec3f(0.2126, 0.7152, 0.0722)) > 0.42;
   switch (in.part) {
     case 0: {
-      let texel = textureSample(person_colour, clamped, in.uv, i32(in.layer));
-      let packed = textureSample(person_relief, clamped, in.uv, i32(in.layer)).xy * 2.0 - 1.0;
+      let honoured = in.look.w > 15.5;
+      let sheet = select(i32(in.layer), i32(in.look.y), honoured && in.uv.x > 0.6672);
+      let texel = textureSample(person_colour, clamped, in.uv, sheet);
+      let packed = textureSample(person_relief, clamped, in.uv, sheet).xy * 2.0 - 1.0;
       let hair = in.uv.x > 0.6672 && in.uv.y > 0.5005;
       let below = crew && rest.y - abs(rest.z) * 0.16 < -0.215;
       let head = in.uv.x > 0.6672 && !hair && !below;
@@ -205,17 +207,35 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
         var folds = texel.r * 4.0;
         var dye = cloth.colour;
         if (crew) {
-          let suit = in.look.w % 4.0 > 2.5 || in.look.w > 15.5;
+          let suit = in.look.w % 4.0 > 2.5;
           let arm = smoothstep(0.235, 0.24, abs(rest.z)) * step(rest.y, 0.0);
           let leg = step(rest.y, -0.80);
           let outer = smoothstep(0.150, 0.154, abs(rest.z)) * leg;
           let cuff = band(abs(rest.z), 0.33, 0.365, 0.002) * arm;
-          dye = mix(dye, ink, clamp(max(cuff, select(0.0, outer, suit)), 0.0, 1.0));
+          dye = mix(dye, ink, clamp(max(cuff, select(0.0, outer, suit || honoured)), 0.0, 1.0));
           let fine = max(fwidth(rest.y), 0.0004);
           let side = abs(rest.z);
           let trunk = step(-0.82, rest.y) * (1.0 - arm);
           let dark = vec3f(0.020, 0.021, 0.025);
-          if (!suit) {
+          if (honoured) {
+            let covered = trunk * step(side, 0.17) * step(rest.y - side * 0.16, -0.205);
+            let smoothed = trunk * smoothstep(-0.95, -0.80, rest.y);
+            let facing = step(in.rest.w, 0.0);
+            mask = max(mask, covered);
+            folds = mix(mix(folds, 1.0, covered * (1.0 - texel.a)), 1.0, smoothed * 0.9);
+            s.normal = heading(mix(s.normal, base, smoothed * 0.9), base);
+            let flank = smoothstep(-fine, fine, side - 0.112 - smoothstep(-0.72, -0.30, rest.y) * 0.052) * trunk;
+            let piping = band(side - 0.112 - smoothstep(-0.72, -0.30, rest.y) * 0.052, -0.007, 0.0, fine) * trunk;
+            let sleeve = band(side, 0.40, 0.47, fine) * arm;
+            let belt = band(rest.y, -0.862, -0.822, fine) * (1.0 - arm);
+            let buckle = belt * step(side, 0.030) * facing;
+            let collar = smoothstep(-0.238 - fine, -0.238 + fine, rest.y - side * 0.16) * step(side, 0.11);
+            let zip = band(side, 0.0, 0.0032, fine) * step(-0.822, rest.y) * facing;
+            dye = mix(dye, select(dark, ink, pale), flank * 0.92);
+            dye = mix(dye, ink, max(piping, sleeve));
+            dye = mix(dye, dark, max(belt, collar));
+            dye = mix(dye, vec3f(0.32), max(buckle, zip * 0.6));
+          } else if (!suit) {
             let slope = side - 0.128 - smoothstep(-0.62, -0.30, rest.y) * 0.030;
             let panel = smoothstep(-fine, fine, slope) * trunk * step(rest.y, -0.27);
             let piping = band(slope, -0.0045, 0.0, fine) * trunk * step(rest.y, -0.27);

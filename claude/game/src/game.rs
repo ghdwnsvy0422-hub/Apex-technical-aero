@@ -1034,7 +1034,7 @@ fn name_plates(team: &crate::teams::Team) -> [(String, [f32; 3]); 2] {
 pub(crate) fn portrait(car: &Car, seat: (usize, usize), tyre: usize) -> CarView {
     CarView {
         ghost: false,
-        body: car.body_transform(),
+        body: car.body_transform() * Mat4::from_translation(Vec3::Y * car.tune.stance),
         wheels: std::array::from_fn(|k| car.wheel_transform(k)),
         spin: car.wheels.iter().map(|w| w.spin.abs()).fold(0.0, f32::max),
         heat: car.wheels[0].brake_heat(),

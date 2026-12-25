@@ -2,7 +2,7 @@ use apex::driver::LapTimer;
 use apex::rival::{Ladder, Rival, HARDEST};
 use apex::sim::{Car, Controls, TICK};
 use apex::track::Track;
-use apex::tyres::{warmth, Compound, Law, Tyres};
+use apex::tyres::{Compound, Law, Tyres};
 use std::sync::Arc;
 
 const TABLE: [(Compound, f32, f32); 3] = [(Compound::Soft, 0.0, 2.4), (Compound::Medium, 1.3, 1.1), (Compound::Hard, 1.9, 0.5)];
@@ -115,6 +115,7 @@ fn nobody_has_to_race_on_tyres_without_grip() {
 
 #[test]
 fn cold_and_overheated_tyres_grip_less() {
+    let warmth = |heat: f32| apex::tyres::warmth(Compound::Medium, heat);
     assert!((warmth(100.0) - 1.0).abs() < 1e-3);
     assert!(warmth(40.0) < 0.95 && warmth(40.0) > 0.8);
     assert!(warmth(170.0) < 0.92 && warmth(170.0) > 0.7);

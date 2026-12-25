@@ -571,6 +571,7 @@ impl App {
         self.hear_news();
         if let Some(summary) = self.summary.as_mut().filter(|summary| summary.testing) {
             summary.learn(&self.bench);
+            self.menu.urge(summary.step.filter(|_| !summary.testing).map(|step| step.change));
         }
         self.loaded()?;
         let dt = self.last.elapsed().as_secs_f32();
@@ -1001,13 +1002,13 @@ impl App {
                 self.menu.follow(self.profile.championship.as_ref());
                 self.menu.show_season();
             }
-            Some(Act::Develop(area, bold)) => {
+            Some(Act::Develop(area, bold, kind)) => {
                 let Some(season) = &mut self.profile.championship else { return };
                 if season.growth.coming[area].is_some() {
                     self.menu.tell("이미 만들고 있습니다. 도착한 뒤에 이어서 개발할 수 있습니다.".into());
                 } else if !season.arrives(bold) {
                     self.menu.tell("남은 그랑프리 안에 도착하지 못합니다.".into());
-                } else if season.growth.order(area, bold) {
+                } else if season.growth.order(area, bold, kind) {
                     self.menu.follow(self.profile.championship.as_ref());
                     self.keep_profile();
                 } else if season.growth.price(area).is_some() {
@@ -1383,6 +1384,7 @@ impl App {
 
     fn show_result(&mut self) {
         let ended = self.ended.take().is_some();
+        self.menu.urge(self.summary.as_ref().filter(|summary| !summary.testing).and_then(|summary| summary.step).map(|step| step.change));
         self.replay = Replay::ceremony(&self.game).filter(|_| ended && !self.menu.is_open());
         if self.replay.is_none() {
             self.menu.open(Page::Result);

@@ -59,6 +59,7 @@ const TOWED: f32 = 0.1;
 const DIVING: f32 = 1.045;
 const SPARE: f32 = 0.6;
 const LAST_CALL: f32 = 32.0;
+const SOON_ENOUGH: f32 = 60.0;
 const KEEPING_ON: f32 = 3.0;
 const EASY_BRAKING: f32 = 9.0;
 const GRIPPY: f32 = 0.85;
@@ -144,6 +145,7 @@ pub struct Forecast {
     pub used: f32,
     pub tyres: f32,
     pub corners: [f32; 3],
+    pub heat: f32,
 }
 
 impl Forecast {
@@ -160,6 +162,7 @@ pub struct Course {
     swell: Vec<f32>,
     lean: Vec<[f32; 2]>,
     cramped: Arc<Vec<f32>>,
+    rough: f32,
     laps: Mutex<HashMap<[u32; Tune::PARTS], f32>>,
     kinds: OnceLock<Vec<Option<usize>>>,
 }
@@ -178,7 +181,7 @@ impl Course {
         let bend = bends(track);
         let lean = track.samples.iter().map(|sample| (sample.bank * sample.curvature.signum()).sin_cos().into()).collect();
         let cramped = Arc::new(cramped(track, &bend));
-        Course { length: track.length, step: track.step, bend, climb, swell, lean, cramped, laps: Default::default(), kinds: OnceLock::new() }
+        Course { length: track.length, step: track.step, bend, climb, swell, lean, cramped, rough: track.rough, laps: Default::default(), kinds: OnceLock::new() }
     }
 
     pub fn ladder(&self, tune: &Tune) -> Ladder {
@@ -216,7 +219,7 @@ impl Course {
             }
             *if self.bend[i] > STRAIGHT { &mut bends } else { &mut straights } += spent;
         }
-        Forecast { lap: bends + straights, top: plan.speed.iter().copied().fold(0.0, f32::max), bends, straights, used: tune.wear, tyres: 0.0, corners }
+        Forecast { lap: bends + straights, top: plan.speed.iter().copied().fold(0.0, f32::max), bends, straights, used: tune.wear, tyres: 0.0, corners, heat: 0.0 }
     }
 
     pub fn bent(&self) -> Vec<bool> {
@@ -250,6 +253,7 @@ impl Course {
     fn plan(&self, grip: f32, tune: &Tune, motor: f32) -> Rung {
         let (bend, climb, step) = (&self.bend, &self.climb, self.step);
         let n = bend.len();
+        let grip = grip * tune.clear(self.rough, 0.0);
         let hold = |v: f32, i: usize| cornering_over(v, tune, v * v * self.swell[i] * if self.swell[i] < 0.0 { CREST } else { 1.0 } + v * v * bend[i] * self.lean[i][0] * LEANT + 9.81 * (self.lean[i][1] - 1.0)) * grip * (1.0 - WOUND_UP.2 * smoothstep(WOUND_UP.0, WOUND_UP.1, bend[i]));
         let pushed = |v: f32, i: usize| (v * v * bend[i] * self.lean[i][1] - 9.81 * self.lean[i][0]).max(0.0);
         let mut speed: Vec<f32> = (0..n)
@@ -565,7 +569,7 @@ impl Rival {
             let room = self.turning_in.unwrap_or(f32::MAX).min(track.length - located.s);
             let window = track.length * (1.0 - SPARE) * car.tune.surge.max(car.boost / TANK).max(1.0).sqrt();
             let brisk = if self.turning_in.is_some() { PUSHING } else { BOOSTING };
-            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < STRAIGHT && speed > brisk && slip < SLIPPING.0 && controls.throttle > 0.95 && (room < window && !pressed || room < (car.boost * speed * LAST_CALL * if car.controls.boost { KEEPING_ON } else { 1.0 }).min(window) || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
+            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < STRAIGHT && speed > brisk && slip < SLIPPING.0 && controls.throttle > 0.95 && (room < window && !pressed || room < (car.boost * speed * LAST_CALL * if car.controls.boost { KEEPING_ON } else { 1.0 } + SOON_ENOUGH).min(window) || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
         }
         controls
     }

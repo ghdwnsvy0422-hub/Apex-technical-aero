@@ -7,7 +7,7 @@ use apex::profile::{Past, Profile, Summary};
 use apex::race::Phase;
 use apex::report::report;
 use apex::rival::Course;
-use apex::setup::{best, improve, proven, proven_at, Change, Setup};
+use apex::setup::{best, changes, improve, proven, Change, Setup};
 use apex::sim::Controls;
 use apex::testing::{Bench, Ground};
 use apex::track::Track;
@@ -127,6 +127,18 @@ fn the_flaps_stand_where_the_setup_puts_them() {
 }
 
 #[test]
+fn a_lowered_car_sits_closer_to_its_wheels() {
+    let mut game = Game::on(Track::named("monza").unwrap(), None);
+    let mut gap = |height: f32| {
+        game.set_setup(Setup { height, ..Setup::default() });
+        let view = game.car_view();
+        view.body.w_axis.y - view.wheels[0].w_axis.y
+    };
+    let [low, usual, high] = [-1.0, 0.0, 1.0].map(&mut gap);
+    assert!(usual - low > 0.02 && high - usual > 0.02, "{low} {usual} {high}");
+}
+
+#[test]
 fn the_engineer_names_the_wrong_part_whatever_is_fitted() {
     let mut told = Vec::new();
     for aero in 0..3 {
@@ -140,11 +152,19 @@ fn the_engineer_names_the_wrong_part_whatever_is_fitted() {
             assert_eq!(step.change, Change::Part(0, 2));
             assert!(step.bends > 0.1 && step.gain > 0.1 && (step.bends + step.straights - step.gain).abs() < 0.01, "{step:?}");
         }
-        menu.point(Item::Advise);
-        menu.press(Press::Accept);
-        let made = *menu.settings.setup();
-        assert_eq!((menu.settings.slot, made), (1, proven_at("monaco", menu.settings.level).unwrap()));
-        assert_eq!(made.aero, 2);
+        let mut turns = 0;
+        while menu.advice().unwrap().step.is_some() {
+            let was = *menu.settings.setup();
+            menu.point(Item::Advise);
+            menu.press(Press::Accept);
+            let now = *menu.settings.setup();
+            assert!(changes(&was).iter().any(|change| change.on(was) == now), "{was:?} {now:?}");
+            assert_eq!(menu.driven().last(), Some(&now));
+            turns += 1;
+            assert!(turns < 20, "{now:?}");
+        }
+        assert_eq!((menu.settings.slot, menu.settings.setup().aero), (1, 2));
+        assert_ne!(menu.press(Press::Accept), Some(Act::Trial));
         assert_eq!((menu.settings.kit.setups[0], menu.settings.kit.setups[2]), (others[0], others[2]));
         assert!(menu.advice().unwrap().step.is_none(), "{:?}", menu.advice());
     }
@@ -492,11 +512,16 @@ fn a_season_tests_the_developed_car_and_counts_the_runs() {
     assert_eq!(day.growth, season.growth.powers());
     let ground = Ground::new(Track::named("spa").unwrap());
     let own = *menu.settings.setup();
-    let (grown, plain) = (ground.test(&own, &day).unwrap(), ground.test(&own, &apex::testing::Day { growth: [0; 4], ..day }).unwrap());
+    let (grown, plain) = (ground.test(&own, &day).unwrap(), ground.test(&own, &apex::testing::Day { growth: [0; 8], ..day }).unwrap());
     assert_eq!(menu.outlook().unwrap().0, grown);
     assert!(grown.lap < plain.lap - 0.1, "{} {}", grown.lap, plain.lap);
     let left = menu.tests_left().unwrap();
-    for run in 0..left {
+    menu.point(Item::Advise);
+    assert_eq!(menu.press(Press::Accept), Some(Act::Trial), "the engineer's way costs a run");
+    season.test();
+    menu.follow(Some(&season));
+    assert_eq!(menu.tests_left(), Some(left - 1));
+    for run in 1..left {
         menu.point(Item::Wing);
         menu.press(if run % 2 == 0 { Press::Right } else { Press::Left });
         menu.point([Item::Aero, Item::Energy, Item::Suspension][run as usize % 3]);
@@ -513,6 +538,9 @@ fn a_season_tests_the_developed_car_and_counts_the_runs() {
     assert_eq!(menu.press(Press::Accept), None);
     assert!(menu.said().unwrap().contains("모두 썼습니다"));
     told(&mut menu);
+    let kept = *menu.settings.setup();
+    menu.point(Item::Advise);
+    assert_eq!((menu.press(Press::Accept), *menu.settings.setup()), (None, kept));
     let sheet = menu.sheet();
     assert_eq!(sheet.odds, 0.5);
     assert!(sheet.wet[1].unwrap() > sheet.best.unwrap().race() + 5.0, "{sheet:?}");
@@ -530,7 +558,7 @@ fn the_engineer_tells_how_the_car_feels_once_it_ran() {
         told(&mut menu);
         let before = counsel(&menu);
         assert!(before.0.contains("시험 주행"), "{before:?}");
-        for _ in 0..if advised { 4 } else { 0 } {
+        while advised && menu.advice().unwrap().step.is_some() {
             menu.point(Item::Advise);
             menu.press(Press::Accept);
             told(&mut menu);

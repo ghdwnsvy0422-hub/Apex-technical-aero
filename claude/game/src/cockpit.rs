@@ -7,7 +7,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3, Vec4};
 use serde::Deserialize;
 
-pub const EYE: Vec3 = Vec3::new(0.0, 0.752, -0.285);
+pub const EYE: Vec3 = Vec3::new(0.0, 0.748, -0.325);
 pub const LOOK: Vec3 = Vec3::new(0.0, 0.622, -1.285);
 pub const FIELD: f32 = 74.0;
 pub const MIRROR: Vec3 = Vec3::new(0.585, 0.722, -0.794);

@@ -4,16 +4,19 @@ use crate::hall;
 use crate::limbs::{Foot, Hold, Motion, SPAN};
 use crate::mesh::{material as m, Frame, Mesh, Particle};
 use crate::opening::{Look, Shot, Still};
-use crate::people::{Person, Who};
+use crate::people::Person;
 use crate::render::{Camera, CarView, Glass};
+use crate::teams::Season;
 use crate::track::{mix, smoothstep, Track};
 use glam::{Mat4, Vec3};
 use std::f32::consts::{PI, TAU};
+use std::sync::LazyLock;
 
 pub const PODIUM: usize = 1902;
 pub const CUPS: [usize; 2] = [1903, 1904];
 pub const SECONDS: f32 = 13.0;
 const CLOSE: f32 = 6.0;
+const BESIDE: f32 = 12.0;
 const CARS: f32 = 9.5;
 const ACROSS: [f32; 3] = [0.0, -1.62, 1.62];
 const HEIGHTS: [f32; 3] = [1.10, 0.82, 0.62];
@@ -26,6 +29,7 @@ const DIGITS: [&[[f32; 4]]; 3] = [
 ];
 const SHOWERS: usize = 420;
 const FALL: f32 = 5.5;
+const SPARE: [usize; 3] = [11, 25, 14];
 
 pub fn stand() -> Mesh {
     let mut mesh = Mesh::default();
@@ -135,13 +139,24 @@ fn joy(k: usize, stand: Mat4, clock: f32) -> (Motion, Mat4) {
     let world = |v: Vec3| stand.transform_point3(v);
     let way = |v: Vec3| stand.transform_vector3(v);
     let grip = |at: Vec3, along: Vec3, palm: Vec3| Some(Hold { at: world(at), along: way(along.normalize()), palm: way(palm.normalize()), share: 1.0 });
-    let holding = |side: f32| grip(base + Vec3::new(side * 0.085, 0.20, 0.0), Vec3::new(0.0, 1.0, 0.25), Vec3::new(-side, 0.0, 0.0));
+    let holding = |side: f32| grip(base + Vec3::new(side * 0.066, 0.19, 0.0), Vec3::new(0.0, 1.0, 0.25), Vec3::new(-side, 0.0, 0.0));
     let free = grip(Vec3::new(0.34 + (beat * 2.3).sin() * 0.10 * lift, mix(1.02, 1.93, lift) + pump, mix(0.20, 0.14, lift)), Vec3::new(0.10, 1.0, 0.0), Vec3::Z);
-    let hands = if k == 0 { [holding(1.0), holding(-1.0)] } else { [free, grip(base + Vec3::new(-0.02, 0.12, 0.0), Vec3::new(1.0, 0.25, 0.6), Vec3::Y)] };
+    let hands = if k == 0 { [holding(1.0), holding(-1.0)] } else { [free, grip(base + Vec3::new(-0.02, 0.16, 0.0), Vec3::new(1.0, 0.25, 0.6), Vec3::Y)] };
     let feet = [1.0, -1.0].map(|side| Foot { at: world(Vec3::new(side * (SPAN + 0.02), 0.0, 0.0)), pitch: 0.0 });
     let look = Some(world(Vec3::new(sway * 8.0 + (clock * 0.7 + k as f32 * 2.0).sin() * 1.6, 1.5, 7.0)));
     let motion = Motion { clock: clock + k as f32 * 11.0, lean: -0.05 * lift, turn: sway * 0.8, sink: 0.012 * (1.0 - (beat * 1.9).cos()) * lift, feet, hands, look, ..Default::default() };
     (motion, stand * Mat4::from_translation(base) * Mat4::from_rotation_z(-sway * 0.8))
+}
+
+pub fn faces(first: &[CarView; 3]) -> [usize; 3] {
+    static SEASON: LazyLock<Season> = LazyLock::new(|| Season::load().expect("data/teams.json"));
+    let mut taken = Vec::new();
+    first.each_ref().map(|car| {
+        let own = SEASON.teams.get(car.team).and_then(|team| team.drivers.get(car.driver % 2)).map_or(SPARE[0], |driver| driver.face);
+        let face = std::iter::once(own).chain(SPARE).find(|face| !taken.contains(face)).unwrap_or(own);
+        taken.push(face);
+        face
+    })
 }
 
 pub fn view(clock: f32) -> usize {
@@ -150,7 +165,12 @@ pub fn view(clock: f32) -> usize {
 
 pub fn place(track: &Track) -> Mat4 {
     let side = track.lane.map_or(1.0, |lane| lane.sign());
-    let s = track.length - 26.0;
+    let line = track.length - 26.0;
+    let s = track.pit.as_ref().map_or(line, |pit| {
+        let wide = pit.garages as f32 * pit.bay_m;
+        let along = (line - pit.building_at_m + track.length * 0.5).rem_euclid(track.length) - track.length * 0.5;
+        (pit.building_at_m + along.clamp(BESIDE, (wide - BESIDE).max(BESIDE))).rem_euclid(track.length)
+    });
     let edge = track.at(s).barrier[(side > 0.0) as usize].min(9.5);
     let road = ground(track, s, side * (edge - 2.4));
     road * Mat4::from_rotation_y(-side * PI * 0.5)
@@ -167,12 +187,12 @@ pub fn still(track: &Track, first: &[CarView; 3], clock: f32) -> Still {
         let turned = floor(*spot) * Mat4::from_rotation_y(PI + [0.0, -0.22, 0.22][k]);
         CarView { heat: 0.0, braking: 0.0, speed: 0.0, spin: 0.0, turn: 0.0, lights: 0.0, ghost: false, left: true, ..hall::place(turned, car) }
     });
+    let faces = faces(first);
     let mut works = Works { props: vec![(PODIUM, at)], ..Default::default() };
     for (k, car) in first.iter().enumerate() {
-        let who = Who::crew([0.21, 0.52, 0.86][k], car.team as f32);
         let stand = at * Mat4::from_translation(Vec3::new(ACROSS[k], HEIGHTS[k], 0.02));
         let ahead = at.transform_vector3(Vec3::Z);
-        works.people.push(Person::driver(Frame { origin: stand.w_axis.truncate(), right: -ahead, back: Vec3::new(ahead.z, 0.0, -ahead.x) }, &who, k));
+        works.people.push(Person::driver(Frame { origin: stand.w_axis.truncate(), right: -ahead, back: Vec3::new(ahead.z, 0.0, -ahead.x) }, car.team, faces[k], k));
         let (motion, trophy) = joy(k, stand, clock);
         works.motions.push(motion);
         works.props.push((CUPS[(k > 0) as usize], trophy));

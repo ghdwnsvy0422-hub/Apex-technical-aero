@@ -28,8 +28,13 @@ const HEAT_STORE: f32 = 16_000.0;
 const STILL_AIR: f32 = 25.0;
 const MOVING_AIR: f32 = 1.78;
 const FLEXING: f32 = 0.011;
-const COLD: f32 = 0.12;
+const COLD: f32 = 0.11;
 const HOT: f32 = 0.16;
+const WARM: [f32; 2] = [35.0, 90.0];
+const BAKING: [f32; 2] = [102.0, 165.0];
+const SOONER: [f32; 5] = [-4.0, 0.0, 4.0, -25.0, -35.0];
+const BLISTER: f32 = 0.4;
+const COMFORT: [f32; 2] = [80.0, 104.0];
 const ROLLING_WEAR: f32 = 0.88;
 const WORK: f32 = 1.0;
 
@@ -57,6 +62,10 @@ impl Compound {
 
     pub fn letter(self) -> &'static str {
         ["S", "M", "H", "I", "W"][self.index()]
+    }
+
+    pub fn comfort(self) -> [f32; 2] {
+        COMFORT.map(|heat| heat + SOONER[self.index()])
     }
 
     pub fn is_grooved(self) -> bool {
@@ -138,9 +147,10 @@ fn share(step: usize) -> f32 {
     mix(1.0, LEAST_GRIP, step as f32 / (STEPS - 1) as f32)
 }
 
-pub fn warmth(heat: f32) -> f32 {
-    let cold = COLD * (1.0 - smoothstep(35.0, 82.0, heat));
-    let hot = HOT * smoothstep(128.0, 175.0, heat);
+pub fn warmth(compound: Compound, heat: f32) -> f32 {
+    let heat = heat - SOONER[compound.index()];
+    let cold = COLD * (1.0 - smoothstep(WARM[0], WARM[1], heat));
+    let hot = HOT * smoothstep(BAKING[0], BAKING[1], heat);
     1.0 - cold - hot
 }
 
@@ -150,13 +160,14 @@ pub struct Tyres {
     pub used: [f32; 4],
     pub heat: [f32; 4],
     pub care: f32,
+    pub flex: f32,
     law: Option<Arc<Law>>,
     grip: [f32; 4],
 }
 
 impl Default for Tyres {
     fn default() -> Tyres {
-        Tyres { compound: Compound::Soft, used: [0.0; 4], heat: [BLANKET; 4], care: 1.0, law: None, grip: [1.0; 4] }
+        Tyres { compound: Compound::Soft, used: [0.0; 4], heat: [BLANKET; 4], care: 1.0, flex: 1.0, law: None, grip: [1.0; 4] }
     }
 }
 
@@ -193,14 +204,14 @@ impl Tyres {
     }
 
     pub fn work(&mut self, index: usize, load: f32, speed: f32, rubbed: f32, strain: f32, water: f32) {
-        let heating = rubbed + FLEXING * load * speed;
+        let heating = (rubbed + FLEXING * load * speed) * self.flex;
         let cooling = (STILL_AIR + MOVING_AIR * (1.0 + SOAKED * water * !self.compound.is_grooved() as u8 as f32) * speed) * (self.heat[index] - AMBIENT);
         self.heat[index] = (self.heat[index] + (heating - cooling) / HEAT_STORE * TICK).clamp(AMBIENT, 220.0);
-        let mut grip = warmth(self.heat[index]) * self.compound.hold(water);
+        let mut grip = warmth(self.compound, self.heat[index]) * self.compound.hold(water);
         if let Some(law) = &self.law {
             let effort = ROLLING_WEAR + WORK * rubbed / 60_000.0 + 1.5 * (strain - 1.05).max(0.0);
             let chewed = self.compound.chewed(water);
-            self.used[index] += speed * TICK / law.length * effort * chewed * self.care;
+            self.used[index] += speed * TICK / law.length * effort * chewed * self.care * (1.0 + BLISTER * smoothstep(BAKING[0], BAKING[1], self.heat[index] - SOONER[self.compound.index()]));
             grip *= law.grip(self.compound, self.used[index]);
         }
         self.grip[index] = grip;

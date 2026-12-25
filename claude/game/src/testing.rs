@@ -1,4 +1,4 @@
-use crate::growth::{Growth, AREAS};
+use crate::growth::{Growth, POWERS};
 use crate::pits;
 use crate::race::{fading, TANK};
 use crate::rival::{Course, Forecast, Ladder, Rival};
@@ -32,12 +32,12 @@ pub struct Day {
     pub level: f32,
     pub laps: u32,
     pub water: f32,
-    pub growth: [u32; AREAS],
+    pub growth: [u32; POWERS],
 }
 
 impl Day {
     pub fn dry(level: f32, laps: u32) -> Day {
-        Day { level, laps, water: 0.0, growth: [0; AREAS] }
+        Day { level, laps, water: 0.0, growth: [0; POWERS] }
     }
 }
 
@@ -85,16 +85,17 @@ impl Ground {
             let speed = car.velocity.length();
             if last > track.length * 0.75 && s < track.length * 0.25 {
                 let over = s / speed.max(1.0);
-                if let Some(done) = lap.map(|lap| Forecast { lap: clock - over, ..lap }).filter(|done| best.is_none_or(|best| done.lap < best.lap)) {
+                if let Some(done) = lap.map(|lap| Forecast { lap: clock - over, heat: lap.heat / clock.max(1.0), ..lap }).filter(|done| best.is_none_or(|best| done.lap < best.lap)) {
                     best = Some(done);
                 }
-                (lap, clock, laps) = (Some(Forecast { lap: 0.0, top: 0.0, bends: 0.0, straights: 0.0, used: 0.0, tyres: 0.0, corners: [0.0; 3] }), over, laps + 1);
+                (lap, clock, laps) = (Some(Forecast { lap: 0.0, top: 0.0, bends: 0.0, straights: 0.0, used: 0.0, tyres: 0.0, corners: [0.0; 3], heat: 0.0 }), over, laps + 1);
                 car.boost = TANK * tune.surge;
             }
             last = s;
             if let Some(lap) = &mut lap {
                 lap.top = lap.top.max(speed);
                 lap.used += used;
+                lap.heat += car.tyres.heat.iter().sum::<f32>() * 0.25 * TICK;
                 match self.kinds[(s / track.step) as usize % self.kinds.len()] {
                     Some(kind) => {
                         lap.bends += TICK;
@@ -108,7 +109,7 @@ impl Ground {
     }
 }
 
-fn grown(setup: &Setup, power: [u32; AREAS]) -> Tune {
+fn grown(setup: &Setup, power: [u32; POWERS]) -> Tune {
     Growth::of(power).on(setup.tune())
 }
 
@@ -123,7 +124,7 @@ struct Wish {
     setup: [u32; 9],
     level: u32,
     water: u32,
-    growth: [u32; AREAS],
+    growth: [u32; POWERS],
 }
 
 impl Wish {

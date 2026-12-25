@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 pub const AREAS: usize = 4;
+pub const KINDS: usize = 2;
+pub const POWERS: usize = AREAS * KINDS;
 pub const PRICES: [u32; 5] = [3, 5, 8, 11, 15];
 pub const FIELD: u32 = 3;
 const TURNING_UP: u32 = 3;
 const PLACED: [u32; 10] = [6, 5, 4, 4, 3, 3, 2, 2, 1, 1];
 
-pub fn worth(circuit: &str) -> [f32; AREAS] {
-    static KNOWN: LazyLock<BTreeMap<String, [f32; AREAS]>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/growth.json")).unwrap_or_default());
+pub fn worth(circuit: &str) -> [f32; POWERS] {
+    static KNOWN: LazyLock<BTreeMap<String, [f32; POWERS]>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/growth.json")).unwrap_or_default());
     KNOWN.get(circuit).copied().unwrap_or_default()
 }
 
@@ -20,11 +22,12 @@ pub fn worth(circuit: &str) -> [f32; AREAS] {
 pub struct Project {
     pub left: u32,
     pub bold: bool,
+    pub kind: usize,
 }
 
 impl Project {
-    pub fn new(bold: bool) -> Project {
-        Project { left: if bold { 2 } else { 1 }, bold }
+    pub fn new(bold: bool, kind: usize) -> Project {
+        Project { left: if bold { 2 } else { 1 }, bold, kind }
     }
 
     pub fn range(bold: bool) -> (u32, u32) {
@@ -38,6 +41,7 @@ pub struct Growth {
     pub levels: [usize; AREAS],
     pub points: u32,
     pub power: [u32; AREAS],
+    pub second: [Option<u32>; AREAS],
     pub coming: [Option<Project>; AREAS],
     pub fresh: [u32; AREAS],
 }
@@ -45,8 +49,9 @@ pub struct Growth {
 impl Growth {
     pub fn is_sound(&self) -> bool {
         let most = Project::range(true).1;
-        let known = self.coming.iter().flatten().all(|project| project.left <= Project::new(project.bold).left);
-        known && self.levels.iter().zip(self.power).all(|(level, power)| *level <= PRICES.len() && power <= *level as u32 * most)
+        let known = self.coming.iter().flatten().all(|project| project.kind < KINDS && project.left <= Project::new(project.bold, 0).left);
+        let split = self.second.iter().zip(self.power).all(|(second, power)| second.is_none_or(|second| second <= power));
+        known && split && self.levels.iter().zip(self.power).all(|(level, power)| *level <= PRICES.len() && power <= *level as u32 * most)
     }
 
     pub fn earned(place: usize, finished: usize) -> u32 {
@@ -65,32 +70,45 @@ impl Growth {
         self.coming[area].is_none() && self.price(area).is_some_and(|price| price <= self.points)
     }
 
-    pub fn of(power: [u32; AREAS]) -> Growth {
-        Growth { levels: power.map(|power| power.div_ceil(100) as usize), power, ..Growth::default() }
+    pub fn of(powers: [u32; POWERS]) -> Growth {
+        let second: [u32; AREAS] = std::array::from_fn(|area| powers[area * KINDS + 1]);
+        let power: [u32; AREAS] = std::array::from_fn(|area| powers[area * KINDS] + second[area]);
+        Growth { levels: power.map(|power| power.div_ceil(100) as usize), power, second: second.map(Some), ..Growth::default() }
     }
 
-    pub fn powers(&self) -> [u32; AREAS] {
-        std::array::from_fn(|area| if self.power[area] == 0 { self.levels[area] as u32 * 100 } else { self.power[area] })
+    pub fn total(&self, area: usize) -> u32 {
+        if self.power[area] == 0 { self.levels[area] as u32 * 100 } else { self.power[area] }
     }
 
-    pub fn order(&mut self, area: usize, bold: bool) -> bool {
+    pub fn powers(&self) -> [u32; POWERS] {
+        std::array::from_fn(|k| {
+            let total = self.total(k / KINDS);
+            let second = self.second[k / KINDS].unwrap_or(total / 2);
+            if k % KINDS == 1 { second } else { total - second }
+        })
+    }
+
+    pub fn order(&mut self, area: usize, bold: bool, kind: usize) -> bool {
         let Some(price) = self.price(area).filter(|_| self.can(area)) else { return false };
         self.points -= price;
-        self.coming[area] = Some(Project::new(bold));
+        self.coming[area] = Some(Project::new(bold, kind));
         true
     }
 
     pub fn wait(&mut self, seed: u32) {
         self.fresh = [0; AREAS];
         for area in 0..AREAS {
-            let Some(project) = &mut self.coming[area] else { continue };
+            let Some(mut project) = self.coming[area] else { continue };
             project.left = project.left.saturating_sub(1);
             if project.left > 0 {
+                self.coming[area] = Some(project);
                 continue;
             }
             let (low, high) = Project::range(project.bold);
             let luck = low + mixed(seed, area as u32) % (high - low + 1);
-            self.power[area] = self.powers()[area] + luck;
+            let second = self.powers()[area * KINDS + 1];
+            self.power[area] = self.total(area) + luck;
+            self.second[area] = Some(second + if project.kind == 1 { luck } else { 0 });
             self.levels[area] += 1;
             (self.coming[area], self.fresh[area]) = (None, luck);
         }
@@ -118,9 +136,6 @@ impl Growth {
         let Some(price) = self.price(area).filter(|_| self.can(area)) else { return false };
         self.points -= price;
         self.levels[area] += 1;
-        if self.power[area] > 0 {
-            self.power[area] += 100;
-        }
         true
     }
 
@@ -133,15 +148,16 @@ impl Growth {
     }
 
     pub fn on(&self, tune: Tune) -> Tune {
-        let [aero, engine, chassis, energy] = self.powers().map(|power| power as f32 * 0.01);
+        let [corner, straight, launch, top, agile, gentle, punch, charge] = self.powers().map(|power| power as f32 * 0.01);
         Tune {
-            downforce: tune.downforce * (1.0 + 0.010 * aero + 0.004 * chassis),
-            drag: tune.drag * (1.0 - 0.002 * aero),
-            waste: tune.waste - 0.0055 * engine,
-            mechanical: tune.mechanical + 0.008 * chassis,
-            wear: tune.wear * (1.0 - 0.03 * chassis),
-            recovery: tune.recovery * (1.0 + 0.016 * energy),
-            surge: tune.surge * (1.0 + 0.12 * energy),
+            downforce: tune.downforce * (1.0 + 0.014 * corner + 0.004 * straight + 0.004 * (agile + gentle)),
+            drag: tune.drag * (1.0 - 0.011 * straight),
+            waste: tune.waste - 0.0055 * (launch + top),
+            thrust: tune.thrust + 0.014 * (launch - top),
+            mechanical: tune.mechanical + 0.014 * agile + 0.002 * gentle,
+            wear: tune.wear * (1.0 - 0.06 * gentle),
+            recovery: tune.recovery * (1.0 + 0.006 * punch + 0.026 * charge),
+            surge: tune.surge * (1.0 + 0.22 * punch + 0.02 * charge),
             ..tune
         }
     }

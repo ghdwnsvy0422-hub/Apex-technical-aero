@@ -12,15 +12,15 @@ fn step(change: Change, gain: f32, bends: f32, straights: f32) -> Step {
 }
 
 #[test]
-fn the_engineer_says_what_is_really_won() {
+fn the_engineer_says_where_time_is_won_without_giving_the_figures() {
     let own = Setup::default();
     let [title, said] = hint(&step(Change::Part(0, 2), 0.80, 1.13, -0.33), &own);
     assert_eq!(title, "공력을 다시 골라 보세요");
-    assert_eq!(said, "한 바퀴 0.80초 단축: 코너 1.13초 이득, 직선 0.33초 손해");
+    assert_eq!(said, "한 바퀴에 0.5~1.1초쯤 빨라질 듯합니다. 코너에서 벌고 직선에서 잃습니다.");
 }
 
 #[test]
-fn the_report_splits_the_time_to_the_winner() {
+fn the_report_splits_the_time_to_the_car_ahead_it_is_compared_with() {
     let mut game = Game::on(Track::named("budapest").unwrap(), None);
     game.set_aids(Aids { auto: true, ..Aids::default() });
     game.set_setup(Setup { aero: 0, wing: -1.0, ..Setup::default() });
@@ -40,8 +40,8 @@ fn the_report_splits_the_time_to_the_winner() {
     assert!(told.place > 1, "a poor setup does not win");
     let behind = told.behind.unwrap();
     let time = |k: usize| race.racers[k].finish.unwrap() + race.racers[k].conduct.penalty;
-    assert_eq!(behind.winner, race.order()[0]);
-    assert!((behind.gap - (time(player) - time(behind.winner))).abs() < 1e-3);
+    assert_eq!((behind.ahead, told.against), (race.order()[told.place - 2], Some(behind.ahead)));
+    assert!((behind.gap - (time(player) - time(behind.ahead))).abs() < 1e-3);
     assert!((behind.pace + behind.pits + behind.rest - behind.gap).abs() < 1e-3);
     assert!(behind.pace > 0.0 && behind.pace <= behind.gap.max(0.0) + behind.pits.abs() + 1e-3, "{behind:?}");
 }

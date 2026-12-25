@@ -137,7 +137,7 @@ fn rivals_bring_the_right_setup_and_the_player_brings_their_own() {
     let check = |game: &apex::game::Game| {
         let race = game.race.as_ref().unwrap();
         for (k, racer) in race.racers.iter().enumerate() {
-            let wanted = if Some(k) == race.player { own } else { right }.tune();
+            let wanted = if Some(k) == race.player { own } else { race.style(k).on(right) }.tune();
             let tune = racer.car.tune;
             assert_eq!((tune.downforce, tune.gearing, tune.springs), (wanted.downforce, wanted.gearing, wanted.springs));
         }

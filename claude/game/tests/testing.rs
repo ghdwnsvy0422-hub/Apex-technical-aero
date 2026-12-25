@@ -41,7 +41,7 @@ fn prove() {
             (own, now)
         };
         let starts = [first, Setup { aero: (first.aero + 1) % 3, wing: 0.0, ..first }, Setup { aero: (first.aero + 2) % 3, wing: 0.0, ..first }];
-        let (from, told) = (lap(&first), starts.map(climb).into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap());
+        let (from, told) = (lap(&first), starts.into_iter().take(std::env::var("ONE").map_or(3, |_| 1)).map(climb).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap());
         let (setup, found) = told;
         println!("PROVED {name} {} was {from:.2} now {found:.2}", serde_json::to_string(&setup).unwrap());
     }); });
@@ -178,12 +178,14 @@ fn corners_are_told_apart_by_how_fast_they_are_taken() {
 }
 
 #[test]
-fn a_low_car_wins_slow_corners_and_loses_fast_ones() {
+fn a_low_car_wins_slow_corners_on_a_smooth_road_and_loses_fast_ones() {
     let course = |name: &str| Course::new(&Track::named(name).unwrap());
-    let (monaco, silverstone) = (course("monaco"), course("silverstone"));
+    let (smooth, silverstone) = (course("yas_marina"), course("silverstone"));
     let own = |aero, suspension, height| Setup { aero, suspension, height, ..Setup::default() }.tune();
     for (aero, suspension) in [(1, 1), (2, 0)] {
-        assert!(monaco.lap(&own(aero, suspension, -1.0)) < monaco.lap(&own(aero, suspension, 0.0)) - 0.03, "{aero} {suspension}");
+        let slow = |height| smooth.forecast(&own(aero, suspension, height), HARD).corners[0];
+        println!("{aero} {suspension} {} {}", slow(-1.0), slow(0.0));
+        assert!(slow(-1.0) < slow(0.0) - 0.03, "{aero} {suspension}");
     }
     assert!(silverstone.lap(&own(2, 2, -1.0)) > silverstone.lap(&own(2, 2, 0.0)) + 0.2, "a soft car with big wings sits on its floor");
     let usual = Tune { downforce: 1.0, ..Tune::default() };
@@ -198,4 +200,33 @@ fn tyre_pressure_trades_a_lap_for_a_stint() {
     let [soft, hard] = [-1.0, 1.0].map(|pressure| ground.test(&Setup { pressure, ..Setup::default() }, &Day::dry(HARD, 5)).unwrap());
     assert!(soft.lap < hard.lap - 0.1 && soft.tyres > hard.tyres + 0.1, "{soft:?} {hard:?}");
     assert!((soft.race() - hard.race()).abs() < 0.2, "{} {}", soft.race(), hard.race());
+}
+
+#[test]
+fn pressure_warms_or_cools_the_tyres_and_the_circuit_decides_which_is_right() {
+    let laps: Vec<[f32; 3]> = ["shanghai", "monza"]
+        .into_iter()
+        .map(|name| {
+            let ground = Ground::new(Track::named(name).unwrap());
+            let right = proven_at(name, HARD).unwrap();
+            let told = [-1.0, 0.0, 1.0].map(|pressure| ground.test(&Setup { pressure, ..right }, &Day::dry(60.0, 5)).unwrap());
+            println!("{name} {:?} {:?}", told.map(|told| told.heat), told.map(|told| told.race()));
+            assert!(told[0].heat > told[1].heat + 6.0 && told[1].heat > told[2].heat + 6.0);
+            told.map(|told| told.race())
+        })
+        .collect();
+    assert!(laps[0][0] > laps[0][2] + 0.3, "a hot circuit wants the tyres cooler");
+    assert!(laps[1][0] < laps[1][2], "a cool circuit wants the tyres warmer");
+}
+
+#[test]
+fn a_low_car_pays_on_a_rough_road_and_in_the_rain() {
+    let gain = |name: &str, water: f32| {
+        let ground = Ground::new(Track::named(name).unwrap());
+        let lap = |height: f32| ground.test(&Setup { height, ..Setup::default() }, &Day { water, ..Day::dry(60.0, 5) }).unwrap().race();
+        lap(0.0) - lap(-1.0)
+    };
+    let [rough, smooth, wet] = [gain("austin", 0.0), gain("yas_marina", 0.0), gain("yas_marina", 0.6)];
+    println!("{rough} {smooth} {wet}");
+    assert!(smooth > rough + 0.15 && smooth > wet + 0.10 && rough < -0.05, "{rough} {smooth} {wet}");
 }

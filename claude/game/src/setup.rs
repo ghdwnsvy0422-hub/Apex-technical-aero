@@ -16,6 +16,11 @@ const WORTH: f32 = 0.03;
 const FLAPS: f32 = 6.5;
 const SQUASHED: [f32; 2] = [42.0, 82.0];
 const CHOKE: f32 = 0.085;
+const SCRAPE: f32 = 0.013;
+const DRAGGING: f32 = 0.8;
+const FLEX: f32 = 0.18;
+const STANCE: f32 = 0.024;
+const WING: [f32; 2] = [1.4, 0.056];
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -53,20 +58,23 @@ pub struct Tune {
     pub balance: f32,
     pub choke: f32,
     pub grip: f32,
+    pub scrape: f32,
+    pub flex: f32,
+    pub stance: f32,
 }
 
 impl Tune {
-    pub const PARTS: usize = 14;
+    pub const PARTS: usize = 17;
 
     pub fn key(&self) -> [u32; Tune::PARTS] {
-        let Tune { downforce, drag, gearing, thrust, waste, mechanical, springs, kerbs, wear, surge, recovery, balance, choke, grip } = *self;
-        [downforce, drag, gearing, thrust, waste, mechanical, springs, kerbs, wear, surge, recovery, balance, choke, grip].map(f32::to_bits)
+        let Tune { downforce, drag, gearing, thrust, waste, mechanical, springs, kerbs, wear, surge, recovery, balance, choke, grip, scrape, flex, stance } = *self;
+        [downforce, drag, gearing, thrust, waste, mechanical, springs, kerbs, wear, surge, recovery, balance, choke, grip, scrape, flex, stance].map(f32::to_bits)
     }
 }
 
 impl Default for Tune {
     fn default() -> Tune {
-        Tune { downforce: 1.0, drag: 1.0, gearing: 1.0, thrust: 0.0, waste: 0.0, mechanical: 0.0, springs: 1.0, kerbs: 1.0, wear: 1.0, surge: 1.0, recovery: 1.0, balance: 0.0, choke: 0.0, grip: 1.0 }
+        Tune { downforce: 1.0, drag: 1.0, gearing: 1.0, thrust: 0.0, waste: 0.0, mechanical: 0.0, springs: 1.0, kerbs: 1.0, wear: 1.0, surge: 1.0, recovery: 1.0, balance: 0.0, choke: 0.0, grip: 1.0, scrape: 0.0, flex: 1.0, stance: 0.0 }
     }
 }
 
@@ -87,6 +95,10 @@ impl Tune {
         let [from, to] = SQUASHED;
         let deep = ((speed - from) / (to - from)).clamp(0.0, 1.0);
         self.downforce * (1.0 - self.choke * deep)
+    }
+
+    pub fn clear(&self, rough: f32, water: f32) -> f32 {
+        1.0 - self.scrape * (rough + DRAGGING * water)
     }
 
     pub fn hold(&self, speed: f32) -> f32 {
@@ -124,15 +136,19 @@ impl Setup {
         }
     }
 
+    pub fn load(&self) -> f32 {
+        2.0 * (self.aero as f32 - 1.0) + WING[0] * self.wing
+    }
+
     pub fn tune(&self) -> Tune {
         let safe = self.sane();
         let of = |values: [f32; 3], choice: usize| values[choice];
         let Setup { wing, ratio, balance, height, pressure, .. } = safe;
-        let load = 2.0 * (safe.aero as f32 - 1.0) + 0.8 * wing;
+        let load = safe.load();
         let springs = of([1.15, 1.0, 0.88], safe.suspension);
         let squat = (0.25 * load + 2.5 * (1.0 - springs) - height).max(0.0);
         Tune {
-            downforce: of([0.92, 1.0, 1.08], safe.aero) * (1.0 + 0.032 * wing) * (1.0 - 0.019 * height),
+            downforce: of([0.92, 1.0, 1.08], safe.aero) * (1.0 + WING[1] * wing) * (1.0 - 0.019 * height),
             drag: (1.0 + 0.0515 * load + 0.006 * load * load) * (1.0 + 0.006 * height),
             gearing: of([1.05, 1.0, 0.96], safe.gearbox) * (1.0 - 0.01 * ratio),
             thrust: of([0.14, 0.0, -0.14], safe.gearbox) - 0.06 * ratio,
@@ -143,9 +159,12 @@ impl Setup {
             wear: of([1.04, 1.0, 0.955], safe.suspension) * (1.0 - 0.08 * pressure + 0.01 * pressure * pressure),
             surge: of([3.0, 1.0, 0.2], safe.energy),
             recovery: of([0.872, 1.0, 1.056], safe.energy),
-            balance: 0.05 * balance,
+            balance: 0.07 * balance,
             choke: CHOKE * squat * squat,
-            grip: 1.0 - 0.0085 * pressure - 0.001 * pressure * pressure,
+            grip: 1.0 - 0.005 * pressure - 0.001 * pressure * pressure,
+            scrape: SCRAPE * height.min(0.0).powi(2),
+            flex: 1.0 - FLEX * pressure,
+            stance: STANCE * height,
         }
     }
 

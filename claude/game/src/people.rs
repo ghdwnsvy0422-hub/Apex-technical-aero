@@ -283,6 +283,8 @@ pub struct Person {
     pub look: [f32; 4],
 }
 
+const DARKEST: usize = 15;
+
 impl Person {
     pub fn new(frame: Frame, who: &Who, pose: &Pose) -> Person {
         let chance = |salt: f32| hash(who.tone, who.shade, salt);
@@ -313,8 +315,11 @@ impl Person {
         Person { act: [(count_of_rows() + number / FRAMES) as f32, (number % FRAMES) as f32 / FRAMES as f32, person.act[2], 0.0], ..person }
     }
 
-    pub fn driver(frame: Frame, who: &Who, number: usize) -> Person {
-        let mut person = Person::led(frame, &Who { head: Head::Helmet, ..*who }, number);
+    pub fn driver(frame: Frame, team: usize, face: usize, number: usize) -> Person {
+        let suits = wearing("suit");
+        let mut person = Person::led(frame, &Who { head: Head::Helmet, ..Who::crew(0.4, team as f32) }, number);
+        person.act[2] = suits[if face == DARKEST { 1 } else { 2 }.min(suits.len() - 1)] as f32;
+        person.look[1] = face as f32 + 0.5;
         person.look[3] = (HEADS.iter().position(|head| *head == Head::Cap).unwrap() + 16) as f32;
         person
     }

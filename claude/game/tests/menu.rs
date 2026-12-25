@@ -81,7 +81,7 @@ fn sample_turns(late: u32) -> Vec<Turn> {
             let stops = (k >= 20 + late) as u32;
             let since = if stops == 1 { k - 20 - late } else { k };
             let compound = if stops == 1 { Compound::Hard } else { Compound::Soft };
-            Turn { time: 118.0 + since as f32 * 0.07 + if k == 20 + late { 22.0 } else { 0.0 }, life: 1.0 - since as f32 / 32.0, heat: 88.8 + since as f32, compound, stops }
+            Turn { time: 118.0 + since as f32 * 0.07 + if k == 20 + late { 22.0 } else { 0.0 }, life: 1.0 - since as f32 / 32.0, heat: 88.8 + since as f32 * 0.4, compound, stops }
         })
         .collect()
 }
@@ -95,7 +95,7 @@ fn summary() -> Summary {
     let line = |k: usize| Line { code: "HUL".into(), team: k % 11, colour: [0.9, 0.2, 0.1], time: match k { 19 => "리타이어".into(), 20 => "+1바퀴".into(), _ => format!("+{}:28.888", k % 10) }, player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
     Summary {
         circuit: "monaco".into(),
-        report: Report { turns: [sample_turns(1), sample_turns(0)], bends: (1..=20).map(|k| (k, k as f32 / 21.0)).collect(), laps: Some(sample_laps()), from: 18, behind: Some(Behind { winner: 0, gap: 88.88, pace: 48.88, pits: 28.88, rest: 11.12 }), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
+        report: Report { turns: [sample_turns(1), sample_turns(0)], bends: (1..=20).map(|k| (k, k as f32 / 21.0)).collect(), laps: Some(sample_laps()), from: 18, behind: Some(Behind { ahead: 0, gap: 88.88, pace: 48.88, pits: 28.88, rest: 11.12 }), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
         rows: (0..22).map(line).collect(),
         ahead: Some("HUL".into()),
         style: apex::style::Style::Straights,
@@ -478,7 +478,7 @@ fn the_table_of_tyres_fits_every_screen_and_tells_what_happened() {
     short.report.turns = [Vec::new(), Vec::new()];
     for (w, h) in SIZES {
         let size = Vec2::new(w, h);
-        for (summary, wanted) in [(&summary(), "마지막 타이어를 거의 다 썼습니다. 압력을 높이면 오래갑니다."), (&hot, "타이어가 자주 과열됐습니다. 미끄러짐을 줄이면 식습니다."), (&short, "두 바퀴 이상 달려야 보입니다.")] {
+        for (summary, wanted) in [(&summary(), "마지막 타이어를 거의 다 썼습니다."), (&hot, "타이어가 자주 과열됐습니다. 뜨거우면 덜 붙고 빨리 닳습니다."), (&short, "두 바퀴 이상 달려야 보입니다.")] {
             let mut menu = menu();
             menu.open(Page::Result);
             menu.point(Item::Compare);

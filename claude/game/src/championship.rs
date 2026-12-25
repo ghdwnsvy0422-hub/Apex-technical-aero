@@ -148,8 +148,12 @@ impl Championship {
         self.tested += 1;
     }
 
+    pub fn ahead(&self) -> &[String] {
+        &self.circuits[self.done().min(self.circuits.len())..]
+    }
+
     pub fn arrives(&self, bold: bool) -> bool {
-        self.done() + (Project::new(bold).left as usize) < self.circuits.len()
+        self.done() + (Project::new(bold, 0).left as usize) < self.circuits.len()
     }
 
     pub fn rivals(&self) -> Growth {

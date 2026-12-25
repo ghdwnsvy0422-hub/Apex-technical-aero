@@ -130,11 +130,12 @@ pub fn rubber(compound: Compound) -> [f32; 4] {
     [[1.0, 0.14, 0.10, 1.0], [0.95, 0.62, 0.02, 1.0], WHITE, [0.10, 0.72, 0.22, 1.0], [0.10, 0.42, 1.0, 1.0]][compound.index()]
 }
 
-fn warmth(heat: f32) -> [f32; 4] {
+fn warmth(compound: Compound, heat: f32) -> [f32; 4] {
+    let [low, high] = compound.comfort();
     match heat {
-        h if h < 70.0 => BLUE,
-        h if h < 128.0 => GREEN,
-        h if h < 145.0 => AMBER,
+        h if h < low - 8.0 => BLUE,
+        h if h < high + 6.0 => GREEN,
+        h if h < high + 20.0 => AMBER,
         _ => SIGNAL,
     }
 }
@@ -952,7 +953,7 @@ impl Hud {
                 let (a, b) = (ease(low), ease(high));
                 [Vec2::new(tx + a, ty + low), Vec2::new(tx + tw - a, ty + low), Vec2::new(tx + tw - b, ty + high), Vec2::new(tx + b, ty + high)]
             };
-            self.poly(&[shape(0.0, r)[0], shape(0.0, r)[1], shape(r, th - r)[1], shape(r, th - r)[2], shape(th - r, th)[2], shape(th - r, th)[3], shape(r, th - r)[3], shape(r, th - r)[0]], warmth(tyres.heat[k]));
+            self.poly(&[shape(0.0, r)[0], shape(0.0, r)[1], shape(r, th - r)[1], shape(r, th - r)[2], shape(th - r, th)[2], shape(th - r, th)[3], shape(r, th - r)[3], shape(r, th - r)[0]], warmth(tyres.compound, tyres.heat[k]));
             let used = (th * tyres.wear()).clamp(0.0, th);
             for (low, high) in [(0.0, r), (r, th - r), (th - r, th)] {
                 if used > low {

@@ -1,4 +1,5 @@
 use glam::{Vec2, Vec3};
+use crate::tarmac::Tarmac;
 use crate::city::City;
 use crate::course::{Course, Pit, Surroundings};
 use crate::pits::Lane;
@@ -120,6 +121,7 @@ pub struct Track {
     pub id: String,
     pub name: String,
     pub street: bool,
+    pub rough: f32,
     pub surroundings: Surroundings,
     pub city: Option<Arc<City>>,
     pub scene: Option<Arc<Scene>>,
@@ -222,6 +224,7 @@ impl Track {
         let mut track = Track {
             city: City::named(&course.id).map(Arc::new),
             scene: None,
+            rough: Tarmac::of(&course.id).rough,
             id: course.id,
             name: course.name,
             street,

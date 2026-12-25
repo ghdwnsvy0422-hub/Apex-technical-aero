@@ -3,7 +3,7 @@ use crate::assist::Aids;
 use crate::scale::BLURS;
 use crate::championship::{Championship, Terms, LENGTHS, SHARES};
 use crate::cockpit::FIELD;
-use crate::growth::AREAS;
+use crate::growth::{AREAS, KINDS as VERSIONS, POWERS};
 use crate::guess::{guess, keep, Guess};
 use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{Lesson, ORDER, TRYOUT};
@@ -247,6 +247,10 @@ impl Settings {
 
     pub fn setup(&self) -> &Setup {
         &self.kit.setups[self.slot]
+    }
+
+    fn setup_mut(&mut self) -> &mut Setup {
+        &mut self.kit.setups[self.slot]
     }
 
     pub fn know(&mut self, circuit: &str, setup: Setup) {
@@ -556,17 +560,28 @@ pub fn action_name(action: Action) -> &'static str {
 }
 
 impl Item {
+    pub fn of(change: Change) -> Item {
+        match change {
+            Change::Part(part, _) => [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy][part],
+            Change::Wing(_) => Item::Wing,
+            Change::Ratio(_) => Item::Ratio,
+            Change::Balance(_) => Item::Balance,
+            Change::Height(_) => Item::Height,
+            Change::Pressure(_) => Item::Pressure,
+        }
+    }
+
     pub fn is_choice(self) -> bool {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Height | Pressure | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance | Compare | Method
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Height | Pressure | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance | Compare | Method | Area(_)
         )
     }
 
     fn is_option(self) -> bool {
         use Item::*;
-        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Qualifying | Kind | Goods | Pack | Rounds | Distance)
+        self.is_choice() && !matches!(self, Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Qualifying | Kind | Goods | Pack | Rounds | Distance | Area(_))
     }
 }
 
@@ -574,7 +589,7 @@ impl Item {
 pub enum Act {
     Match,
     Found,
-    Develop(usize, bool),
+    Develop(usize, bool, usize),
     Replay,
     Trial,
     Deal(&'static str),
@@ -604,6 +619,7 @@ pub struct Menu {
     mode: Mode,
     pages: Vec<(Page, usize)>,
     advice: Option<Advice>,
+    urged: Option<Change>,
     outlook: Option<(Forecast, Forecast)>,
     matched: Option<Match>,
     kind: usize,
@@ -622,8 +638,9 @@ pub struct Menu {
     heard: usize,
     since: Option<Setup>,
     trying: bool,
-    growth: [u32; AREAS],
+    growth: [u32; POWERS],
     bold: bool,
+    versions: [usize; AREAS],
     tests: Option<u32>,
     studying: bool,
     table: Table,
@@ -700,7 +717,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, growth: [0; AREAS], bold: false, tests: None, studying: false, table: Table::Order, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), advice: None, urged: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -831,7 +848,7 @@ impl Menu {
         self.season = season.and_then(Championship::next).map(String::from);
         self.seat = season.map(|season| (season.team, season.driver));
         self.terms = season.map(|season| season.terms);
-        self.growth = season.map_or([0; AREAS], |season| season.growth.powers());
+        self.growth = season.map_or([0; POWERS], |season| season.growth.powers());
         self.tests = season.map(Championship::tests_left);
         self.ready = season.is_some_and(|season| !season.is_over() && season.growth.is_ready());
     }
@@ -909,7 +926,7 @@ impl Menu {
         let settings = &self.settings;
         let water = if settings.weather == Sky::Rain && !self.is_in_season() { Weather::sample(Sky::Rain).water(0.0) } else { 0.0 };
         let laps = self.terms.filter(|_| self.is_in_season()).map_or(settings.laps, |terms| terms.laps(self.circuit().laps));
-        let growth = if self.is_in_season() { self.growth } else { [0; AREAS] };
+        let growth = if self.is_in_season() { self.growth } else { [0; POWERS] };
         Day { level: self.level(), laps, water, growth }
     }
 
@@ -935,12 +952,36 @@ impl Menu {
         self.tests.filter(|_| self.is_in_season() && self.pages.first().is_none_or(|(page, _)| *page != Page::Result))
     }
 
+    pub fn version(&self, area: usize) -> usize {
+        self.versions[area]
+    }
+
     pub fn is_bold(&self) -> bool {
         self.bold
     }
 
     pub fn is_trying(&self) -> bool {
         self.trying
+    }
+
+    pub fn urge(&mut self, change: Option<Change>) {
+        self.urged = change;
+    }
+
+    fn heed(&mut self) -> Option<Act> {
+        let own = *self.settings.setup();
+        let Some(step) = self.advice.as_ref().and_then(|advice| advice.step) else {
+            self.tell(if self.advice.is_none() || self.progress().is_some() { "엔지니어가 아직 계산하고 있습니다. 잠시 뒤에 다시 눌러 주세요." } else { "엔지니어도 이 세팅에서 더 고칠 한 가지를 찾지 못했습니다." }.into());
+            return None;
+        };
+        let racing = self.is_midrace();
+        if !racing && self.tests_left() == Some(0) {
+            self.tell("이번 그랑프리의 시험 주행을 모두 썼습니다. 이제 직접 골라야 합니다.".into());
+            return None;
+        }
+        *self.settings.setup_mut() = step.change.on(own);
+        self.weigh_against(own);
+        if racing { None } else { self.try_out() }
     }
 
     fn try_out(&mut self) -> Option<Act> {
@@ -1272,7 +1313,7 @@ impl Menu {
                 self.open(Page::Founding);
             }
             Item::Develop => self.open(Page::Develop),
-            Item::Area(area) => return Some(Act::Develop(area, self.bold)),
+            Item::Area(area) => return Some(Act::Develop(area, self.bold, self.versions[area])),
             Item::Replay => return Some(Act::Replay),
             Item::Settings => self.open(Page::Settings),
             Item::Change => self.open(if self.mode == Mode::Free { Page::Free } else { Page::Race }),
@@ -1281,20 +1322,24 @@ impl Menu {
             Item::Quit => return Some(Act::Quit),
             Item::Resume => return self.close(Act::Resume),
             Item::Restart | Item::Again => return self.close(Act::Restart),
-            Item::Garage => self.open(Page::Garage),
+            Item::Garage => {
+                let urged = self.urged.filter(|_| self.page() == Some(Page::Result));
+                self.open(Page::Garage);
+                if let Some(change) = urged {
+                    self.point(Item::of(change));
+                }
+            }
             Item::Sound => self.open(Page::Sound),
             Item::Aids => self.open(Page::Aids),
             Item::Records => self.open(Page::Records),
             Item::Trial => return self.try_out(),
+            Item::Advise if self.page() == Some(Page::Garage) => return self.heed(),
             Item::Advise => {
                 if let Some(advice) = &self.advice {
                     let was = *self.settings.setup();
                     self.settings.slot = advice.pick;
                     self.settings.kit.setups[advice.pick] = advice.setup;
                     self.weigh_against(was);
-                    if self.page() == Some(Page::Garage) && !self.is_midrace() {
-                        self.tell("엔지니어 추천으로 바꿨습니다. 시험 주행으로 확인해 보세요.".into());
-                    }
                 }
             }
             Item::Ranked => return Some(Act::Match),
@@ -1389,6 +1434,7 @@ impl Menu {
             Item::Music => louder(&mut chosen.music),
             Item::Compare => self.table = TABLES[turned(self.table as usize, TABLES.len(), by)],
             Item::Method => self.bold = !self.bold,
+            Item::Area(area) => self.versions[area] = turned(self.versions[area], VERSIONS, by),
             Item::Rounds => chosen.rounds = LENGTHS[turned(LENGTHS.iter().position(|known| *known == chosen.rounds).unwrap_or(0), LENGTHS.len(), by)],
             Item::Distance => chosen.distance = SHARES[turned(SHARES.iter().position(|known| *known == chosen.distance).unwrap_or(0), SHARES.len(), by)],
             Item::Qualifying => chosen.qualifying = !chosen.qualifying,

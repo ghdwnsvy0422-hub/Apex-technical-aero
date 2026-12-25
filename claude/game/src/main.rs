@@ -295,8 +295,8 @@ fn sample(options: &Options) -> Championship {
         let circuit = season.next().unwrap_or_default().to_string();
         season.score(&circuit, &order, 21);
         if options.tested && season.done() == rounds - 1 {
-            season.growth.order(0, false);
-            season.growth.order(3, true);
+            season.growth.order(0, false, 0);
+            season.growth.order(3, true, 1);
         }
     }
     season

@@ -14,6 +14,7 @@ use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press,
 use crate::race::Turn;
 use crate::opening::{Caption, Shot, Still, SKIP};
 use crate::profile::{Duel, Profile, Summary, DECIDING};
+use crate::tyres::Compound;
 use crate::track::smoothstep;
 use crate::shop::Kind;
 use crate::rating::{artificial, PLACEMENTS};
@@ -21,10 +22,12 @@ use crate::render::{Camera, CarView};
 use crate::report::{Loss, Tip};
 use crate::rival::Forecast;
 use crate::setup::{Change, Setup, Step};
+use crate::tarmac::Tarmac;
 use crate::teams::Season;
 use crate::tryout::{Stage, Tryout, CHOICES};
 use crate::weather::Sky;
 use glam::{Vec2, Vec3};
+use std::cmp::Ordering;
 use std::f32::consts::TAU;
 
 const WHITE: u32 = 0xf4f6f8;
@@ -41,11 +44,11 @@ const PARTS: [[&str; 3]; 4] = [
     ["민첩함", "균형", "안정감"],
     ["출력", "균형", "회생"],
 ];
-const AREAS: [(&str, &str); crate::growth::AREAS] = [
-    ("공력", "코너가 많은 서킷에서 빨라집니다"),
-    ("엔진", "긴 직선에서 빨라집니다"),
-    ("차체", "느린 코너가 빨라지고 타이어가 오래갑니다"),
-    ("에너지", "부스트와 회생이 늘어납니다"),
+const AREAS: [(&str, [(&str, &str); crate::growth::KINDS]); crate::growth::AREAS] = [
+    ("공력", [("코너용", "날개가 더 세게 누릅니다"), ("직선용", "공기 저항이 줄어듭니다")]),
+    ("엔진", [("가속용", "코너를 나올 때 더 세게 밉니다"), ("고속용", "높은 속도에서 더 세게 밉니다")]),
+    ("차체", [("민첩함", "느린 코너에서 더 잘 돕니다"), ("타이어용", "타이어가 천천히 닳습니다")]),
+    ("에너지", [("부스트용", "부스트가 세집니다"), ("회생용", "배터리가 더 빨리 찹니다")]),
 ];
 const AEROS: [&str; 3] = ["곧은 길이 빠르고 코너가 느림", "치우치지 않음", "코너가 빠르고 곧은 길이 느림"];
 const FITTED: [&str; 4] = ["공력을", "변속기를", "서스펜션을", "에너지를"];
@@ -88,7 +91,6 @@ const FULL_TABLE: f32 = 1800.0;
 const VERSUS: f32 = 796.0;
 const NEAR: usize = 3;
 const SLOW_LAP: f32 = 1.06;
-const WORKING: [f32; 2] = [82.0, 128.0];
 const PLAIN: f32 = 0.05;
 const FASTEST: u32 = 0xB45CFF;
 const ROW: f32 = 672.0;
@@ -296,6 +298,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Height => "차 높이",
         Item::Pressure => "타이어 압력",
         Item::Trial => "시험 주행",
+        Item::Advise if page == Page::Garage => "엔지니어 말대로 바꾸기",
         Item::Advise => "엔지니어 추천 쓰기",
         Item::Sound => "소리",
         Item::Aids => "운전 보조",
@@ -354,7 +357,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
 fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
     match item {
         Item::Develop => "그랑프리에서 받은 개발 점수로 차를 빠르게 만듭니다.",
-        Item::Area(_) => "서킷마다 이득이 다릅니다. 상대 차도 경기마다 조금씩 빨라집니다.",
+        Item::Area(_) => "←→로 부품의 성격을 고르고 Enter로 개발합니다. 서킷마다 이득이 다릅니다.",
         Item::Race => "서킷과 상대를 골라 순위를 겨룹니다.",
         Item::Free => "혼자서 원하는 만큼 달립니다.",
         Item::Settings => "화면, 소리, 표시 방식을 바꿉니다.",
@@ -403,10 +406,11 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Energy => "출력은 부스트가 세고, 회생은 배터리를 더 채웁니다.",
         Item::Wing => "+는 코너, -는 직선에서 빨라집니다.",
         Item::Ratio => "+는 최고 속도, -는 가속이 좋아집니다.",
-        Item::Height => "낮추면 잘 붙지만, 빠른 코너에서 바닥이 눌리면 힘을 잃습니다.",
-        Item::Pressure => "+는 타이어가 오래가고, -는 한 바퀴가 빠릅니다.",
+        Item::Height => "낮추면 잘 붙지만, 거친 노면과 빗길에서 바닥이 긁힙니다.",
+        Item::Pressure => "+는 타이어가 식고 오래갑니다. -는 뜨거워지고 잘 붙습니다.",
         Item::Balance => "+는 앞바퀴, -는 뒷바퀴로 더 멈춥니다.",
         Item::Trial => "지금 세팅으로 빈 트랙을 달려 기록을 잽니다. 시즌에서는 그랑프리마다 여섯 번까지입니다.",
+        Item::Advise if page == Page::Garage => "가장 먼저 고칠 한 가지를 바꾸고 시험 주행까지 합니다.",
         Item::Advise => "이 서킷에 맞는 세팅을 골라 조정까지 바꿉니다.",
         Item::Sound => "엔진, 다른 차, 관중 소리를 따로 조절합니다.",
         Item::Aids => "브레이크와 핸들을 도와주는 기능입니다.",
@@ -467,7 +471,7 @@ fn row(item: Item, page: Page) -> (f32, f32) {
         Page::Main if item == Item::Next => (110.0, 44.0),
         Page::Main => (42.0, 27.0),
         Page::Pause => (84.0, 40.0),
-        Page::Result => (72.0, 38.0),
+        Page::Result => (62.0, 36.0),
         Page::Race if item == Item::Go => (62.0, 31.0),
         Page::Race => (49.0, 26.0),
         Page::Settings => (52.0, 27.0),
@@ -512,8 +516,8 @@ pub fn hit(size: Vec2, menu: &Menu, at: Vec2) -> Option<(Item, Option<Press>)> {
     let press = match slot.arrows {
         Some([left, _]) if left.holds(at) => Some(Press::Left),
         Some([_, right]) if right.holds(at) => Some(Press::Right),
-        Some(_) => None,
-        None => Some(Press::Accept),
+        Some(_) if !matches!(slot.item, Item::Area(_)) => None,
+        _ => Some(Press::Accept),
     };
     Some((slot.item, press))
 }
@@ -536,7 +540,23 @@ fn ailment(symptom: Symptom) -> &'static str {
     }
 }
 
+fn comfort(heat: f32) -> Ordering {
+    let [low, high] = Compound::Soft.comfort();
+    if heat < low { Ordering::Less } else if heat > high { Ordering::Greater } else { Ordering::Equal }
+}
+
 pub fn counsel(menu: &Menu) -> (String, Vec<String>) {
+    let (title, mut lines) = advised(menu);
+    let words = menu.sheet().own.filter(|_| !menu.is_trying()).and_then(|own| match comfort(own.heat) {
+        Ordering::Less => Some("타이어가 차가워 덜 붙습니다."),
+        Ordering::Greater => Some("타이어가 너무 뜨거워 덜 붙습니다."),
+        Ordering::Equal => None,
+    });
+    lines.extend(words.map(String::from));
+    (title, lines)
+}
+
+fn advised(menu: &Menu) -> (String, Vec<String>) {
     if menu.is_trying() {
         return ("엔지니어: 시험 주행 중".into(), vec!["지금 세팅으로 빈 트랙을 달리고 있습니다.".into()]);
     }
@@ -553,9 +573,7 @@ pub fn counsel(menu: &Menu) -> (String, Vec<String>) {
     let felt = ailment(symptom(&own, &right)).to_string();
     match advice.step {
         Some(step) => {
-            let (low, high) = rough(step.gain);
-            let gain = if low > 0.0 { format!("{low:.1}~{high:.1}초쯤") } else { format!("{high:.1}초 안쪽으로") };
-            (format!("엔지니어: {}", hint(&step, menu.settings.setup())[0]), vec![felt, format!("잘 맞으면 한 바퀴에 {gain} 빨라집니다.")])
+            (format!("엔지니어: {}", hint(&step, menu.settings.setup())[0]), vec![felt, format!("잘 맞으면 한 바퀴에 {} 빨라집니다.", about(step.gain))])
         }
         None if own.race() - right.race() > 0.05 => ("엔지니어: 두 가지를 함께 바꿔 보세요".into(), vec![felt, "하나만 바꿔서는 더 빨라지지 않습니다.".into()]),
         None => ("엔지니어: 이 서킷에 잘 맞습니다".into(), vec![felt, "이대로 레이스에 나가도 좋습니다.".into()]),
@@ -675,9 +693,18 @@ pub fn hint(step: &Step, own: &Setup) -> [String; 2] {
     };
     let mut parts = [("코너", step.bends), ("직선", step.straights), ("타이어", step.tyres)];
     parts.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let sides: Vec<String> = parts.into_iter().filter(|(_, won)| won.abs() >= 0.01).map(|(name, won)| format!("{name} {:.2}초 {}", won.abs(), if won > 0.0 { "이득" } else { "손해" })).collect();
-    let colon = if sides.is_empty() { "" } else { ": " };
-    [title, format!("한 바퀴 {:.2}초 단축{colon}{}", step.gain, sides.join(", "))]
+    let side = |sign: f32| parts.iter().filter(|(_, won)| won * sign >= 0.02).map(|(name, _)| *name).collect::<Vec<_>>().join("와 ");
+    let sides = match [side(1.0), side(-1.0)].map(|names| Some(names).filter(|names| !names.is_empty())) {
+        [Some(won), Some(lost)] => format!(" {won}에서 벌고 {lost}에서 잃습니다."),
+        [Some(won), None] => format!(" {won}에서 법니다."),
+        _ => String::new(),
+    };
+    [title, format!("한 바퀴에 {} 빨라질 듯합니다.{sides}", about(step.gain))]
+}
+
+fn about(gain: f32) -> String {
+    let (low, high) = rough(gain);
+    if low > 0.0 { format!("{low:.1}~{high:.1}초쯤") } else { format!("{high:.1}초 안쪽으로") }
 }
 
 fn slower(loss: &Loss) -> String {
@@ -1071,6 +1098,7 @@ impl View<'_> {
             Item::Time => plain(named(&TIMES, &chosen.time)),
             Item::Weather => plain(SKIES[Sky::ALL.iter().position(|sky| *sky == chosen.weather).unwrap_or(0)]),
             Item::Quality => plain(named(&QUALITIES, &chosen.quality)),
+            Item::Area(area) => plain(AREAS[area].1[menu.version(area)].0),
             Item::Method => plain(["안전하게", "과감하게"][menu.is_bold() as usize]),
             Item::Compare => plain(["순위", "바퀴 비교", "타이어"][menu.table() as usize]),
             Item::Detail => plain(SWITCH[chosen.detail as usize]),
@@ -1385,12 +1413,14 @@ impl View<'_> {
                 (name.to_string(), texts, better)
             })
             .collect();
+        rows.push(("타이어 온도".into(), columns.map(|told| told.map(|told| format!("{:.0}°C", told.heat))), sheet.own.map(|own| comfort(own.heat) == Ordering::Equal)));
         if (0.05..1.0).contains(&sheet.odds) {
             let better = sheet.wet[0].zip(sheet.wet[1]).filter(|(own, best)| (own - best).abs() > 0.005).map(|(own, best)| own < best);
             rows.push((format!("비 올 때 ({:.0}%)", sheet.odds * 100.0), sheet.wet.map(|told| told.map(|lap| clock(lap)[..7].to_string())), better));
         }
+        let step = if rows.len() > 8 { 29.0 } else { 32.0 };
         for (k, (name, [own, best], better)) in rows.into_iter().enumerate() {
-            let y = 148.0 + k as f32 * 32.0;
+            let y = 146.0 + k as f32 * step;
             canvas.text(&name, grid.at(inset, y - 1.0), Face::Text, 23.0 * u, 0.0, soft);
             let colour = match better {
                 Some(true) => hex(GOOD, 1.0),
@@ -1407,10 +1437,15 @@ impl View<'_> {
         let (title, lines) = counsel(menu);
         let size = canvas.fit(&title, Face::Title, 32.0 * u, (w - 56.0) * u);
         canvas.text(&title, grid.at(inset, 132.0), Face::Title, size, 0.0, white);
+        let road = match Tarmac::of(&menu.circuit().id).rough {
+            rough if rough > 0.65 => "거친 노면",
+            rough if rough > 0.35 => "보통 노면",
+            _ => "매끈한 노면",
+        };
         let place = match menu.advice().map(|advice| advice.straights) {
-            Some(0) => format!("{}, 긴 직선 없음", menu.circuit().place),
-            Some(count) => format!("{}, 긴 직선 {count}개", menu.circuit().place),
-            None => menu.circuit().place.to_string(),
+            Some(0) => format!("{}, {road}, 긴 직선 없음", menu.circuit().place),
+            Some(count) => format!("{}, {road}, 긴 직선 {count}개", menu.circuit().place),
+            None => format!("{}, {road}", menu.circuit().place),
         };
         let size = canvas.fit(&place, Face::Text, 24.0 * u, (w - 56.0) * u);
         canvas.text(&place, grid.at(inset, 184.0), Face::Text, size, 0.0, soft);
@@ -1583,7 +1618,9 @@ impl View<'_> {
                 canvas.text(&format!("한 바퀴 {gain:.2}초 단축"), grid.at(end, y - 2.0), Face::Text, 24.0 * u, 1.0, white);
             }
         }
-        for (area, (name, told)) in AREAS.into_iter().enumerate() {
+        for (area, (name, versions)) in AREAS.into_iter().enumerate() {
+            let kind = menu.version(area);
+            let told = versions[kind].1;
             let top = 72.0 + (area + 1) as f32 * (tall + 14.0);
             let on = menu.item() == Some(Item::Area(area));
             self.arrive(canvas, 3 + area);
@@ -1592,12 +1629,15 @@ impl View<'_> {
                 canvas.fill(grid.area(x, top, w, tall - 22.0), hex(WHITE, 0.08));
                 canvas.fill(grid.area(x, top, 8.0, tall), tint);
             }
-            canvas.text(name, grid.at(x + 36.0, top + 52.0), Face::Title, 36.0 * u, 0.0, if on { white } else { soft });
+            let heading = format!("{name}, {}", versions[kind].0);
+            canvas.text(&heading, grid.at(x + 36.0, top + 52.0), Face::Title, 36.0 * u, 0.0, if on { white } else { soft });
             let size = canvas.fit(told, Face::Text, 24.0 * u, 480.0 * u);
             canvas.text(told, grid.at(x + 36.0, top + 86.0), Face::Text, size, 0.0, soft);
+            let second = growth.powers()[area * crate::growth::KINDS + 1] as f32 / growth.total(area).max(1) as f32;
+            let firsts = growth.levels[area] - (growth.levels[area] as f32 * second).round() as usize;
             for step in 0..PRICES.len() {
                 let bar = grid.area(x + 36.0 + step as f32 * 82.0, top + 106.0, 74.0, 16.0);
-                let colour = if step < growth.levels[area] { clear(tint) } else { hex(WHITE, 0.14) };
+                let colour = if step < firsts { clear(tint) } else if step < growth.levels[area] { white } else { hex(WHITE, 0.14) };
                 canvas.slant(bar, LEAN, [colour, colour]);
             }
             let Some(price) = growth.price(area) else {
@@ -1606,7 +1646,7 @@ impl View<'_> {
             };
             if growth.fresh[area] > 0 {
                 let luck = growth.fresh[area];
-                canvas.text(&format!("새 부품 도착, 기대의 {luck}%"), grid.at(x + 480.0, top + 121.0), Face::Text, 22.0 * u, 0.0, if luck >= 100 { good } else if luck >= 85 { soft } else { hex(BAD, 1.0) });
+                canvas.text(&format!("새 부품 도착, 기대의 {luck}%"), grid.at(x + 480.0, top + 120.0), Face::Text, 22.0 * u, 0.0, if luck >= 100 { good } else if luck >= 85 { soft } else { hex(BAD, 1.0) });
             }
             if let Some(project) = growth.coming[area] {
                 canvas.text("만드는 중", grid.at(end, top + 52.0), Face::Text, 26.0 * u, 1.0, soft);
@@ -1614,13 +1654,18 @@ impl View<'_> {
                 continue;
             }
             if let Some(next) = next {
-                let gain = crate::growth::worth(&next.id)[area].max(0.0);
+                let at = area * crate::growth::KINDS;
+                let gain = crate::growth::worth(&next.id)[at + kind].max(0.0);
+                let ahead = season.ahead();
+                let better = ahead.iter().filter(|id| crate::growth::worth(id)[at + kind] > crate::growth::worth(id)[at + 1 - kind]).count();
+                canvas.text(&format!("남은 {}곳 중 {better}곳에서 {}보다 빠름", ahead.len(), versions[1 - kind].0), grid.at(end, top + 76.0), Face::Text, 22.0 * u, 1.0, soft);
                 let (low, high) = Project::range(menu.is_bold());
                 let [least, most] = [low, high].map(|share| format!("{:.2}", gain * share as f32 * 0.01));
                 let range = if least == most { least } else { format!("{least}~{most}") };
-                canvas.text(&format!("한 바퀴 {range}초 단축"), grid.at(end, top + 52.0), Face::Text, 26.0 * u, 1.0, white);
+                let words = if gain < 0.005 { "여기서는 빨라지지 않음".to_string() } else { format!("한 바퀴 {range}초 단축") };
+                canvas.text(&words, grid.at(end, top + 44.0), Face::Text, 26.0 * u, 1.0, white);
             }
-            canvas.text(&format!("{price}점"), grid.at(end, top + 108.0), Face::Title, 42.0 * u, 1.0, if growth.can(area) { good } else { soft });
+            canvas.text(&format!("{price}점"), grid.at(end, top + 116.0), Face::Title, 34.0 * u, 1.0, if growth.can(area) { good } else { soft });
         }
         canvas.rest();
     }
@@ -1816,7 +1861,7 @@ impl View<'_> {
             let own = summary.step.filter(|_| !summary.testing).map_or(0.0, |step| step.gain * summary.day.laps as f32).clamp(0.0, behind.pace);
             let rows = [("세팅", own), (if summary.carried { "차 속도" } else { "운전" }, behind.pace - own), ("피트와 벌점", behind.pits), ("막힘과 실수", behind.rest)];
             self.card(canvas, grid.area(x, y, w, 226.0));
-            canvas.text(&format!("{}보다 {:.1}초 뒤", summary.rows.first().map_or("1위", |row| row.code.as_str()), behind.gap), grid.at(inset, y + 48.0), Face::Title, 29.0 * u, 0.0, white);
+            canvas.text(&format!("{}보다 {:.1}초 뒤", summary.ahead.as_deref().unwrap_or("앞차"), behind.gap), grid.at(inset, y + 48.0), Face::Title, 29.0 * u, 0.0, white);
             let most = rows.iter().map(|(_, lost)| *lost).fold(0.1, f32::max);
             for (k, (name, lost)) in rows.into_iter().enumerate() {
                 let line = y + 90.0 + k as f32 * 37.0;
@@ -2010,14 +2055,18 @@ impl View<'_> {
         }
 
         let (top, tall) = (674.0, 112.0);
-        let ends = own.iter().map(|turn| turn.heat).fold((70.0_f32, 140.0_f32), |(low, high), heat| (low.min(heat), high.max(heat)));
+        let ends = own.iter().map(|turn| turn.heat).fold((60.0_f32, 120.0_f32), |(low, high), heat| (low.min(heat), high.max(heat)));
         let level = |heat: f32| top + tall * (1.0 - (heat - ends.0) / (ends.1 - ends.0));
         canvas.text("내 타이어 온도 °C", grid.at(inset, top - 14.0), Face::Text, 20.0 * u, 0.0, soft);
-        canvas.fill(grid.area(left, level(WORKING[1]), wide, level(WORKING[0]) - level(WORKING[1])), hex(GOOD, 0.20));
-        for heat in WORKING {
+        let each = wide / count as f32;
+        for (k, turn) in seen.iter().enumerate() {
+            let [low, high] = turn.compound.comfort();
+            canvas.fill(grid.area(left + k as f32 * each, level(high), each, level(low) - level(high)), hex(GOOD, 0.20));
+        }
+        for heat in own[0].compound.comfort() {
             canvas.text(&format!("{heat:.0}"), grid.at(left - 10.0, level(heat) + 7.0), Face::Number, 20.0 * u, 1.0, soft);
         }
-        canvas.text("알맞은 온도", grid.at(left + wide - 10.0, level(WORKING[1]) + 22.0), Face::Text, 18.0 * u, 1.0, soft);
+        canvas.text("알맞은 온도", grid.at(left + wide - 10.0, level(own[own.len() - 1].compound.comfort()[1]) + 22.0), Face::Text, 18.0 * u, 1.0, soft);
         let points: Vec<Vec2> = seen.iter().enumerate().map(|(k, turn)| grid.at(along(k), level(turn.heat))).collect();
         canvas.trail(&points, 3.5 * u, &|_| white);
         let every = (count / 12).max(1);
@@ -2028,18 +2077,18 @@ impl View<'_> {
 
         let (first, last) = (own.iter().take_while(|turn| turn.stops == own[0].stops).next().unwrap(), own.last().unwrap());
         let stint: Vec<&Turn> = own.iter().filter(|turn| turn.stops == last.stops).collect();
-        let warm = own.iter().filter(|turn| turn.heat > WORKING[1]).count();
-        let cold = own.iter().filter(|turn| turn.heat < WORKING[0]).count();
+        let warm = own.iter().filter(|turn| turn.heat > turn.compound.comfort()[1]).count();
+        let cold = own.iter().filter(|turn| turn.heat < turn.compound.comfort()[0]).count();
         let words = if warm * 3 > own.len() {
-            "타이어가 자주 과열됐습니다. 미끄러짐을 줄이면 식습니다."
+            "타이어가 자주 과열됐습니다. 뜨거우면 덜 붙고 빨리 닳습니다."
         } else if cold * 3 > own.len() {
             "타이어가 자주 차가웠습니다. 차가우면 덜 붙습니다."
         } else if own.iter().any(|turn| turn.life < 0.08 && turn.stops < last.stops) {
-            "타이어를 끝까지 다 써서 느려졌습니다. 일찍 바꾸거나 압력을 높여 보세요."
+            "타이어를 끝까지 다 써서 피트 전에 느려졌습니다."
         } else if last.life < 0.2 && first.life > 0.2 {
-            "마지막 타이어를 거의 다 썼습니다. 압력을 높이면 오래갑니다."
+            "마지막 타이어를 거의 다 썼습니다."
         } else if last.life > 0.6 && stint.len() > 3 {
-            "타이어가 많이 남았습니다. 압력을 낮춰 더 빠르게 달릴 수 있습니다."
+            "타이어가 많이 남았습니다. 더 밀어붙일 수 있었습니다."
         } else {
             "타이어를 알맞게 썼습니다."
         };

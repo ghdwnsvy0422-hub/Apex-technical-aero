@@ -12,9 +12,10 @@ pub struct Tarmac {
     pub age: f32,
     pub patches: f32,
     pub blotch: f32,
+    pub rough: f32,
 }
 
-const USUAL: Tarmac = Tarmac { tone: 1.0, warm: 0.0, stone: 0.5, age: 0.45, patches: 0.24, blotch: 0.6 };
+const USUAL: Tarmac = Tarmac { tone: 1.0, warm: 0.0, stone: 0.5, age: 0.45, patches: 0.24, blotch: 0.6, rough: 0.4 };
 
 impl Tarmac {
     pub fn of(circuit: &str) -> Tarmac {
