@@ -1,3 +1,4 @@
+use crate::assist::FREE;
 use crate::damage::Damage;
 use crate::pits::{self, Lane, REACH, SERVICE, STALLS, TOLERANCE};
 use crate::report::{corners, Corner, Trace};
@@ -22,6 +23,11 @@ const LIGHTS: f32 = 5.0;
 const LAST_CALL: f32 = 200.0;
 const CHEQUERED: f32 = 60.0;
 const STRIDES: [usize; 3] = [5, 7, 9];
+const ALONGSIDE: f32 = 7.8;
+const SIDE: f32 = 1.56;
+const NEXT: f32 = 0.3;
+const ELBOW: f32 = 2.5;
+const SPARED: f32 = 1.2;
 const CAR: f32 = 5.3;
 const TRAILING: f32 = 0.7;
 const LEAP: f32 = 100.0;
@@ -645,6 +651,25 @@ impl Race {
             .min_by(f32::total_cmp)
     }
 
+    pub fn free(&self, track: &Track) -> (f32, f32) {
+        let Some(own) = self.player.map(|k| &self.racers[k]).filter(|own| own.ghost <= 0.0 && !own.pitting) else { return FREE };
+        self.racers
+            .iter()
+            .enumerate()
+            .filter(|(k, other)| Some(*k) != self.player && !other.retired && other.ghost <= 0.0 && (other.distance - own.distance).abs() < track.length * LAPPED)
+            .map(|(_, other)| (((other.s - own.s + track.length * 0.5).rem_euclid(track.length) - track.length * 0.5).abs(), other))
+            .filter(|(gap, other)| *gap < CAR * 0.8 || *gap < ALONGSIDE && (other.d - own.d).abs() > SIDE)
+            .fold(FREE, |free, (gap, other)| {
+                let beside = 1.0 - smoothstep(CAR * 0.8, ALONGSIDE, gap);
+                let soon = other.d + (other.drift - own.drift) * NEXT * beside;
+                let elbow = ELBOW - (1.0 - beside) * SPARED;
+                match other.d > own.d {
+                    true => (free.0, free.1.min(other.d.min(soon) - elbow)),
+                    false => (free.0.max(other.d.max(soon) + elbow), free.1),
+                }
+            })
+    }
+
     pub fn flag(&self, track: &Track) -> Option<Flag> {
         let own = &self.racers[self.player.filter(|_| self.kind == Kind::Race && self.phase() == Phase::Green && self.green() > SETTLING)?];
         if own.finish.is_some() {
@@ -1107,6 +1132,9 @@ impl Race {
                 let along = lane.along(racer.s);
                 let aided = !own || racer.rival.is_some() || self.led;
                 let due = aided && racer.car.damage.is_serious() && racer.lap(length) < self.laps || racer.plan.first().is_some_and(|(lap, _)| racer.lap(length) + if slowing { EARLIER } else { 0 } >= *lap) || own && racer.call.is_some();
+                if let Some(rival) = &mut racer.rival {
+                    rival.turning_in = due.then(|| (-CALLED - along).rem_euclid(length));
+                }
                 racer.pitting = match racer.pitting {
                     true if own && !due && along < -COMMITTED => false,
                     true => along < lane.end + AWAY && (!lane.is_walled(along) || lane.encloses(racer.s, racer.d)),

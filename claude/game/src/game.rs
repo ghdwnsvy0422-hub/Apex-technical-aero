@@ -1,5 +1,5 @@
 use crate::broadcast;
-use crate::assist::{guide, help, slowing, trusted, Aids};
+use crate::assist::{guide, help_beside, slowing, trusted, Aids, FREE};
 use crate::cockpit;
 use crate::crew::{self, Works};
 use crate::driver::{autopilot, LapTimer, Smoother};
@@ -680,7 +680,8 @@ impl Game {
                 match &self.ladder {
                     _ if self.back => Controls { throttle: wanted.brake, brake: wanted.throttle, back: true, ..wanted },
                     Some(ladder) => {
-                        let given = help(&self.car, &self.track, ladder, &self.aids, wanted, self.race.as_ref().and_then(|race| [race.allowed(self.safe), race.held_up(&self.track)].into_iter().flatten().min_by(f32::total_cmp)));
+                        let free = self.race.as_ref().map_or(FREE, |race| race.free(&self.track));
+                        let given = help_beside(&self.car, &self.track, ladder, &self.aids, wanted, self.race.as_ref().and_then(|race| [race.allowed(self.safe), race.held_up(&self.track)].into_iter().flatten().min_by(f32::total_cmp)), free);
                         self.helped = if given.brake > wanted.brake + HELPED.0 { HELPED.1 } else { self.helped };
                         given
                     }

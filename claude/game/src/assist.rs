@@ -1,4 +1,4 @@
-use crate::driver::{steer_along, steer_for, steer_towards};
+use crate::driver::{steer_back, steer_for, steer_towards};
 use crate::rival::{Ladder, TOP_SPEED};
 use crate::sim::{useful_steer, Car, Controls, Device};
 use crate::skids::{Mark, Print};
@@ -24,6 +24,7 @@ const CREEPING: f32 = 12.0;
 const OPEN: (f32, f32) = (50.0, 0.002);
 const PRESSED: f32 = 0.08;
 pub const GUIDES: usize = 96;
+pub const FREE: (f32, f32) = (f32::MIN, f32::MAX);
 const DASH: f32 = 2.6;
 const SPACING: f32 = 4.0;
 const NEAREST: f32 = 5.0;
@@ -87,6 +88,10 @@ pub fn slowing(car: &Car, ladder: &Ladder, track: &Track, s: f32, grip: f32, lim
 }
 
 pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Controls, limit: Option<f32>) -> Controls {
+    help_beside(car, track, ladder, aids, wanted, limit, FREE)
+}
+
+pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Controls, limit: Option<f32>, free: (f32, f32)) -> Controls {
     let mut given = wanted;
     let typed = aids.keys && wanted.device == Device::Keys;
     if !aids.brake && !aids.steer && !typed {
@@ -107,10 +112,8 @@ pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Cont
         given.steer = mix(wanted.steer, eased, smoothstep(SETTLED.0, SETTLED.1, speed) * smoothstep(0.35, 0.7, facing));
     }
     if aids.steer && speed > 3.0 {
-        let line = track.at(place.s).line;
-        let shift = (place.d - line).clamp(-3.0, 3.0) * 0.8;
         let guidance = mix(1.0, GUIDANCE, wanted.steer.abs().min(1.0));
-        given.steer = mix(wanted.steer, steer_along(car, track, &place, shift).steer, guidance).clamp(-1.0, 1.0);
+        given.steer = mix(wanted.steer, steer_back(car, track, &place, free).steer, guidance).clamp(-1.0, 1.0);
     }
     if aids.brake {
         let grip = trusted(car, ladder, aids);

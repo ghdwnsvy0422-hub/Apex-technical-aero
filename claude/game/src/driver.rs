@@ -10,6 +10,9 @@ const STRAY: f32 = 0.16;
 const LINE_ROOM: f32 = 1.3;
 const RETREAT: f32 = 3.0;
 const MARK: f32 = 10.0;
+const ASTRAY: f32 = 3.0;
+const REJOINING: (f32, f32) = (1.3, 0.6);
+const FLOWING: (f32, f32) = (25.0, 45.0);
 pub const SECTORS: usize = 3;
 
 pub fn autopilot(car: &Car, track: &Track) -> Controls {
@@ -43,6 +46,19 @@ pub fn steer_along(car: &Car, track: &Track, place: &Located, shift: f32) -> Con
         let line = track.at(s).line;
         let room = (track.half_width - LINE_ROOM).max(line.abs());
         (line + shift).clamp(-room, room)
+    })
+}
+
+pub fn steer_back(car: &Car, track: &Track, place: &Located, free: (f32, f32)) -> Controls {
+    let off = place.d - track.at(place.s).line;
+    let far = smoothstep(ASTRAY, ASTRAY + 1.5, off.abs()) * smoothstep(FLOWING.0, FLOWING.1, car.velocity.length());
+    let shift = mix(off.clamp(-ASTRAY, ASTRAY) * 0.8, off - REJOINING.0 * off.signum(), far);
+    let calm = mix(ASTRAY, REJOINING.1, far);
+    steer_towards(car, track, place, 0.0, |s| {
+        let line = track.at(s).line;
+        let room = (track.half_width - LINE_ROOM).max(line.abs()).max(place.d.abs().min(track.half_width) * far);
+        let wanted = (line + shift).max(free.0).min(free.1.max(free.0)).clamp(-room, room);
+        if s == place.s { wanted.clamp(place.d - calm, place.d + calm) } else { wanted }
     })
 }
 

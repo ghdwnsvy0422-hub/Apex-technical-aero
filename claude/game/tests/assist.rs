@@ -1,4 +1,4 @@
-use apex::assist::{guide, help, slowing, trusted, Aids, GUIDES};
+use apex::assist::{guide, help, help_beside, slowing, trusted, Aids, GUIDES};
 use apex::skids::Mark;
 use apex::driver::LapTimer;
 use apex::rival::Ladder;
@@ -327,4 +327,56 @@ fn the_screen_calls_for_the_brake_under_the_slow_speed_and_never_for_a_corner_be
     let corner = (0..length as usize / 10).map(|k| k as f32 * 10.0).find(|s| { put(&mut game, *s, 60.0, false); game.slowing() > 0.5 }).unwrap();
     put(&mut game, corner, 60.0, true);
     assert_eq!(game.slowing(), 0.0, "the wrong way round");
+}
+
+#[test]
+fn the_steering_aid_goes_back_to_the_line_from_the_pit_exit_without_a_swerve() {
+    for id in ["bahrain", "monza", "austin", "monaco", "baku"] {
+        for side in [-1.0f32, 1.0] {
+            let track = Track::named(id).unwrap();
+            let ladder = Ladder::new(&track);
+            let from = longest_straight(&track) + 60.0;
+            let line = track.at(from).line;
+            let most = track.half_width - 1.3;
+            let d = if side * most - line > 5.0 || line - side * most > 5.0 { side * most } else { continue };
+            let mut car = Car::on_grid(&track, from, d);
+            car.roll(50.0);
+            let (mut across, mut nearest) = (0.0f32, f32::MAX);
+            for _ in 0..(3.4 / TICK) as usize {
+                let wanted = Controls { throttle: 0.4, ..Controls::default() };
+                car.controls = help(&car, &track, &ladder, &Aids::all(), wanted, None);
+                car.step(&track);
+                let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+                if track.at(place.s).curvature.abs() > 0.002 {
+                    break;
+                }
+                across = across.max(car.velocity.dot(track.at(place.s).right).abs());
+                nearest = nearest.min((place.d - track.at(place.s).line).abs());
+            }
+            println!("{id} {side} from {d:.1} to {line:.1}: {across:.1} m/s across, {nearest:.1} m left");
+            assert!(across < 7.0, "{id} {side} {across}");
+            assert!(nearest < 2.5, "{id} {side} {nearest}");
+        }
+    }
+}
+
+#[test]
+fn the_steering_aid_leaves_room_to_a_car_alongside() {
+    let track = Track::named("bahrain").unwrap();
+    let ladder = Ladder::new(&track);
+    let from = longest_straight(&track) + 60.0;
+    let line = track.at(from).line;
+    let kept = line + 4.0;
+    let mut car = Car::on_grid(&track, from, line + 7.0);
+    car.roll(50.0);
+    let mut nearest = f32::MAX;
+    for _ in 0..(3.4 / TICK) as usize {
+        let wanted = Controls { throttle: 0.4, ..Controls::default() };
+        car.controls = help_beside(&car, &track, &ladder, &Aids::all(), wanted, None, (kept, f32::MAX));
+        car.step(&track);
+        let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+        nearest = nearest.min(place.d - kept);
+    }
+    println!("{nearest:.2} m to the room asked for");
+    assert!(nearest.abs() < 0.5, "{nearest}");
 }

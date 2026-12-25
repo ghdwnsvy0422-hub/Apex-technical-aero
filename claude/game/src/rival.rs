@@ -1,3 +1,4 @@
+use crate::race::TANK;
 use crate::driver::steer_towards;
 use crate::pits::Lane;
 use crate::setup::Tune;
@@ -31,6 +32,7 @@ const TIGHTEST: f32 = 0.6;
 const DRIFT: f32 = 3.0;
 const CHASING: f32 = 1.2;
 const BOOSTING: f32 = 50.0;
+const PUSHING: f32 = 38.0;
 const STRAIGHT: f32 = 0.0022;
 const FRESH_MOTOR: f32 = 0.84;
 const TIRED_MOTOR: f32 = 0.10;
@@ -54,7 +56,8 @@ const DIVE: f32 = 7.0;
 const TOWED: f32 = 0.1;
 const DIVING: f32 = 1.045;
 const SPARE: f32 = 0.6;
-const LAST_CALL: f32 = 4.0;
+const LAST_CALL: f32 = 32.0;
+const KEEPING_ON: f32 = 3.0;
 const EASY_BRAKING: f32 = 9.0;
 const GRIPPY: f32 = 0.85;
 const WASH: (f32, f32) = (0.03, 0.08);
@@ -81,6 +84,9 @@ const LOOKING_BACK: usize = 3;
 const LESSON: f32 = 0.96;
 const SLIPPING: (f32, f32) = (0.088, 0.125);
 const FLOWING: (f32, f32) = (30.0, 50.0);
+const CATCHING: (f32, f32) = (0.07, 5.0);
+const GENTLE: (f32, f32) = (3.0, 0.7);
+const OPEN: (f32, f32) = (0.0015, 0.0040);
 const PLOUGHING: f32 = 0.8;
 const PACKED: f32 = 24.0;
 const CROWDED: f32 = 0.018;
@@ -94,6 +100,7 @@ const CLUMSY: (f32, f32) = (0.030, 0.003);
 const SLIP_SECONDS: f32 = 2.4;
 const COMMIT: f32 = 1.2;
 const FILES: f32 = 1.6;
+const SHARED_ARC: (f32, f32, f32) = (0.3, 5.0, 6.0);
 const FILED: f32 = 1.5;
 const SETTLED: f32 = 1.0;
 const STAYING: f32 = 8.0;
@@ -356,7 +363,7 @@ fn done(near: &[Near], me: usize) -> f32 {
 }
 
 fn file(track: &Track, s: f32, side: f32) -> f32 {
-    let most = (track.half_width - ROOM - FILES).max(0.0);
+    let most = (track.half_width - ROOM - FILES).max(0.0) * mix(1.0, SHARED_ARC.0, smoothstep(SHARED_ARC.1, SHARED_ARC.2, track.half_width));
     track.at(s).line.clamp(-most, most) + side * FILES
 }
 
@@ -433,11 +440,12 @@ pub struct Rival {
     filed: f32,
     moved: f32,
     edge: f32,
+    pub turning_in: Option<f32>,
 }
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, file: None, filed: 0.0, moved: 0.0, edge: ROOM }
+        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, file: None, filed: 0.0, moved: 0.0, edge: ROOM, turning_in: None }
     }
 
     pub fn aim_for(&mut self, difficulty: f32) {
@@ -499,9 +507,21 @@ impl Rival {
             let straight = [0.0, 0.3].iter().all(|ahead| track.at(located.s + speed * ahead).curvature.abs() < TURNING);
             let beside = straight && near.iter().enumerate().any(|(k, other)| k != me && (other.distance - mine).abs() < LENGTH + 1.5 && (other.d - located.d).abs() < SQUEEZING && (other.d - located.d) * pull > 0.0);
             let room = |s: f32| (track.half_width - self.edge).max(track.at(s).line.abs());
-            steer_towards(car, track, &located, 0.0, |s| if beside && s == located.s { located.d } else { (self.base(track, s) + self.shift).clamp(-room(s), room(s)) })
+            let calm = mix(GENTLE.0, GENTLE.1, smoothstep(FLOWING.0, FLOWING.1, speed) * (1.0 - smoothstep(OPEN.0, OPEN.1, bend)) * (crowd > 0) as u8 as f32);
+            steer_towards(car, track, &located, 0.0, |s| {
+                let wanted = (self.base(track, s) + self.shift).clamp(-room(s), room(s));
+                match s == located.s {
+                    true if beside => located.d,
+                    true => wanted.clamp(located.d - calm, located.d + calm),
+                    false => wanted,
+                }
+            })
         };
         let slip = (car.wheels[0].slip_angle + car.wheels[1].slip_angle).abs() * 0.5;
+        let tail = (car.wheels[2].slip_angle + car.wheels[3].slip_angle) * 0.5;
+        if speed > CREEPING * 0.5 {
+            controls.steer = (controls.steer - (tail - tail.clamp(-CATCHING.0, CATCHING.0)) * CATCHING.1).clamp(-1.0, 1.0);
+        }
         if speed - target > 0.4 {
             controls.brake = ((speed - target.min(soon + 1.0)) * 0.35).clamp(0.0, 1.0);
             controls.throttle = 0.0;
@@ -516,7 +536,10 @@ impl Rival {
             if !outside && speed > ROLLING && here.curvature.abs() > BENDING.1 && controls.steer.abs() > LOCKED && sliding * located.d > 0.0 {
                 controls.throttle *= 1.0 - (wall / over).clamp(0.0, 1.0);
             }
-            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < STRAIGHT && speed > BOOSTING && slip < SLIPPING.0 && controls.throttle > 0.95 && (located.s > track.length * (1.0 - (1.0 - SPARE) * car.tune.surge.max(1.0).sqrt()) && !pressed || located.s + car.boost * speed * LAST_CALL > track.length || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
+            let room = self.turning_in.unwrap_or(f32::MAX).min(track.length - located.s);
+            let window = track.length * (1.0 - SPARE) * car.tune.surge.max(car.boost / TANK).max(1.0).sqrt();
+            let brisk = if self.turning_in.is_some() { PUSHING } else { BOOSTING };
+            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < STRAIGHT && speed > brisk && slip < SLIPPING.0 && controls.throttle > 0.95 && (room < window && !pressed || room < (car.boost * speed * LAST_CALL * if car.controls.boost { KEEPING_ON } else { 1.0 }).min(window) || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
         }
         controls
     }
@@ -665,15 +688,16 @@ impl Rival {
         let mut lane = wanted.clamp(-room.max(line.abs()), room.max(line.abs()));
         let mut room = room.max(line.abs());
         self.edge = ROOM;
+        let here = mix(line, self.base(track, s), smoothstep(FLOWING.0, FLOWING.1, speed));
         for (g, other) in others().filter(|(g, _)| g.abs() < LENGTH + 2.5) {
             if (other.d - d).abs() > WIDTH * 0.8 || g.abs() < LENGTH * 0.8 {
                 room = room.max(track.half_width - TIGHTEST);
                 self.edge = TIGHTEST;
                 let soon = other.d + (other.drift - near.get(me).map_or(0.0, |own| own.drift)) * FORESIGHT;
                 if other.d > d {
-                    lane = lane.min(other.d.min(soon) - APART);
+                    lane = lane.min(other.d.min(soon) - APART - (here - line).max(0.0));
                 } else {
-                    lane = lane.max(other.d.max(soon) + APART);
+                    lane = lane.max(other.d.max(soon) + APART + (line - here).max(0.0));
                 }
             }
         }
