@@ -424,6 +424,7 @@ pub struct Rival {
     pub pace: Arc<Pace>,
     pub form: f32,
     seed: u32,
+    calm: bool,
     corner: u32,
     nerve: f32,
     shift: f32,
@@ -445,11 +446,15 @@ pub struct Rival {
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, form: 1.0, seed, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, file: None, filed: 0.0, moved: 0.0, edge: ROOM, turning_in: None }
+        Rival { pace, form: 1.0, seed, calm: false, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, file: None, filed: 0.0, moved: 0.0, edge: ROOM, turning_in: None }
     }
 
     pub fn aim_for(&mut self, difficulty: f32) {
         self.pace = Arc::new(self.pace.ladder.pace(difficulty));
+    }
+
+    pub fn steady(pace: Arc<Pace>) -> Rival {
+        Rival { calm: true, ..Rival::new(pace, 1) }
     }
 
     pub fn alone(&mut self, car: &Car, track: &Track) -> Controls {
@@ -786,6 +791,9 @@ impl Rival {
 
     fn slip(&mut self, track: &Track, place: &Located, speed: f32, pressed: bool) {
         self.slipped = (self.slipped - TICK).max(0.0);
+        if self.calm {
+            return;
+        }
         let corner = track.at(place.s + speed * 0.3).speed;
         let turning = corner < TIGHT && speed < TIGHT * 1.1;
         if !std::mem::replace(&mut self.turning, turning) && turning {
@@ -803,7 +811,7 @@ impl Rival {
 
     fn settle(&mut self, s: f32) {
         let corner = (s / 250.0) as u32;
-        if corner == self.corner {
+        if self.calm || corner == self.corner {
             return;
         }
         self.corner = corner;

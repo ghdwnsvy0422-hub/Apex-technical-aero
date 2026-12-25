@@ -117,6 +117,10 @@ impl Law {
         }
     }
 
+    pub fn practice(ladder: &Ladder) -> Law {
+        Law { fading: [0.0; 5], ..Law::new(ladder, NEVER_STOPPING as u32, USUAL_STOP) }
+    }
+
     pub fn loss(&self, compound: Compound, used: f32) -> f32 {
         let k = compound.index();
         self.fresh[k] + self.fading[k] * (used - 0.5).max(0.0)

@@ -20,7 +20,7 @@ use crate::weather::{Sky, Weather};
 use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
 use crate::track::{mix, Track};
-use crate::tyres::{Compound, Tyres};
+use crate::tyres::{Compound, Law, Tyres};
 use glam::{Mat4, Vec2, Vec3};
 use std::cell::Cell;
 use std::sync::Arc;
@@ -362,9 +362,11 @@ impl Game {
         let water = self.weather.water(0.0);
         let right = Compound::nth(self.tyre).suited_to(water);
         self.tyre = right.index();
+        let tune = self.car.tune;
+        let law = Arc::new(Law::practice(&plan(&mut self.planned, &self.track, &tune)));
         self.alter(|car| {
             car.water = water;
-            car.tyres.compound = if right.is_grooved() { right } else { Compound::default() };
+            car.tyres = Tyres::new(right, law.clone());
         });
     }
 
@@ -430,7 +432,7 @@ impl Game {
             race.tune(race.player.unwrap_or(0), self.car.tune);
         }
         if self.chauffeur.is_some() {
-            self.chauffeur = Some(Rival::new(Arc::new(plan(&mut self.planned, &self.track, &self.car.tune).pace(self.level)), 1));
+            self.chauffeur = Some(Rival::steady(Arc::new(plan(&mut self.planned, &self.track, &self.car.tune).pace(self.level))));
         }
     }
 
@@ -449,7 +451,7 @@ impl Game {
         (car.tyres.used, car.tyres.heat) = ([0.0; 4], Tyres::default().heat);
         (self.car, self.safe) = (car, s);
         self.timer = LapTimer::new(s);
-        self.chauffeur = self.aids.auto.then(|| Rival::new(Arc::new(ladder.pace(self.level)), 1));
+        self.chauffeur = self.aids.auto.then(|| Rival::steady(Arc::new(ladder.pace(self.level))));
         self.phantom.finish(false);
         self.skids = Skids::default();
         self.stand();
@@ -480,7 +482,7 @@ impl Game {
         let auto = self.aids.auto;
         if auto != self.chauffeur.is_some() {
             let tune = self.tuned(&self.fitted);
-            self.chauffeur = auto.then(|| Rival::new(Arc::new(plan(&mut self.planned, &self.track, &tune).pace(self.level)), 1));
+            self.chauffeur = auto.then(|| Rival::steady(Arc::new(plan(&mut self.planned, &self.track, &tune).pace(self.level))));
             self.smoother = Smoother::default();
             self.back = false;
             (self.timer.valid, self.fresh) = (false, false);
@@ -675,9 +677,9 @@ impl Game {
             race.recover(&self.track);
             self.car = race.racers[race.player.unwrap_or(0)].car.clone();
         } else {
-            let compound = self.car.tyres.compound;
+            let tyres = self.car.tyres.swapped(self.car.tyres.compound);
             self.car = Car::on_grid(&self.track, self.safe, self.track.at(self.safe).line * 0.5);
-            self.car.tyres.compound = compound;
+            self.car.tyres = tyres;
         }
         self.car.fit(self.tuned(&self.fitted));
         let over = self.race.as_ref().is_some_and(|race| race.racers[race.player.unwrap_or(0)].finish.is_some());

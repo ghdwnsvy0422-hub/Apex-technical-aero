@@ -575,7 +575,7 @@ fn soaked(dry: Surface, world: vec3f, n: vec3f, paved: f32, line: f32, side: f32
   let drying = smoothstep(0.02, 0.10, water - frame.weather.y);
   let film = clamp(water * 3.4 - line * drying * 1.5 - (level - 0.5) * 0.9 * (1.0 - smoothstep(0.10, 0.45, water)), 0.0, 1.0);
   let brink = 0.70 - water * 0.24 - smoothstep(0.55, 1.05, side) * 0.07 + line * 0.05;
-  let pool = smoothstep(brink, brink + 0.055, level) * smoothstep(0.12, 0.40, water) * paved;
+  let pool = smoothstep(brink - 0.05, brink + 0.09, level + (noise(world.xz * 5.0) - 0.5) * 0.05) * smoothstep(0.12, 0.40, water) * paved;
   s.albedo *= mix(1.0, mix(0.66, 0.46, paved), film);
   s.albedo *= mix(1.0, 0.70, pool);
   s.metallic *= 1.0 - film * 0.9;
@@ -584,10 +584,13 @@ fn soaked(dry: Surface, world: vec3f, n: vec3f, paved: f32, line: f32, side: f32
   var skin = normalize(mix(n, grain, mix(0.30, 0.0, pool)));
   if (frame.weather.y > 0.02 && pw < 0.03) {
     let ring = drops(world.xz, frame.options.z) * frame.weather.y * (1.0 - smoothstep(0.010, 0.030, pw));
-    skin = normalize(skin + vec3f(ring.x, 0.0, ring.y) * mix(0.04, 0.16, pool));
+    skin = normalize(skin + vec3f(ring.x, 0.0, ring.y) * mix(0.02, 0.07, pool));
   }
   s.coat_normal = skin;
-  s.coat = film * mix(0.10, mix(0.62, 1.0, pool), paved);
+  let graze = clamp(dot(n, normalize(frame.eye.xyz - world)), 0.0, 1.0);
+  let ruffled = max(graze, mix(0.20, 0.11, pool));
+  let kept = (0.04 + 0.96 * pow(clamp(1.0 - ruffled, 0.0, 1.0), 5.0)) / (0.04 + 0.96 * pow(clamp(1.0 - graze, 0.0, 1.0), 5.0));
+  s.coat = film * mix(0.10, mix(0.62, 1.0, pool), paved) * kept;
   s.normal = normalize(mix(s.normal, n, film * 0.45 + pool * 0.4));
   return s;
 }

@@ -14,19 +14,25 @@ struct PuffOut {
   @location(1) uv: vec2f,
   @location(2) @interpolate(flat) look: vec4f,
   @location(3) @interpolate(flat) age: f32,
+  @location(4) @interpolate(flat) away: f32,
 }
 
 @vertex fn puff_vertex(@builtin(vertex_index) index: u32, puff: Puff) -> PuffOut {
   let corner = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0))[index];
-  let toward = normalize(frame.eye.xyz - puff.pos);
+  let raining = puff.look.w > 6.5;
+  let ahead = normalize(vec3f(frame.view_proj[0].w, frame.view_proj[1].w, frame.view_proj[2].w));
+  let lens = length(vec3f(frame.view_proj[0].y, frame.view_proj[1].y, frame.view_proj[2].y));
+  let off = puff.pos - frame.eye.xyz;
+  let pos = select(puff.pos, puff.pos + ahead * dot(off, ahead) * max(lens / 1.9 - 1.0, 0.0), raining);
+  let toward = normalize(frame.eye.xyz - pos);
   var right = normalize(cross(vec3f(0.0, 1.0, 0.0), toward));
   var up = cross(toward, right);
   var extent = vec2f(puff.size);
-  if (puff.look.w > 6.5) {
+  if (raining) {
     let along = normalize(puff.velocity + vec3f(1e-4));
     up = along;
     right = normalize(cross(along, toward) + vec3f(0.0, 0.0, 1e-4));
-    extent = vec2f(max(0.0014, distance(puff.pos, frame.eye.xyz) * 0.00085), 0.05 + length(puff.velocity) * 0.0085);
+    extent = vec2f(max(0.0014, length(off) * 0.00085), 0.05 + length(puff.velocity) * 0.0085);
   } else if (puff.look.w > 1.5 && puff.look.w < 2.5) {
     let along = normalize(puff.velocity + vec3f(1e-4));
     up = along;
@@ -39,9 +45,10 @@ struct PuffOut {
     right = turned;
   }
   var out: PuffOut;
-  out.world = puff.pos + right * corner.x * extent.x + up * corner.y * extent.y;
+  out.world = pos + right * corner.x * extent.x + up * corner.y * extent.y;
   out.uv = corner;
   out.look = puff.look;
+  out.away = length(off);
   out.age = puff.age;
   out.clip = frame.view_proj * vec4f(out.world, 1.0);
   return out;
@@ -59,7 +66,7 @@ struct PuffOut {
     return vec4f(glow * (0.25 + heat) * body, 0.0);
   }
   if (kind == 7u) {
-    let away = distance(in.world, frame.eye.xyz);
+    let away = in.away;
     let body = smoothstep(1.0, 0.0, abs(in.uv.x)) * smoothstep(1.0, 0.3, abs(in.uv.y));
     let seen = smoothstep(0.35, 1.6, away) * (1.0 - smoothstep(8.0, 11.0, away));
     let light = sky_irradiance(vec3f(0.0, 1.0, 0.0)) / PI * 1.55 + lamp_glow(in.world) * 0.30;

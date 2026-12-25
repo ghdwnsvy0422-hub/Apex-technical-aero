@@ -342,7 +342,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Circuit => "실제 서킷 24곳과 가상 서킷 1곳이 있습니다.",
         Item::Team => "차체와 도색이 팀마다 다릅니다.",
         Item::Driver => "헬멧과 차 번호가 바뀝니다.",
-        Item::Tyre if page == Page::Free => "자유 주행에서는 닳지 않고 모양만 다릅니다.",
+        Item::Tyre if page == Page::Free => "소프트가 가장 빠릅니다. 자유 주행에서는 닳지 않습니다.",
         Item::Tyre => "소프트는 빠르지만 빨리 닳고, 하드는 느리지만 오래갑니다.",
         Item::Level => "숫자가 클수록 상대가 빠릅니다.",
         Item::Cars => "내 차까지 더한 수입니다. 예선이 없으면 세팅이 맞을수록 앞에서 출발합니다.",

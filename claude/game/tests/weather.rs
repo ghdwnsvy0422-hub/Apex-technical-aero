@@ -301,3 +301,32 @@ fn nobody_changes_wet_tyres_for_wet_tyres_in_a_short_race() {
         }
     });
 }
+
+#[test]
+fn practice_shows_what_the_tyre_is_worth_without_wearing_it_out() {
+    let lap = |tyre: usize| {
+        let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+        game.tyre = tyre;
+        game.set_aids(apex::assist::Aids { auto: true, ..Default::default() });
+        game.venture(Sky::Dry, 1200.0, 4);
+        game.fly(Default::default());
+        assert_eq!(game.car.tyres.compound.index(), tyre);
+        let mut laps = Vec::new();
+        for _ in 0..60 * 280 {
+            game.advance(Controls::default(), 1.0 / 60.0);
+            if let Some(last) = game.timer.last.filter(|last| laps.last() != Some(last)) {
+                laps.push(last);
+            }
+            if laps.len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(laps.len(), 3, "three laps are driven on tyre {tyre}");
+        assert!((laps[1] - laps[2]).abs() < 0.3 && game.car.tyres.wear() == 0.0, "practice tyres do not fade: {laps:?}");
+        game.reset();
+        assert_eq!(game.car.tyres.compound.index(), tyre);
+        laps[2]
+    };
+    let times: Vec<f32> = std::thread::scope(|scope| (0..3).map(|tyre| scope.spawn(move || lap(tyre))).collect::<Vec<_>>().into_iter().map(|run| run.join().unwrap()).collect());
+    assert!(times[0] + 0.25 < times[1] && times[1] + 0.1 < times[2] && times[2] < times[0] + 3.0, "soft, medium and hard in order: {times:?}");
+}

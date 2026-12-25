@@ -132,9 +132,10 @@ const ASIDE = vec4f(0.0, 0.0, 0.0, -1.0);
   let eye = world_at(in.uv, 1.0);
   let v = normalize(p - eye);
   let phase = interleaved(in.clip.xy + post.extra.w * 5.588238);
-  let sway = (fract(phase * vec2f(7.13, 13.7)) - 0.5) * 0.045;
-  let r = normalize(reflect(v, normalize(n + vec3f(sway.x, 0.0, sway.y))));
-  if (r.y <= 0.0) { return vec4f(0.0); }
+  let sway = (fract(phase * vec2f(7.13, 13.7) + post.extra.w * vec2f(0.125, 0.625)) - 0.5) * 0.045;
+  let mirror = reflect(v, n);
+  let swayed = reflect(v, normalize(n + vec3f(sway.x, 0.0, sway.y)));
+  let r = normalize(vec3f(swayed.x, max(swayed.y, max(mirror.y * 0.4, 0.004)), swayed.z));
   var before = 0.0;
   var reach = 0.10;
   var found = -1.0;
@@ -148,7 +149,7 @@ const ASIDE = vec4f(0.0, 0.0, 0.0, -1.0);
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { break; }
     let other = textureLoad(scene_depth, vec2i(uv * vec2f(size)), 0);
     let behind = at.w - 0.1 / max(other, 1e-6);
-    if (behind > 0.02 && behind < (along - before) * 1.6 + 0.25) {
+    if (behind > 0.02 && behind < max((along - before) * 1.6 + 0.25, 1.8)) {
       found = along;
       break;
     }

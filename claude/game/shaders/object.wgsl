@@ -2105,7 +2105,8 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       } else {
         let leaflet = abs(fract(in.uv.x * 21.0 - in.uv.y * 1.6) - 0.5) * 2.0;
         let soft = clamp(fwidth(in.uv.x * 21.0), 0.02, 1.0);
-        alpha = mix(1.0 - smoothstep(0.68 - soft * 0.3, 0.72 + soft * 0.3, leaflet), 0.62, smoothstep(0.35, 0.9, soft));
+        alpha = mix(1.0 - smoothstep(0.68 - soft * 0.3, 0.72 + soft * 0.3, leaflet), 0.55, smoothstep(0.35, 0.9, soft));
+        alpha *= 1.0 - smoothstep(1.8, 4.0, fwidth(in.uv.x) * 3.5 / max(fwidth(in.uv.y) * 0.42, 1e-6));
         alpha = max(alpha, 1.0 - smoothstep(0.03, 0.06, in.uv.y));
         if (alpha < 0.25) { alpha = 0.0; }
         s.albedo = mix(vec3f(0.040, 0.075, 0.020), vec3f(0.115, 0.125, 0.040), hash21(floor(in.world.xz * 3.0)) * 0.6 + in.uv.x * 0.3);
