@@ -15,6 +15,7 @@ const LEAVING: f32 = 20.0;
 const LANE_ROOM: f32 = 5.0;
 const PIT_GAP: f32 = 3.7;
 const STREET_PIT_GAP: f32 = 2.4;
+const SLIDING: f32 = 0.6;
 const BANK_WALL: f32 = 4.2;
 const BANK_SLOPE: f32 = 1.5;
 const HOUSE_BACK: f32 = 40.0;
@@ -331,7 +332,8 @@ impl Track {
         let mut limits: Vec<f32> = (0..n)
             .map(|i| {
                 let kerbed = (0..31).any(|k| self.samples[(i + n + k - 15) % n].curvature.abs() > KERBED);
-                self.half_width - if kerbed { LINE_MARGIN } else { CLEAN_MARGIN }
+                let sliding = smoothstep(2.0, 12.0, self.samples[i].bank.abs().to_degrees()) * SLIDING;
+                self.half_width - if kerbed { LINE_MARGIN } else { CLEAN_MARGIN } - sliding
             })
             .collect();
         blur(&mut limits, 8, 1);

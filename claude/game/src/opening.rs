@@ -343,7 +343,7 @@ impl Opening {
         let struck = cut.trick == Trick::Flash;
         let flash = match () {
             _ if !lively => 0.0,
-            _ if struck => 0.55 * (-since * 6.5).exp(),
+            _ if struck => 0.80 * (-since * 9.0).exp(),
             _ if hot && cut.beats >= 1.0 => 0.10 * (-since * 11.0).exp(),
             _ => 0.0,
         };

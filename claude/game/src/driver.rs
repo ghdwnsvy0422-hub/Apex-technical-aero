@@ -4,6 +4,7 @@ use glam::Vec3;
 
 const TURNING_IN_PLACE: (f32, f32) = (7.0, 12.0);
 const WHEELBASE: f32 = 3.4;
+const DOWNHILL: f32 = 9.81 * 2.0;
 const UNDERSTEER: f32 = 0.0006;
 const SLIDE_CATCH: f32 = 0.22;
 const STRAY: f32 = 0.16;
@@ -80,7 +81,8 @@ pub fn steer_towards(car: &Car, track: &Track, place: &Located, close: f32, path
     let wanted = 2.0 * across / to_aim.length().max(1.0) * speed;
     let slide = -car.spin.y - wanted;
     let astray = (place.d - path(s)).clamp(-3.0, 3.0);
-    let steer = (mix(across * 2.6, pursuit - slide * SLIDE_CATCH, tight) - astray * STRAY).clamp(-1.0, 1.0);
+    let downhill = WHEELBASE * UNDERSTEER * DOWNHILL * track.at(s).bank.sin() / steer_lock(speed);
+    let steer = (mix(across * 2.6, pursuit - slide * SLIDE_CATCH, tight) - astray * STRAY - downhill).clamp(-1.0, 1.0);
 
     let mut throttle = 1.0;
     if speed > 5.0 {
