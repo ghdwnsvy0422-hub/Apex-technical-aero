@@ -161,7 +161,7 @@ fn a_pressed_button_is_struck_before_the_page_changes() {
     let mut menu = menu(Page::Main);
     let mut flow = Flow::default();
     run(&mut flow, &menu, 1.0);
-    menu.press(Press::Down);
+    menu.point(Item::Season);
     run(&mut flow, &menu, 0.5);
     let button = focused(&menu);
     assert!(flow.hold(&menu, SIZE, Press::Accept));
@@ -183,7 +183,7 @@ fn a_wipe_covers_the_old_page_and_uncovers_the_new_one() {
     let mut menu = menu(Page::Main);
     let mut flow = Flow::default();
     run(&mut flow, &menu, 1.0);
-    menu.press(Press::Down);
+    menu.point(Item::Season);
     flow.hold(&menu, SIZE, Press::Accept);
     let mut before = 0.0;
     let mut turned = None;
@@ -223,8 +223,9 @@ fn presses_that_change_no_page_are_not_held() {
 
 #[test]
 fn finding_a_match_turns_the_page_too() {
-    let menu = menu(Page::Main);
-    assert_eq!(menu.item(), Some(Item::Ranked));
+    let mut menu = menu(Page::Main);
+    assert!(menu.turns(Press::Accept), "the next step opens a page as well");
+    menu.point(Item::Ranked);
     assert!(menu.turns(Press::Accept) && !menu.turns(Press::Back) && !menu.turns(Press::Down));
 }
 
