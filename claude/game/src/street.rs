@@ -280,10 +280,13 @@ impl Builder<'_> {
                     let kind = if high > 1.9 { 0.0 } else { 2.0 };
                     let mesh = self.mesh(centre);
                     mesh.vertices[first..].iter_mut().for_each(|v| v.uv = tone(kind).into());
+                    if near > DRESSED {
+                        continue;
+                    }
                     if high <= 1.9 {
                         for x in [-half.x * 0.5, half.x * 0.5] {
                             let radius = half.x.min(half.y) * 0.42;
-                            mesh.drum(frame.at(Vec3::new(x, high, 0.0)), frame.at(Vec3::new(x, high + 0.16, 0.0)), radius, 10, m::DARK);
+                            mesh.drum(frame.at(Vec3::new(x, high, 0.0)), frame.at(Vec3::new(x, high + 0.16, 0.0)), radius, 8, m::DARK);
                         }
                     } else {
                         let far = Vec3::new(half.x * 0.6, 0.0, half.y + pick.range(2.0, 5.0));
