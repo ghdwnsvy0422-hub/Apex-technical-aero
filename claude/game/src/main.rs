@@ -578,7 +578,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         }
         replay.seek(&game.tape, seconds.abs());
     }
-    let still = options.replay.and_then(|_| replay.still(&game.tape, &game.track));
+    let still = options.replay.filter(|_| shown.is_none()).and_then(|_| replay.still(&game.tape, &game.track));
     let moving = options.pit.is_some() || steps > 0 || !options.inputs.is_empty();
     let target = canvas_texture(renderer, options.size);
     let view = target.create_view(&Default::default());
@@ -619,7 +619,8 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             if options.hud && shown.is_none() && still.is_none() {
                 let board = game.board().map(|board| Board { speed: options.pace.map(|pace| Speed { pace, seeking: pace == 0 }), ..board });
                 let status = Status { slowing: game.slowing(), helping: game.is_helping(), brake_key: game.brake_key, board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit, televised: options.orbit.is_none() && game.view == View::Trackside, seconds: game.time };
-                renderer.hud.tint = Season::load()?.teams[game.team].tint();
+                let team = &Season::load()?.teams[game.team];
+                (renderer.hud.tint, renderer.hud.code) = (team.tint(), team.drivers[game.driver].code.clone());
                 renderer.hud.build(room, &status);
             }
             renderer.render(&view, options.size, &Scene {

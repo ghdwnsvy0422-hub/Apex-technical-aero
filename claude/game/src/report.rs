@@ -1,4 +1,4 @@
-use crate::race::Race;
+use crate::race::{Race, Turn};
 use crate::sim::{Car, TICK};
 use crate::track::Track;
 use serde::{Deserialize, Serialize};
@@ -84,6 +84,7 @@ pub struct Report {
     pub other: Option<Measured>,
     pub laps: Option<[Vec<[f32; 2]>; 2]>,
     pub bends: Vec<(usize, f32)>,
+    pub turns: [Vec<Turn>; 2],
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -255,5 +256,5 @@ pub fn report(race: &Race) -> Option<Report> {
     let length = race.ladder.length;
     let bends = race.corners.iter().map(|corner| (corner.number, (corner.from + (corner.to - corner.from).rem_euclid(length) * 0.5).rem_euclid(length) / length)).collect();
     let from = race.racers.iter().filter(|racer| racer.slot() > own.slot()).count() + 1;
-    Some(Report { from, behind: behind(race, player, order[0]), place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured), laps: line(own).zip(against.and_then(|k| line(&race.racers[k]))).map(|(own, other)| [own, other]), bends })
+    Some(Report { from, behind: behind(race, player, order[0]), place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured), laps: line(own).zip(against.and_then(|k| line(&race.racers[k]))).map(|(own, other)| [own, other]), bends, turns: [own.turns.clone(), against.map_or(Vec::new(), |k| race.racers[k].turns.clone())] })
 }

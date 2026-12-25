@@ -10,7 +10,8 @@ use crate::hall::{self, Look};
 use crate::hud::{clock, rubber};
 use crate::input::Action;
 use crate::logos;
-use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press, PRESETS};
+use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press, Table, PRESETS};
+use crate::race::Turn;
 use crate::opening::{Caption, Shot, Still, SKIP};
 use crate::profile::{Duel, Profile, Summary, DECIDING};
 use crate::track::smoothstep;
@@ -86,6 +87,8 @@ const MARGIN: f32 = 72.0;
 const FULL_TABLE: f32 = 1800.0;
 const VERSUS: f32 = 796.0;
 const NEAR: usize = 3;
+const SLOW_LAP: f32 = 1.06;
+const WORKING: [f32; 2] = [82.0, 128.0];
 const PLAIN: f32 = 0.05;
 const FASTEST: u32 = 0xB45CFF;
 const ROW: f32 = 672.0;
@@ -420,7 +423,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Scale => "작을수록 빠르고 흐립니다. 자동은 60 FPS에 맞춥니다.",
         Item::Replay => "출발, 추월, 결승 장면을 중계 카메라로 봅니다.",
         Item::Method => "안전하게는 한 경기 뒤에 약속만큼, 과감하게는 두 경기 뒤에 절반도 두 배도 될 수 있습니다.",
-        Item::Compare => "순위표 대신 두 차의 가장 빠른 바퀴를 나란히 보여 줍니다.",
+        Item::Compare => "순위, 두 차의 가장 빠른 바퀴, 바퀴마다 닳은 타이어를 봅니다.",
         Item::Detail => "그래픽 카드가 단계마다 쓰는 시간을 보여 줍니다.",
         Item::Force => "패드 진동과 레이싱 휠 힘의 세기입니다.",
         Item::Wheel => "레이싱 휠을 조금만 돌려도 많이 꺾이게 하려면 높이세요.",
@@ -874,7 +877,7 @@ impl View<'_> {
             Page::Credits => self.credits(canvas, menu, grid),
             Page::Result => {
                 if let Some(summary) = self.summary {
-                    self.result(canvas, summary, menu.is_comparing(), grid, tint);
+                    self.result(canvas, summary, menu.table(), grid, tint);
                     self.arrive(canvas, 4);
                     self.verdict(canvas, summary, grid);
                 }
@@ -1069,7 +1072,7 @@ impl View<'_> {
             Item::Weather => plain(SKIES[Sky::ALL.iter().position(|sky| *sky == chosen.weather).unwrap_or(0)]),
             Item::Quality => plain(named(&QUALITIES, &chosen.quality)),
             Item::Method => plain(["안전하게", "과감하게"][menu.is_bold() as usize]),
-            Item::Compare => plain(["순위", "바퀴 비교"][menu.is_comparing() as usize]),
+            Item::Compare => plain(["순위", "바퀴 비교", "타이어"][menu.table() as usize]),
             Item::Detail => plain(SWITCH[chosen.detail as usize]),
             Item::Force => plain(&if chosen.force == 0 { "끔".into() } else { format!("{}%", chosen.force) }),
             Item::Wheel => plain(&format!("{}%", chosen.wheel)),
@@ -1725,7 +1728,7 @@ impl View<'_> {
         }
     }
 
-    fn result(&self, canvas: &mut Canvas, summary: &Summary, comparing: bool, grid: Grid, tint: Colour) {
+    fn result(&self, canvas: &mut Canvas, summary: &Summary, shown: Table, grid: Grid, tint: Colour) {
         let u = grid.unit;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
         let report = &summary.report;
@@ -1733,12 +1736,14 @@ impl View<'_> {
         let (w, table) = if full { (372.0, 560.0) } else { (500.0, 420.0) };
         let x = grid.from_right(MARGIN + table);
         let high = 38.0;
-        if comparing {
+        if shown == Table::Laps {
             self.versus(canvas, summary, grid, [x, table], tint);
+        } else if shown == Table::Tyres {
+            self.wear(canvas, summary, grid, [x, table], tint);
         } else {
             self.card(canvas, grid.area(x, 72.0, table, 36.0 + summary.rows.len() as f32 * high));
         }
-        for (k, row) in summary.rows.iter().enumerate().filter(|_| !comparing) {
+        for (k, row) in summary.rows.iter().enumerate().filter(|_| shown == Table::Order) {
             let y = 116.0 + k as f32 * high;
             self.arrive(canvas, 2 + k);
             if row.player {
@@ -1935,6 +1940,111 @@ impl View<'_> {
             canvas.fill(grid.area(x + w - 158.0, y - 9.0, 26.0, 7.0), hex(colour, 1.0));
             canvas.text(words, grid.at(x + w - 122.0, y), Face::Text, 22.0 * u, 0.0, white);
         }
+    }
+
+    fn wear(&self, canvas: &mut Canvas, summary: &Summary, grid: Grid, [x, w]: [f32; 2], tint: Colour) {
+        let u = grid.unit;
+        let (white, soft, rule) = (hex(WHITE, 1.0), hex(SOFT, 1.0), hex(WHITE, 0.13));
+        self.arrive(canvas, 2);
+        self.card(canvas, grid.area(x, 72.0, w, VERSUS));
+        let inset = x + 32.0;
+        canvas.text("바퀴마다 타이어", grid.at(inset, 118.0), Face::Title, 29.0 * u, 0.0, white);
+        let [own, other] = &summary.report.turns;
+        if own.len() < 2 {
+            let words = "두 바퀴 넘게 달려야 보입니다.";
+            canvas.text(words, grid.at(inset, 166.0), Face::Text, 24.0 * u, 0.0, white);
+            return;
+        }
+        let (left, wide) = (inset + 62.0, w - 126.0);
+        let count = own.len().max(other.len());
+        let along = |k: usize| left + wide * (k as f32 + 0.5) / count as f32;
+        let gone = self.flow.traced().clamp(0.0, 1.0);
+        let shown = |turns: &[Turn]| ((turns.len() as f32 * gone).ceil() as usize).min(turns.len());
+        let (mine, theirs) = (clear(tint), hex(SOFT, 0.95));
+        let mut pen = inset;
+        for (name, colour) in [("내 차", mine), (summary.ahead.as_deref().unwrap_or(""), theirs)].into_iter().take(if other.len() > 1 { 2 } else { 1 }) {
+            canvas.fill(grid.area(pen, 149.0, 26.0, 5.0), colour);
+            pen += 66.0 + canvas.text(name, grid.at(pen + 36.0, 160.0), Face::Text, 22.0 * u, 0.0, white) / u;
+        }
+
+        let fastest = own.iter().chain(other).map(|turn| turn.time).fold(f32::MAX, f32::min);
+        let usual = |turn: &&Turn| turn.time < fastest * SLOW_LAP;
+        let slowest = own.iter().chain(other).filter(usual).map(|turn| turn.time).fold(fastest, f32::max);
+        let spread = (slowest - fastest).max(0.5) * 1.15;
+        let (top, tall) = (214.0, 176.0);
+        let height = |time: f32| top + tall * ((time - fastest) / spread).min(1.0);
+        canvas.text("바퀴 기록, 가장 빠른 바퀴와의 차이", grid.at(inset, top - 14.0), Face::Text, 20.0 * u, 0.0, soft);
+        for share in [0.0, 0.5, 1.0] {
+            canvas.fill(grid.area(left, top + tall * share, wide, 1.5), rule);
+            canvas.text(&if share == 0.0 { "0".into() } else { format!("+{:.1}", spread * share) }, grid.at(left - 10.0, top + tall * share + 7.0), Face::Number, 20.0 * u, 1.0, soft);
+        }
+        for (turns, colour, thick) in [(other, theirs, 2.5), (own, mine, 3.5)] {
+            let seen = &turns[..shown(turns)];
+            for run in seen.iter().enumerate().collect::<Vec<_>>().split(|(_, turn)| !usual(turn)) {
+                let points: Vec<Vec2> = run.iter().map(|(k, turn)| grid.at(along(*k), height(turn.time))).collect();
+                if points.len() > 1 {
+                    canvas.trail(&points, thick * u, &|_| colour);
+                }
+                points.iter().for_each(|spot| canvas.disc(*spot, (thick * 0.6 + 0.6) * u, (thick * 1.2 + 1.2) * u, colour));
+            }
+        }
+
+        let (top, tall) = (460.0, 150.0);
+        canvas.text("내 타이어 남은 양 %", grid.at(inset, top - 14.0), Face::Text, 20.0 * u, 0.0, soft);
+        for share in [0.0, 0.5, 1.0] {
+            canvas.fill(grid.area(left, top + tall * share, wide, 1.5), rule);
+            canvas.text(&format!("{:.0}", 100.0 * (1.0 - share)), grid.at(left - 10.0, top + tall * share + 7.0), Face::Number, 20.0 * u, 1.0, soft);
+        }
+        let seen = &own[..shown(own)];
+        let slot = wide / count as f32;
+        for (k, turn) in seen.iter().enumerate() {
+            let part = tall * turn.life.clamp(0.0, 1.0);
+            canvas.fill(grid.area(along(k) - (slot * 0.5 - 1.0).min(17.0), top + tall - part, (slot - 2.0).min(34.0), part), rubber(turn.compound));
+        }
+        for k in (1..seen.len()).filter(|k| seen[*k].stops > seen[*k - 1].stops) {
+            let place = (along(k - 1) + along(k)) * 0.5;
+            canvas.fill(grid.area(place - 1.0, top - 8.0, 2.0, tall + 8.0), hex(WHITE, 0.45));
+            if place - left > 48.0 {
+                canvas.text("피트", grid.at(place - 7.0, top + 20.0), Face::Text, 18.0 * u, 1.0, white);
+            }
+        }
+
+        let (top, tall) = (674.0, 112.0);
+        let ends = own.iter().map(|turn| turn.heat).fold((70.0_f32, 140.0_f32), |(low, high), heat| (low.min(heat), high.max(heat)));
+        let level = |heat: f32| top + tall * (1.0 - (heat - ends.0) / (ends.1 - ends.0));
+        canvas.text("내 타이어 온도 °C", grid.at(inset, top - 14.0), Face::Text, 20.0 * u, 0.0, soft);
+        canvas.fill(grid.area(left, level(WORKING[1]), wide, level(WORKING[0]) - level(WORKING[1])), hex(GOOD, 0.20));
+        for heat in WORKING {
+            canvas.text(&format!("{heat:.0}"), grid.at(left - 10.0, level(heat) + 7.0), Face::Number, 20.0 * u, 1.0, soft);
+        }
+        canvas.text("알맞은 온도", grid.at(left + wide - 10.0, level(WORKING[1]) + 22.0), Face::Text, 18.0 * u, 1.0, soft);
+        let points: Vec<Vec2> = seen.iter().enumerate().map(|(k, turn)| grid.at(along(k), level(turn.heat))).collect();
+        canvas.trail(&points, 3.5 * u, &|_| white);
+        let every = (count / 12).max(1);
+        for k in (0..count).filter(|k| (k + 1) % every == 0 || count <= 12) {
+            canvas.text(&(k + 1).to_string(), grid.at(along(k), top + tall + 26.0), Face::Number, 19.0 * u, 0.5, soft);
+        }
+        canvas.text("바퀴", grid.at(inset, top + tall + 26.0), Face::Text, 18.0 * u, 0.0, soft);
+
+        let (first, last) = (own.iter().take_while(|turn| turn.stops == own[0].stops).next().unwrap(), own.last().unwrap());
+        let stint: Vec<&Turn> = own.iter().filter(|turn| turn.stops == last.stops).collect();
+        let warm = own.iter().filter(|turn| turn.heat > WORKING[1]).count();
+        let cold = own.iter().filter(|turn| turn.heat < WORKING[0]).count();
+        let words = if warm * 3 > own.len() {
+            "타이어가 자주 과열됐습니다. 미끄러짐을 줄이면 식습니다."
+        } else if cold * 3 > own.len() {
+            "타이어가 자주 차가웠습니다. 차가우면 덜 붙습니다."
+        } else if own.iter().any(|turn| turn.life < 0.08 && turn.stops < last.stops) {
+            "타이어를 끝까지 다 써서 느려졌습니다. 일찍 바꾸거나 압력을 높여 보세요."
+        } else if last.life < 0.2 && first.life > 0.2 {
+            "마지막 타이어를 거의 다 썼습니다. 압력을 높이면 오래갑니다."
+        } else if last.life > 0.6 && stint.len() > 3 {
+            "타이어가 많이 남았습니다. 압력을 낮춰 더 빠르게 달릴 수 있습니다."
+        } else {
+            "타이어를 알맞게 썼습니다."
+        };
+        let size = canvas.fit(words, Face::Text, 24.0 * u, (w - 64.0) * u);
+        canvas.text(words, grid.at(inset, 850.0), Face::Text, size, 0.0, white);
     }
 
     fn lost(&self, canvas: &mut Canvas, circuit: &Circuit, room: Area, unit: f32, [from, to]: [f32; 2]) {

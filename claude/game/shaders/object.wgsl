@@ -1530,6 +1530,37 @@ fn hull(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   }
 }
 
+fn rooftop(s: ptr<function, Surface>, world: vec3f, code: vec2f) {
+  let turn = clamp((code.y - 0.7) / 0.6, 0.0, 1.0) * 1.5707963;
+  let across = vec2f(cos(turn), sin(turn));
+  let at = vec2f(dot(world.xz, across), dot(world.xz, vec2f(-across.y, across.x)));
+  let grain = max(length(fwidth(at)), 0.0005);
+  let near = 1.0 - smoothstep(0.02, 0.10, grain);
+  let pick = hash21(vec2f(floor(code.x), 5.0));
+  let sheet = floor(at.x / 1.05);
+  let worn = layered_noise(at * 0.19 + code.x);
+  let lap = abs(fract(at.x / 1.05) - 0.5) * 1.05;
+  let seam = 1.0 - smoothstep(0.022, 0.034 + grain, 0.525 - lap);
+  let joint = 1.0 - smoothstep(0.020, 0.032 + grain, abs(fract(at.y / 9.0 + hash21(vec2f(sheet, code.x))) - 0.5) * 9.0);
+  let pebble = mix(0.5, noise(at * 34.0) * 0.6 + noise(at * 71.0) * 0.4, near);
+  let slabs = at / 0.62;
+  let edge = 0.5 - max(abs(fract(slabs.x) - 0.5), abs(fract(slabs.y) - 0.5));
+  let gap = 1.0 - smoothstep(0.012, 0.030 + grain * 1.6, edge);
+  let felt = mix(vec3f(0.20, 0.20, 0.205), vec3f(0.34, 0.33, 0.32), step(0.5, fract(pick * 7.0))) * mix(0.86, 1.10, hash21(vec2f(sheet, code.x + 3.0))) * (1.0 - 0.45 * max(seam, joint * 0.8));
+  let gravel = mix(vec3f(0.25, 0.24, 0.225), vec3f(0.36, 0.33, 0.285), fract(pick * 13.0)) * mix(0.62, 1.22, pebble);
+  let tiles = mix(vec3f(0.42, 0.40, 0.37), vec3f(0.40, 0.25, 0.18), step(0.6, fract(pick * 17.0))) * mix(0.88, 1.08, hash21(floor(slabs) + code.x)) * (1.0 - 0.55 * gap);
+  var tone = select(select(tiles, gravel, pick < 0.62), felt, pick < 0.34);
+  let path = band(abs(fract(at.y / 23.0 + pick) - 0.5) * 23.0, -1.0, 0.75, 0.03 + grain);
+  tone = mix(tone, vec3f(0.40, 0.39, 0.37) * mix(0.9, 1.06, hash21(floor(slabs) + 9.0)) * (1.0 - 0.5 * gap), path * step(pick, 0.62));
+  let pond = smoothstep(0.56, 0.74, worn);
+  let rim = band(worn, 0.545, 0.575, 0.012);
+  tone = mix(tone, tone * vec3f(0.56, 0.57, 0.56), pond * 0.75);
+  tone = mix(tone, tone * 1.20, rim * 0.5);
+  tone = mix(tone, vec3f(0.075, 0.095, 0.045), smoothstep(0.62, 0.82, noise(at * 0.9 + 17.0)) * pond * 0.5);
+  (*s).albedo = tone;
+  (*s).roughness = mix(0.92, 0.70, pond);
+}
+
 fn object_surface(in: ObjectOut, front: bool) -> Shaded {
   let face = select(-1.0, 1.0, front);
   let n = normalize(in.normal) * face;
@@ -2102,6 +2133,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       if (kind > 4.5 && kind < 6.0) { s.roughness = 0.05; }
       if (kind > 7.5 && kind < 8.5) { s.roughness = 0.35; }
       if (kind > 11.5 && kind < 12.5) { s.roughness = 0.05; }
+      if (kind > 0.5 && kind < 1.5 && n.y > 0.9) { rooftop(&s, in.world, in.uv); }
     }
     case 60u: {
       let tile = untiled(in.uv * 0.42, 12, 0.10);

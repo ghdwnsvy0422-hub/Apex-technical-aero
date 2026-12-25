@@ -124,6 +124,12 @@ pub fn settlement(track: &Track, city: &City) -> Vec<Chunk<Vertex>> {
     builder.chunks()
 }
 
+fn lid(ring: &[Vec2], seed: f32) -> Vec2 {
+    let longest = (0..ring.len()).map(|i| ring[(i + 1) % ring.len()] - ring[i]).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or(Vec2::X);
+    let quarter = (longest.y.atan2(longest.x) / std::f32::consts::FRAC_PI_2).rem_euclid(1.0);
+    Vec2::new(seed + 0.5, 0.7 + 0.6 * quarter.min(0.999))
+}
+
 impl Builder<'_> {
     fn new<'a>(track: &'a Track, city: &'a City) -> Builder<'a> {
         Builder { track, city, cells: BTreeMap::new(), people: Vec::new(), random: Random::new(29), taken: Vec::new(), fronts: Vec::new() }
@@ -254,7 +260,7 @@ impl Builder<'_> {
             let deck = top - 0.55;
             for t in triangulate(ring) {
                 let base = [t[0], t[2], t[1]].map(|i| up(ring[i], deck));
-                self.mesh(centre).quad([base[0], base[1], base[2], base[2]], [tone(1.0); 4], m::STUCCO);
+                self.mesh(centre).quad([base[0], base[1], base[2], base[2]], [lid(ring, seed); 4], m::STUCCO);
             }
             for i in 0..n {
                 let k = (i + 1) % n;
@@ -271,8 +277,20 @@ impl Builder<'_> {
                     let high = pick.range(1.0, 2.8);
                     let first = self.mesh(centre).vertices.len();
                     self.mesh(centre).block(frame, Vec3::new(-half.x, 0.0, -half.y), Vec3::new(half.x, high, half.y), m::STUCCO);
-                    let kind = if high > 1.9 { 0.0 } else { 1.0 };
-                    self.mesh(centre).vertices[first..].iter_mut().for_each(|v| v.uv = tone(kind).into());
+                    let kind = if high > 1.9 { 0.0 } else { 2.0 };
+                    let mesh = self.mesh(centre);
+                    mesh.vertices[first..].iter_mut().for_each(|v| v.uv = tone(kind).into());
+                    if high <= 1.9 {
+                        for x in [-half.x * 0.5, half.x * 0.5] {
+                            let radius = half.x.min(half.y) * 0.42;
+                            mesh.drum(frame.at(Vec3::new(x, high, 0.0)), frame.at(Vec3::new(x, high + 0.16, 0.0)), radius, 10, m::DARK);
+                        }
+                    } else {
+                        let far = Vec3::new(half.x * 0.6, 0.0, half.y + pick.range(2.0, 5.0));
+                        if block.holds(p + ahead * far.x + ahead.perp() * far.z) {
+                            mesh.rod(frame.at(Vec3::new(far.x, 0.22, half.y)), frame.at(far + Vec3::Y * 0.22), 0.14, 6, m::GALVANISED);
+                        }
+                    }
                 }
             }
         }
@@ -404,7 +422,7 @@ impl Builder<'_> {
         }
         for t in triangulate(ring) {
             let c = [t[0], t[2], t[1]].map(|i| up(inner[i], top + high));
-            self.mesh(centre).quad([c[0], c[1], c[2], c[2]], [Vec2::new(seed + 0.5, 1.0); 4], m::STUCCO);
+            self.mesh(centre).quad([c[0], c[1], c[2], c[2]], [lid(ring, seed); 4], m::STUCCO);
         }
         for (i, (a, b)) in edges.iter().enumerate().filter(|(i, _)| i % 2 == 0) {
             let e = (*b - *a).normalize();

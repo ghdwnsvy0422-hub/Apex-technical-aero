@@ -775,7 +775,8 @@ impl App {
                     brake_key: if self.devices.controls().is_some() { "" } else { game.brake_key },
                     seconds: game.time,
                 };
-                renderer.hud.tint = self.season.teams[game.team].tint();
+                let team = &self.season.teams[game.team];
+                (renderer.hud.tint, renderer.hud.code) = (team.tint(), team.drivers[game.driver].code.clone());
                 renderer.hud.build(room, &status);
             }
             let (camera, mut cars) = if let Some(still) = &still { (still.camera, still.cars.clone()) } else if staged { scene(game, &self.menu, room, self.waited, self.launch.grid, self.flow.look()) } else { (game.camera(), parade(game, self.launch.grid)) };

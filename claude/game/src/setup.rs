@@ -212,6 +212,7 @@ pub fn improve(course: &Course, setup: &Setup, level: f32) -> Option<(Change, f3
     let now = course.forecast(&setup.tune(), level).lap;
     changes(setup)
         .into_iter()
+        .filter(|change| !matches!(change, Change::Pressure(_)))
         .map(|change| (change, now - course.forecast(&change.on(*setup).tune(), level).lap))
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .filter(|(_, gain)| *gain > WORTH)

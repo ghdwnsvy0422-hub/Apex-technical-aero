@@ -86,7 +86,7 @@ fn land(track: &Track, city: &City) -> Vec<Chunk<GroundVertex>> {
                     let p = low + Vec2::new((i % columns) as f32, (k * band + i / columns) as f32) * NODE;
                     let sea = city.sea(p.x, p.y);
                     let y = if sea > -(NODE * 1.5) { SUNK } else { sunk(track, p) };
-                    *cell = (Vec3::new(p.x, y, p.y), if city.park(p) { 1.0 } else { city.green });
+                    *cell = (Vec3::new(p.x, y, p.y), city.green + (1.0 - city.green) * city.park(p, NODE * 1.5));
                 }
             });
         }

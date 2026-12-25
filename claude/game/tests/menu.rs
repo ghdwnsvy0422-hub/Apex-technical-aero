@@ -5,7 +5,7 @@ use apex::flow::Flow;
 use apex::game::Game;
 use apex::input::{menu_key, Command, Keyboard};
 use apex::lesson::{CIRCUIT, TRYOUT};
-use apex::menu::{circuits, Act, Item, Menu, Mode, Page, Press, Repeat, Settings};
+use apex::menu::{circuits, Act, Item, Menu, Mode, Page, Press, Repeat, Settings, Table};
 use apex::pads::{Devices, Part, Signal};
 use apex::pages::{hit, lesson, slots, stage, Standing, View};
 use apex::profile::{Line, Outcome, Past, Profile, Summary};
@@ -17,7 +17,7 @@ use apex::shop::{catalogue, Kind, Wallet};
 use winit::keyboard::KeyCode;
 use apex::store::Store;
 use apex::teams::Season;
-use apex::race::ranked_laps;
+use apex::race::{ranked_laps, Turn};
 use apex::rival::Ladder;
 use apex::testing::Day;
 use apex::track::Track;
@@ -75,6 +75,17 @@ fn past(lap: f32, aero: usize) -> Past {
     Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, water: 0.0, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }) }
 }
 
+fn sample_turns(late: u32) -> Vec<Turn> {
+    (0..50)
+        .map(|k| {
+            let stops = (k >= 20 + late) as u32;
+            let since = if stops == 1 { k - 20 - late } else { k };
+            let compound = if stops == 1 { Compound::Hard } else { Compound::Soft };
+            Turn { time: 118.0 + since as f32 * 0.07 + if k == 20 + late { 22.0 } else { 0.0 }, life: 1.0 - since as f32 / 32.0, heat: 88.8 + since as f32, compound, stops }
+        })
+        .collect()
+}
+
 fn sample_laps() -> [Vec<[f32; 2]>; 2] {
     let line = |lap: f32, wave: f32| (0..256).map(|k| [60.0 + 28.0 * (k as f32 * wave).sin(), lap * (k + 1) as f32 / 256.0 + (k as f32 * 0.05).sin() * 0.2]).collect();
     [line(118.888, 0.10), line(88.888, 0.11)]
@@ -84,7 +95,7 @@ fn summary() -> Summary {
     let line = |k: usize| Line { code: "HUL".into(), team: k % 11, colour: [0.9, 0.2, 0.1], time: match k { 19 => "리타이어".into(), 20 => "+1바퀴".into(), _ => format!("+{}:28.888", k % 10) }, player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
     Summary {
         circuit: "monaco".into(),
-        report: Report { bends: (1..=20).map(|k| (k, k as f32 / 21.0)).collect(), laps: Some(sample_laps()), from: 18, behind: Some(Behind { winner: 0, gap: 88.88, pace: 48.88, pits: 28.88, rest: 11.12 }), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
+        report: Report { turns: [sample_turns(1), sample_turns(0)], bends: (1..=20).map(|k| (k, k as f32 / 21.0)).collect(), laps: Some(sample_laps()), from: 18, behind: Some(Behind { winner: 0, gap: 88.88, pace: 48.88, pits: 28.88, rest: 11.12 }), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
         rows: (0..22).map(line).collect(),
         ahead: Some("HUL".into()),
         style: apex::style::Style::Straights,
@@ -457,6 +468,31 @@ fn nothing_overlaps_or_leaves_the_screen() {
 }
 
 #[test]
+fn the_table_of_tyres_fits_every_screen_and_tells_what_happened() {
+    let season = Season::load().unwrap();
+    let mut canvas = Canvas::new().unwrap();
+    let profile = raced();
+    let mut hot = summary();
+    hot.report.turns[0].iter_mut().for_each(|turn| turn.heat += 60.0);
+    let mut short = summary();
+    short.report.turns = [Vec::new(), Vec::new()];
+    for (w, h) in SIZES {
+        let size = Vec2::new(w, h);
+        for (summary, wanted) in [(&summary(), "마지막 타이어를 거의 다 썼습니다. 압력을 높이면 오래갑니다."), (&hot, "타이어가 자주 과열됐습니다. 미끄러짐을 줄이면 식습니다."), (&short, "두 바퀴 넘게 달려야 보입니다.")] {
+            let mut menu = menu();
+            menu.open(Page::Result);
+            menu.point(Item::Compare);
+            menu.press(Press::Left);
+            assert_eq!(menu.table(), Table::Tyres);
+            canvas.begin();
+            View { size, pad: false, standing: None, season: &season, profile: &profile, summary: Some(summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
+            inspect(&canvas, size, "tyres");
+            assert!(canvas.written.iter().any(|(_, text)| text == wanted), "{wanted}: {:?}", canvas.written);
+        }
+    }
+}
+
+#[test]
 fn the_comparison_of_two_laps_fits_every_screen_and_says_when_there_is_none() {
     let season = Season::load().unwrap();
     let mut canvas = Canvas::new().unwrap();
@@ -667,7 +703,9 @@ fn the_result_turns_from_the_order_to_the_comparison_of_two_laps_and_back() {
         assert_eq!(menu.press(Press::Right), None);
         assert!(menu.is_comparing() && menu.page() == Some(Page::Result));
         assert_eq!(menu.press(Press::Accept), None);
-        assert!(!menu.is_comparing());
+        assert!(menu.table() == Table::Tyres && !menu.is_comparing());
+        menu.press(Press::Accept);
+        assert_eq!(menu.table(), Table::Order);
         menu.press(Press::Left);
         menu.open(Page::Result);
         assert!(!menu.is_comparing());

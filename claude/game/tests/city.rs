@@ -1,4 +1,4 @@
-use apex::city::City;
+use apex::city::{area, City};
 use apex::mesh::material;
 use apex::{track::Track, world::World};
 use glam::{Vec2, Vec3};
@@ -370,4 +370,24 @@ fn nobody_stands_on_the_water() {
         }
     }
     assert!(adrift.is_empty(), "{adrift:?}");
+}
+
+#[test]
+fn a_park_fades_into_the_street_instead_of_stepping() {
+    let track = Track::named("monaco").unwrap();
+    let city = track.city.as_deref().unwrap();
+    let park = city.parks.iter().max_by(|a, b| area(a).abs().total_cmp(&area(b).abs())).unwrap();
+    let soft = 6.0;
+    let mut met = [false; 3];
+    for pair in park.windows(2) {
+        let middle = (pair[0] + pair[1]) * 0.5;
+        let out = (pair[1] - pair[0]).normalize_or(Vec2::X).perp();
+        assert!((city.park(middle, soft) - 0.5).abs() < 0.02 || city.park(middle, soft) > 0.5);
+        let line: Vec<f32> = (-30..=30).map(|k| city.park(middle + out * k as f32 * 0.5, soft)).collect();
+        assert!(line.windows(2).all(|two| (two[1] - two[0]).abs() < 0.05), "{line:?}");
+        met[0] |= line.contains(&0.0);
+        met[1] |= line.contains(&1.0);
+        met[2] |= line.iter().any(|share| (0.2..0.8).contains(share));
+    }
+    assert_eq!(met, [true; 3]);
 }

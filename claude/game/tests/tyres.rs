@@ -201,3 +201,36 @@ fn sliding_wears_and_heats_the_tyres_sooner() {
     println!("clean {clean:?} slid {slid:?}");
     assert!(slid.0 > clean.0 * 1.5 && slid.1 > clean.1 + 3.0);
 }
+
+#[test]
+fn a_race_notes_its_tyres_at_the_end_of_every_lap() {
+    let mut game = apex::game::Game::on(Track::named("spielberg").unwrap(), None);
+    game.set_aids(apex::assist::Aids { auto: true, ..Default::default() });
+    game.begin(4, 70.0, 6, 3, false);
+    for _ in 0..60 * 60 * 12 {
+        game.advance(Default::default(), 1.0 / 60.0);
+        let race = game.race.as_mut().unwrap();
+        if race.phase() == apex::race::Phase::Over {
+            break;
+        }
+        if race.racers[race.player.unwrap()].turns.len() == 1 {
+            race.call(Some(Compound::Hard));
+        }
+    }
+    let race = game.race.as_ref().unwrap();
+    assert_eq!(race.phase(), apex::race::Phase::Over);
+    let racer = &race.racers[race.player.unwrap()];
+    println!("{:?}", racer.turns);
+    assert_eq!(racer.turns.len(), 6);
+    assert_eq!(racer.turns.last().unwrap().compound, Compound::Hard);
+    assert!(racer.stops >= 1);
+    for pair in racer.turns.windows(2) {
+        assert!(pair[1].stops >= pair[0].stops);
+        assert!(pair[1].stops > pair[0].stops || pair[1].life < pair[0].life, "{pair:?}");
+    }
+    for turn in &racer.turns {
+        assert!((50.0..140.0).contains(&turn.time) && (60.0..150.0).contains(&turn.heat), "{turn:?}");
+    }
+    let fastest = racer.turns.iter().map(|turn| turn.time).fold(f32::MAX, f32::min);
+    assert!((fastest - racer.best.unwrap()).abs() < 0.02, "{fastest} {:?}", racer.best);
+}

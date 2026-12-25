@@ -588,6 +588,15 @@ pub enum Act {
     Quit,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Table {
+    Order,
+    Laps,
+    Tyres,
+}
+
+pub const TABLES: [Table; 3] = [Table::Order, Table::Laps, Table::Tyres];
+
 #[derive(Clone)]
 pub struct Menu {
     quest: Quest,
@@ -617,7 +626,7 @@ pub struct Menu {
     bold: bool,
     tests: Option<u32>,
     studying: bool,
-    comparing: bool,
+    table: Table,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -691,7 +700,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, growth: [0; AREAS], bold: false, tests: None, studying: false, comparing: false, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, growth: [0; AREAS], bold: false, tests: None, studying: false, table: Table::Order, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -763,7 +772,9 @@ impl Menu {
     }
 
     pub fn open(&mut self, page: Page) {
-        self.comparing &= page != Page::Result;
+        if page == Page::Result {
+            self.table = Table::Order;
+        }
         match page {
             Page::Main | Page::Pause | Page::Result => self.pages = vec![(page, 0)],
             _ => self.pages.push((page, 0)),
@@ -850,7 +861,11 @@ impl Menu {
     }
 
     pub fn is_comparing(&self) -> bool {
-        self.comparing
+        self.table == Table::Laps
+    }
+
+    pub fn table(&self) -> Table {
+        self.table
     }
 
     pub fn progress(&self) -> Option<(usize, usize)> {
@@ -1369,7 +1384,7 @@ impl Menu {
             Item::Effects => louder(&mut chosen.effects),
             Item::Crowd => louder(&mut chosen.crowd),
             Item::Music => louder(&mut chosen.music),
-            Item::Compare => self.comparing = !self.comparing,
+            Item::Compare => self.table = TABLES[turned(self.table as usize, TABLES.len(), by)],
             Item::Method => self.bold = !self.bold,
             Item::Rounds => chosen.rounds = LENGTHS[turned(LENGTHS.iter().position(|known| *known == chosen.rounds).unwrap_or(0), LENGTHS.len(), by)],
             Item::Distance => chosen.distance = SHARES[turned(SHARES.iter().position(|known| *known == chosen.distance).unwrap_or(0), SHARES.len(), by)],

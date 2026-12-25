@@ -149,6 +149,15 @@ pub enum Phase {
     Over,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Turn {
+    pub time: f32,
+    pub life: f32,
+    pub heat: f32,
+    pub compound: Compound,
+    pub stops: u32,
+}
+
 pub struct Racer {
     pub car: Car,
     pub rival: Option<Rival>,
@@ -178,6 +187,8 @@ pub struct Racer {
     pub splits: [Option<f32>; SECTORS],
     pub best: Option<f32>,
     pub laps: Vec<f32>,
+    pub turns: Vec<Turn>,
+    warmed: [f32; 2],
     pub trace: Trace,
     pub clean: bool,
     crossed: f32,
@@ -546,6 +557,8 @@ impl Race {
                     splits: [None; SECTORS],
                     best: None,
                     laps: Vec::new(),
+                    turns: Vec::new(),
+                    warmed: [0.0; 2],
                     trace: Trace::default(),
                     clean: true,
                     crossed: f32::NEG_INFINITY,
@@ -1455,7 +1468,13 @@ impl Race {
                     }
                 }
             }
+            let heat = racer.car.tyres.heat.iter().sum::<f32>() / 4.0;
+            racer.warmed = [racer.warmed[0] + heat * TICK, racer.warmed[1] + TICK];
             if crossing {
+                if let Some(began) = racer.began.filter(|_| racer.finish.is_none() && !qualifying) {
+                    racer.turns.push(Turn { time: now - began, life: racer.car.tyres.life(), heat: racer.warmed[0] / racer.warmed[1], compound: racer.car.tyres.compound, stops: racer.stops });
+                }
+                racer.warmed = [0.0; 2];
                 let done = racer.began.filter(|_| racer.finish.is_none() && racer.clean).map(|began| now - began);
                 let quickest = done.is_some_and(|lap| racer.best.is_none_or(|best| lap < best));
                 racer.trace.lap(quickest);

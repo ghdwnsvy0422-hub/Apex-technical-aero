@@ -257,6 +257,7 @@ pub struct City {
     pub piers: Vec<Vec<Vec2>>,
     pub pools: Vec<Vec<Vec2>>,
     pub parks: Vec<Vec<Vec2>>,
+    lawns: Vec<(Vec2, Vec2)>,
     pub roads: Vec<Road>,
     pub trees: Vec<(Vec2, bool)>,
     pub avenue: Avenue,
@@ -409,13 +410,15 @@ impl City {
             }
         }
         let footprints = Lookup::of(&blocks, low, high);
+        let parks: Vec<Vec<Vec2>> = raw.parks.into_iter().map(ring).collect();
         Some(City {
             ground,
             far: Grid::new(raw.far),
             quays,
             piers: raw.piers.into_iter().map(line).collect(),
             pools: raw.pools.into_iter().map(ring).collect(),
-            parks: raw.parks.into_iter().map(ring).collect(),
+            lawns: parks.iter().map(|ring| ring.iter().fold((Vec2::MAX, Vec2::MIN), |(low, high), p| (low.min(*p), high.max(*p)))).collect(),
+            parks,
             roads: raw.roads.into_iter().map(|r| Road { line: line(r.line), wide: r.wide }).collect(),
             trees: raw.trees.into_iter().map(|[x, y, palm]| (Vec2::new(x, -y), palm > 0.5)).collect(),
             avenue: raw.avenue,
@@ -444,6 +447,7 @@ impl City {
             piers: Vec::new(),
             pools: Vec::new(),
             parks: Vec::new(),
+            lawns: Vec::new(),
             roads: Vec::new(),
             trees: Vec::new(),
             avenue: Avenue::Tree,
@@ -480,7 +484,10 @@ impl City {
         !near.any(|b| p.distance(b.centre) < b.reach + room && b.away(p) < room)
     }
 
-    pub fn park(&self, p: Vec2) -> bool {
-        self.parks.iter().any(|ring| inside(ring, p))
+    pub fn park(&self, p: Vec2, soft: f32) -> f32 {
+        let deep = |ring: &Vec<Vec2>| edge_distance(ring, p) * if inside(ring, p) { 1.0 } else { -1.0 };
+        let near = |(low, high): &(Vec2, Vec2)| p.cmpge(*low - soft).all() && p.cmple(*high + soft).all();
+        let within = self.parks.iter().zip(&self.lawns).filter(|(_, bounds)| near(bounds)).map(|(ring, _)| deep(ring)).fold(-soft, f32::max);
+        (0.5 + 0.5 * within / soft).min(1.0)
     }
 }

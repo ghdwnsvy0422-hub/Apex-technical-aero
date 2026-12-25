@@ -32,6 +32,7 @@ pub struct Hud {
     pub panel: Vec<HudVertex>,
     pub miles: bool,
     pub tint: [f32; 3],
+    pub code: String,
     pub written: Vec<(Area, String)>,
     pub captions: Vec<Caption>,
     tables: Vec<Vec<Glyph>>,
@@ -255,6 +256,7 @@ impl Hud {
             panel: Vec::new(),
             miles: false,
             tint: [0.85, 0.07, 0.02],
+            code: String::new(),
             written: Vec::new(),
             captions: Vec::new(),
             tables,
@@ -997,6 +999,8 @@ impl Hud {
         let base = y + 45.0 * u;
         if let Some(row) = status.board.and_then(|board| board.rows.iter().find(|row| row.player)) {
             self.text(&row.code, x + 34.0 * u, base, 1, 42.0 * u, 0.0, WHITE);
+        } else {
+            self.text(&self.code.clone(), x + 34.0 * u, base, 1, 42.0 * u, 0.0, WHITE);
         }
         let tyre = Vec2::new(x + 172.0 * u, y + h * 0.5);
         self.arc(tyre, 20.0 * u, 5.0 * u, 0.0, TAU, rubber(car.tyres.compound));
