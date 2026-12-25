@@ -13,6 +13,7 @@ use crate::sim::Car;
 use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 
+const SAG: f32 = 0.03;
 const GROUND_FLOOR: f32 = 4.6;
 const STOREY: f32 = 3.7;
 const DROPPED: f32 = 1.2;
@@ -80,7 +81,7 @@ impl Props<'_> {
     }
 
     fn ribbon(&mut self, s0: f32, s1: f32, side: usize, profile: &[(f32, f32)], material: u32, u: f32) {
-        if self.track.street && s1 - s0 > 2.5 {
+        if self.is_bent(s0, s1, side) {
             let middle = (s0 + s1) * 0.5;
             self.ribbon(s0, middle, side, profile, material, u);
             self.ribbon(middle, s1, side, profile, material, u + middle - s0);
@@ -117,10 +118,36 @@ impl Props<'_> {
         }
     }
 
+    fn panel_length(&self) -> f32 {
+        self.track.length / (self.track.length / 4.0).floor()
+    }
+
+    fn is_bent(&self, s0: f32, s1: f32, side: usize) -> bool {
+        if s1 - s0 < 1.5 {
+            return false;
+        }
+        let [a, middle, b] = [s0, (s0 + s1) * 0.5, s1].map(|s| self.wall_point(s, side, 0.0).0);
+        self.track.street && s1 - s0 > 2.5 || middle.distance(a.lerp(b, 0.5)) > SAG
+    }
+
+    fn panel(&self, s: f32, side: usize) -> (f32, f32) {
+        let step = self.panel_length();
+        let (mut a, mut b) = ((s / step).floor() * step, ((s / step).floor() + 1.0) * step);
+        while self.is_bent(a, b, side) {
+            let middle = (a + b) * 0.5;
+            if s < middle { b = middle } else { a = middle }
+        }
+        (a, b)
+    }
+
+    fn wall_line(&self, s: f32, side: usize, extra: f32) -> Vec3 {
+        let (a, b) = self.panel(s, side);
+        self.wall_point(a, side, extra).0.lerp(self.wall_point(b, side, extra).0, (s - a) / (b - a))
+    }
+
     fn barriers(&mut self) {
-        let step = 4.0;
-        let count = (self.track.length / step) as usize;
-        let step = self.track.length / count as f32;
+        let step = self.panel_length();
+        let count = (self.track.length / step).round() as usize;
         for side in 0..2 {
             let sign = if side == 0 { -1.0 } else { 1.0 };
             for i in 0..count {
@@ -293,18 +320,17 @@ impl Props<'_> {
                 }
                 let offset = if self.track.street { -0.19 } else { -0.13 };
                 let (low, high) = if corner { (0.08, 0.98) } else { (0.10, 0.98) };
-                let pieces = 6;
-                let span = 12.0 / pieces as f32;
-                for k in 0..pieces {
-                    let (a, _) = self.wall_point(s + k as f32 * span, side, offset);
-                    let (b, _) = self.wall_point(s + (k + 1) as f32 * span, side, offset);
+                let joints = std::iter::successors(Some(s), |at| Some(self.panel(at + 0.05, side).1).filter(|at| *at < s + 11.95));
+                let cuts: Vec<f32> = joints.chain([s + 12.0]).collect();
+                for pair in cuts.windows(2) {
+                    let [a, b] = [pair[0] + 1e-3, pair[1] - 1e-3].map(|at| self.wall_line(at, side, offset));
                     let mut corners = [
                         a + Vec3::Y * low,
                         b + Vec3::Y * low,
                         b + Vec3::Y * high,
                         a + Vec3::Y * high,
                     ];
-                    let (u0, u1) = (k as f32 / pieces as f32, (k + 1) as f32 / pieces as f32);
+                    let (u0, u1) = ((pair[0] - s) / 12.0, (pair[1] - s) / 12.0);
                     let base = kind as f32;
                     let mut uv = [
                         Vec2::new(u0, base), Vec2::new(u1, base), Vec2::new(u1, base + 0.999), Vec2::new(u0, base + 0.999),

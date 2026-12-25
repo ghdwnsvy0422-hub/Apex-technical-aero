@@ -347,3 +347,64 @@ fn zandvoort_lies_between_dunes_that_no_wall_of_sand_cuts_off() {
     }
     assert!(highest > 7.0, "{highest}");
 }
+
+#[test]
+fn no_barrier_comes_through_the_signs_on_it() {
+    use apex::mesh::material as m;
+    let circuits = ["interlagos", "suzuka", "monaco", "budapest", "zandvoort", "singapore"];
+    let check = |id: &str| {
+        let track = Track::named(id).unwrap();
+        let (props, ..) = apex::props::build(&track);
+        let mut walls = std::collections::HashMap::<(i32, i32), Vec<[glam::Vec3; 3]>>::new();
+        let mut signs = Vec::new();
+        for chunk in &props {
+            for t in chunk.indices.chunks(3) {
+                let corner = [0, 1, 2].map(|k| &chunk.vertices[t[k] as usize]);
+                let points = corner.map(|v| glam::Vec3::from(v.pos));
+                if corner[0].material == m::BOARD {
+                    signs.push(points);
+                } else if [m::BELT, m::CONCRETE, m::GALVANISED].contains(&corner[0].material) {
+                    let middle = (points[0] + points[1] + points[2]) / 3.0;
+                    walls.entry(((middle.x / 6.0).floor() as i32, (middle.z / 6.0).floor() as i32)).or_default().push(points);
+                }
+            }
+        }
+        let (mut checked, mut hidden, mut worst) = (0, 0, String::new());
+        let spots = [[0.34, 0.33, 0.33], [0.9, 0.05, 0.05], [0.05, 0.9, 0.05], [0.05, 0.05, 0.9]];
+        for p in signs.iter().flat_map(|points| spots.map(|w| points[0] * w[0] + points[1] * w[1] + points[2] * w[2])) {
+            let located = track.locate(p.x, p.z, None);
+            let sample = track.interpolated(located.index, located.blend);
+            let inward = -sample.right * located.d.signum();
+            if sample.barrier[(located.d > 0.0) as usize] < located.d.abs() || track.pit_share(&sample, (located.d > 0.0) as usize) > 0.0 {
+                continue;
+            }
+            if (p.y - sample.pos.y).abs() > 3.0 {
+                continue;
+            }
+            checked += 1;
+            let (x, z) = ((p.x / 6.0).floor() as i32, (p.z / 6.0).floor() as i32);
+            let near = (-1..2).flat_map(|i| (-1..2).map(move |k| (x + i, z + k))).filter_map(|cell| walls.get(&cell)).flatten();
+            for wall in near {
+                let (a, b) = (wall[1] - wall[0], wall[2] - wall[0]);
+                let across = inward.cross(b);
+                let det = a.dot(across);
+                if det.abs() < 1e-6 {
+                    continue;
+                }
+                let from = p - wall[0];
+                let u = from.dot(across) / det;
+                let turned = from.cross(a);
+                let v = inward.dot(turned) / det;
+                let far = b.dot(turned) / det;
+                if u > 0.0 && v > 0.0 && u + v < 1.0 && far > 0.0 && far < 0.6 {
+                    hidden += 1;
+                    worst = format!("{far:.2} m in front of the sign at {:.0} m", located.s);
+                    break;
+                }
+            }
+        }
+        assert!(checked > 300 && hidden == 0, "{id}: {hidden} of {checked} signs hidden, a barrier {worst}");
+    };
+    let check = &check;
+    std::thread::scope(|scope| circuits.map(|id| scope.spawn(move || check(id))).map(|job| job.join())).into_iter().for_each(|done| done.unwrap());
+}
