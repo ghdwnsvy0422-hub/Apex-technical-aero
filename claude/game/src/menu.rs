@@ -845,7 +845,10 @@ impl Menu {
     pub fn show_season(&mut self) {
         self.open(Page::Main);
         self.point(Item::Season);
-        let Some(circuit) = self.season.clone() else { return self.open(Page::Founding) };
+        let Some(circuit) = self.season.clone() else {
+            self.matched = None;
+            return self.open(Page::Founding);
+        };
         self.matched = Some(Match { circuit, left: PREPARING, day: None });
         self.mode = Mode::Season;
         self.open(Page::Season);
@@ -929,7 +932,7 @@ impl Menu {
     }
 
     pub fn tests_left(&self) -> Option<u32> {
-        self.tests.filter(|_| self.is_in_season())
+        self.tests.filter(|_| self.is_in_season() && self.pages.first().is_none_or(|(page, _)| *page != Page::Result))
     }
 
     pub fn is_bold(&self) -> bool {

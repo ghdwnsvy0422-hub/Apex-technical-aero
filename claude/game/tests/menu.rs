@@ -478,7 +478,7 @@ fn the_table_of_tyres_fits_every_screen_and_tells_what_happened() {
     short.report.turns = [Vec::new(), Vec::new()];
     for (w, h) in SIZES {
         let size = Vec2::new(w, h);
-        for (summary, wanted) in [(&summary(), "마지막 타이어를 거의 다 썼습니다. 압력을 높이면 오래갑니다."), (&hot, "타이어가 자주 과열됐습니다. 미끄러짐을 줄이면 식습니다."), (&short, "두 바퀴 넘게 달려야 보입니다.")] {
+        for (summary, wanted) in [(&summary(), "마지막 타이어를 거의 다 썼습니다. 압력을 높이면 오래갑니다."), (&hot, "타이어가 자주 과열됐습니다. 미끄러짐을 줄이면 식습니다."), (&short, "두 바퀴 이상 달려야 보입니다.")] {
             let mut menu = menu();
             menu.open(Page::Result);
             menu.point(Item::Compare);

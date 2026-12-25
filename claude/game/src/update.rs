@@ -198,10 +198,12 @@ fn apply(folder: &Path, news: &News, own: Parts) -> Result<(), String> {
         shift(&folder.join(FRESH).join(&part.path), &place)
     });
     let list = Parts { number: news.number, refused: 0, parts: news.parts.iter().map(|part| Part { pack: None, ..part.clone() }).collect() };
-    moved.and_then(|_| list.keep(folder)).inspect_err(|_| restore(folder, &trial, trial.before.refused))
+    moved.and_then(|_| list.keep(folder)).inspect_err(|_| {
+        restore(folder, &trial, trial.before.refused);
+    })
 }
 
-fn restore(folder: &Path, trial: &Trial, refused: u64) {
+fn restore(folder: &Path, trial: &Trial, refused: u64) -> Begin {
     let aside = folder.join(FRESH);
     let _ = fs::remove_dir_all(&aside);
     for path in trial.changed.iter().filter(|path| inside(path)) {
@@ -214,19 +216,25 @@ fn restore(folder: &Path, trial: &Trial, refused: u64) {
             let _ = shift(&old, &place).inspect_err(|error| eprintln!("{error}"));
         }
     }
-    let _ = Parts { refused, ..trial.before.clone() }.keep(folder).inspect_err(|error| eprintln!("{error}"));
+    if let Err(error) = (Parts { refused, ..trial.before.clone() }).keep(folder) {
+        eprintln!("{error}");
+        return Begin::Go;
+    }
     let _ = fs::remove_file(folder.join(TRIAL));
+    Begin::Again
 }
 
 pub fn begin(folder: &Path) -> Begin {
     let Some(own) = Parts::of(folder) else { return Begin::Go };
     if let Some(news) = read::<News>(&folder.join(READY)) {
-        let _ = fs::remove_file(folder.join(READY));
-        if let Some(trial) = read::<Trial>(&folder.join(TRIAL)).filter(|trial| trial.starts > 0) {
+        if let Some(mut trial) = read::<Trial>(&folder.join(TRIAL)).filter(|trial| trial.starts > 0) {
             eprintln!("version {} was never proved, going back to {} first", trial.number, trial.before.number);
-            restore(folder, &trial, trial.number);
-            return Begin::Again;
+            trial.starts = trial.starts.max(TRIES);
+            let _ = write(&folder.join(TRIAL), &trial).inspect_err(|error| eprintln!("{error}"));
+            let _ = fs::remove_file(folder.join(READY));
+            return restore(folder, &trial, trial.number);
         }
+        let _ = fs::remove_file(folder.join(READY));
         if news.number > own.number {
             match apply(folder, &news, own) {
                 Ok(()) => return Begin::Again,
@@ -237,14 +245,12 @@ pub fn begin(folder: &Path) -> Begin {
     }
     let Some(mut trial) = read::<Trial>(&folder.join(TRIAL)) else { return Begin::Go };
     if trial.starts == 0 && own.number != trial.number {
-        restore(folder, &trial, trial.before.refused);
-        return Begin::Again;
+        return restore(folder, &trial, trial.before.refused);
     }
     trial.starts += 1;
     if trial.starts > TRIES {
         eprintln!("version {} never came up, going back to {}", trial.number, trial.before.number);
-        restore(folder, &trial, trial.number);
-        return Begin::Again;
+        return restore(folder, &trial, trial.number);
     }
     let _ = write(&folder.join(TRIAL), &trial).inspect_err(|error| eprintln!("{error}"));
     Begin::Prove

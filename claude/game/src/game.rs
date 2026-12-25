@@ -754,14 +754,15 @@ impl Game {
                 self.proceed();
             }
         }
-        if let Some(race) = self.race.as_mut().filter(|_| self.hurry) {
+        if self.hurry && self.race.is_some() {
             for _ in 0..HURRIED {
-                if race.phase() == Phase::Over {
-                    break;
-                }
+                let Some(race) = self.race.as_mut().filter(|race| race.phase() != Phase::Over) else { break };
                 race.step(&self.track, Controls::default());
+                self.film();
             }
-            self.car = race.racers[race.player.unwrap_or(0)].car.clone();
+            if let Some(race) = &self.race {
+                self.car = race.racers[race.player.unwrap_or(0)].car.clone();
+            }
         }
         self.leftover += dt;
         let mut before = None;

@@ -52,6 +52,10 @@ impl Haste {
         self.seeking.is_some()
     }
 
+    pub fn rest(&mut self) {
+        self.seeking = None;
+    }
+
     pub fn is_seeking(&self) -> bool {
         self.seeking.is_some()
     }

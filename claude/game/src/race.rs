@@ -188,6 +188,7 @@ pub struct Racer {
     pub best: Option<f32>,
     pub laps: Vec<f32>,
     pub turns: Vec<Turn>,
+    worn: Option<(Turn, f32)>,
     warmed: [f32; 2],
     pub trace: Trace,
     pub clean: bool,
@@ -230,6 +231,10 @@ impl Racer {
         self.served && self.service.is_none() && lane.holds(self.s, self.d)
     }
 
+    fn tread(&self) -> Turn {
+        Turn { time: 0.0, life: self.car.tyres.life(), heat: 0.0, compound: self.car.tyres.compound, stops: self.stops }
+    }
+
     fn attend(&mut self, lane: &Lane, clear: bool, planned: Option<Compound>, advised: impl Fn(&Racer) -> Compound) {
         let along = lane.along(self.s);
         if self.crewed > 0.0 {
@@ -258,6 +263,7 @@ impl Racer {
             if let Some(wanted) = self.coming.filter(|_| left <= 0.0 && !self.served) {
                 self.call = None;
                 self.shed = Some(self.car.tyres.compound);
+                self.worn = Some((self.tread(), self.s));
                 self.car.tyres = self.car.tyres.swapped(wanted);
                 self.car.damage = Damage::default();
                 self.stops += 1;
@@ -558,6 +564,7 @@ impl Race {
                     best: None,
                     laps: Vec::new(),
                     turns: Vec::new(),
+                    worn: None,
                     warmed: [0.0; 2],
                     trace: Trace::default(),
                     clean: true,
@@ -1472,8 +1479,10 @@ impl Race {
             racer.warmed = [racer.warmed[0] + heat * TICK, racer.warmed[1] + TICK];
             if crossing {
                 if let Some(began) = racer.began.filter(|_| racer.finish.is_none() && !qualifying) {
-                    racer.turns.push(Turn { time: now - began, life: racer.car.tyres.life(), heat: racer.warmed[0] / racer.warmed[1], compound: racer.car.tyres.compound, stops: racer.stops });
+                    let worn = racer.worn.filter(|(_, at)| *at > length * 0.5).map_or(racer.tread(), |(worn, _)| worn);
+                    racer.turns.push(Turn { time: now - began, heat: racer.warmed[0] / racer.warmed[1], ..worn });
                 }
+                racer.worn = None;
                 racer.warmed = [0.0; 2];
                 let done = racer.began.filter(|_| racer.finish.is_none() && racer.clean).map(|began| now - began);
                 let quickest = done.is_some_and(|lap| racer.best.is_none_or(|best| lap < best));

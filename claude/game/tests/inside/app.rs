@@ -1,0 +1,312 @@
+use super::*;
+use crate::championship::Terms;
+use crate::sim::Controls;
+
+const FRAME: f32 = 1.0 / 60.0;
+
+fn folder(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("apex_app_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn app_with(name: &str, settings: Settings, profile: Profile) -> App {
+    let folder = folder(name);
+    settings.save(&Store::at(folder.clone())).unwrap();
+    profile.save(&Store::at(folder.clone())).unwrap();
+    app_at(folder)
+}
+
+fn app_at(folder: std::path::PathBuf) -> App {
+    let launch = Launch { size: (1280, 720), start: None, view: View::Chase, grid: 1, hud: true, autopilot: false, trace: false, drop_device: None, pads: Some("/dev/null".into()), effects: Effects::without("").unwrap(), track: None, asked: Default::default(), menu: Some(Page::Main), fresh: false, proving: false, cast: Vec::new(), duel: None, growth: Default::default() };
+    make(launch, Store::at(folder)).unwrap()
+}
+
+impl App {
+    fn choose(&mut self, item: Item) {
+        self.menu.point(item);
+        assert_eq!(self.menu.item(), Some(item), "{:?}", self.menu.page());
+        self.carry(Press::Accept);
+    }
+
+    fn tick(&mut self) {
+        assert!(!self.menu.is_open());
+        if let Some(replay) = &mut self.replay {
+            replay.advance(&self.game.tape, FRAME);
+            if replay.is_over(&self.game.tape) {
+                self.end_replay();
+            }
+            return;
+        }
+        self.haste.run(&mut self.game, &mut self.radio, Controls::default(), FRAME, HASTING);
+        self.count(FRAME);
+    }
+
+    fn race_out(&mut self) {
+        for _ in 0..60 * 60 * 60 {
+            if self.menu.is_open() || self.replay.is_some() {
+                return;
+            }
+            if self.haste.shown(&self.game).is_some() && !self.haste.is_seeking() {
+                self.haste.seek(&self.game);
+            } else if self.game.board().is_some_and(|board| board.waiting.is_some() || board.done) && self.summary.is_none() {
+                self.go_on();
+            }
+            self.tick();
+        }
+        panic!("never over");
+    }
+}
+
+fn automatic() -> Settings {
+    Settings { aids: Aids { auto: true, ..Aids::default() }, qualifying: false, cars: 5, laps: 2, circuit: "spielberg".into(), ..Default::default() }
+}
+
+fn season(rounds: u32, settings: &Settings) -> Championship {
+    Championship::new(settings.team, settings.driver, 5, rounds, Terms { level: 30.0, share: 10 })
+}
+
+#[test]
+fn the_first_lesson_started_again_stays_dry() {
+    let mut app = app_with("lesson", Settings { weather: Sky::Rain, ..Default::default() }, Profile { greeted: true, ..Default::default() });
+    app.choose(Item::School);
+    app.choose(Item::Lesson(0));
+    app.go_to(app.menu.mode());
+    println!("first: water {} rain {} tyre {:?}", app.game.water(), app.game.rain(), app.game.car.tyres.compound);
+    let before = app.game.water();
+    app.pause();
+    app.choose(Item::Restart);
+    println!("again: water {} rain {} tyre {:?}", app.game.water(), app.game.rain(), app.game.car.tyres.compound);
+    assert_eq!(app.game.water(), before);
+}
+
+#[test]
+fn a_new_race_after_a_restart_is_not_skipped_through() {
+    let mut app = app_with("skip", automatic(), Profile { greeted: true, ..Default::default() });
+    app.go_to(Mode::Race);
+    app.menu.shut();
+    app.go_on();
+    while app.haste.shown(&app.game).is_none() {
+        app.tick();
+    }
+    app.go_on();
+    app.tick();
+    assert!(app.haste.is_seeking());
+    app.pause();
+    app.choose(Item::Restart);
+    app.go_on();
+    while app.haste.shown(&app.game).is_none() {
+        app.tick();
+    }
+    let before = app.game.race.as_ref().unwrap().clock;
+    (0..10).for_each(|_| app.tick());
+    let passed = app.game.race.as_ref().unwrap().clock - before;
+    println!("ten frames took {passed} s of the race, seeking {}", app.haste.is_seeking());
+    assert!(!app.haste.is_seeking() && passed < 0.5);
+}
+
+#[test]
+fn after_the_last_round_the_race_page_shows_the_chosen_circuit() {
+    let settings = automatic();
+    let mut long = season(2, &settings);
+    let (first, field) = (long.next().unwrap().to_string(), (0..5).collect::<Vec<_>>());
+    long.score(&first, &field, 5);
+    let mut app = app_with("last", settings, Profile { greeted: true, championship: Some(long), ..Default::default() });
+    app.choose(Item::Season);
+    println!("{:?} {:?} {}", app.menu.page(), app.menu.item(), app.menu.circuit().id);
+    let act = app.menu.press(Press::Accept);
+    assert_eq!(act, Some(Act::Start(Mode::Season)));
+    let last = app.menu.circuit().id.clone();
+    app.go_to(Mode::Season);
+    let credits = app.profile.wallet.credits;
+    app.race_out();
+    if app.replay.is_some() {
+        app.pause();
+    }
+    println!("{:?} credits {credits} -> {} summary {:?}", app.menu.page(), app.profile.wallet.credits, app.summary.as_ref().map(|s| s.credits));
+    assert!(app.profile.championship.as_ref().unwrap().is_over());
+    app.choose(Item::Season);
+    println!("{:?}", app.menu.page());
+    app.carry(Press::Back);
+    app.choose(Item::Race);
+    let shown = app.menu.circuit().id.clone();
+    app.menu.point(Item::Circuit);
+    app.carry(Press::Right);
+    println!("last round {last}, chosen {} -> shown {shown}, after a turn chosen {} shown {}", "spielberg", app.menu.settings.circuit, app.menu.circuit().id);
+    assert_eq!(app.menu.circuit().id, app.menu.settings.circuit);
+}
+
+#[test]
+fn a_test_drive_on_the_result_page_does_not_use_up_the_next_rounds_tests() {
+    let settings = automatic();
+    let mut app = app_with("trial", settings.clone(), Profile { greeted: true, championship: Some(season(5, &settings)), ..Default::default() });
+    app.choose(Item::Season);
+    assert_eq!(app.menu.press(Press::Accept), Some(Act::Start(Mode::Season)));
+    app.go_to(Mode::Season);
+    app.race_out();
+    if app.replay.is_some() {
+        app.pause();
+    }
+    assert_eq!(app.menu.page(), Some(Page::Result));
+    let left = app.profile.championship.as_ref().unwrap().tests_left();
+    app.choose(Item::Garage);
+    app.menu.point(Item::Wing);
+    app.carry(Press::Right);
+    println!("testing on {} while the next round is {:?}", app.menu.circuit().id, app.profile.championship.as_ref().unwrap().next());
+    app.choose(Item::Trial);
+    let now = app.profile.championship.as_ref().unwrap().tests_left();
+    println!("{left} -> {now}");
+    assert_eq!(left, now);
+}
+
+#[test]
+fn the_rival_met_after_changing_the_circuit_still_counts() {
+    let mut app = app_with("duel", automatic(), Profile { greeted: true, races: 3, ..Default::default() });
+    app.go_to(Mode::Race);
+    app.menu.shut();
+    app.race_out();
+    if app.replay.is_some() {
+        app.end_replay();
+    }
+    println!("after one race {:?}", app.profile.duel);
+    let duel = app.profile.duel.unwrap();
+    app.carry(Press::Back);
+    app.obey(Command::NextTrack);
+    println!("now meets {:?}, the duel is with {}", app.game.foe(), duel.foe);
+    assert_eq!(app.game.foe(), Some(duel.foe));
+}
+
+#[test]
+fn every_stage_can_be_closed_without_losing_or_doubling() {
+    let settings = automatic();
+    let place = folder("close");
+    settings.save(&Store::at(place.clone())).unwrap();
+    Profile { greeted: true, championship: Some(season(5, &settings)), ..Default::default() }.save(&Store::at(place.clone())).unwrap();
+    let mut app = app_at(place.clone());
+    app.choose(Item::Season);
+    app.menu.press(Press::Accept);
+    app.go_to(Mode::Season);
+    app.race_out();
+    let (credits, races, points) = (app.profile.wallet.credits, app.profile.races, app.profile.championship.as_ref().unwrap().drivers());
+    drop(app);
+    let app = app_at(place.clone());
+    assert_eq!((credits, races, points), (app.profile.wallet.credits, app.profile.races, app.profile.championship.as_ref().unwrap().drivers()));
+    println!("{credits} {races} {:?}", app.menu.said());
+}
+
+struct Dice(u32);
+
+impl Dice {
+    fn next(&mut self, most: u32) -> u32 {
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ((self.0 ^ self.0 >> 15).wrapping_mul(2_654_435_769) >> 8) % most
+    }
+}
+
+impl App {
+    fn look(&mut self) {
+        let size = Vec2::new(1280.0, 720.0);
+        self.canvas.begin();
+        self.flow = Flow::settled();
+        if let Some(summary) = self.summary.as_mut().filter(|summary| summary.testing) {
+            summary.learn(&self.bench);
+        }
+        let standing = Standing::of(&self.game);
+        let pages = Pages { size, pad: false, standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
+        if self.menu.is_open() {
+            pages.draw(&mut self.canvas, &self.menu);
+        } else if let Some(replay) = &mut self.replay {
+            replay.still(&self.game.tape, &self.game.track).expect("a picture");
+        }
+        let _ = self.game.board();
+    }
+
+    fn worth(&self) -> (u32, u32, usize, Option<usize>) {
+        (self.profile.wallet.credits, self.profile.races, self.profile.rating.races as usize, self.profile.championship.as_ref().map(|season| season.done()))
+    }
+}
+
+fn fuzz(seed: u32) {
+    let place = folder(&format!("fuzz{seed}"));
+    let settings = automatic();
+    settings.save(&Store::at(place.clone())).unwrap();
+    Profile { greeted: true, ..Default::default() }.save(&Store::at(place.clone())).unwrap();
+    let mut app = app_at(place.clone());
+    let mut dice = Dice(seed);
+    let mut trail: Vec<String> = Vec::new();
+    let presses = [Press::Up, Press::Down, Press::Left, Press::Right, Press::Accept, Press::Accept, Press::Accept, Press::Back];
+    let commands = [Command::NextView, Command::Reset, Command::Skip, Command::Skip, Command::Skip, Command::NextTime, Command::NewRace, Command::Easier, Command::Harder, Command::Pit, Command::ShiftUp, Command::ShiftDown, Command::Pause, Command::Quit, Command::Press(Press::Left), Command::Press(Press::Right), Command::NextTrack];
+    let mut counted: Option<(usize, u32)> = None;
+    let since = Instant::now();
+    let mut k = 0;
+    while since.elapsed().as_secs() < 200 {
+        k += 1;
+        let before = app.worth();
+        let what;
+        if app.menu.is_open() {
+            if seed % 2 == 0 && app.menu.page() == Some(Page::Main) && dice.next(3) == 0 {
+                app.menu.point([Item::Ranked, Item::Race, Item::Free, Item::School][dice.next(4) as usize]);
+            }
+            let press = presses[dice.next(8) as usize];
+            what = format!("{:?} {:?} {press:?}", app.menu.page(), app.menu.item());
+            app.carry(press);
+            if app.over {
+                app.over = false;
+                app.wrap_up();
+                app.withdraw();
+                let was = app.worth();
+                app = app_at(place.clone());
+                assert_eq!(was, app.worth(), "closing changed something {trail:?}");
+            }
+        } else if dice.next(5) > 0 {
+            let many = [1, 10, 100, 1500][dice.next(4) as usize];
+            what = format!("{many} ticks");
+            for _ in 0..many {
+                if app.menu.is_open() {
+                    break;
+                }
+                app.tick();
+            }
+        } else if dice.next(12) == 0 {
+            let crash = dice.next(2) == 0;
+            what = format!("closed, crash {crash}");
+            if !crash {
+                app.wrap_up();
+                app.withdraw();
+            }
+            let was = app.worth();
+            app = app_at(place.clone());
+            println!("{seed} {what} {was:?} -> {:?} {:?}", app.worth(), app.menu.said());
+        } else {
+            let command = commands[dice.next(commands.len() as u32) as usize];
+            what = format!("{command:?}");
+            app.obey(command);
+        }
+        trail.push(what);
+        let extra = trail.len().saturating_sub(40);
+        trail.drain(..extra);
+        app.look();
+        let after = app.worth();
+        if after.1 != before.1 {
+            println!("{seed} {k} mode {:?} {:?} -> {after:?} by {:?} seats {:?}", app.menu.mode(), before, trail.last(), app.game.race.as_ref().map(|race| (race.kind, race.phase())));
+            assert!(after.1 == before.1 + 1, "counted twice: {trail:?}");
+        }
+        if let Some(race) = &app.game.race {
+            let _ = counted.insert((race.racers.len(), race.laps));
+        }
+        assert!(app.menu.is_open() || app.replay.is_some() || app.game.time.is_finite());
+    }
+    println!("{seed} {k} steps {:?} {:?}", app.worth(), counted);
+}
+
+#[test]
+#[ignore]
+fn wander_1() {
+    fuzz(std::env::var("SEED").map_or(1, |seed| seed.parse().unwrap()));
+}
+#[test]
+#[ignore]
+fn wander_2() {
+    fuzz(std::env::var("SEED").map_or(1, |seed| seed.parse().unwrap()) + 1000);
+}

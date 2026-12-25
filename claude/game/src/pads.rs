@@ -55,6 +55,14 @@ impl Part {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Hold {
+    #[default]
+    Keys,
+    Pad,
+    Wheel,
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Signal {
     Connected { device: usize, key: String, name: String, standard: bool },
@@ -438,6 +446,16 @@ impl Devices {
 
     pub fn unknown(&self) -> Option<&str> {
         self.connected.values().find(|c| !c.standard && !self.bound(&c.key)).map(|c| c.name.as_str())
+    }
+
+    pub fn hold(&self) -> Hold {
+        if self.connected.values().any(|c| c.standard) {
+            Hold::Pad
+        } else if self.controls().is_some() {
+            Hold::Wheel
+        } else {
+            Hold::Keys
+        }
     }
 
     pub fn has_pad(&self) -> bool {

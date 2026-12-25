@@ -213,3 +213,46 @@ fn a_damaged_list_of_parts_is_made_again_from_the_files() {
         assert_eq!((update::begin(&folder), Parts::of(&folder).unwrap().number), (Begin::Prove, 2));
     }
 }
+
+fn receive(folder: &Path, (news, feed): &(News, Feed)) {
+    let reach = |name: &str| feed.get(name).map(|bytes| Box::new(Cursor::new(bytes.clone())) as Box<dyn Read>).ok_or("no".to_string());
+    assert!(update::fetch(folder, news, &reach, &mut |_| ()).unwrap());
+}
+
+#[test]
+fn a_full_disk_while_going_back_does_not_leave_the_list_of_the_new_version() {
+    let folder = home("full");
+    install(&folder, 1, &[("Apex.exe", b"old game"), ("assets/a", b"old a")]);
+    receive(&folder, &publish(2, &[("Apex.exe", b"broken game", true), ("assets/a", b"new a", true)]));
+    assert_eq!(update::begin(&folder), Begin::Again);
+    (0..3).for_each(|_| assert_eq!(update::begin(&folder), Begin::Prove));
+    fs::create_dir(folder.join("assets/parts.new")).unwrap();
+    assert_eq!(update::begin(&folder), Begin::Go);
+    fs::remove_dir(folder.join("assets/parts.new")).unwrap();
+    assert_eq!(text(&folder, "Apex.exe"), "old game");
+    assert_eq!(update::begin(&folder), Begin::Again);
+    assert_eq!((update::begin(&folder), Parts::of(&folder).unwrap().number), (Begin::Go, 1));
+    receive(&folder, &publish(3, &[("Apex.exe", b"mended game", true), ("assets/a", b"new a", true)]));
+    assert_eq!(update::begin(&folder), Begin::Again);
+    assert_eq!((text(&folder, "Apex.exe").as_str(), text(&folder, "assets/a").as_str()), ("mended game", "new a"));
+}
+
+#[test]
+fn a_newer_version_arriving_before_the_last_was_proved_goes_back_in_a_way_a_power_cut_cannot_mix() {
+    let folder = home("halfway");
+    install(&folder, 1, &[("Apex.exe", b"old game"), ("assets/a", b"old a")]);
+    receive(&folder, &publish(2, &[("Apex.exe", b"broken game", true), ("assets/a", b"new a", true)]));
+    assert_eq!(update::begin(&folder), Begin::Again);
+    assert_eq!(update::begin(&folder), Begin::Prove);
+    receive(&folder, &publish(3, &[("Apex.exe", b"mended game", true), ("assets/a", b"third a", true)]));
+    fs::create_dir(folder.join("assets/parts.new")).unwrap();
+    assert_eq!(update::begin(&folder), Begin::Go);
+    fs::remove_dir(folder.join("assets/parts.new")).unwrap();
+    fs::create_dir_all(folder.join("assets/update/old")).unwrap();
+    fs::rename(folder.join("assets/a"), folder.join("assets/update/old/a.kept")).unwrap();
+    fs::create_dir_all(folder.join("assets/update/old/assets")).unwrap();
+    fs::rename(folder.join("assets/update/old/a.kept"), folder.join("assets/update/old/assets/a")).unwrap();
+    fs::write(folder.join("assets/a"), b"new a").unwrap();
+    assert_eq!(update::begin(&folder), Begin::Again);
+    assert_eq!((text(&folder, "Apex.exe").as_str(), text(&folder, "assets/a").as_str()), ("old game", "old a"));
+}

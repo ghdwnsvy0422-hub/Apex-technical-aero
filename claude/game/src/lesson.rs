@@ -1,6 +1,8 @@
 use crate::assist::Aids;
 use crate::game::Game;
 use crate::input::{Action, Keys};
+use crate::pads::Hold;
+use crate::weather::Sky;
 use crate::race::{Kind, Phase};
 use crate::track::Surface;
 use crate::tryout::{self, Tryout};
@@ -26,6 +28,7 @@ pub struct Plan {
     pub level: f32,
     pub qualifying: bool,
     pub aids: Aids,
+    pub sky: Sky,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,12 +68,13 @@ impl Lesson {
     }
 
     pub fn plan(&self) -> Plan {
+        let sky = Sky::Dry;
         let aids = Aids { line: true, ..Aids::default() };
         match self.number {
-            0 => Plan { circuit: CIRCUIT, cars: 1, laps: 1, level: 0.0, qualifying: false, aids: Aids { brake: false, ..aids } },
-            1 => Plan { circuit: CIRCUIT, cars: 4, laps: 2, level: 10.0, qualifying: false, aids },
-            TRYOUT => Plan { circuit: tryout::CIRCUIT, cars: 1, laps: 1, level: 60.0, qualifying: false, aids: Aids { auto: true, line: false, ..aids } },
-            _ => Plan { circuit: CIRCUIT, cars: 8, laps: 5, level: 20.0, qualifying: true, aids },
+            0 => Plan { circuit: CIRCUIT, cars: 1, laps: 1, level: 0.0, qualifying: false, aids: Aids { brake: false, ..aids }, sky },
+            1 => Plan { circuit: CIRCUIT, cars: 4, laps: 2, level: 10.0, qualifying: false, aids, sky },
+            TRYOUT => Plan { circuit: tryout::CIRCUIT, cars: 1, laps: 1, level: 60.0, qualifying: false, aids: Aids { auto: true, line: false, ..aids }, sky },
+            _ => Plan { circuit: CIRCUIT, cars: 8, laps: 5, level: 20.0, qualifying: true, aids, sky },
         }
     }
 
@@ -125,8 +129,13 @@ impl Lesson {
         }
     }
 
-    pub fn words(&self, game: &Game, keys: &Keys, pad: bool) -> Option<String> {
+    pub fn words(&self, game: &Game, keys: &Keys, hold: Hold) -> Option<String> {
+        let (pad, wheel) = (hold == Hold::Pad, hold == Hold::Wheel);
         let key = |action: Action| match action {
+            Action::Throttle if wheel => "가속 페달".to_string(),
+            Action::Brake if wheel => "브레이크 페달".to_string(),
+            Action::Boost if wheel => "부스트 버튼".to_string(),
+            Action::Pit if wheel => "피트 버튼".to_string(),
             Action::Throttle if pad => "오른쪽 트리거".to_string(),
             Action::Brake if pad => "왼쪽 트리거".to_string(),
             Action::Boost if pad => "A 버튼".to_string(),
@@ -140,7 +149,9 @@ impl Lesson {
             return self.moment(game, &key(Action::Boost), &key(Action::Pit));
         }
         Some(match self.step {
+            Step::Go if wheel => "가속 페달을 밟아 출발하세요.".into(),
             Step::Go => format!("{} 길게 눌러 출발하세요.", object(&key(Action::Throttle))),
+            Step::Follow if wheel => "핸들을 돌려 도로 위의 초록 줄을 따라가세요.".into(),
             Step::Follow if pad => "왼쪽 스틱으로 도로 위의 초록 줄을 따라가세요.".into(),
             Step::Follow => format!("{} 키와 {} 키로 도로 위의 초록 줄을 따라가세요.", keys.name(Action::Left), keys.name(Action::Right)),
             Step::Slow => format!("줄이 빨갛게 바뀌면 {} 속도를 줄이세요.", with(&key(Action::Brake))),

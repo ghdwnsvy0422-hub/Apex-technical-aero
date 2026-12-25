@@ -705,7 +705,8 @@ impl Hud {
             self.slant(x, y, 236.0 * u, 128.0 * u, own);
             self.lean = LEAN;
             self.text(&format!("P{place}"), x + 122.0 * u, y + 101.0 * u, 2, 104.0 * u, 0.5, ink);
-            self.text("완주", x + 280.0 * u, y + 72.0 * u, 1, 60.0 * u, 0.0, WHITE);
+            let finished = board.rows.get(place.wrapping_sub(1)).is_none_or(|row| row.finished);
+            self.text(if finished { "완주" } else { "경기 종료" }, x + 280.0 * u, y + 72.0 * u, 1, 60.0 * u, 0.0, WHITE);
             self.lean = 0.0;
             let next = match (board.over, board.free) {
                 (false, _) => "결과로 건너뛰기",

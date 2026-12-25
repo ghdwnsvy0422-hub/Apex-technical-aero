@@ -25,7 +25,7 @@ use crate::replay::Replay;
 use crate::menu::{Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
 use crate::profile::{Duel, Past, Profile, Summary};
 use crate::overlay::Overlay;
-use crate::pads::{Devices, Signal};
+use crate::pads::{Devices, Hold, Signal};
 use crate::pages::{hit, scene, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::forge::Forge;
@@ -60,6 +60,7 @@ use winit::keyboard::PhysicalKey;
 use winit::window::{Fullscreen, Window, WindowId};
 
 const DAY: u64 = 86_400;
+const WHEEL_HELP: &str = "핸들과 페달로 운전   지정한 버튼으로 부스트, 피트, 기어, 시점   F2 버튼 다시 지정   Esc 메뉴";
 const PAD_HELP: &str = "트리거와 왼쪽 스틱 운전   A 부스트   X 피트   LB RB 기어   Y 시점   Back 되돌리기   Start 메뉴";
 const UNKNOWN: &str = "새 조작 장치를 찾았습니다. F2를 눌러 설정하세요";
 const UNPLUGGED: &str = "조작 장치가 빠졌습니다. 키보드로 조작하세요";
@@ -127,7 +128,11 @@ impl Launch {
         game.cast = if game.formed { self.cast.clone() } else { Vec::new() };
         game.duel = self.duel;
         game.name_keys(&chosen.keys, false);
-        game.sky = if mode == Mode::Race { chosen.weather } else { Sky::Forecast };
+        game.sky = match mode {
+            Mode::Race => chosen.weather,
+            Mode::School(number) => Lesson::new(number).plan().sky,
+            _ => Sky::Forecast,
+        };
         let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
         if !mode.is_alone() && self.start.is_none() {
             game.begin(chosen.cars, chosen.level, chosen.laps, seed, chosen.qualifying);
@@ -237,10 +242,20 @@ struct App {
     error: Option<String>,
 }
 
-pub fn run(mut launch: Launch) -> Result<(), String> {
+pub fn run(launch: Launch) -> Result<(), String> {
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.set_control_flow(ControlFlow::Wait);
-    let store = Store::open();
+    let mut app = make(launch, Store::open())?;
+    app.news = update::watch();
+    events.run_app(&mut app).map_err(|e| e.to_string())?;
+    if app.error.is_none() {
+        app.care.settle(&app.store);
+        app.settle_version();
+    }
+    app.error.map_or(Ok(()), Err)
+}
+
+fn make(mut launch: Launch, store: Store) -> Result<App, String> {
     let care = Start::begin(&store);
     println!("start {:?}", care.step());
     shelf::open(shelf::usual(store.folder()));
@@ -337,13 +352,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         app.greet();
     }
     app.tune();
-    app.news = update::watch();
-    events.run_app(&mut app).map_err(|e| e.to_string())?;
-    if app.error.is_none() {
-        app.care.settle(&app.store);
-        app.settle_version();
-    }
-    app.error.map_or(Ok(()), Err)
+    Ok(app)
 }
 
 impl Rate {
@@ -757,7 +766,11 @@ impl App {
             renderer.hud.miles = self.menu.settings.miles;
             if self.launch.hud && !open && still.is_none() {
                 let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
-                let help = if self.devices.controls().is_some() { PAD_HELP.to_string() } else { help(&self.keyboard.keys) };
+                let help = match self.devices.hold() {
+                    Hold::Pad => PAD_HELP.to_string(),
+                    Hold::Wheel => WHEEL_HELP.to_string(),
+                    Hold::Keys => help(&self.keyboard.keys),
+                };
                 let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && self.lesson.is_none()).then_some(if game.is_driven() { DRIVEN } else { help.as_str() }));
                 let prompt = self.devices.prompt();
                 let board = game.board().map(|board| Board { speed: self.haste.shown(game), ..board });
@@ -829,7 +842,7 @@ impl App {
         }
         self.canvas.begin();
         let standing = Standing::of(game);
-        let pages = Pages { size: room, pad: self.devices.controls().is_some(), standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
+        let pages = Pages { size: room, pad: self.devices.hold() == Hold::Pad, standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
         if open {
             pages.draw(&mut self.canvas, &self.menu);
             if self.renderer.is_none() {
@@ -851,7 +864,7 @@ impl App {
         if let Some(renderer) = self.renderer.as_ref().filter(|_| worded) {
             renderer.hud.caption(&mut self.canvas);
         }
-        let taught = self.lesson.as_ref().filter(|_| !open && self.renderer.is_some()).and_then(|lesson| lesson.words(game, &self.keyboard.keys, self.devices.controls().is_some()));
+        let taught = self.lesson.as_ref().filter(|_| !open && self.renderer.is_some()).and_then(|lesson| lesson.words(game, &self.keyboard.keys, self.devices.hold()));
         let tryout = self.lesson.as_ref().and_then(|lesson| lesson.tryout.as_ref()).filter(|_| !open && self.renderer.is_some());
         if let Some(tryout) = tryout {
             pages.tryout(&mut self.canvas, tryout, self.season.teams[game.team].tint());
@@ -950,7 +963,7 @@ impl App {
             Some(Act::Restart) if self.game.race.is_some() => self.game.restart(),
             Some(Act::Restart) => {
                 let view = self.game.view;
-                self.game = self.launch.game(self.game.track.clone(), &self.raced(), Mode::Free);
+                self.game = self.launch.game(self.game.track.clone(), &self.raced(), self.menu.mode());
                 self.game.view = view;
                 self.recall();
                 self.tune();
@@ -1040,7 +1053,10 @@ impl App {
             let left = season.retries();
             self.keep_profile();
             if leaving {
-                self.menu.tell(format!("이번 그랑프리는 {left}번 더 다시 달릴 수 있습니다."));
+                self.menu.tell(match left {
+                    0 => "이번 그랑프리는 한 번만 더 달릴 수 있습니다.".into(),
+                    left => format!("이번 그랑프리는 {}번 더 달릴 수 있습니다.", left + 1),
+                });
             }
             return true;
         }
@@ -1089,7 +1105,10 @@ impl App {
         match self.profile.championship.as_mut().and_then(Championship::resume) {
             Some(Left::Tries(left)) => {
                 self.settle_season();
-                self.menu.tell(format!("지난번에 시즌 그랑프리 도중에 게임이 꺼졌습니다. {left}번 더 다시 달릴 수 있습니다."));
+                self.menu.tell(match left {
+                    0 => "지난번에 시즌 그랑프리 도중에 게임이 꺼졌습니다. 이번이 마지막 기회입니다.".into(),
+                    left => format!("지난번에 시즌 그랑프리 도중에 게임이 꺼졌습니다. 이번 말고도 {left}번 더 다시 달릴 수 있습니다."),
+                });
             }
             Some(Left::Last) => {
                 self.settle_season();
@@ -1121,6 +1140,7 @@ impl App {
     fn forget(&mut self) {
         (self.summary, self.ended, self.record) = (None, None, false);
         (self.opening, self.replay) = (None, None);
+        self.haste.rest();
     }
 
     fn find_match(&mut self) {
@@ -1561,6 +1581,7 @@ impl App {
                     self.launch.start = None;
                     self.wrap_up();
                     self.menu.settings.circuit = track.id.clone();
+                    self.launch.duel = self.profile.duel;
                     self.game = self.launch.game(track, &self.raced(), self.menu.mode());
                     self.light();
                     self.recall();
@@ -1788,3 +1809,7 @@ impl ApplicationHandler for App {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/inside/app.rs"]
+mod inside;

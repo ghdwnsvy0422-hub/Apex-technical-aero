@@ -234,3 +234,29 @@ fn a_race_notes_its_tyres_at_the_end_of_every_lap() {
     let fastest = racer.turns.iter().map(|turn| turn.time).fold(f32::MAX, f32::min);
     assert!((fastest - racer.best.unwrap()).abs() < 0.02, "{fastest} {:?}", racer.best);
 }
+
+#[test]
+fn the_tyre_table_shows_the_tyre_a_lap_was_driven_on() {
+    let mut game = apex::game::Game::on(Track::named("monza").unwrap(), None);
+    game.set_aids(apex::assist::Aids { auto: true, ..Default::default() });
+    game.begin(4, 70.0, 5, 3, false);
+    let (mut called, mut on, mut left) = (false, None, 1.0);
+    while game.race.as_ref().unwrap().phase() != apex::race::Phase::Over {
+        game.advance(Controls::default(), 1.0 / 60.0);
+        let race = game.race.as_mut().unwrap();
+        let own = race.player.unwrap();
+        if race.phase() == apex::race::Phase::Green && !called && race.racers[own].distance > race.ladder.length * 0.5 {
+            race.call(Some(Compound::Hard));
+            called = true;
+        }
+        let racer = &race.racers[own];
+        if racer.turns.is_empty() && racer.stops == 0 {
+            (on, left) = (Some(racer.car.tyres.compound), racer.car.tyres.life());
+        }
+    }
+    let race = game.race.as_ref().unwrap();
+    let racer = &race.racers[race.player.unwrap()];
+    assert_eq!(Some(racer.turns[0].compound), on);
+    assert!((racer.turns[0].life - left).abs() < 0.02, "{:?} {left}", racer.turns[0]);
+    assert_eq!((racer.turns[0].stops, racer.turns[1].stops, racer.turns[1].compound), (0, 1, Compound::Hard));
+}

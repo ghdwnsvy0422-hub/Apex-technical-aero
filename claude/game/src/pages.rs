@@ -1951,7 +1951,7 @@ impl View<'_> {
         canvas.text("바퀴마다 타이어", grid.at(inset, 118.0), Face::Title, 29.0 * u, 0.0, white);
         let [own, other] = &summary.report.turns;
         if own.len() < 2 {
-            let words = "두 바퀴 넘게 달려야 보입니다.";
+            let words = "두 바퀴 이상 달려야 보입니다.";
             canvas.text(words, grid.at(inset, 166.0), Face::Text, 24.0 * u, 0.0, white);
             return;
         }

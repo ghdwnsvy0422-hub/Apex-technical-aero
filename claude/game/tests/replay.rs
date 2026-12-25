@@ -8,11 +8,18 @@ use apex::track::Track;
 use glam::Vec3;
 
 fn raced(cars: usize, laps: u32) -> Game {
+    raced_out(cars, laps, false)
+}
+
+fn raced_out(cars: usize, laps: u32, skip: bool) -> Game {
     let mut game = Game::on(Track::named("spielberg").unwrap(), None);
     game.set_aids(Aids { auto: true, ..Aids::default() });
     game.begin(cars, 70.0, laps, 5, false);
     while game.race.as_ref().unwrap().phase() != Phase::Over {
         game.advance(Controls::default(), 1.0 / 60.0);
+        if skip && game.race.as_ref().unwrap().is_done() {
+            game.proceed();
+        }
     }
     game
 }
@@ -161,4 +168,12 @@ fn a_player_on_the_podium_is_honoured_at_once_and_others_are_not() {
         assert!(ceremony.is_over(&game.tape));
     }
     assert_eq!(met, [true; 2]);
+}
+
+#[test]
+fn skipping_after_the_flag_keeps_the_finish_in_the_replay() {
+    let (watched, skipped) = (raced_out(12, 3, false).tape.plays(), raced_out(12, 3, true).tape.plays());
+    let own = |plays: &[Play]| plays.iter().any(|play| matches!(play, Play::Finish { of: 11, .. }));
+    assert!(own(&watched));
+    assert!(own(&skipped), "{skipped:?}");
 }

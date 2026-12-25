@@ -2,6 +2,7 @@ use apex::driver::autopilot;
 use apex::game::Game;
 use apex::input::Keys;
 use apex::lesson::{Lesson, CIRCUIT};
+use apex::pads::{Binding, Devices, Hold, Part, Range, Signal, Source};
 use apex::race::{Kind, Phase};
 use apex::sim::Controls;
 use apex::track::Track;
@@ -9,7 +10,7 @@ use apex::track::Track;
 const FRAME: f32 = 1.0 / 60.0;
 
 fn words(lesson: &Lesson, game: &Game) -> String {
-    lesson.words(game, &Keys::default(), false).unwrap_or_default()
+    lesson.words(game, &Keys::default(), Hold::Keys).unwrap_or_default()
 }
 
 #[test]
@@ -96,6 +97,17 @@ fn words_about_a_controller_read_as_korean() {
     assert_eq!([with("왼쪽 트리거"), with("X 버튼"), with("연필")], ["왼쪽 트리거로", "X 버튼으로", "연필로"]);
     let game = Game::on(Track::named(CIRCUIT).unwrap(), None);
     let lesson = Lesson::new(0);
-    assert_eq!(lesson.words(&game, &Keys::default(), true).unwrap(), "오른쪽 트리거를 길게 눌러 출발하세요.");
+    assert_eq!(lesson.words(&game, &Keys::default(), Hold::Pad).unwrap(), "오른쪽 트리거를 길게 눌러 출발하세요.");
     assert_eq!(words(&lesson, &game), "W 키를 길게 눌러 출발하세요.");
+}
+
+#[test]
+fn a_wheel_is_not_told_to_use_triggers_and_buttons_it_does_not_have() {
+    let range = |code| Range { source: Source { device: "wheel".into(), code }, rest: 0.0, full: 1.0 };
+    let mut devices = Devices::new(Some(Binding { left: range(0), throttle: range(1), brake: range(2), view: None, reset: None, boost: None, pit: None, pause: None, up: None, down: None }));
+    devices.apply(Signal::Connected { device: 1, key: "wheel".into(), name: "Wheel".into(), standard: false });
+    devices.apply(Signal::Axis { device: 1, code: 0, value: 0.0, part: Part::Other });
+    let game = Game::on(Track::named("spielberg").unwrap(), None);
+    let words = Lesson::new(0).words(&game, &Keys::default(), devices.hold()).unwrap();
+    assert_eq!((devices.hold(), words.as_str()), (Hold::Wheel, "가속 페달을 밟아 출발하세요."));
 }
