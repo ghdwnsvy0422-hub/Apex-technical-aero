@@ -98,6 +98,7 @@ const REJOINING: f32 = 18.0;
 const GAP_TO_REJOIN: f32 = 3.5;
 const TIGHT: f32 = 42.0;
 const CLUMSY: (f32, f32) = (0.030, 0.003);
+const RASH: f32 = 0.004;
 const SLIP_SECONDS: f32 = 2.4;
 const COMMIT: f32 = 1.2;
 const FILES: f32 = 1.6;
@@ -425,6 +426,7 @@ impl Duel {
 pub struct Rival {
     pub pace: Arc<Pace>,
     pub form: f32,
+    pub risk: f32,
     seed: u32,
     calm: bool,
     corner: u32,
@@ -448,7 +450,7 @@ pub struct Rival {
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, form: 1.0, seed, calm: false, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, file: None, filed: 0.0, moved: 0.0, edge: ROOM, turning_in: None }
+        Rival { pace, form: 1.0, risk: 1.0, seed, calm: false, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, file: None, filed: 0.0, moved: 0.0, edge: ROOM, turning_in: None }
     }
 
     pub fn aim_for(&mut self, difficulty: f32) {
@@ -800,6 +802,7 @@ impl Rival {
         let turning = corner < TIGHT && speed < TIGHT * 1.1;
         if !std::mem::replace(&mut self.turning, turning) && turning {
             let chance = mix(CLUMSY.0, CLUMSY.1, self.pace.difficulty / HARDEST) * if pressed { 4.0 } else { 1.0 };
+            let chance = chance * self.risk + (self.risk - 1.0).max(0.0) * RASH;
             if self.luck() < chance {
                 self.slipped = SLIP_SECONDS;
             }

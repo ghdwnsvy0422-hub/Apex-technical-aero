@@ -121,6 +121,7 @@ impl Launch {
         game.strict = mode == Mode::Ranked;
         game.formed = mode == Mode::Season;
         game.cast = if game.formed { self.cast.clone() } else { Vec::new() };
+        game.order_keys = [Action::GearDown, Action::GearUp].map(|action| chosen.keys.name(action));
         (game.pit_key, game.reset_key, game.brake_key) = (chosen.keys.name(Action::Pit), chosen.keys.name(Action::Reset), chosen.keys.name(Action::Brake));
         game.sky = if mode == Mode::Race { chosen.weather } else { Sky::Forecast };
         let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
@@ -1228,6 +1229,7 @@ impl App {
         self.game.pillar = PILLARS[self.menu.settings.pillar];
         self.stretch();
         let name = |action| self.menu.settings.keys.name(action);
+        self.game.order_keys = [Action::GearDown, Action::GearUp].map(&name);
         (self.game.pit_key, self.game.reset_key, self.game.brake_key) = (name(Action::Pit), name(Action::Reset), name(Action::Brake));
         self.keyboard.keys = self.menu.settings.keys.clone();
         if self.sound.is_muted() != self.menu.settings.muted {

@@ -1,10 +1,11 @@
 use crate::game::Game;
-use crate::race::{Kind, Phase, Racer};
+use crate::race::{Kind, Order, Phase, Racer};
 use crate::tyres::Compound;
 
 const SHOWN: f32 = 6.0;
 const SPACING: f32 = 4.0;
 const WORN: f32 = 0.25;
+const TIRED: f32 = 0.5;
 const EMPTY: f32 = 0.12;
 const CLOSE: f32 = 1.0;
 const APART: f32 = 2.0;
@@ -22,6 +23,7 @@ pub enum Call {
     Damaged,
     WrongTyres,
     WornTyres,
+    Wasting,
     FlatBattery,
     RainAhead,
     RainEnding,
@@ -141,6 +143,8 @@ impl Radio {
         self.call(Call::RainAhead, coming.is_some_and(|seconds| seconds < WARNING), || format!("{} 비가 옵니다", minutes(coming.unwrap_or(0.0))));
         self.call(Call::RainEnding, ending.is_some_and(|seconds| seconds < WARNING), || format!("{} 비가 그칩니다", minutes(ending.unwrap_or(0.0))));
         self.call(Call::WornTyres, own.car.tyres.life() < WORN && left > 0, || "타이어가 다 닳았습니다. 피트로 들어오세요".into());
+        let (told, life) = (race.takes_orders().then(|| race.order_given()), own.car.tyres.life());
+        self.call(Call::Wasting, told == Some(Order::Push) && life < TIRED && life > WORN && left > 1, || "타이어가 빨리 닳고 있습니다. 아낄지 정하세요".into());
         let flat = own.car.charge < EMPTY;
         if flat || self.drained != Some(lap) {
             self.call(Call::FlatBattery, flat, || "배터리가 비었습니다. 일찍 떼서 충전하세요".into());
@@ -157,6 +161,8 @@ impl Radio {
             for (call, near) in [(Call::Attack, ahead), (Call::Defend, behind)] {
                 match near {
                     Some((at, seconds)) if seconds < CLOSE => self.call(call, true, || match call {
+                        Call::Attack if told == Some(Order::Save) || told == Some(Order::Keep) => format!("앞차 {} {seconds:.1}초. 밀어붙이면 잡을 수 있습니다", name(at)),
+                        Call::Defend if told == Some(Order::Save) => format!("뒤차 {} {seconds:.1}초. 아끼다가 따라잡힙니다", name(at)),
                         Call::Attack => format!("앞차 {} {seconds:.1}초. {}", name(at), race.style(order[at]).chased()),
                         _ => format!("뒤차 {} {seconds:.1}초. {}", name(at), race.style(order[at]).chasing()),
                     }),

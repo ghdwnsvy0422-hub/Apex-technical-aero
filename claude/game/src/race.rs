@@ -278,6 +278,7 @@ pub struct Race {
     pub racers: Vec<Racer>,
     pub player: Option<usize>,
     driven: bool,
+    order: Order,
     usher: Option<Rival>,
     guide: Option<Rival>,
     resting: bool,
@@ -341,6 +342,38 @@ fn tow(track: &Track, near: &[Near], me: usize) -> f32 {
             share * aligned * smoothstep(20.0, 55.0, other.speed)
         })
         .fold(0.0, f32::max)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Order {
+    Save,
+    #[default]
+    Keep,
+    Push,
+}
+
+impl Order {
+    const ALL: [Order; 3] = [Order::Save, Order::Keep, Order::Push];
+
+    pub fn next(self, by: i32) -> Order {
+        Order::ALL[(self as i32 + by).clamp(0, 2) as usize]
+    }
+
+    pub fn name(self) -> &'static str {
+        ["아끼기", "보통", "밀어붙이기"][self as usize]
+    }
+
+    fn form(self) -> f32 {
+        [0.975, 1.0, 1.03][self as usize]
+    }
+
+    fn wear(self) -> f32 {
+        [0.70, 1.0, 1.42][self as usize]
+    }
+
+    fn risk(self) -> f32 {
+        [0.0, 1.0, 3.0][self as usize]
+    }
 }
 
 pub fn ranked_laps(ladder: &Arc<Ladder>) -> u32 {
@@ -540,7 +573,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, usher: None, guide: None, resting: false, led: false }
+        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, order: Order::Keep, usher: None, guide: None, resting: false, led: false }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -928,6 +961,30 @@ impl Race {
         self.racers[racer].car.fit(tune);
     }
 
+    pub fn order_given(&self) -> Order {
+        self.order
+    }
+
+    pub fn takes_orders(&self) -> bool {
+        self.driven && self.kind == Kind::Race && self.player.is_some_and(|player| self.racers[player].finish.is_none())
+    }
+
+    pub fn push(&mut self, by: i32) {
+        if self.takes_orders() {
+            self.order = self.order.next(by);
+            self.obey();
+        }
+    }
+
+    fn obey(&mut self) {
+        let Some(player) = self.player else { return };
+        let racer = &mut self.racers[player];
+        racer.car.haste = self.order.wear();
+        if let Some(rival) = racer.rival.as_mut().filter(|_| self.driven) {
+            (rival.form, rival.risk) = (self.order.form(), self.order.risk());
+        }
+    }
+
     pub fn drive_itself(&mut self, itself: bool, ladder: impl FnOnce(&Tune) -> Arc<Ladder>) {
         let Some(player) = self.player else { return };
         let racer = &mut self.racers[player];
@@ -938,6 +995,8 @@ impl Race {
         racer.plan.clear();
         racer.pitting &= racer.served || racer.service.is_some() || racer.call.is_some();
         racer.rival = itself.then(|| Rival::new(Arc::new(ladder(&racer.car.tune).pace(self.difficulty)), self.seed.wrapping_mul(977) + player as u32));
+        self.order = Order::Keep;
+        self.obey();
         if itself {
             self.plan_stops(player);
         }

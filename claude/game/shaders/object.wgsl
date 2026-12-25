@@ -465,6 +465,8 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
     bare *= 1.0 - cover;
   }
   let stamps = u32(info.w);
+  let step_x = dpdx(p);
+  let step_y = dpdy(p);
   for (var i = 0u; i < u32(more.x); i++) {
     let at = stamps + i * 5u;
     let ink = paint[at];
@@ -492,7 +494,9 @@ fn livery(s: ptr<function, Surface>, p: vec3f, n: vec3f, sculpted: bool) {
     let x = abs(p.x);
     if (x < turn.z || x > turn.w || p.z < depth.x || p.z > depth.y) { continue; }
     let uv = vec2f(q.x / place.z, -q.y / place.w) * 0.5 + 0.5;
-    let cover = word(uv, paint[at + 4u], place.w * 2.0, pw);
+    let plane = select(select(vec2u(0u, 1u), vec2u(0u, 2u), ink.w < 1.5), vec2u(2u, 1u), ink.w < 0.5);
+    let grain = max(length(vec2f(step_x[plane.x], step_x[plane.y])), length(vec2f(step_y[plane.x], step_y[plane.y])));
+    let cover = word(uv, paint[at + 4u], place.w * 2.0, max(grain, 0.0002));
     let clear = select(ink.rgb, vec3f(0.012), ink.w > 3.5 && dot(colour, vec3f(0.33)) > 0.22);
     colour = mix(colour, clear, cover);
     metal *= 1.0 - cover;
@@ -759,6 +763,7 @@ struct Tones {
 
 const SIGNS = SIGN_TONES;
 const TEAMS = TEAM_TONES;
+const TRIMS = TEAM_TRIMS;
 const GROUNDS = GROUND_TONES;
 
 fn sign_tones(kind: u32) -> Tones {
@@ -768,6 +773,11 @@ fn sign_tones(kind: u32) -> Tones {
 
 fn team_tones(team: u32) -> Tones {
   var all = TEAMS;
+  return all[min(team, 10u)];
+}
+
+fn team_trim(team: u32) -> vec3f {
+  var all = TRIMS;
   return all[min(team, 10u)];
 }
 

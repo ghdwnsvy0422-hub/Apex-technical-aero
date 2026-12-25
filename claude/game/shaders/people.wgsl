@@ -180,7 +180,9 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
   let dy = dpdy(rest);
   var s = plain_surface(base);
   s.occlusion = 0.92;
-  let ink = select(shirt_colour(fract(in.look.x * 11.0), 0.9), team_tones(u32(max(cloth.team, 0.0))).ink, cloth.team >= 0.0);
+  let ink = select(shirt_colour(fract(in.look.x * 11.0), 0.9), team_trim(u32(max(cloth.team, 0.0))), cloth.team >= 0.0);
+  let base_tone = team_tones(u32(max(cloth.team, 0.0))).back;
+  let pale = crew && dot(base_tone, vec3f(0.2126, 0.7152, 0.0722)) > 0.42;
   switch (in.part) {
     case 0: {
       let texel = textureSample(person_colour, clamped, in.uv, i32(in.layer));
@@ -232,7 +234,8 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
             let trouser = below * (1.0 - arm);
             let mark = band(side, 0.146, 0.158, fine) * trouser;
             let knee = band(rest.y, -1.130, -1.020, fine) * trouser * step(in.rest.w, 0.0);
-            dye = mix(dye, dark, max(max(trouser, flank * 0.92), sleeve));
+            dye = mix(dye, dark, max(trouser, sleeve));
+            dye = mix(dye, select(dark, ink, pale), flank * 0.92 * (1.0 - trouser));
             dye = mix(dye, cloth.colour, mark);
             dye = mix(dye, vec3f(0.040, 0.041, 0.046), knee);
             dye = mix(dye, vec3f(0.013, 0.014, 0.017), band(rest.y + side * 0.10, -0.846, -0.812, fine) * trunk);
@@ -291,7 +294,7 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
       s.roughness = 0.88;
       if (helmet) {
         let stripe = band(abs(rest.z), 0.028, 0.050, 0.0015) * step(0.0, rest.y) + band(rest.y, -0.098, -0.080, 0.0015);
-        s.albedo = mix(cloth.colour, ink, clamp(stripe, 0.0, 1.0));
+        s.albedo = mix(select(cloth.colour, base_tone, pale), ink, clamp(stripe, 0.0, 1.0));
         s.roughness = 0.22;
         s.coat = 0.9;
       } else {

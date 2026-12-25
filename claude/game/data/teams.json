@@ -340,7 +340,7 @@
         {"text": "Mphasis", "font": "round", "view": "top", "at": [-0.4, -2.555], "height": 0.046, "colour": "#f2f3f4", "tilt": -4, "x": [0.1, 0.64], "z": [-2.68, -2.36]},
         {"text": "Mphasis", "font": "round", "view": "top", "at": [0.4, -2.555], "height": 0.046, "colour": "#f2f3f4", "tilt": -4, "x": [0.1, 0.64], "z": [-2.68, -2.36]},
         {"text": "HAAS", "font": "wide", "view": "top", "tilt": 180, "at": [0, 1.91], "height": 0.17, "colour": "#f2f3f4", "x": [0, 0.55], "z": [1.7, 2.35]},
-        {"text": "HAAS", "font": "wide", "view": "back", "at": [0, 0.905], "height": 0.06, "colour": "#e6002b", "z": [1.8, 2.4]}
+        {"text": "HAAS", "font": "wide", "view": "back", "at": [0, 0.900], "height": 0.05, "colour": "#e6002b", "z": [1.8, 2.4]}
       ],
       "drivers": [
         {"name": "Esteban Ocon", "code": "OCO", "rank": 17, "number": 31, "helmet": ["#d8101e", "#f4f5f6", "#a80c16", "#f4f5f6"]},

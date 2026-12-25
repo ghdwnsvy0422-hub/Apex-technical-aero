@@ -6,7 +6,7 @@ use crate::flow::ease;
 use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
 use crate::pads::Prompt;
-use crate::race::{Flag, Sector};
+use crate::race::{Flag, Order, Sector};
 use crate::rules::{Verdict, WARNINGS};
 use crate::sim::{Car, BRAKE_BALANCE, MAX_RPM};
 use crate::track::Track;
@@ -200,6 +200,7 @@ pub struct Board {
     pub briefing: Option<Briefing>,
     pub handover: Option<f32>,
     pub driven: bool,
+    pub order: Option<Order>,
     pub sector: Option<Sector>,
     pub lap: u32,
     pub laps: u32,
@@ -211,6 +212,7 @@ pub struct Board {
     pub allowed: Option<f32>,
     pub level: f32,
     pub pit_key: &'static str,
+    pub order_keys: [&'static str; 2],
     pub sign: Option<Sign>,
 }
 
@@ -411,7 +413,7 @@ impl Hud {
         if status.televised {
             self.plate(status);
         } else {
-            if !status.inside {
+            if !status.inside && status.board.is_none_or(|board| board.pit.service.is_none()) {
                 self.dash(status.car);
             }
             self.brake(status.slowing, status.helping, status.brake_key);
@@ -427,6 +429,9 @@ impl Hud {
             let below = self.pit_call(&board.pit, below);
             let below = self.flag(board.flag, board.allowed, below);
             self.verdict(board, below);
+            if let Some(order) = board.order.filter(|_| board.pit.service.is_none() && board.briefing.is_none()) {
+                self.order(order, board.order_keys, if status.televised { 215.0 } else { 306.0 });
+            }
             if !status.televised {
                 self.tyres(status.car, board.sign.as_ref());
             }
@@ -828,6 +833,25 @@ impl Hud {
                 self.text(&format!("S{}", k + 1), x + 12.0 * u, top + 18.0 * u, 0, 16.0 * u, 0.0, MUTED);
                 self.text(&format!("{:.2}", split.seconds), x + part - 14.0 * u, top + 18.0 * u, 0, 18.0 * u, 1.0, WHITE);
             }
+        }
+    }
+
+    fn order(&mut self, order: Order, keys: [&'static str; 2], beside: f32) {
+        let u = self.unit;
+        let (w, h) = (372.0 * u, 40.0 * u);
+        let x = 262.0 * u;
+        let fits = x + w + 16.0 * u < self.size.x * 0.5 - beside * u;
+        let y = self.size.y - if fits { 74.0 } else { 214.0 } * u;
+        let colour = [BLUE, WHITE, SIGNAL][order as usize];
+        self.slant(x, y, w, h, PANEL);
+        self.text("페이스", x + 20.0 * u, y + 27.0 * u, 0, 18.0 * u, 0.0, MUTED);
+        self.text(order.name(), x + 162.0 * u, y + 28.0 * u, 1, 25.0 * u, 0.5, colour);
+        for k in 0..3 {
+            self.slant(x + (92.0 + k as f32 * 50.0) * u, y + h - 5.0 * u, 46.0 * u, 4.0 * u, if k <= order as usize { colour } else { TRACK });
+        }
+        for (key, at) in [(format!("{} -", keys[0]), 250.0), (format!("{} +", keys[1]), 306.0)] {
+            self.slant(x + at * u, y + 7.0 * u, 50.0 * u, 26.0 * u, TRACK);
+            self.text(&key, x + (at + 24.0) * u, y + 27.0 * u, 1, 20.0 * u, 0.5, WHITE);
         }
     }
 

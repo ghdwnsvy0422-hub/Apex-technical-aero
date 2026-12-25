@@ -199,6 +199,7 @@ pub struct Car {
     pub boost: f32,
     pub chasing: bool,
     pub tune: Tune,
+    pub haste: f32,
     pub aided: bool,
     pub manual: bool,
     pub clutch: f32,
@@ -330,6 +331,7 @@ impl Car {
             boost: TANK,
             chasing: false,
             tune: Tune::default(),
+            haste: 1.0,
             aided: false,
             manual: false,
             clutch: 0.0,
@@ -676,7 +678,7 @@ impl Car {
         wheel.sliding = (settled * settled + side_speed * side_speed).sqrt() * (load / REFERENCE_LOAD).min(2.0);
         let rubbed = longitudinal.abs() * settled.abs() + lateral.abs() * side_speed.abs();
         let strain = wheel.strain();
-        self.tyres.care = self.tune.wear;
+        self.tyres.care = self.tune.wear * self.haste;
         self.tyres.work(index, load, forward_speed.abs(), rubbed, strain, self.water);
         let plough = -along * surface.drag() * load * (forward_speed / 5.0).clamp(-1.0, 1.0);
         let total = up * load + along * longitudinal + across * lateral + plough;

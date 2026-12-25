@@ -343,11 +343,11 @@ impl Opening {
         let struck = cut.trick == Trick::Flash;
         let flash = match () {
             _ if !lively => 0.0,
-            _ if struck => 0.85 * (-since * 6.5).exp(),
-            _ if hot && cut.beats >= 1.0 => 0.16 * (-since * 11.0).exp(),
+            _ if struck => 0.55 * (-since * 6.5).exp(),
+            _ if hot && cut.beats >= 1.0 => 0.10 * (-since * 11.0).exp(),
             _ => 0.0,
         };
-        let split = if lively && hot { (if struck { 1.0 } else { 0.45 }) * (-since * 8.0).exp() + 0.18 * kick } else { 0.0 };
+        let split = if lively && hot { (if struck { 0.35 } else { 0.15 }) * (-since * 8.0).exp() + 0.06 * kick } else { 0.0 };
         let black = cut.trick == Trick::Black && cut.beats - (beat - cut.from) <= BLACKOUT;
         let dark = if black { 1.0 } else { 1.0 - smoothstep(0.0, WAKING, self.clock) };
         let grey = if (slow..rush).contains(&beat) { 0.6 } else if beat < drop { 0.35 } else if hot && !matches!(cut.shot, Shot::Home) { -1.0 } else { 0.0 };

@@ -1013,8 +1013,14 @@ pub fn scene_source() -> Result<String, String> {
         pair(&team.paint.base, if light > 0.30 { "#101114" } else { "#f2f2f2" })
     });
     let teams = teams.collect::<Result<Vec<_>, String>>()?;
+    let trims = season.teams.iter().zip(&teams).map(|(team, tones)| {
+        let c = crate::livery::colour(&team.paint.accent)?;
+        let own = format!("vec3f({:.4}, {:.4}, {:.4})", c[0], c[1], c[2]);
+        Ok(if team.paint.accent == team.paint.base { format!("{tones}.ink") } else { own })
+    });
+    let trims = trims.collect::<Result<Vec<String>, String>>()?;
     let table = |rows: &[String]| format!("array<Tones, {}>({})", rows.len(), rows.join(", "));
-    let object_shader = include_str!("../shaders/object.wgsl").replace("SIGN_TONES", &table(&signs)).replace("TEAM_TONES", &table(&teams)).replace("GROUND_TONES", &crate::logos::table()?);
+    let object_shader = include_str!("../shaders/object.wgsl").replace("SIGN_TONES", &table(&signs)).replace("TEAM_TONES", &table(&teams)).replace("TEAM_TRIMS", &format!("array<vec3f, {}>({})", trims.len(), trims.join(", "))).replace("GROUND_TONES", &crate::logos::table()?);
     let spans: Vec<f32> = serde_json::from_str(include_str!("../data/trees.json")).map_err(|e| e.to_string())?;
     let spans = spans.iter().map(|s| format!("{s:.3}")).collect::<Vec<_>>().join(", ");
     Ok([

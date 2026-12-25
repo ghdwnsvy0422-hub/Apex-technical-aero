@@ -41,6 +41,7 @@ fn nothing_on_the_hud_overlaps_or_leaves_the_screen() {
                 board.verdict = verdict;
                 board.flag = verdict.map(|_| Flag::Yellow);
                 board.lights = 0.0;
+                board.order = verdict.map(|_| apex::race::Order::Push);
                 let mut hud = hud();
                 draw(&mut hud, Vec2::new(w, h), &game, Some(&board), 0.0, None);
                 for (k, (area, text)) in hud.written.iter().enumerate() {
@@ -128,6 +129,20 @@ fn the_flag_is_shown_as_soon_as_the_player_crosses_the_line() {
     board.free = false;
     draw(&mut hud, size, &game, Some(&board), 1.3, None);
     assert!(says(&hud, "결과 보기") && !says(&hud, "새 레이스"));
+}
+
+#[test]
+fn the_gauge_steps_aside_while_the_crew_works() {
+    let mut game = Game::on(Track::aurora(), None);
+    game.line_up(4, 60.0, 3, 1);
+    let mut board = game.board().unwrap();
+    let mut hud = hud();
+    let size = Vec2::new(1600.0, 900.0);
+    draw(&mut hud, size, &game, Some(&board), 1.0, None);
+    assert!(says(&hud, "배터리"));
+    (board.pit.inside, board.pit.service) = (true, Some(1.4));
+    draw(&mut hud, size, &game, Some(&board), 1.1, None);
+    assert!(says(&hud, "1.4") && !says(&hud, "배터리"));
 }
 
 #[test]

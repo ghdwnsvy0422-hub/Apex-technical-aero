@@ -1,0 +1,107 @@
+use apex::assist::Aids;
+use apex::game::Game;
+use apex::hud::{Hud, Status};
+use apex::race::{Order, Phase};
+use apex::setup::proven;
+use apex::sim::Controls;
+use apex::track::Track;
+
+fn driven(name: &str, cars: usize, laps: u32, seed: u32) -> Game {
+    let mut game = Game::on(Track::named(name).unwrap(), None);
+    game.level = 60.0;
+    game.set_setup(proven(name).unwrap());
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    game.begin(cars, 60.0, laps, seed, false);
+    game
+}
+
+fn over(game: &Game) -> bool {
+    game.race.as_ref().unwrap().phase() == Phase::Over
+}
+
+fn finish(game: &mut Game) -> f32 {
+    for _ in 0..(20 * 60 * 30) {
+        if over(game) {
+            break;
+        }
+        game.advance(Controls::default(), 1.0 / 30.0);
+    }
+    let race = game.race.as_ref().unwrap();
+    race.racers[race.player.unwrap()].finish.unwrap()
+}
+
+fn order(game: &Game) -> Order {
+    game.race.as_ref().unwrap().order_given()
+}
+
+#[test]
+fn pushing_is_quicker_on_a_fresh_tyre_and_wears_it_out_sooner() {
+    let after = |by: i32| {
+        let mut game = driven("suzuka", 1, 8, 3);
+        game.shift(by);
+        for _ in 0..(130 * 30) {
+            game.advance(Controls::default(), 1.0 / 30.0);
+        }
+        let race = game.race.as_ref().unwrap();
+        (race.racers[0].distance, race.racers[0].car.tyres.wear())
+    };
+    let [saving, usual, pushing] = std::thread::scope(|scope| [-1, 0, 1].map(|by| scope.spawn(move || after(by))).map(|run| run.join().unwrap()));
+    println!("saving {saving:?} usual {usual:?} pushing {pushing:?}");
+    assert!(saving.0 + 20.0 < usual.0 && usual.0 + 20.0 < pushing.0);
+    assert!(saving.1 * 1.15 < usual.1 && usual.1 * 1.15 < pushing.1);
+}
+
+#[test]
+fn no_order_is_the_right_one_for_a_whole_race() {
+    let mut wins = [0; 3];
+    let results = std::thread::scope(|scope| {
+        ["monza", "suzuka", "budapest"].map(|name| {
+            scope.spawn(move || {
+                (0..4).map(|seed| [-1, 0, 1].map(|by| {
+                    let mut game = driven(name, 1, 8, seed);
+                    game.shift(by);
+                    finish(&mut game)
+                })).collect::<Vec<_>>()
+            })
+        }).map(|run| run.join().unwrap())
+    });
+    for times in results.iter().flatten() {
+        println!("{times:?}");
+        wins[(0..3).min_by(|a, b| times[*a].total_cmp(&times[*b])).unwrap()] += 1;
+        assert!((times[2] - times[1]).abs() < 9.0 && (times[0] - times[1]).abs() < 9.0, "{times:?}");
+    }
+    println!("{wins:?}");
+    assert!(wins.iter().all(|wins| *wins < 12), "{wins:?}");
+}
+
+#[test]
+fn the_order_only_counts_while_the_car_drives_itself() {
+    let mut game = driven("monza", 4, 5, 1);
+    game.shift(1);
+    assert_eq!(order(&game), Order::Push);
+    game.shift(1);
+    assert_eq!(order(&game), Order::Push);
+    game.shift(-1);
+    game.shift(-1);
+    assert_eq!(order(&game), Order::Save);
+    game.set_aids(Aids { auto: false, ..Aids::default() });
+    assert_eq!(order(&game), Order::Keep);
+    game.advance(Controls::default(), 1.0 / 30.0);
+    let race = game.race.as_ref().unwrap();
+    assert_eq!(race.racers[race.player.unwrap()].car.haste, 1.0);
+}
+
+#[test]
+fn the_screen_shows_the_order_and_its_keys() {
+    let mut game = driven("monza", 4, 5, 1);
+    let mut hud = Hud::new(apex::assets::glyphs().unwrap().1);
+    for (by, word) in [(0, "보통"), (1, "밀어붙이기"), (-2, "아끼기")] {
+        for _ in 0..i32::abs(by) {
+            game.shift(by.signum());
+        }
+        let board = game.board().unwrap();
+        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: false, televised: false, slowing: 0.0, helping: false, brake_key: "S", board: Some(&board), seconds: 1.0 };
+        hud.build(glam::Vec2::new(1600.0, 900.0), &status);
+        assert!(hud.written.iter().any(|(_, text)| text.contains(word)), "{word}");
+    }
+}
