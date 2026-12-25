@@ -75,6 +75,12 @@ impl View {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Shot {
+    Road(usize),
+    Pit(i32),
+}
+
 pub struct Game {
     pub track: Track,
     pub car: Car,
@@ -108,7 +114,7 @@ pub struct Game {
     others: Vec<Car>,
     before: Car,
     shown: Car,
-    post: Cell<Option<(usize, bool, Vec3)>>,
+    post: Cell<Option<(Shot, bool, Vec3)>>,
     safe: f32,
     smoother: Smoother,
     hurry: bool,
@@ -855,10 +861,15 @@ impl Game {
     }
 
     pub fn approach_the_pits(&mut self) {
-        let (Some(race), Some(lane)) = (&mut self.race, &self.track.lane) else { return };
+        let Some(lane) = self.track.lane else { return };
+        self.put(lane.at(-APPROACH), 0.0, APPROACH_SPEED);
+    }
+
+    pub fn put(&mut self, s: f32, d: f32, speed: f32) {
+        let Some(race) = &mut self.race else { return };
         let racer = &mut race.racers[race.player.unwrap_or(0)];
-        racer.put(&self.track, lane.at(-APPROACH), 0.0);
-        racer.car.roll(APPROACH_SPEED);
+        racer.put(&self.track, s, d);
+        racer.car.roll(speed);
         self.car = racer.car.clone();
         self.before = self.car.clone();
         self.shown = self.car.clone();
@@ -937,13 +948,19 @@ impl Game {
             }
             View::Trackside => {
                 let located = self.track.locate(self.shown.position.x, self.shown.position.z, Some(self.shown.track_index()));
-                let segment = broadcast::segment(&self.track, located.s);
-                let settled = self.track.screens.get().is_some();
-                let eye = match self.post.get() {
-                    Some((known, before, eye)) if known == segment && before == settled => eye,
-                    _ => broadcast::post(&self.track, segment),
+                let stall = self.race.as_ref().and_then(|race| race.player.map(|k| race.racers[k].stall));
+                let lane = self.track.lane.filter(|lane| lane.encloses(located.s, located.d)).zip(stall);
+                let shot = match lane {
+                    Some((lane, stall)) => Shot::Pit(broadcast::pit_shot(&lane, lane.along(located.s), stall)),
+                    None => Shot::Road(broadcast::segment(&self.track, located.s)),
                 };
-                self.post.set(Some((segment, settled, eye)));
+                let settled = self.track.screens.get().is_some();
+                let eye = match (self.post.get(), shot, lane) {
+                    (Some((known, before, eye)), ..) if known == shot && before == settled => eye,
+                    (_, Shot::Pit(shot), Some((lane, stall))) => broadcast::pit_post(&self.track, &lane, shot, stall),
+                    _ => broadcast::post(&self.track, broadcast::segment(&self.track, located.s)),
+                };
+                self.post.set(Some((shot, settled, eye)));
                 let target = origin + Vec3::Y * 0.5;
                 let distance = eye.distance(target);
                 Camera { eye, target, up: Vec3::Y, fov: (2.0 * (self.framing() / distance).atan()).clamp(0.06, 0.95) }

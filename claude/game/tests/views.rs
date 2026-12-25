@@ -106,3 +106,41 @@ fn nothing_beside_the_track_stands_before_a_television_camera() {
         assert!((lost as f32) < asked as f32 * 0.04 && worst.0 < 9, "{name} lost {lost} of {asked}, worst {worst:?}");
     }
 }
+
+#[test]
+fn the_television_camera_follows_a_car_through_the_pit_lane() {
+    let names = ["barcelona", "monaco", "spa", "singapore", "monza", "suzuka"];
+    let work = |name: &str| {
+        let track = Track::named(name).unwrap();
+        World::build(&track);
+        let mut game = Game::on(track, None);
+        game.begin(3, 60.0, 5, 0, false);
+        game.view = View::Trackside;
+        let lane = game.track.lane.unwrap();
+        let screens = game.track.screens.get().unwrap().clone();
+        let (mut asked, mut lost, mut cuts, mut before) = (0, 0, 0, None::<Vec3>);
+        for stall in [0, 9, 21] {
+            let race = game.race.as_mut().unwrap();
+            let k = race.player.unwrap();
+            race.racers[k].stall = stall;
+            let (from, to) = lane.walled;
+            for step in 0..((to - from) / 4.0) as usize {
+                let along = from + 2.0 + step as f32 * 4.0;
+                let d = lane.path(along, 0.0, game.track.half_width, Some(stall));
+                game.put(lane.at(along), d, 0.0);
+                let camera = game.camera();
+                let car = game.shown().transform_point3(Vec3::Y * 0.6);
+                cuts += before.is_some_and(|eye| eye.distance(camera.eye) > 0.5) as usize;
+                before = Some(camera.eye);
+                asked += 1;
+                lost += screens.hide(camera.eye, car) as usize;
+                let at_work = (along - lane.stall(stall).0).abs() < 3.0;
+                assert!(!at_work || !screens.hide(camera.eye, car) && camera.eye.distance(car) < 20.0, "{name} stall {stall} {:?} {car:?}", camera.eye);
+                assert!(!screens.crowd(camera.eye, 0.45), "{name} stall {stall} along {along} camera inside something");
+            }
+        }
+        println!("{name} lost {lost} of {asked}, cuts {cuts}");
+        assert!((lost as f32) < asked as f32 * 0.05 && cuts as f32 <= asked as f32 * 4.0 / 90.0 + 9.0, "{name} lost {lost} of {asked}, cuts {cuts}");
+    };
+    std::thread::scope(|scope| names.chunks(2).for_each(|names| drop(scope.spawn(move || names.iter().for_each(|name| work(name))))));
+}

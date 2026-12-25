@@ -12,7 +12,8 @@ use apex::testing::Bench;
 use apex::weather::{self, Weather};
 use apex::update::{self, Begin};
 use apex::gpu::Gpu;
-use apex::hud::Status;
+use apex::haste::Speed;
+use apex::hud::{Board, Status};
 use apex::light::{Effects, Time};
 use apex::opening::{Look, Opening};
 use apex::race::Phase;
@@ -60,6 +61,7 @@ struct Options {
     autopilot: bool,
     pit: Option<f32>,
     line: bool,
+    pace: Option<usize>,
     costs: bool,
     wear: Vec<String>,
     soil: Option<Vec<f32>>,
@@ -111,6 +113,7 @@ fn defaults() -> Options {
         autopilot: false,
         pit: None,
         line: false,
+        pace: None,
         costs: false,
         wear: Vec::new(),
         soil: None,
@@ -214,6 +217,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--pit" => options.pit = value.parse().ok(),
             "--costs" => options.costs = value == "1",
             "--line" => options.line = true,
+            "--pace" => options.pace = value.parse().ok(),
             "--weather" if weather::Sky::named(value).is_none() => eprintln!("unknown weather {value}"),
             "--weather" => {}
             "--rain" => options.rain = value.split(',').filter_map(|v| v.parse().ok()).collect(),
@@ -581,7 +585,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             renderer.hud.display(&game.car, &game.timer);
             renderer.hud.clear();
             if options.hud && shown.is_none() {
-                let board = game.board();
+                let board = game.board().map(|board| Board { speed: options.pace.map(|pace| Speed { pace, seeking: pace == 0 }), ..board });
                 let status = Status { slowing: game.slowing(), helping: game.is_helping(), brake_key: game.brake_key, board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit, televised: options.orbit.is_none() && game.view == View::Trackside, seconds: game.time };
                 renderer.hud.tint = Season::load()?.teams[game.team].tint();
                 renderer.hud.build(room, &status);
