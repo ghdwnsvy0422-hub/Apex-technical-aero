@@ -12,13 +12,14 @@ use crate::weather::{Sky, Weather};
 use crate::flow::Flow;
 use crate::feel::{Feel, Push};
 use crate::force::Force;
-use crate::lesson::Lesson;
+use crate::lesson::{Lesson, TRYOUT};
+use crate::quest::Quest;
 use crate::radio::Radio;
 use crate::scale::{shutter, Governor};
 use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::opening::{Look, Opening, Still};
-use crate::menu::{Act, Asked, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
+use crate::menu::{Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
 use crate::profile::{Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{Devices, Signal};
@@ -38,6 +39,7 @@ use crate::shop::{catalogue, TestTill, Till};
 use crate::store::Store;
 use crate::teams::Season;
 use crate::track::Track;
+use crate::tryout::{Stage, Tryout};
 use crate::world::World;
 use glam::Vec2;
 use std::io::Write;
@@ -92,6 +94,7 @@ pub struct Launch {
     pub track: Option<Track>,
     pub asked: Asked,
     pub menu: Option<Page>,
+    pub fresh: bool,
     pub proving: bool,
     pub cast: Vec<usize>,
 }
@@ -315,6 +318,10 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
     app.collect();
     app.menu.follow(app.profile.championship.as_ref());
     app.recall();
+    app.menu.aim(Quest::of(&app.profile));
+    if app.launch.fresh && app.profile.is_new() {
+        app.greet();
+    }
     app.tune();
     app.news = update::watch();
     events.run_app(&mut app).map_err(|e| e.to_string())?;
@@ -568,6 +575,7 @@ impl App {
         } else if let Some(press) = self.repeat.advance(held, dt) {
             self.press(press);
         }
+        self.try_out();
         if self.menu.is_open() {
             self.show_choice();
             self.work_ahead();
@@ -580,7 +588,17 @@ impl App {
                 opening.advance(dt);
             }
             let controller = self.devices.controls().filter(|_| self.focused);
-            self.game.advance(choose(self.keyboard.controls(), controller), dt);
+            let wanted = choose(self.keyboard.controls(), controller);
+            for _ in 0..self.trying_out().map_or(1, Tryout::pace) {
+                self.game.advance(wanted, dt.min(SLOWEST));
+                if let Some(tryout) = self.lesson.as_mut().and_then(|lesson| lesson.tryout.as_mut()).filter(|tryout| tryout.stage == Stage::Driving) {
+                    tryout.watch(&self.game.timer);
+                    if tryout.stage != Stage::Driving {
+                        self.sound.ring(Chime::Radio);
+                        break;
+                    }
+                }
+            }
             self.sound.hear(&self.game);
             let due = self.game.slowing() > 0.0;
             if due && !self.warned {
@@ -607,6 +625,17 @@ impl App {
         }
         self.lifted = if self.renderer.is_none() { 0.0 } else { self.lifted + dt.min(0.05) };
         self.paint()
+    }
+
+    fn try_out(&mut self) {
+        if self.menu.is_open() || self.renderer.is_none() {
+            return;
+        }
+        let Some(tryout) = self.lesson.as_mut().and_then(|lesson| lesson.tryout.as_mut()) else { return };
+        if let Some(setup) = tryout.order() {
+            self.game.view = View::Trackside;
+            self.game.fly(setup);
+        }
     }
 
     fn settle_version(&self) {
@@ -781,6 +810,10 @@ impl App {
             renderer.hud.caption(&mut self.canvas);
         }
         let taught = self.lesson.as_ref().filter(|_| !open && self.renderer.is_some()).and_then(|lesson| lesson.words(game, &self.keyboard.keys, self.devices.controls().is_some()));
+        let tryout = self.lesson.as_ref().and_then(|lesson| lesson.tryout.as_ref()).filter(|_| !open && self.renderer.is_some());
+        if let Some(tryout) = tryout {
+            pages.tryout(&mut self.canvas, tryout, self.season.teams[game.team].tint());
+        }
         if let Some(words) = &taught {
             pages.teach(&mut self.canvas, words);
         }
@@ -792,7 +825,7 @@ impl App {
         if let Some((phase, side)) = wiping {
             pages.wipe(&mut self.canvas, &self.menu, phase, side);
         }
-        if open || self.renderer.is_none() || worded || still.is_some() || taught.is_some() || lifting || wiping.is_some() {
+        if open || self.renderer.is_none() || worded || still.is_some() || taught.is_some() || tryout.is_some() || lifting || wiping.is_some() {
             screen.overlay.draw(&target, size, &mut self.canvas, self.renderer.is_none());
         }
         self.window.as_ref().expect("window").pre_present_notify();
@@ -863,6 +896,9 @@ impl App {
         if act == Some(Act::Leave) {
             self.withdraw();
         }
+        if act == Some(Act::Leave) {
+            self.keep_view();
+        }
         if matches!(act, Some(Act::Restart | Act::Leave)) {
             self.forget();
             self.lesson = self.lesson.take().filter(|_| act == Some(Act::Restart)).map(|lesson| Lesson::new(lesson.number));
@@ -878,7 +914,6 @@ impl App {
                 self.tune();
             }
             Some(Act::Leave) => {
-                self.launch.view = self.game.view;
                 self.game = self.launch.game(self.game.track.clone(), &self.menu.settings, Mode::Free);
             }
             Some(Act::Deal(id)) if self.profile.wallet.owns(id) => {
@@ -1034,7 +1069,7 @@ impl App {
             }
             Mode::School(number) => {
                 let plan = Lesson::new(number).plan();
-                Settings { cars: plan.cars, laps: plan.laps, level: plan.level, qualifying: plan.qualifying, aids: plan.aids, ..chosen }
+                Settings { circuit: plan.circuit.into(), cars: plan.cars, laps: plan.laps, level: plan.level, qualifying: plan.qualifying, aids: plan.aids, ..chosen }
             }
             _ => chosen,
         }
@@ -1048,6 +1083,27 @@ impl App {
         if let Some(reference) = known {
             self.game.recall(reference);
         }
+    }
+
+    fn greet(&mut self) {
+        self.profile.greeted = true;
+        self.keep_profile();
+        self.teach(0);
+    }
+
+    fn teach(&mut self, number: usize) {
+        self.menu.teach(number);
+        self.go_to(self.menu.mode());
+    }
+
+    fn keep_view(&mut self) {
+        if self.lesson.as_ref().is_none_or(|lesson| lesson.tryout.is_none()) {
+            self.launch.view = self.game.view;
+        }
+    }
+
+    fn trying_out(&self) -> Option<&Tryout> {
+        self.lesson.as_ref().and_then(|lesson| lesson.tryout.as_ref())
     }
 
     fn go_to(&mut self, mode: Mode) {
@@ -1067,7 +1123,7 @@ impl App {
                 if mode == Mode::Ranked {
                     agreed.laps = ranked_laps(&Arc::new(Ladder::new(&track)));
                 }
-                self.launch.view = self.game.view;
+                self.keep_view();
                 self.launch.start = None;
                 self.launch.cast = self.profile.championship.as_ref().and_then(Championship::field).unwrap_or_default();
                 self.game = self.launch.game(track, &agreed, mode);
@@ -1231,6 +1287,25 @@ impl App {
     }
 
     fn go_on(&mut self) {
+        if let Some(lesson) = &mut self.lesson {
+            let done = lesson.is_over();
+            match &mut lesson.tryout {
+                Some(tryout) => {
+                    if tryout.accept() {
+                        return;
+                    }
+                    self.sound.ring(Chime::Accept);
+                    self.menu.pause();
+                    self.menu.point(Item::Leave);
+                    return self.carry(Press::Accept);
+                }
+                None if done && lesson.number == 0 => {
+                    self.sound.ring(Chime::Accept);
+                    return self.teach(TRYOUT);
+                }
+                None => {}
+            }
+        }
         let over = self.game.race.as_ref().is_some_and(|race| race.kind == Kind::Race && race.phase() == Phase::Over);
         if over && self.summary.is_some() {
             self.show_result();
@@ -1240,6 +1315,7 @@ impl App {
     }
 
     fn keep_profile(&mut self) {
+        self.menu.aim(Quest::of(&self.profile));
         let saved = self.profile.save(&self.store);
         if !self.profile.unread {
             self.warn(saved);
@@ -1357,6 +1433,12 @@ impl App {
                 self.say(if command == Command::NewRace { "한 번 더 누르면 이 레이스를 버리고 새로 시작합니다" } else { "한 번 더 누르면 이 레이스를 버리고 서킷을 바꿉니다" });
             }
             Command::Press(Press::Accept) if self.devices.prompt().is_none() => self.go_on(),
+            Command::Press(press @ (Press::Left | Press::Right)) => {
+                if let Some(tryout) = self.lesson.as_mut().and_then(|lesson| lesson.tryout.as_mut()).filter(|tryout| tryout.stage == Stage::Choosing) {
+                    tryout.turn(if press == Press::Left { -1 } else { 1 });
+                    self.sound.ring(Chime::Change);
+                }
+            }
             Command::Press(_) => {}
             Command::Pause => {
                 if self.devices.prompt().is_none() {
@@ -1537,6 +1619,9 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let command = self.keyboard.press(code);
+                if let Some(press @ (Press::Left | Press::Right)) = menu_key(code).filter(|_| !event.repeat && !self.menu.is_open() && self.trying_out().is_some()) {
+                    return self.obey(Command::Press(press));
+                }
                 if event.repeat {
                     return;
                 }

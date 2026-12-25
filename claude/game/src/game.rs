@@ -19,7 +19,7 @@ use crate::weather::{Sky, Weather};
 use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
 use crate::track::{mix, Track};
-use crate::tyres::Compound;
+use crate::tyres::{Compound, Tyres};
 use glam::{Mat4, Vec2, Vec3};
 use std::cell::Cell;
 use std::sync::Arc;
@@ -33,6 +33,8 @@ const LONGEST_LEAN: f32 = 0.03;
 const FORESIGHT: f32 = 600.0;
 const CHOOSING: f32 = 15.0;
 const BRIEFING: f32 = 30.0;
+const FLYING: f32 = 250.0;
+const FLYING_SHARE: f32 = 0.9;
 const READING: f32 = 9.0;
 const SECTOR_SECONDS: f32 = 3.5;
 const HURRIED: usize = 480;
@@ -419,6 +421,23 @@ impl Game {
         if let Some(race) = &mut self.race {
             race.tune(race.player.unwrap_or(0), setup.tune());
         }
+    }
+
+    pub fn fly(&mut self, setup: Setup) {
+        self.set_setup(setup);
+        let tune = setup.tune();
+        let ladder = plan(&mut self.planned, &self.track, &tune);
+        let s = self.track.length - FLYING;
+        let mut car = self.car.placed(&self.track, s, self.track.at(s).line);
+        car.roll(ladder.fastest(s) * FLYING_SHARE);
+        (car.charge, car.boost, car.damage) = (1.0, TANK * tune.surge, Default::default());
+        (car.tyres.used, car.tyres.heat) = ([0.0; 4], Tyres::default().heat);
+        (self.car, self.safe) = (car, s);
+        self.timer = LapTimer::new(s);
+        self.chauffeur = self.aids.auto.then(|| Rival::new(Arc::new(ladder.pace(self.level)), 1));
+        self.phantom.finish(false);
+        self.skids = Skids::default();
+        self.stand();
     }
 
     pub fn plan_setup(&mut self, setup: Setup) {

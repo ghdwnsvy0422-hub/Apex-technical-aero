@@ -76,6 +76,7 @@ pub struct Profile {
     pub staked: Option<Stake>,
     pub drawn: Option<String>,
     pub championship: Option<Championship>,
+    pub greeted: bool,
     #[serde(skip)]
     pub unread: bool,
     #[serde(skip)]
@@ -200,6 +201,11 @@ impl Summary {
 }
 
 impl Profile {
+    pub fn is_new(&self) -> bool {
+        let Profile { races, circuits, lessons, championship, greeted, unread, damaged, .. } = self;
+        *races == 0 && circuits.is_empty() && lessons.is_empty() && championship.is_none() && !greeted && !unread && !damaged
+    }
+
     pub fn load(store: &Store) -> Profile {
         match store.mended(FILE) {
             Ok((known, damaged)) => {

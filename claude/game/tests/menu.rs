@@ -4,7 +4,7 @@ use apex::course::BUNDLED;
 use apex::flow::Flow;
 use apex::game::Game;
 use apex::input::{menu_key, Command, Keyboard};
-use apex::lesson::{CIRCUIT, LESSONS};
+use apex::lesson::{CIRCUIT, TRYOUT};
 use apex::menu::{circuits, Act, Item, Menu, Mode, Page, Press, Repeat, Settings};
 use apex::pads::{Devices, Part, Signal};
 use apex::pages::{hit, lesson, slots, stage, Standing, View};
@@ -109,7 +109,7 @@ fn summary() -> Summary {
 fn a_fresh_menu_starts_a_race_or_a_free_drive() {
     let mut menu = menu();
     assert_eq!(menu.page(), Some(Page::Main));
-    assert_eq!(menu.items(), [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::Garage, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit]);
+    assert_eq!(menu.items(), [Item::Next, Item::Ranked, Item::Season, Item::Race, Item::Free, Item::Garage, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit]);
     assert_eq!(choose(&mut menu, Item::Race), None);
     assert_eq!(menu.page(), Some(Page::Race));
     assert_eq!(choose(&mut menu, Item::Go), Some(Act::Start(Mode::Race)));
@@ -139,7 +139,7 @@ fn the_focus_wraps_around_and_back_returns_to_where_it_was() {
     assert_eq!(menu.item(), Some(Item::Quit));
     assert_eq!(menu.press(Press::Accept), Some(Act::Quit));
     menu.press(Press::Down);
-    assert_eq!(menu.item(), Some(Item::Ranked));
+    assert_eq!(menu.item(), Some(Item::Next));
     choose(&mut menu, Item::Settings);
     assert_eq!(menu.page(), Some(Page::Settings));
     assert_eq!(menu.press(Press::Back), None);
@@ -831,8 +831,8 @@ fn lessons_start_on_their_own_circuit_and_lead_back_to_the_list() {
     assert_eq!(choose(&mut menu, Item::Leave), Some(Act::Leave));
     assert_eq!(menu.circuit().id, chosen.circuit);
     choose(&mut menu, Item::School);
-    assert_eq!(choose(&mut menu, Item::Lesson(LESSONS)), None);
-    assert_eq!(menu.page(), Some(Page::Garage));
+    assert_eq!(choose(&mut menu, Item::Lesson(TRYOUT)), Some(Act::Start(Mode::School(TRYOUT))));
+    assert_eq!((menu.circuit().id.as_str(), menu.is_open()), (apex::tryout::CIRCUIT, false));
 }
 
 #[test]

@@ -674,6 +674,7 @@ fn start(options: &Options, proving: bool) -> Result<(), String> {
             effects: Effects::without(&options.without)?,
             track: options.circuit.as_deref().map(Track::named).transpose()?,
             asked: options.asked.clone(),
+            fresh: options.menu.is_none() && !options.drive,
             menu: match &options.menu {
                 Some(name) => Some(Page::named(name)?),
                 None => (!options.drive).then_some(Page::Main),

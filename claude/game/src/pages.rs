@@ -18,6 +18,7 @@ use crate::report::{Loss, Tip};
 use crate::rival::Forecast;
 use crate::setup::{Change, Setup, Step};
 use crate::teams::Season;
+use crate::tryout::{Stage, Tryout, CHOICES};
 use crate::weather::Sky;
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -36,6 +37,7 @@ const PARTS: [[&str; 3]; 4] = [
     ["민첩함", "균형", "안정감"],
     ["출력", "균형", "회생"],
 ];
+const AEROS: [&str; 3] = ["곧은 길이 빠르고 코너가 느림", "치우치지 않음", "코너가 빠르고 곧은 길이 느림"];
 const FITTED: [&str; 4] = ["공력을", "변속기를", "서스펜션을", "에너지를"];
 const FEELS: [(&str, usize, Item); 2] = [("안정감", 3, Item::Suspension), ("타이어 절약", 4, Item::Energy)];
 const RANKS: [&str; 7] = ["브론즈", "실버", "골드", "플래티넘", "다이아몬드", "마스터", "그랜드 챔피언"];
@@ -220,6 +222,7 @@ fn heading(page: Page, mode: Mode) -> &'static str {
 
 fn label(item: Item, mode: Mode, page: Page) -> &'static str {
     match item {
+        Item::Next => "",
         Item::Race => "레이스",
         Item::Free => "자유 주행",
         Item::Settings => "설정",
@@ -311,9 +314,9 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::School if page == Page::Result => "다른 연습 고르기",
         Item::School => "연습",
         Item::Lesson(0) => "1. 운전 익히기",
-        Item::Lesson(1) => "2. 짧은 레이스",
-        Item::Lesson(2) => "3. 예선과 피트",
-        Item::Lesson(_) => "4. 차 세팅 만들기",
+        Item::Lesson(1) => "3. 짧은 레이스",
+        Item::Lesson(2) => "4. 예선과 피트",
+        Item::Lesson(_) => "2. 부품 바꿔 보기",
     }
 }
 
@@ -403,9 +406,10 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Lesson(0) => "혼자 달리며 출발, 코너, 부스트를 배웁니다.",
         Item::Lesson(1) => "느린 상대 세 대와 두 바퀴를 겨룹니다.",
         Item::Lesson(2) => "예선부터 타이어 교체까지 한 판을 모두 해 봅니다.",
-        Item::Lesson(_) => "몇 판 달려 본 뒤에 하면 좋습니다. 추천을 누르면 쉽습니다.",
+        Item::Lesson(_) => "운전은 자동입니다. 부품 하나로 기록이 얼마나 달라지는지 봅니다.",
         Item::Usual => "모든 키를 처음 상태로 되돌립니다.",
         Item::Records => "등급 점수와 서킷마다 가장 빠른 기록입니다.",
+        Item::Next => "지금 하면 좋은 일입니다. 다른 것은 아래에서 고르세요.",
         Item::Ranked => "모르는 서킷에서 비슷한 상대와 점수를 겁니다.",
         Item::Ready => "바로 예선을 시작합니다.",
         Item::Shop => "차와 드라이버를 꾸밉니다. 빨라지지는 않습니다.",
@@ -422,7 +426,8 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
 
 fn row(item: Item, page: Page) -> (f32, f32) {
     match page {
-        Page::Main => (53.0, 33.0),
+        Page::Main if item == Item::Next => (110.0, 44.0),
+        Page::Main => (42.0, 27.0),
         Page::Pause => (84.0, 40.0),
         Page::Result => (72.0, 38.0),
         Page::Race if item == Item::Go => (62.0, 31.0),
@@ -437,7 +442,7 @@ fn row(item: Item, page: Page) -> (f32, f32) {
 
 fn first_row(page: Page) -> f32 {
     match page {
-        Page::Main => 384.0,
+        Page::Main => 334.0,
         Page::Pause | Page::Result => 300.0,
         Page::Records => 850.0,
         Page::Settings | Page::Race | Page::Aids => 164.0,
@@ -458,7 +463,7 @@ pub fn slots(size: Vec2, menu: &Menu) -> Vec<Slot> {
         let start = MARGIN + LABEL;
         let arrows = item.is_choice().then(|| [grid.area(start, y, ARROW, height), grid.area(MARGIN + ROW - ARROW, y, ARROW, height)]);
         made.push(Slot { item, area: grid.area(MARGIN, y, ROW, height), arrows });
-        y += height + if matches!(item, Item::Go | Item::Ready) { 8.0 } else { 0.0 };
+        y += height + if matches!(item, Item::Go | Item::Ready) { 8.0 } else if item == Item::Next { 14.0 } else { 0.0 };
     }
     made
 }
@@ -840,6 +845,75 @@ impl View<'_> {
         }
     }
 
+    fn quest(&self, canvas: &mut Canvas, menu: &Menu, area: Area, near: f32, on: Colour) {
+        let u = Grid::new(self.size).unit;
+        let season = self.profile.championship.as_ref();
+        let name = season.and_then(Championship::next).map_or("", |id| crate::menu::circuit(id).name.as_str());
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        if near < 1.0 {
+            let over = area.h * LEAN;
+            canvas.slant(Area::new(-over, area.y, area.x + area.w + over + 14.0 * u, area.h), LEAN, [hex(WHITE, 0.13 * (1.0 - near)); 2]);
+        }
+        let x = area.x + (near * NUDGE * u).round();
+        canvas.text(menu.quest().title(), Vec2::new(x, area.y + 53.0 * u), Face::Title, 44.0 * u, 0.0, mixed(white, on, near));
+        let detail = menu.quest().detail(season, name);
+        let size = canvas.fit(&detail, Face::Text, 25.0 * u, area.w - 40.0 * u);
+        canvas.text(&detail, Vec2::new(x, area.y + 89.0 * u), Face::Text, size, 0.0, mixed(soft, on, near));
+    }
+
+    pub fn tryout(&self, canvas: &mut Canvas, tryout: &Tryout, [r, g, b]: [f32; 3]) {
+        let grid = Grid::new(self.size);
+        let u = grid.unit;
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        let tint = clear([r, g, b, 1.0]);
+        let middle = self.size.x * 0.5;
+        if tryout.stage == Stage::Driving {
+            let area = Area::new(middle - 520.0 * u, 150.0 * u, 1040.0 * u, 118.0 * u);
+            self.card(canvas, area);
+            let words = format!("{} 부품으로 한 바퀴를 달립니다", PARTS[0][tryout.chosen]);
+            canvas.text(&words, Vec2::new(middle, area.y + 52.0 * u), Face::Title, 36.0 * u, 0.5, white);
+            canvas.text("운전은 자동, 화면은 4배 빠르게     Enter 결과 바로 보기", Vec2::new(middle, area.y + 92.0 * u), Face::Text, 24.0 * u, 0.5, soft);
+            return;
+        }
+        let (w, h) = (1240.0 * u, 560.0 * u);
+        let panel = Area::new(middle - w * 0.5, (self.size.y - h) * 0.5, w, h);
+        canvas.fill(Area::new(0.0, 0.0, self.size.x, self.size.y), hex(NIGHT, 0.45));
+        self.card(canvas, panel);
+        let left = panel.x + 56.0 * u;
+        let quickest = tryout.quickest();
+        let title = match (tryout.before, quickest.filter(|_| tryout.is_learnt())) {
+            (Some(_), Some((k, best))) => format!("{} 부품이 {:.1}초 더 빠릅니다", PARTS[0][k], tryout.laps[0].unwrap_or(best) - best),
+            (Some(_), None) => "이번에는 더 빨라지지 않았습니다".into(),
+            _ => "부품 하나를 바꿔 보세요".into(),
+        };
+        canvas.text(&title, Vec2::new(left, panel.y + 84.0 * u), Face::Title, 52.0 * u, 0.0, white);
+        let told = if tryout.is_learnt() { "서킷마다 빠른 부품이 다릅니다. 차 세팅에서 네 부품을 모두 고를 수 있습니다." } else { "헝가로링은 곧은 길이 짧고 코너가 많습니다. 어떤 공력 부품이 빠를까요?" };
+        canvas.text(told, Vec2::new(left, panel.y + 130.0 * u), Face::Text, 27.0 * u, 0.0, soft);
+        let (wide, gap) = (360.0 * u, 24.0 * u);
+        for k in 0..CHOICES {
+            let on = k == tryout.chosen;
+            let tile = Area::new(left + k as f32 * (wide + gap), panel.y + 172.0 * u, wide, 250.0 * u);
+            canvas.fill(tile, hex(WHITE, if on { 0.075 } else { 0.022 }));
+            if on {
+                canvas.fill(Area::new(tile.x, tile.y, tile.w, 8.0 * u), tint);
+            }
+            let inside = tile.x + 26.0 * u;
+            canvas.text(PARTS[0][k], Vec2::new(inside, tile.y + 62.0 * u), Face::Title, 36.0 * u, 0.0, if on { white } else { soft });
+            canvas.text(AEROS[k], Vec2::new(inside, tile.y + 104.0 * u), Face::Text, 24.0 * u, 0.0, soft);
+            let fastest = quickest.is_some_and(|(at, _)| at == k) && tryout.laps.iter().flatten().count() > 1;
+            let time = tryout.laps[k].map_or("-:--.---".into(), clock);
+            canvas.text(&time, Vec2::new(inside, tile.y + 182.0 * u), Face::Title, 50.0 * u, 0.0, if fastest { hex(GOOD, 1.0) } else if tryout.laps[k].is_some() { white } else { hex(SOFT, 0.5) });
+            let note = if fastest { "가장 빠름" } else if tryout.laps[k].is_some() { "달려 봄" } else { "아직 안 달림" };
+            canvas.text(note, Vec2::new(inside, tile.y + 222.0 * u), Face::Text, 22.0 * u, 0.0, soft);
+        }
+        let go = match (tryout.laps[tryout.chosen].is_some(), tryout.is_learnt()) {
+            (false, _) => "Enter 이 부품으로 달리기",
+            (true, true) => "Enter 마치고 메인 화면으로",
+            (true, false) => "다른 부품을 고르세요",
+        };
+        canvas.text(&format!("←→ 고르기     {go}"), Vec2::new(left, panel.y + 494.0 * u), Face::Title, 32.0 * u, 0.0, white);
+    }
+
     fn slot(&self, canvas: &mut Canvas, menu: &Menu, slot: &Slot, near: f32, [tint, on]: [Colour; 2], page: Page) {
         let u = Grid::new(self.size).unit;
         let area = slot.area;
@@ -850,6 +924,9 @@ impl View<'_> {
         let face = if slot.item.is_choice() && near < 0.5 { Face::Text } else { Face::Title };
         let colour = mixed(if slot.item.is_choice() { soft } else { white }, on, near);
         let shown = if slot.item.is_choice() { height * (0.92 + 0.08 * near) } else { height };
+        if slot.item == Item::Next {
+            return self.quest(canvas, menu, area, near, on);
+        }
         let words = if slot.item == Item::Deal { self.deal(menu) } else { label(slot.item, menu.mode(), page) };
         canvas.text(words, Vec2::new(area.x + (near * NUDGE * u).round(), baseline), face, shown * u, 0.0, colour);
         if let Item::Key(action) = slot.item {
@@ -859,7 +936,6 @@ impl View<'_> {
         }
         let tag = match slot.item {
             Item::Lesson(number) if self.profile.lessons.contains(&number) => Some(("마침", hex(GOOD, 1.0))),
-            Item::School if page == Page::Main && self.profile.races == 0 && self.profile.lessons.is_empty() => Some(("처음이면 여기부터", clear(tint))),
             _ => None,
         };
         if let Some((words, colour)) = tag {

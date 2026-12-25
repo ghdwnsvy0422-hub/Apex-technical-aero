@@ -3,9 +3,13 @@ use crate::game::Game;
 use crate::input::{Action, Keys};
 use crate::race::{Kind, Phase};
 use crate::track::Surface;
+use crate::tryout::{self, Tryout};
 
 pub const CIRCUIT: &str = "spielberg";
-pub const LESSONS: usize = 3;
+pub const LESSONS: usize = 4;
+pub const TRYOUT: usize = 3;
+pub const ORDER: [usize; LESSONS] = [0, TRYOUT, 1, 2];
+pub const AFTER: [Option<usize>; LESSONS] = [Some(TRYOUT), Some(2), None, Some(1)];
 const MOVING: f32 = 28.0;
 const FOLLOWED: f32 = 350.0;
 const FAST: f32 = 45.0;
@@ -16,6 +20,7 @@ const OPENING: f32 = 18.0;
 const CHASING: f32 = 45.0;
 
 pub struct Plan {
+    pub circuit: &'static str,
     pub cars: usize,
     pub laps: u32,
     pub level: f32,
@@ -39,6 +44,7 @@ pub struct Lesson {
     step: Step,
     amount: f32,
     lap: u32,
+    pub tryout: Option<Tryout>,
 }
 
 fn ending(word: &str) -> Option<u32> {
@@ -55,15 +61,16 @@ pub fn with(word: &str) -> String {
 
 impl Lesson {
     pub fn new(number: usize) -> Lesson {
-        Lesson { number, step: Step::Go, amount: 0.0, lap: 0 }
+        Lesson { number, step: Step::Go, amount: 0.0, lap: 0, tryout: (number == TRYOUT).then(Tryout::default) }
     }
 
     pub fn plan(&self) -> Plan {
         let aids = Aids { line: true, ..Aids::default() };
         match self.number {
-            0 => Plan { cars: 1, laps: 1, level: 0.0, qualifying: false, aids: Aids { brake: false, ..aids } },
-            1 => Plan { cars: 4, laps: 2, level: 10.0, qualifying: false, aids },
-            _ => Plan { cars: 8, laps: 5, level: 20.0, qualifying: true, aids },
+            0 => Plan { circuit: CIRCUIT, cars: 1, laps: 1, level: 0.0, qualifying: false, aids: Aids { brake: false, ..aids } },
+            1 => Plan { circuit: CIRCUIT, cars: 4, laps: 2, level: 10.0, qualifying: false, aids },
+            TRYOUT => Plan { circuit: tryout::CIRCUIT, cars: 1, laps: 1, level: 60.0, qualifying: false, aids: Aids { auto: true, line: false, ..aids } },
+            _ => Plan { circuit: CIRCUIT, cars: 8, laps: 5, level: 20.0, qualifying: true, aids },
         }
     }
 
@@ -72,7 +79,14 @@ impl Lesson {
     }
 
     pub fn watch(&mut self, game: &Game, dt: f32) {
-        if self.is_over() {
+        if self.is_over() && self.tryout.is_none() {
+            return;
+        }
+        if let Some(tryout) = &mut self.tryout {
+            tryout.watch(&game.timer);
+            if tryout.is_learnt() {
+                self.step = Step::Done;
+            }
             return;
         }
         if self.number > 0 {
@@ -119,6 +133,9 @@ impl Lesson {
             Action::Pit if pad => "X 버튼".to_string(),
             _ => format!("{} 키", keys.name(action)),
         };
+        if self.tryout.is_some() {
+            return None;
+        }
         if self.number > 0 {
             return self.moment(game, &key(Action::Boost), &key(Action::Pit));
         }
@@ -130,7 +147,7 @@ impl Lesson {
             Step::Corner => "코너 안쪽을 스치듯 지나 도로 밖으로 나가지 말고 도세요.".into(),
             Step::Boost => format!("곧은 길에서 가속하면서 {} 눌러 부스트를 쓰세요.", object(&key(Action::Boost))),
             Step::Lap => "이제 배운 대로 출발선까지 한 바퀴를 달리세요.".into(),
-            Step::Done => "첫 연습을 마쳤습니다. 더 달려도 되고, 메뉴에서 다음 연습으로 가도 됩니다.".into(),
+            Step::Done => "첫 연습을 마쳤습니다. Enter를 누르면 부품을 바꿔 보러 갑니다.".into(),
         })
     }
 

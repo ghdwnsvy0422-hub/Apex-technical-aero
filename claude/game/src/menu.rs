@@ -4,7 +4,8 @@ use crate::scale::BLURS;
 use crate::championship::{Championship, Terms, LENGTHS, SHARES};
 use crate::cockpit::FIELD;
 use crate::input::{key_name, Action, Bound, Keys};
-use crate::lesson::{CIRCUIT, LESSONS};
+use crate::lesson::{Lesson, ORDER, TRYOUT};
+use crate::quest::Quest;
 use crate::light::hours;
 use crate::rival::{Course as Road, Forecast, HARDEST};
 use crate::race::ranked_laps;
@@ -323,7 +324,7 @@ pub enum Mode {
 
 impl Mode {
     pub fn is_alone(self) -> bool {
-        matches!(self, Mode::Free | Mode::School(0))
+        matches!(self, Mode::Free | Mode::School(0 | TRYOUT))
     }
 }
 
@@ -349,8 +350,8 @@ pub enum Page {
     Founding,
 }
 
-const MAIN: [Item; 10] = [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::Garage, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit];
-const MAIN_RENEWED: [Item; 11] = [Item::Ranked, Item::Season, Item::Race, Item::Free, Item::Garage, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Renew, Item::Quit];
+const MAIN: [Item; 11] = [Item::Next, Item::Ranked, Item::Season, Item::Race, Item::Free, Item::Garage, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Quit];
+const MAIN_RENEWED: [Item; 12] = [Item::Next, Item::Ranked, Item::Season, Item::Race, Item::Free, Item::Garage, Item::School, Item::Shop, Item::Records, Item::Settings, Item::Renew, Item::Quit];
 
 impl Page {
     pub fn is_indoors(self) -> bool {
@@ -391,7 +392,7 @@ impl Page {
             Page::Season => &[Item::Team, Item::Driver, Item::Qualifying, Item::Tyre, Item::Garage, Item::Auto, Item::Go, Item::Fresh, Item::Back],
             Page::Founding => &[Item::Team, Item::Driver, Item::Level, Item::Cars, Item::Rounds, Item::Distance, Item::Go, Item::Back],
             Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Compare, Item::Leave],
-            Page::School => &[Item::Lesson(0), Item::Lesson(1), Item::Lesson(2), Item::Lesson(LESSONS), Item::Back],
+            Page::School => &[Item::Lesson(ORDER[0]), Item::Lesson(ORDER[1]), Item::Lesson(ORDER[2]), Item::Lesson(ORDER[3]), Item::Back],
             Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Auto, Item::Ready, Item::Back],
             Page::Main => &MAIN,
             Page::Shop => &[Item::Kind, Item::Goods, Item::Deal, Item::Credits, Item::Back],
@@ -418,6 +419,7 @@ impl Page {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
+    Next,
     Race,
     Free,
     Settings,
@@ -563,6 +565,7 @@ pub enum Act {
 
 #[derive(Clone)]
 pub struct Menu {
+    quest: Quest,
     pub settings: Settings,
     mode: Mode,
     pages: Vec<(Page, usize)>,
@@ -644,7 +647,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, studying: false, comparing: false }
+        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, studying: false, comparing: false, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -753,6 +756,20 @@ impl Menu {
         self.mode = Mode::Ranked;
         self.open(Page::Main);
         self.open(Page::Prepare);
+    }
+
+    pub fn aim(&mut self, quest: Quest) {
+        self.quest = quest;
+    }
+
+    pub fn quest(&self) -> Quest {
+        self.quest
+    }
+
+    pub fn teach(&mut self, number: usize) {
+        self.matched = Some(Match { circuit: Lesson::new(number).plan().circuit.into(), left: PREPARING, day: None });
+        self.mode = Mode::School(number);
+        self.pages.clear();
     }
 
     pub fn follow(&mut self, season: Option<&Championship>) {
@@ -1055,6 +1072,13 @@ impl Menu {
 
     fn accept(&mut self, item: Item) -> Option<Act> {
         match item {
+            Item::Next => match self.quest {
+                Quest::Lesson(number) => {
+                    self.teach(number);
+                    return self.close(Act::Start(self.mode));
+                }
+                Quest::Found | Quest::Round => self.show_season(),
+            },
             Item::Race => self.open(Page::Race),
             Item::Free => self.open(Page::Free),
             Item::Season => {
@@ -1088,14 +1112,9 @@ impl Menu {
             }
             Item::Ranked => return Some(Act::Match),
             Item::School => self.open(Page::School),
-            Item::Lesson(number) if number < LESSONS => {
-                self.matched = Some(Match { circuit: CIRCUIT.into(), left: PREPARING, day: None });
-                self.mode = Mode::School(number);
+            Item::Lesson(number) => {
+                self.teach(number);
                 return self.close(Act::Start(self.mode));
-            }
-            Item::Lesson(_) => {
-                self.matched = None;
-                self.open(Page::Garage);
             }
             Item::Keys => self.open(Page::Keys),
             Item::Key(action) => self.asking = Some(action),
