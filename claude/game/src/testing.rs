@@ -1,3 +1,4 @@
+use crate::growth::{Growth, AREAS};
 use crate::pits;
 use crate::race::{fading, TANK};
 use crate::rival::{Course, Forecast, Ladder, Rival};
@@ -21,7 +22,7 @@ const MOST_LAPS: u32 = 80;
 
 pub struct Ground {
     track: Track,
-    bent: Vec<bool>,
+    kinds: Vec<Option<usize>>,
     law: Arc<Law>,
     fades: Arc<Vec<(f32, f32)>>,
 }
@@ -31,11 +32,12 @@ pub struct Day {
     pub level: f32,
     pub laps: u32,
     pub water: f32,
+    pub growth: [usize; AREAS],
 }
 
 impl Day {
     pub fn dry(level: f32, laps: u32) -> Day {
-        Day { level, laps, water: 0.0 }
+        Day { level, laps, water: 0.0, growth: [0; AREAS] }
     }
 }
 
@@ -46,11 +48,11 @@ impl Ground {
         let stop = pits::loss(&track, &ladder);
         let law = Arc::new(Law::new(&ladder, USUAL_LAPS, stop));
         let fades = Arc::new((1..=MOST_LAPS).map(|laps| fading(&Law::new(&ladder, laps, stop), laps, stop)).collect());
-        Ground { bent: course.bent(), track, law, fades }
+        Ground { kinds: course.kinds(), track, law, fades }
     }
 
     pub fn test(&self, setup: &Setup, day: &Day) -> Option<Forecast> {
-        self.drive(setup, day.level, day.water).map(|told| worn(told, &self.fades, day.laps))
+        self.drive_tuned(grown(setup, day.growth), day.level, day.water).map(|told| worn(told, &self.fades, day.laps))
     }
 
     pub fn raced(&self, told: Forecast, laps: u32) -> f32 {
@@ -86,18 +88,28 @@ impl Ground {
                 if let Some(done) = lap.map(|lap| Forecast { lap: clock - over, ..lap }).filter(|done| best.is_none_or(|best| done.lap < best.lap)) {
                     best = Some(done);
                 }
-                (lap, clock, laps) = (Some(Forecast { lap: 0.0, top: 0.0, bends: 0.0, straights: 0.0, used: 0.0, tyres: 0.0 }), over, laps + 1);
+                (lap, clock, laps) = (Some(Forecast { lap: 0.0, top: 0.0, bends: 0.0, straights: 0.0, used: 0.0, tyres: 0.0, corners: [0.0; 3] }), over, laps + 1);
                 car.boost = TANK * tune.surge;
             }
             last = s;
             if let Some(lap) = &mut lap {
                 lap.top = lap.top.max(speed);
                 lap.used += used;
-                *if self.bent[(s / track.step) as usize % self.bent.len()] { &mut lap.bends } else { &mut lap.straights } += TICK;
+                match self.kinds[(s / track.step) as usize % self.kinds.len()] {
+                    Some(kind) => {
+                        lap.bends += TICK;
+                        lap.corners[kind] += TICK;
+                    }
+                    None => lap.straights += TICK,
+                }
             }
         }
         best
     }
+}
+
+fn grown(setup: &Setup, levels: [usize; AREAS]) -> Tune {
+    Growth { levels, points: 0 }.on(setup.tune())
 }
 
 fn worn(told: Forecast, fades: &[(f32, f32)], laps: u32) -> Forecast {
@@ -111,13 +123,14 @@ struct Wish {
     setup: [u32; 7],
     level: u32,
     water: u32,
+    growth: [usize; AREAS],
 }
 
 impl Wish {
     fn new(circuit: &str, setup: &Setup, day: &Day) -> Wish {
         let Setup { aero, gearbox, suspension, energy, wing, ratio, balance } = setup.sane();
         let trim = |value: f32| ((value + 1.0) * 100.0).round() as u32;
-        Wish { circuit: circuit.into(), setup: [aero as u32, gearbox as u32, suspension as u32, energy as u32, trim(wing), trim(ratio), trim(balance)], level: day.level.round() as u32, water: (day.water * 100.0).round() as u32 }
+        Wish { circuit: circuit.into(), setup: [aero as u32, gearbox as u32, suspension as u32, energy as u32, trim(wing), trim(ratio), trim(balance)], level: day.level.round() as u32, water: (day.water * 100.0).round() as u32, growth: day.growth }
     }
 }
 
@@ -166,7 +179,7 @@ fn work(shared: &Shared) {
             board.driving.insert(next.0.clone());
             next
         };
-        let found = std::panic::catch_unwind(|| ground(&wish.circuit).map(|ground| (ground.drive(&setup, wish.level as f32, wish.water as f32 / 100.0), ground.fades.clone()))).ok().flatten();
+        let found = std::panic::catch_unwind(|| ground(&wish.circuit).map(|ground| (ground.drive_tuned(grown(&setup, wish.growth), wish.level as f32, wish.water as f32 / 100.0), ground.fades.clone()))).ok().flatten();
         let mut board = locked(shared);
         board.driving.remove(&wish);
         let told = found.and_then(|(told, fades)| {
@@ -226,12 +239,16 @@ impl Drop for Bench {
 
 impl Bench {
     pub fn want(&self, circuit: &str, setups: &[Setup], day: &Day) {
+        self.want_each(circuit, setups.iter().map(|setup| (*setup, *day)));
+    }
+
+    pub fn want_each(&self, circuit: &str, wishes: impl Iterator<Item = (Setup, Day)>) {
         let mut board = locked(&self.0);
         board.waiting.clear();
-        for setup in setups {
-            let wish = Wish::new(circuit, setup, day);
+        for (setup, day) in wishes {
+            let wish = Wish::new(circuit, &setup, &day);
             if !board.done.contains_key(&wish) && !board.driving.contains(&wish) && board.waiting.iter().all(|(known, _)| *known != wish) {
-                board.waiting.push((wish, *setup));
+                board.waiting.push((wish, setup));
             }
         }
         self.0 .1.notify_all();

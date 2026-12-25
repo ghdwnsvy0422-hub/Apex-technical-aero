@@ -12,6 +12,7 @@ const FULL_FIELD: f32 = 20.0;
 const SHORTEST: u32 = 3;
 const INVENTED: usize = 1;
 const RETRIES: u32 = 2;
+pub const TESTS: u32 = 6;
 
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,6 +52,7 @@ pub struct Championship {
     pub growth: Growth,
     field: u32,
     tried: u32,
+    tested: u32,
     underway: Vec<usize>,
     paid: bool,
 }
@@ -70,7 +72,7 @@ impl Championship {
         let real = BUNDLED.len() - INVENTED;
         let length = (length as usize).clamp(2, real);
         let circuits = (0..length).map(|k| BUNDLED[INVENTED + (k * (real - 1) + (length - 1) / 2) / (length - 1)].0.to_string()).collect();
-        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), growth: Growth::default(), field: 0, tried: 0, underway: Vec::new(), paid: false }
+        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), growth: Growth::default(), field: 0, tried: 0, tested: 0, underway: Vec::new(), paid: false }
     }
 
     pub fn is_sound(&self, teams: usize) -> bool {
@@ -129,10 +131,18 @@ impl Championship {
             self.growth.points += Growth::earned(place, finished);
             self.field += FIELD;
             self.rounds.push(Round { order: order.to_vec(), finished });
-            self.tried = 0;
+            (self.tried, self.tested) = (0, 0);
             self.underway.clear();
         }
         counts
+    }
+
+    pub fn tests_left(&self) -> u32 {
+        TESTS.saturating_sub(self.tested)
+    }
+
+    pub fn test(&mut self) {
+        self.tested += 1;
     }
 
     pub fn rivals(&self) -> Growth {

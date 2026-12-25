@@ -23,6 +23,8 @@ const OVER_WALLS: f32 = 2.4;
 const CLEAR_OF_GROUND: f32 = 0.28;
 const PASS_ROOM: f32 = 2.3;
 const PASS_LENS: (f32, f32) = (0.36, 1.15);
+const PEEKS: usize = 24;
+const SWOOPS: [f32; 6] = [1.0, -1.0, 0.6, -0.6, 0.3, -0.3];
 const PIT_WALK: f32 = 5.2;
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -515,15 +517,25 @@ fn crowd(game: &Game, pick: usize, share: f32) -> Option<Framing> {
 
 fn home(game: &Game, share: f32) -> Framing {
     let body: Mat4 = game.car_view().body;
+    let seen = body.transform_point3(Vec3::new(0.0, 0.7, 0.0));
+    let blocked = |by: &f32| {
+        let Some(screens) = game.track.screens.get() else { return 0 };
+        (0..=PEEKS).map(|k| swoop(game, body, k as f32 / PEEKS as f32, *by).eye).filter(|eye| screens.crowd(*eye, 1.0) || screens.hide(*eye, seen)).count()
+    };
+    let by = SWOOPS.into_iter().min_by_key(blocked).unwrap_or(1.0);
+    let camera = swoop(game, body, share, by);
+    Framing { eye: camera.eye, target: camera.target, up: camera.up, fov: camera.fov, blur: 0.0, cars: game.views(), indoors: false }
+}
+
+fn swoop(game: &Game, body: Mat4, share: f32, by: f32) -> Camera {
     let race = game.camera();
     let swept = 1.0 - (1.0 - share).powi(3);
     let near = matches!(game.view, View::Chase);
     let yaw = mix(168.0, if near { 0.0 } else { 28.0 }, swept).to_radians();
     let distance = mix(34.0, 5.4, swept);
     let height = mix(5.0, 1.7, swept) + (yaw.sin() * 1.1).max(0.0);
-    let eye = body.transform_point3(Vec3::new(yaw.sin() * distance.min(7.0), height, yaw.cos() * distance));
+    let eye = body.transform_point3(Vec3::new(yaw.sin() * by * distance.min(7.0), height, yaw.cos() * distance));
     let target = body.transform_point3(Vec3::new(0.0, 0.5, -0.3));
     let landed = if near { smoothstep(0.35, 0.96, share) } else { 0.0 };
-    let camera = Camera { eye: eye.lerp(race.eye, landed), target: target.lerp(race.target, landed), up: Vec3::Y, fov: mix(52f32.to_radians(), race.fov, landed) };
-    Framing { eye: camera.eye, target: camera.target, up: camera.up, fov: camera.fov, blur: 0.0, cars: game.views(), indoors: false }
+    Camera { eye: eye.lerp(race.eye, landed), target: target.lerp(race.target, landed), up: Vec3::Y, fov: mix(52f32.to_radians(), race.fov, landed) }
 }

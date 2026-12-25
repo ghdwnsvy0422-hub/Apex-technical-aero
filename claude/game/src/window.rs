@@ -976,6 +976,13 @@ impl App {
                     self.menu.tell("이미 끝까지 개발했습니다.".into());
                 }
             }
+            Some(Act::Trial) => {
+                if let Some(season) = &mut self.profile.championship {
+                    season.test();
+                    self.menu.follow(self.profile.championship.as_ref());
+                    self.keep_profile();
+                }
+            }
             Some(Act::Renew) => match update::again() {
                 Ok(()) => self.over = true,
                 Err(error) => self.menu.tell(error),
@@ -1298,6 +1305,9 @@ impl App {
                     self.keep_profile();
                 }
             }
+            self.menu.settings.know(&self.game.track.id, self.game.raced_setup());
+            self.kept = self.menu.settings.clone();
+            self.keep();
             self.game.duel = self.profile.duel;
             let mut grown = 0;
             if let (Mode::Season, Some(season)) = (self.menu.mode(), &mut self.profile.championship) {

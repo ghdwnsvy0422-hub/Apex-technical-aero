@@ -1,7 +1,8 @@
 use apex::assist::Aids;
 use apex::game::Game;
-use apex::menu::{Item, Menu, Page, Press, Settings};
-use apex::pages::effect;
+use apex::menu::{Act, Item, Menu, Page, Press, Settings};
+use apex::championship::Championship;
+use apex::pages::{counsel, effect};
 use apex::profile::{Past, Profile, Summary};
 use apex::race::Phase;
 use apex::report::report;
@@ -59,22 +60,34 @@ fn the_engineer_names_the_one_change_that_helps_most() {
 }
 
 #[test]
-fn every_click_in_the_garage_tells_what_it_changes() {
+fn every_test_drive_tells_what_the_change_was_worth() {
     let mut menu = Menu::new(Settings { circuit: "monza".into(), slot: 0, ..Settings::default() });
     menu.settings.kit.setups[0] = Setup::default();
     menu.open(Page::Garage);
     let (before, right) = menu.outlook().unwrap();
     assert!(right.lap < before.lap);
+    let drive = |menu: &mut Menu| {
+        menu.point(Item::Trial);
+        assert_eq!(menu.press(Press::Accept), None);
+    };
+    drive(&mut menu);
+    assert!(menu.said().unwrap().contains("첫 시험 주행"));
     menu.point(Item::Aero);
     menu.press(Press::Right);
+    assert!(menu.said().is_none(), "a change told its result before anyone drove it");
+    drive(&mut menu);
     let (after, _) = menu.outlook().unwrap();
     assert!(after.lap > before.lap && after.top < before.top);
     let said = menu.said().unwrap();
-    assert!(said.contains(&format!("{:.2}초 느려집니다", after.lap - before.lap)), "{said}");
+    assert!(said.contains(&format!("{:.2}초 느려졌습니다", after.lap - before.lap)), "{said}");
     menu.point(Item::Wing);
     menu.press(Press::Left);
+    drive(&mut menu);
     assert!(menu.outlook().unwrap().0.lap < after.lap);
-    assert!(menu.said().unwrap().contains("빨라집니다"));
+    assert!(menu.said().unwrap().contains("빨라졌습니다"));
+    drive(&mut menu);
+    assert!(menu.said().unwrap().contains("이미 시험한"));
+    assert_eq!(menu.driven().len(), 3);
 }
 
 #[test]
@@ -222,17 +235,24 @@ fn the_garage_believes_what_was_driven() {
     let race = |setup: &Setup| ground.test(setup, &menu.day()).unwrap().race();
     assert!(step.gain > 0.05 && (race(&before) - race(&step.change.on(before)) - step.gain).abs() < 0.001, "{step:?}");
     assert!((step.bends + step.straights + step.tyres - step.gain).abs() < 0.02, "{step:?}");
+    menu.settings.know("budapest", before);
     menu.point(Item::Suspension);
     menu.press(Press::Right);
     let won = lap(&before) - lap(menu.settings.setup());
+    menu.point(Item::Trial);
+    menu.press(Press::Accept);
     let said = menu.said().unwrap();
-    assert!(said.contains(&format!("{:.2}초 {}", won.abs(), if won > 0.0 { "빨라집니다" } else { "느려집니다" })), "{won} {said}");
+    assert!(said.contains(&format!("{:.2}초 {}", won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" })), "{won} {said}");
+    menu.point(Item::Suspension);
     menu.press(Press::Right);
     menu.point(Item::Aero);
     menu.press(Press::Right);
-    assert!(menu.said().unwrap().contains("시험 주행하고"));
+    menu.point(Item::Trial);
+    menu.press(Press::Accept);
+    assert!(menu.said().unwrap().contains("시험 주행하고") && menu.is_trying());
     wait(&mut menu);
-    assert!(menu.said().unwrap().contains("한 바퀴"));
+    menu.advance(0.0);
+    assert!(menu.said().unwrap().contains("한 바퀴") && !menu.is_trying());
 }
 
 #[test]
@@ -246,9 +266,14 @@ fn the_garage_says_when_a_change_pays_off_only_over_the_race() {
         menu.advance(0.0);
     };
     wait(&mut menu);
+    let before = *menu.settings.setup();
+    menu.settings.know("bahrain", before);
     menu.point(Item::Suspension);
     menu.press(Press::Right);
+    menu.point(Item::Trial);
+    menu.press(Press::Accept);
     wait(&mut menu);
+    menu.advance(0.0);
     let said = menu.said().unwrap();
     println!("{said}");
     assert!(said.contains("한 바퀴") && said.contains("레이스 평균은"), "{said}");
@@ -275,9 +300,12 @@ fn the_energy_part_and_the_brakes_also_tell_what_they_change() {
     for item in [Item::Energy, Item::Balance] {
         let mut menu = Menu::new(Settings { circuit: "monza".into(), slot: 0, ..Settings::default() });
         menu.settings.kit.setups[0] = Setup::default();
+        menu.settings.know("monza", Setup::default());
         menu.open(Page::Garage);
         menu.point(item);
         menu.press(Press::Right);
+        menu.point(Item::Trial);
+        menu.press(Press::Accept);
         assert!(menu.said().is_some_and(|said| said.contains("한 바퀴")), "{item:?} {:?}", menu.said());
     }
 }
@@ -320,7 +348,7 @@ fn the_garage_answers_every_press_at_once() {
     };
     timed("open", &mut || menu.open(Page::Garage));
     for round in 0..2 {
-        for item in [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Slot, Item::Advise] {
+        for item in [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Slot, Item::Trial, Item::Advise] {
             menu.point(item);
             timed("press", &mut || {
                 menu.press(Press::Right);
@@ -378,17 +406,147 @@ fn the_garage_puts_the_three_options_of_a_part_side_by_side() {
     let mut menu = Menu::new(Settings { circuit: "monaco".into(), ..Settings::default() });
     menu.hire(std::sync::Arc::new(Bench::default()));
     menu.open(Page::Garage);
-    menu.point(Item::Wing);
+    menu.point(Item::Slot);
     assert!(menu.options().is_none());
     menu.point(Item::Aero);
     while menu.progress().is_some() {
         std::thread::sleep(std::time::Duration::from_millis(20));
         menu.advance(0.0);
     }
-    let (part, told) = menu.options().unwrap();
-    let [low, usual, high] = told.map(Option::unwrap);
-    assert_eq!(part, 0);
+    let (own, choices) = menu.options().unwrap();
+    let [low, usual, high] = choices.map(|choice| choice.unwrap().guess.unwrap().told);
+    assert_eq!(own, menu.settings.setup().aero);
     assert_eq!(menu.outlook().unwrap().0, [low, usual, high][menu.settings.setup().get(0)]);
     assert!(low.top > usual.top && usual.top > high.top, "{low:?} {usual:?} {high:?}");
     assert!(high.race() < usual.race() && usual.race() < low.race(), "{low:?} {usual:?} {high:?}");
+}
+
+fn told(menu: &mut Menu) {
+    while menu.progress().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        menu.advance(0.0);
+    }
+    menu.advance(0.0);
+}
+
+#[test]
+fn an_option_shows_a_range_until_it_was_driven() {
+    let mut menu = Menu::new(Settings { circuit: "monza".into(), slot: 0, ..Settings::default() });
+    menu.settings.kit.setups[0] = Setup::default();
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    menu.open(Page::Garage);
+    let wide = |menu: &mut Menu| {
+        told(menu);
+        let now = menu.outlook().unwrap().0.race();
+        let mut wide = 0.0;
+        for item in [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance] {
+            menu.point(item);
+            let (own, choices) = menu.options().unwrap();
+            for (k, choice) in choices.into_iter().enumerate().filter(|(k, _)| *k != own) {
+                let guess = choice.unwrap().guess.unwrap();
+                let (low, high) = guess.apart;
+                let gap = guess.told.race() - now;
+                assert!(low - 0.001 <= gap && gap <= high + 0.001, "{item:?} {k} says {low} to {high}, the truth is {gap}");
+                assert_eq!(guess.driven, menu.driven().contains(&choice.unwrap().setup));
+                assert!(guess.driven || high - low > 0.04, "{item:?} {k} gives the answer away: {low} to {high}");
+                wide += high - low;
+            }
+        }
+        wide
+    };
+    let sheet = menu.sheet();
+    assert!(sheet.own.is_none() && sheet.best.is_none());
+    let before = wide(&mut menu);
+    assert!(menu.sheet().own.is_none(), "the garage knows a lap nobody drove");
+    menu.point(Item::Trial);
+    menu.press(Press::Accept);
+    let after = wide(&mut menu);
+    println!("{before} {after}");
+    assert!(after < before * 0.7, "{before} {after}");
+    assert!(menu.sheet().own.is_some());
+    menu.point(Item::Aero);
+    menu.press(Press::Left);
+    told(&mut menu);
+    assert!(menu.sheet().own.is_none() && menu.sheet().best.is_some());
+    menu.point(Item::Aero);
+    let (_, choices) = menu.options().unwrap();
+    assert!(choices[1].unwrap().guess.unwrap().driven);
+}
+
+#[test]
+fn a_season_tests_the_developed_car_and_counts_the_runs() {
+    let mut season = Championship::new(0, 0, 10, 24, Default::default());
+    while season.next() != Some("spa") {
+        let circuit = season.next().unwrap().to_string();
+        season.score(&circuit, &[1, 0, 2, 3, 4, 5, 6, 7, 8, 9], 10);
+    }
+    season.growth.points = 200;
+    (0..3).for_each(|_| assert!(season.growth.raise(1) && season.growth.raise(0)));
+    let mut menu = Menu::new(Settings::default());
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    menu.follow(Some(&season));
+    menu.show_season();
+    menu.open(Page::Garage);
+    told(&mut menu);
+    let day = menu.day();
+    assert_eq!(day.growth, season.growth.levels);
+    let ground = Ground::new(Track::named("spa").unwrap());
+    let own = *menu.settings.setup();
+    let (grown, plain) = (ground.test(&own, &day).unwrap(), ground.test(&own, &apex::testing::Day { growth: [0; 4], ..day }).unwrap());
+    assert_eq!(menu.outlook().unwrap().0, grown);
+    assert!(grown.lap < plain.lap - 0.1, "{} {}", grown.lap, plain.lap);
+    let left = menu.tests_left().unwrap();
+    for run in 0..left {
+        menu.point(Item::Wing);
+        menu.press(if run % 2 == 0 { Press::Right } else { Press::Left });
+        menu.point([Item::Aero, Item::Energy, Item::Suspension][run as usize % 3]);
+        menu.press(Press::Right);
+        menu.point(Item::Trial);
+        assert_eq!(menu.press(Press::Accept), Some(Act::Trial), "run {run} {:?}", menu.said());
+        season.test();
+        menu.follow(Some(&season));
+    }
+    assert_eq!(menu.tests_left(), Some(0));
+    menu.point(Item::Balance);
+    menu.press(Press::Right);
+    menu.point(Item::Trial);
+    assert_eq!(menu.press(Press::Accept), None);
+    assert!(menu.said().unwrap().contains("모두 썼습니다"));
+    told(&mut menu);
+    let sheet = menu.sheet();
+    assert_eq!(sheet.odds, 0.5);
+    assert!(sheet.wet[1].unwrap() > sheet.best.unwrap().race() + 5.0, "{sheet:?}");
+    season.score("spa", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 10);
+    assert_eq!(season.tests_left(), left);
+}
+
+#[test]
+fn the_engineer_tells_how_the_car_feels_once_it_ran() {
+    let feel = |setup: Setup, circuit: &str, advised: bool| {
+        let mut menu = Menu::new(Settings { circuit: circuit.into(), slot: 0, ..Settings::default() });
+        menu.settings.kit.setups[0] = setup;
+        menu.hire(std::sync::Arc::new(Bench::default()));
+        menu.open(Page::Garage);
+        told(&mut menu);
+        let before = counsel(&menu);
+        assert!(before.0.contains("시험 주행"), "{before:?}");
+        for _ in 0..if advised { 4 } else { 0 } {
+            menu.point(Item::Advise);
+            menu.press(Press::Accept);
+            told(&mut menu);
+        }
+        menu.point(Item::Trial);
+        menu.press(Press::Accept);
+        told(&mut menu);
+        let after = counsel(&menu);
+        assert_ne!(before, after);
+        println!("{circuit} {after:?}");
+        after
+    };
+    let heavy = feel(Setup { aero: 2, wing: 1.0, ..Setup::default() }, "monza", false);
+    assert!(heavy.1[0].contains("직선") || heavy.1[0].contains("속도가 늦게"), "{heavy:?}");
+    let light = feel(Setup { aero: 0, wing: -1.0, ..proven("suzuka").unwrap() }, "suzuka", false);
+    assert!(light.1[0].contains("빠른 코너") || light.1[0].contains("중간 속도"), "{light:?}");
+    let right = feel(Setup::default(), "monaco", true);
+    assert!(right.0.contains("잘 맞습니다"), "{right:?}");
 }

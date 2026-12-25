@@ -496,6 +496,7 @@ fn the_engineer_points_the_way_without_giving_the_answer() {
     for (setup, circuit) in tried.flat_map(|setup| ["monza", "monaco", "spa"].map(|circuit| (setup, circuit))) {
         let mut menu = Menu::new(Settings { circuit: circuit.into(), slot: 0, ..Settings::default() });
         menu.settings.kit.setups[0] = setup;
+        menu.settings.know(circuit, setup);
         menu.open(Page::Garage);
         canvas.begin();
         View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.draw(&mut canvas, &menu);
@@ -1038,7 +1039,7 @@ fn the_preparation_advises_for_the_ranked_race() {
     choose(&mut menu, Item::Ranked);
     menu.reveal("monza", 75.0);
     let laps = ranked_laps(&std::sync::Arc::new(Ladder::new(&Track::named("monza").unwrap())));
-    assert_eq!(menu.day(), Day { level: 75.0, laps, water: 0.0 });
+    assert_eq!(menu.day(), Day::dry(75.0, laps));
 }
 
 #[test]

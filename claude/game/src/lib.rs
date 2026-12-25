@@ -24,6 +24,7 @@ pub mod game;
 pub mod gear;
 pub mod gpu;
 pub mod growth;
+pub mod guess;
 pub mod hall;
 pub mod haste;
 pub mod hud;

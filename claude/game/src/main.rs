@@ -17,7 +17,7 @@ use apex::hud::{Board, Status};
 use apex::light::{Effects, Time};
 use apex::opening::{Look, Opening};
 use apex::race::Phase;
-use apex::menu::{Asked, Menu, Mode, Page, Press, Settings};
+use apex::menu::{Asked, Item, Menu, Mode, Page, Press, Settings};
 use apex::flow::Flow;
 use apex::overlay::Overlay;
 use apex::championship::{Championship, Terms};
@@ -62,6 +62,7 @@ struct Options {
     pit: Option<f32>,
     line: bool,
     pace: Option<usize>,
+    tested: bool,
     costs: bool,
     wear: Vec<String>,
     soil: Option<Vec<f32>>,
@@ -114,6 +115,7 @@ fn defaults() -> Options {
         pit: None,
         line: false,
         pace: None,
+        tested: false,
         costs: false,
         wear: Vec::new(),
         soil: None,
@@ -217,6 +219,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--pit" => options.pit = value.parse().ok(),
             "--costs" => options.costs = value == "1",
             "--line" => options.line = true,
+            "--tested" => options.tested = true,
             "--pace" => options.pace = value.parse().ok(),
             "--weather" if weather::Sky::named(value).is_none() => eprintln!("unknown weather {value}"),
             "--weather" => {}
@@ -316,6 +319,12 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
         } else if let Some(row) = row {
             menu.point(row);
         }
+    }
+    if options.tested {
+        let row = menu.item();
+        menu.point(Item::Trial);
+        menu.press(Press::Accept);
+        row.into_iter().for_each(|row| menu.point(row));
     }
     while options.settle > 3 && menu.progress().is_some() {
         std::thread::sleep(std::time::Duration::from_millis(50));

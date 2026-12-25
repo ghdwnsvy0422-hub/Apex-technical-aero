@@ -33,6 +33,7 @@ const DRIFT: f32 = 3.0;
 const CHASING: f32 = 1.2;
 const BOOSTING: f32 = 50.0;
 const PUSHING: f32 = 38.0;
+const TURNS: [f32; 2] = [0.0125, 0.0048];
 const STRAIGHT: f32 = 0.0022;
 const FRESH_MOTOR: f32 = 0.84;
 const TIRED_MOTOR: f32 = 0.10;
@@ -141,6 +142,7 @@ pub struct Forecast {
     pub straights: f32,
     pub used: f32,
     pub tyres: f32,
+    pub corners: [f32; 3],
 }
 
 impl Forecast {
@@ -203,16 +205,35 @@ impl Course {
         let plan = self.plan(LIMIT, tune, TIRED_MOTOR);
         let slower = mix(NOVICE, EXPERT, level.clamp(0.0, HARDEST) / HARDEST);
         let n = plan.speed.len();
-        let (mut bends, mut straights) = (0.0, 0.0);
+        let (mut bends, mut straights, mut corners) = (0.0, 0.0, [0.0; 3]);
+        let kinds = self.kinds();
         for i in 0..n {
             let spent = 2.0 * self.step / (plan.speed[i] + plan.speed[(i + 1) % n]) * slower;
+            if let Some(kind) = kinds[i] {
+                corners[kind] += spent;
+            }
             *if self.bend[i] > STRAIGHT { &mut bends } else { &mut straights } += spent;
         }
-        Forecast { lap: bends + straights, top: plan.speed.iter().copied().fold(0.0, f32::max), bends, straights, used: tune.wear, tyres: 0.0 }
+        Forecast { lap: bends + straights, top: plan.speed.iter().copied().fold(0.0, f32::max), bends, straights, used: tune.wear, tyres: 0.0, corners }
     }
 
     pub fn bent(&self) -> Vec<bool> {
         self.bend.iter().map(|k| *k > STRAIGHT).collect()
+    }
+
+    pub fn kinds(&self) -> Vec<Option<usize>> {
+        let n = self.bend.len();
+        let mut kinds = vec![None; n];
+        let first = self.bend.iter().position(|k| *k <= STRAIGHT).unwrap_or(0);
+        let mut i = 0;
+        while i < n {
+            let long = (i..n).take_while(|k| self.bend[(first + k) % n] > STRAIGHT).count();
+            let tightest = (i..i + long).map(|k| self.bend[(first + k) % n]).fold(0.0, f32::max);
+            let kind = TURNS.iter().filter(|bend| tightest < **bend).count();
+            (i..i + long).for_each(|k| kinds[(first + k) % n] = Some(kind));
+            i += long.max(1);
+        }
+        kinds
     }
 
     pub fn straights(&self, longest: f32) -> usize {

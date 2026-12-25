@@ -3,23 +3,25 @@ use crate::assist::Aids;
 use crate::scale::BLURS;
 use crate::championship::{Championship, Terms, LENGTHS, SHARES};
 use crate::cockpit::FIELD;
+use crate::growth::AREAS;
+use crate::guess::{guess, keep, Guess};
 use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{Lesson, ORDER, TRYOUT};
 use crate::quest::Quest;
 use crate::light::hours;
 use crate::rival::{Course as Road, Forecast, HARDEST};
 use crate::race::ranked_laps;
-use crate::setup::{advise, changes, choices, fit, outlook, proven_at, step, Advice, Kit, Setup, Tune, PARTS};
+use crate::setup::{advise, changes, choices, fit, outlook, proven_at, step, Advice, Change, Kit, Setup, Tune, PARTS};
 use crate::testing::{Bench, Day};
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
 use crate::track::Track;
 use crate::tyres::Compound;
-use crate::weather::{Sky, Weather};
+use crate::weather::{chance, Sky, Weather};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, LazyLock, Mutex};
 use winit::keyboard::KeyCode;
 
@@ -34,6 +36,8 @@ const STEP: f32 = 5.0;
 const FIELD_STEP: i32 = 5;
 const FIELDS: (usize, usize) = (FIELD as usize - 10, FIELD as usize + 20);
 const TRIM: f32 = 0.25;
+const RECENT: usize = 6;
+const UNLIKELY: f32 = 0.05;
 const PREPARING: f32 = 55.0;
 const LOUDEST: u32 = 100;
 const OUTLINE_STEP: usize = 5;
@@ -150,6 +154,7 @@ pub struct Settings {
     pub scale: u32,
     pub keys: Keys,
     pub eased: bool,
+    pub driven: BTreeMap<String, Vec<Setup>>,
 }
 
 impl Default for Settings {
@@ -195,6 +200,7 @@ impl Default for Settings {
             scale: 0,
             keys: Keys::default(),
             eased: true,
+            driven: BTreeMap::new(),
         }
     }
 }
@@ -243,7 +249,13 @@ impl Settings {
         &self.kit.setups[self.slot]
     }
 
+    pub fn know(&mut self, circuit: &str, setup: Setup) {
+        keep(self.driven.entry(circuit.into()).or_default(), setup);
+    }
+
     pub fn sane(mut self) -> Settings {
+        self.driven.retain(|id, _| circuits().iter().any(|circuit| circuit.id == *id));
+        self.driven.values_mut().flatten().for_each(|setup| *setup = setup.sane());
         let usual = Settings::default();
         self.level = if self.level.is_finite() { ((self.level / STEP).round() * STEP).clamp(0.0, HARDEST) } else { usual.level };
         self.circuit = self.circuit().id.clone();
@@ -410,7 +422,7 @@ impl Page {
             Page::Keys => &KEY_ROWS,
             Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Auto, Item::Settings, Item::Leave],
             Page::Garage => &[
-                Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Back,
+                Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Trial, Item::Advise, Item::Back,
             ],
             Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
             Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Pillar, Item::Typed, Item::Pits, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
@@ -461,6 +473,7 @@ pub enum Item {
     Wing,
     Ratio,
     Balance,
+    Trial,
     Advise,
     Sound,
     Aids,
@@ -558,6 +571,7 @@ pub enum Act {
     Match,
     Found,
     Develop(usize),
+    Trial,
     Deal(&'static str),
     Buy(&'static str),
     Order(&'static str),
@@ -590,11 +604,28 @@ pub struct Menu {
     stood: Option<(usize, usize)>,
     renewed: bool,
     bench: Option<Arc<Bench>>,
-    wishes: Vec<Setup>,
+    wishes: Vec<(Setup, Day)>,
     heard: usize,
     since: Option<Setup>,
+    trying: bool,
+    growth: [usize; AREAS],
+    tests: Option<u32>,
     studying: bool,
     comparing: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Choice {
+    pub setup: Setup,
+    pub guess: Option<Guess>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sheet {
+    pub own: Option<Forecast>,
+    pub best: Option<Forecast>,
+    pub wet: [Option<f32>; 2],
+    pub odds: f32,
 }
 
 #[derive(Clone)]
@@ -654,7 +685,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, studying: false, comparing: false, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, growth: [0; AREAS], tests: None, studying: false, comparing: false, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -732,7 +763,7 @@ impl Menu {
             _ => self.pages.push((page, 0)),
         }
         if matches!(page, Page::Garage | Page::Prepare) {
-            (self.since, self.outlook) = (None, None);
+            (self.since, self.trying, self.outlook) = (None, false, None);
             self.consult();
         }
     }
@@ -759,7 +790,7 @@ impl Menu {
 
     pub fn reveal(&mut self, circuit: &str, level: f32) {
         let laps = survey(circuit).map_or(self.settings.laps, |road| ranked_laps(&Arc::new(road.ladder(&Tune::default()))));
-        self.matched = Some(Match { circuit: circuit.into(), left: PREPARING, day: Some(Day { level, laps, water: 0.0 }) });
+        self.matched = Some(Match { circuit: circuit.into(), left: PREPARING, day: Some(Day::dry(level, laps)) });
         self.mode = Mode::Ranked;
         self.open(Page::Main);
         self.open(Page::Prepare);
@@ -783,6 +814,8 @@ impl Menu {
         self.season = season.and_then(Championship::next).map(String::from);
         self.seat = season.map(|season| (season.team, season.driver));
         self.terms = season.map(|season| season.terms);
+        self.growth = season.map_or([0; AREAS], |season| season.growth.levels);
+        self.tests = season.map(Championship::tests_left);
         self.ready = season.is_some_and(|season| !season.is_over() && season.growth.is_ready());
     }
 
@@ -815,11 +848,11 @@ impl Menu {
     }
 
     pub fn progress(&self) -> Option<(usize, usize)> {
-        let (bench, circuit, day) = (self.bench.as_ref()?, &self.circuit().id, self.day());
+        let (bench, circuit) = (self.bench.as_ref()?, &self.circuit().id);
         if self.studying {
             return Some((0, 1));
         }
-        let done = self.wishes.iter().filter(|setup| bench.has_tried(circuit, setup, &day)).count();
+        let done = self.wishes.iter().filter(|(setup, day)| bench.has_tried(circuit, setup, day)).count();
         (done < self.wishes.len()).then_some((done, self.wishes.len()))
     }
 
@@ -852,7 +885,83 @@ impl Menu {
         let settings = &self.settings;
         let water = if settings.weather == Sky::Rain && !self.is_in_season() { Weather::sample(Sky::Rain).water(0.0) } else { 0.0 };
         let laps = self.terms.filter(|_| self.is_in_season()).map_or(settings.laps, |terms| terms.laps(self.circuit().laps));
-        Day { level: self.level(), laps, water }
+        let growth = if self.is_in_season() { self.growth } else { [0; AREAS] };
+        Day { level: self.level(), laps, water, growth }
+    }
+
+    pub fn odds(&self) -> f32 {
+        match self.settings.weather {
+            _ if self.ranked().is_some() => 0.0,
+            _ if self.is_in_season() => chance(&self.circuit().id),
+            Sky::Forecast => chance(&self.circuit().id),
+            Sky::Rain => 1.0,
+            Sky::Dry | Sky::Changing => 0.0,
+        }
+    }
+
+    fn wet(&self) -> Option<Day> {
+        (UNLIKELY..1.0).contains(&self.odds()).then(|| Day { water: Weather::sample(Sky::Rain).water(0.0), ..self.day() })
+    }
+
+    pub fn driven(&self) -> &[Setup] {
+        self.settings.driven.get(&self.circuit().id).map_or(&[], |driven| driven)
+    }
+
+    pub fn tests_left(&self) -> Option<u32> {
+        self.tests.filter(|_| self.is_in_season())
+    }
+
+    pub fn is_trying(&self) -> bool {
+        self.trying
+    }
+
+    fn try_out(&mut self) -> Option<Act> {
+        let setup = *self.settings.setup();
+        if self.driven().contains(&setup) {
+            self.tell("이미 시험한 세팅입니다. 부품이나 조정을 바꾸고 다시 달려 보세요.".into());
+            return None;
+        }
+        if self.tests_left() == Some(0) {
+            self.tell("이번 그랑프리의 시험 주행을 모두 썼습니다. 남은 것은 짐작으로 골라야 합니다.".into());
+            return None;
+        }
+        self.since = self.driven().last().copied();
+        let circuit = self.circuit().id.clone();
+        self.settings.know(&circuit, setup);
+        self.trying = true;
+        self.tell("빈 트랙에서 시험 주행하고 있습니다.".into());
+        self.consult();
+        self.tests_left().map(|_| Act::Trial)
+    }
+
+    pub fn sheet(&self) -> Sheet {
+        let (bench, circuit, day) = (self.bench.as_ref(), &self.circuit().id, self.day());
+        let told = |setup: &Setup, day: &Day| bench.and_then(|bench| bench.told(circuit, setup, day));
+        let own = *self.settings.setup();
+        let known = |setup: &Setup| told(setup, &day).or(self.outlook.filter(|_| *setup == own).map(|(own, _)| own));
+        let best = self.recent().filter_map(|setup| Some((setup, known(&setup)?))).min_by(|a, b| a.1.race().total_cmp(&b.1.race()));
+        let wet = |setup: Option<Setup>| self.wet().zip(setup).and_then(|(day, setup)| told(&setup, &day)).map(|told| told.race());
+        let mine = Some(own).filter(|own| self.driven().contains(own));
+        Sheet { own: mine.and_then(|own| known(&own)), best: best.map(|(_, told)| told), wet: [wet(mine), wet(best.map(|(setup, _)| setup))], odds: self.odds() }
+    }
+
+    fn recent(&self) -> impl Iterator<Item = Setup> + '_ {
+        self.driven().iter().rev().take(RECENT).copied()
+    }
+
+    fn choices(&self) -> Option<(usize, [Option<Setup>; 3])> {
+        let own = *self.settings.setup();
+        let item = self.item()?;
+        if let Some(part) = [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy].into_iter().position(|known| known == item) {
+            return Some((own.get(part), std::array::from_fn(|choice| Some(Change::Part(part, choice).on(own)))));
+        }
+        let (value, change): (f32, fn(f32) -> Change) = match item {
+            Item::Wing => (own.wing, Change::Wing),
+            Item::Ratio => (own.ratio, Change::Ratio),
+            Item::Balance => (own.balance, Change::Balance),
+            _ => return None,
+        };
+        Some((1, [-TRIM, 0.0, TRIM].map(|by| Some(value + by).filter(|value| value.abs() <= 1.0).map(|value| change(value).on(own)))))
     }
 
     pub fn advance(&mut self, dt: f32) -> Option<Act> {
@@ -883,15 +992,13 @@ impl Menu {
         self.outlook
     }
 
-    pub fn options(&self) -> Option<(usize, [Option<Forecast>; 3])> {
-        let part = [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy].into_iter().position(|item| self.item() == Some(item))?;
+    pub fn options(&self) -> Option<(usize, [Option<Choice>; 3])> {
         let bench = self.bench.as_ref().filter(|_| self.page() == Some(Page::Garage))?;
-        let (own, circuit, day) = (*self.settings.setup(), &self.circuit().id, self.day());
-        Some((part, std::array::from_fn(|choice| {
-            let mut setup = own;
-            setup.set(part, choice);
-            bench.told(circuit, &setup, &day)
-        })))
+        let (own, choices) = self.choices()?;
+        let (circuit, day) = (&self.circuit().id, self.day());
+        let now = bench.told(circuit, self.settings.setup(), &day);
+        let guessed = |setup: Setup| Some(guess(circuit, &setup, self.driven(), bench.told(circuit, &setup, &day)?, now?));
+        Some((own, choices.map(|setup| setup.map(|setup| Choice { setup, guess: guessed(setup) }))))
     }
 
     fn consult(&mut self) {
@@ -920,11 +1027,14 @@ impl Menu {
         let (level, day) = (self.level(), self.day());
         let fitted = self.page() == Some(Page::Prepare);
         let own = *self.settings.setup();
+        let recent: Vec<Setup> = if fitted { Vec::new() } else { self.recent().collect() };
+        let nudged: Vec<Setup> = if fitted { Vec::new() } else { [-TRIM, TRIM].into_iter().flat_map(|by| [Change::Wing(own.wing + by), Change::Ratio(own.ratio + by), Change::Balance(own.balance + by)]).map(|change| change.on(own)).filter(|setup| setup.sane() == *setup).collect() };
+        let rainy: Vec<(Setup, Day)> = self.wet().filter(|_| !fitted).map_or(Vec::new(), |day| recent.iter().filter(|setup| **setup == own).chain(&recent).map(|setup| (*setup, day)).collect());
         if let (Some(bench), Some(course), Some(advice)) = (self.bench.clone(), &course, &mut self.advice) {
             let circuit = &self.matched.as_ref().map_or(&self.settings.circuit, |found| &found.circuit).clone();
             let others: Vec<(usize, Setup)> = if fitted { choices(course, &self.settings.kit, proven_at(circuit, level).as_ref()) } else { changes(&own).into_iter().map(|change| (advice.pick, change.on(own))).collect() };
-            self.wishes = [own, advice.setup].into_iter().chain(self.since).chain(others.iter().map(|other| other.1)).collect();
-            bench.want(circuit, &self.wishes, &day);
+            self.wishes = [own, advice.setup].into_iter().chain(self.since).chain(others.iter().map(|other| other.1)).chain(recent).chain(nudged).map(|setup| (setup, day)).chain(rainy).collect();
+            bench.want_each(circuit, self.wishes.iter().copied());
             let lap = |setup: &Setup| bench.told(circuit, setup, &day).map(|told| told.race());
             let best = [advice.setup, own].into_iter().chain(others.iter().map(|other| other.1)).filter_map(|setup| Some((setup, lap(&setup)?))).min_by(|a, b| a.1.total_cmp(&b.1));
             let done = others.iter().all(|(_, setup)| bench.has_tried(circuit, setup, &day));
@@ -935,9 +1045,10 @@ impl Menu {
             if let (Some(mine), Some(right)) = (bench.told(circuit, &own, &day), bench.told(circuit, &advice.setup, &day)) {
                 advice.step = if fitted || !done { None } else { bench.step(circuit, &own, &day) };
                 self.outlook = Some((mine, right));
-                if let Some(before) = self.since.and_then(|since| bench.told(circuit, &since, &day)) {
-                    self.since = None;
-                    self.compare(Some(before));
+                let since = self.since.filter(|since| bench.told(circuit, since, &day).is_some() || !bench.has_tried(circuit, since, &day));
+                let before = since.and_then(|since| bench.told(circuit, &since, &day));
+                if since.is_none() || before.is_some() {
+                    self.report(before);
                 }
                 return;
             }
@@ -950,29 +1061,54 @@ impl Menu {
             advice.step = step(&course, &own, level).filter(|_| !fitted && advice.setup != own);
             outlook(&course, &own, &advice.setup, level)
         });
+        let before = self.since.zip(survey(&self.circuit().id)).map(|(since, course)| course.forecast(&since.tune(), level));
+        self.report(before);
     }
 
-    fn weigh_against(&mut self, was: Setup, before: Option<Forecast>) {
-        if self.bench.is_none() {
-            self.consult();
-            return self.compare(before);
+    fn report(&mut self, before: Option<Forecast>) {
+        if std::mem::take(&mut self.trying) {
+            match before {
+                Some(_) => self.compare(before),
+                None => self.tell("첫 시험 주행 기록이 나왔습니다. 하나씩 바꿔 달리며 견주어 보세요.".into()),
+            }
+        } else if self.since.is_some() {
+            self.compare(before);
+        }
+        self.since = None;
+    }
+
+    fn weigh_against(&mut self, was: Setup) {
+        if self.page() == Some(Page::Garage) {
+            (self.since, self.trying) = (None, false);
+            if self.is_midrace() {
+                self.tell("다음 레이스부터 적용됩니다.".into());
+            }
+            return self.consult();
         }
         self.since = Some(self.since.unwrap_or(was));
-        self.tell("빈 트랙에서 시험 주행하고 있습니다.".into());
+        if self.bench.is_some() {
+            self.tell("빈 트랙에서 시험 주행하고 있습니다.".into());
+        }
         self.consult();
     }
 
     fn compare(&mut self, before: Option<Forecast>) {
         let Some((before, (after, _))) = before.zip(self.outlook) else { return };
+        let driven = self.page() == Some(Page::Garage);
         let (lap, top) = (((after.lap - before.lap) * 100.0).round() / 100.0, ((after.top - before.top) * 3.6).round());
-        let words = |value: f32| if value > 0.0 { "느려집니다" } else { "빨라집니다" };
+        let words = |value: f32| match (value > 0.0, driven) {
+            (true, true) => "느려졌습니다",
+            (false, true) => "빨라졌습니다",
+            (true, false) => "느려집니다",
+            (false, false) => "빨라집니다",
+        };
         let faster = match top {
             0.0 => String::new(),
             top => format!(" 최고 속도는 {:.0}km/h {}.", top.abs(), words(-top)),
         };
         let race = ((after.race() - before.race()) * 100.0).round() / 100.0;
         let faster = if (race - lap).abs() < 0.015 { faster } else { format!("{faster} 타이어까지 보면 레이스 평균은 {}", if race == 0.0 { "그대로입니다.".into() } else { format!("{:.2}초 {}.", race.abs(), words(race)) }) };
-        let from = if self.is_midrace() { "다음 레이스부터 " } else { "" };
+        let from = if driven { "지난 시험보다 " } else { "" };
         self.tell(match lap {
             0.0 => format!("{from}한 바퀴 기록은 그대로입니다.{faster}"),
             lap => format!("{from}한 바퀴가 {:.2}초 {}.{faster}", lap.abs(), words(lap)),
@@ -1114,13 +1250,16 @@ impl Menu {
             Item::Sound => self.open(Page::Sound),
             Item::Aids => self.open(Page::Aids),
             Item::Records => self.open(Page::Records),
+            Item::Trial => return self.try_out(),
             Item::Advise => {
                 if let Some(advice) = &self.advice {
                     let was = *self.settings.setup();
                     self.settings.slot = advice.pick;
                     self.settings.kit.setups[advice.pick] = advice.setup;
-                    let before = self.outlook.map(|(own, _)| own);
-                    self.weigh_against(was, before);
+                    self.weigh_against(was);
+                    if self.page() == Some(Page::Garage) && !self.is_midrace() {
+                        self.tell("엔지니어 추천으로 바꿨습니다. 시험 주행으로 확인해 보세요.".into());
+                    }
                 }
             }
             Item::Ranked => return Some(Act::Match),
@@ -1257,9 +1396,8 @@ impl Menu {
             Item::Scale => chosen.scale = SCALES[turned(SCALES.iter().position(|known| *known == chosen.scale).unwrap_or(0), SCALES.len(), by)],
             _ => {}
         }
-        let before = self.outlook.map(|(own, _)| own);
         match item {
-            Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy | Item::Balance | Item::Slot | Item::Wing | Item::Ratio => self.weigh_against(was, before),
+            Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy | Item::Balance | Item::Slot | Item::Wing | Item::Ratio => self.weigh_against(was),
             _ => {}
         }
     }
