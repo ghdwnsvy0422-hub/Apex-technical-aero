@@ -22,8 +22,8 @@ SKIPPED = ("grandstand", "stadium", "roof", "construction", "ruins", "tent", "bl
 HOMES = ("house", "residential", "detached", "terrace", "semidetached_house", "farm", "bungalow", "apartments", "hut", "cabin")
 WOODS = ("wood", "forest")
 COASTS = {"yas_marina": (54.595, 24.46, 54.615, 24.485), "zandvoort": None}
-CENTRES = {"montreal": (-73.580, 45.493, -73.550, 45.508), "melbourne": (144.950, -37.830, 144.975, -37.805)}
-TOWER = 55.0
+CENTRES = {"montreal": {"centre": (-73.580, 45.493, -73.550, 45.508)}, "melbourne": {"centre": (144.950, -37.830, 144.975, -37.805)}, "interlagos": {"a": (-46.715, -23.690, -46.690, -23.675), "b": (-46.710, -23.655, -46.685, -23.640)}}
+TOWER = {"interlagos": 28.0}
 HEIGHTS = {"montreal": {"Biosphère": 62}}
 
 
@@ -81,11 +81,14 @@ def style(tags, tall, area, spot):
 def skyline(name, plane, frame):
     if name not in CENTRES:
         return []
-    nodes, ways, relations = survey.read_map(f"{name}_centre", CENTRES[name])
+    nodes, ways, relations = {}, {}, {}
+    for part, box in CENTRES[name].items():
+        for known, found in zip((nodes, ways, relations), survey.read_map(f"{name}_{part}", box)):
+            known.update(found)
     place = {key: tuple(plane.put(*node[:2])) for key, node in nodes.items()}
     towers, seen = [], []
     known = lambda tags: number(tags.get("height")) or (number(tags.get("building:levels")) or 0) * STOREY
-    shapes = shapes_of(ways, relations, place, lambda tags: ("building" in tags or "building:part" in tags) and known(tags) > TOWER)
+    shapes = shapes_of(ways, relations, place, lambda tags: ("building" in tags or "building:part" in tags) and known(tags) > TOWER.get(name, 55.0))
     for shape, tags in sorted(shapes, key=lambda item: -known(item[1])):
         for part in polygons(shape):
             part = shapely.Polygon(part.exterior).simplify(2.0)

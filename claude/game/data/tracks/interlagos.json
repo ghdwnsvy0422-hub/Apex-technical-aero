@@ -156,7 +156,7 @@
   "surroundings": {
     "kind": "countryside", "urban": true,
     "runoff": {"paved": true},
-    "dry": -0.1, "forest": 0.2, "firs": 0.1,
+    "dry": -0.1, "forest": -0.55, "firs": 0.1,
     "stands": [
       {"at_m": 3391, "length_m": 372, "gap_m": 6.0, "rows": 16, "side": "right"},
       {"at_m": 3778, "length_m": 138, "gap_m": 6.0, "rows": 26, "side": "right"},

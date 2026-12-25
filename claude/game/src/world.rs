@@ -451,6 +451,7 @@ pub(crate) fn open_ground(track: &Track, x: f32, z: f32, room: f32) -> Option<(f
     (distance >= clear && !track.roads_block(x, z, room) && free()).then_some((height, distance - clear))
 }
 
+const DUNES: f32 = 0.6;
 const FRINGE: f32 = 110.0;
 const HILLSIDE: f32 = 430.0;
 const ROOM: f32 = 110.0;
@@ -465,7 +466,7 @@ fn woodland(track: &Track, x: f32, z: f32) -> f32 {
 }
 
 fn canopy(track: &Track, x: f32, z: f32) -> f32 {
-    woodland(track, x, z) + track.surroundings.forest.max(0.0) * 0.34
+    woodland(track, x, z) + track.surroundings.forest * 0.34
 }
 
 const DESERT_TREE: f32 = 5.0;
@@ -593,7 +594,7 @@ fn trees(track: &Track, relief: &Relief) -> Vec<PlantPatch> {
     }
     let mut attempts = 0;
     let mut bushes = 0;
-    let dunes = (-track.surroundings.forest).max(0.0);
+    let dunes = Some(-track.surroundings.forest).filter(|bare| *bare > DUNES).unwrap_or(0.0);
     while bushes < 5_000 + (5_000.0 * dunes) as usize && attempts < 60_000 + (90_000.0 * dunes) as usize {
         attempts += 1;
         let s = random.next() * track.length;
