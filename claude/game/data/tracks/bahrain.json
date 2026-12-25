@@ -213,6 +213,6 @@
     "building_at_m": -237,
     "garages": 44,
     "lane_speed_kph": 80,
-    "house": {"floors": 2, "roof": "sail", "trim": "sand", "gate": "truss"}
+    "house": {"floors": 2, "roof": "sail", "trim": "sand", "gate": "truss", "face": "bands"}
   }
 }

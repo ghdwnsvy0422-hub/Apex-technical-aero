@@ -1,4 +1,4 @@
-use crate::course::{Gate, House, Roof, Trim};
+use crate::course::{Face, Gate, House, Roof, Trim};
 use crate::light::Lamp;
 use crate::gear::Kit;
 use crate::people::{fan, figure, Person, Pose, Who};
@@ -402,6 +402,7 @@ impl Props<'_> {
                 fan(mesh, frame, &Who::public(colour, tone), pose);
             }
             slab(mesh, [back, back + 0.2], [-0.5, top + 1.6], [s, e], m::CLADDING);
+            stand_rear(mesh, |z, x, y| place(s, back + 0.2 + x, y).lerp(place(e, back + 0.2 + x, y), z), i, top, tone(trim), side == 1);
             for x in [depth * 0.35, depth * 0.75] {
                 mesh.rod(place(s, x, -0.5), place(s, x, front + x / 0.82 * rise - 0.5), 0.14, 8, m::CONCRETE);
             }
@@ -605,7 +606,10 @@ impl Props<'_> {
                     let z = -half + k as f32 * bay / 3.0;
                     mesh.block(frame, b(0.30, y, z - 0.04), b(0.44, y + 3.45, z + 0.04), m::DARK);
                 }
-                mesh.panel([b(-2.35, y + 0.1, half), b(-2.35, y + 0.1, -half), b(-2.35, y + 1.0, -half), b(-2.35, y + 1.0, half)].map(|c| frame.at(c)), m::GLASS);
+                if house.face != Face::Bands {
+                    mesh.panel([b(-2.35, y + 0.1, half), b(-2.35, y + 0.1, -half), b(-2.35, y + 1.0, -half), b(-2.35, y + 1.0, half)].map(|c| frame.at(c)), m::GLASS);
+                }
+                pit_face(mesh, frame, house, y, half);
                 mesh.rod(frame.at(b(-2.35, y + 1.05, half)), frame.at(b(-2.35, y + 1.05, -half)), 0.03, 6, m::STEEL);
                 mesh.rod(frame.at(b(-2.35, y, -half)), frame.at(b(-2.35, y + 1.05, -half)), 0.025, 6, m::STEEL);
             }
@@ -627,6 +631,7 @@ impl Props<'_> {
                 mesh.quad(rear, [Vec2::new(u + 2.0, level(-0.5)), Vec2::new(u, level(-0.5)), Vec2::new(u, level(top)), Vec2::new(u + 2.0, level(top))], m::FACADE);
             } else {
                 mesh.panel(rear, m::CLADDING);
+                pit_rear(mesh, frame, house, half, i);
             }
             if i == 0 || i + 1 == bays {
                 let (z0, z1) = if i == 0 { (half, half + 0.1) } else { (-half - 0.1, -half) };
@@ -1185,6 +1190,108 @@ fn roof_height(roof: Roof, x: f32, z: f32, t: f32) -> f32 {
         Roof::Sail => 0.5 + 6.2 * (-Vec2::new((x - 5.0) * 0.62, z).length() * 0.42).exp(),
         Roof::Pitched => 0.5 + 3.4 * (1.0 - (x - 5.0).abs() / 11.0),
         Roof::Blade => 0.6 + ((9.0 - x) / 14.5).max(0.0).powi(2) * 3.6,
+    }
+}
+
+fn stand_rear(mesh: &mut Mesh, at: impl Fn(f32, f32, f32) -> Vec3, i: usize, top: f32, colour: [f32; 2], flipped: bool) {
+    let wall = |mesh: &mut Mesh, x: f32, z: [f32; 2], y: [f32; 2], material: u32| {
+        let corners = [at(z[1], x, y[0]), at(z[0], x, y[0]), at(z[0], x, y[1]), at(z[1], x, y[1])];
+        mesh.panel(if flipped { [corners[1], corners[0], corners[3], corners[2]] } else { corners }, material);
+    };
+    let slab = |mesh: &mut Mesh, x: [f32; 2], z: [f32; 2], y: [f32; 2], material: u32| {
+        mesh.solid([
+            at(z[1], x[0], y[0]), at(z[1], x[1], y[0]), at(z[1], x[1], y[1]), at(z[1], x[0], y[1]),
+            at(z[0], x[0], y[0]), at(z[0], x[1], y[0]), at(z[0], x[1], y[1]), at(z[0], x[0], y[1]),
+        ], material);
+    };
+    let first = mesh.vertices.len();
+    slab(mesh, [0.0, 0.10], [0.05, 1.0], [top + 1.1, top + 1.6], m::STUCCO);
+    toned(mesh, first, colour);
+    slab(mesh, [0.0, 0.22], [0.0, 0.05], [-0.5, top + 1.63], m::STEEL);
+    if i % 4 == 1 {
+        wall(mesh, 0.02, [0.12, 0.92], [0.0, 2.5], m::DARK);
+        slab(mesh, [0.0, 1.5], [0.06, 0.98], [2.62, 2.74], m::WHITE);
+    } else if i % 4 == 3 {
+        wall(mesh, 0.02, [0.12, 0.92], [1.0, 2.4], m::GLASS);
+        slab(mesh, [0.0, 0.35], [0.10, 0.94], [0.90, 1.0], m::STEEL);
+        let awning = mesh.vertices.len();
+        slab(mesh, [0.0, 1.3], [0.08, 0.96], [2.52, 2.60], m::STUCCO);
+        toned(mesh, awning, colour);
+    }
+    if top > 5.4 {
+        wall(mesh, 0.02, [0.08, 0.97], [3.5, (top - 0.2).min(5.0)], m::GLASS);
+        slab(mesh, [0.0, 0.10], [0.05, 1.0], [3.36, 3.46], m::STEEL);
+    }
+}
+
+fn pit_face(mesh: &mut Mesh, frame: Frame, house: House, y: f32, half: f32) {
+    let b = Vec3::new;
+    let first = mesh.vertices.len();
+    match house.face {
+        Face::Glass => {}
+        Face::Fins => {
+            const FINS: usize = 7;
+            for k in 0..FINS {
+                let z = mix(-half, half, (k as f32 + 0.5) / FINS as f32);
+                mesh.block(frame, b(-2.86, y + 0.06, z - 0.045), b(-2.48, y + STOREY - 0.30, z + 0.045), m::STUCCO);
+            }
+            toned(mesh, first, tone(house.trim));
+        }
+        Face::Bands => {
+            mesh.block(frame, b(-2.46, y + 0.06, -half), b(-2.30, y + 1.0, half), m::STUCCO);
+            mesh.block(frame, b(-2.62, y + STOREY - 0.72, -half), b(-2.20, y + STOREY - 0.30, half), m::STUCCO);
+            toned(mesh, first, tone(Trim::White));
+            let line = mesh.vertices.len();
+            mesh.block(frame, b(-2.49, y + 0.42, -half), b(-2.46, y + 0.60, half), m::STUCCO);
+            toned(mesh, line, tone(house.trim));
+        }
+        Face::Frames => {
+            for z in [-half, half - 0.24] {
+                mesh.block(frame, b(-3.05, y - 0.30, z), b(-2.40, y + STOREY - 0.30, z + 0.24), m::STUCCO);
+            }
+            mesh.block(frame, b(-3.05, y + STOREY - 0.62, 0.24 - half), b(-2.40, y + STOREY - 0.30, half - 0.24), m::STUCCO);
+            toned(mesh, first, tone(Trim::White));
+            let line = mesh.vertices.len();
+            mesh.block(frame, b(-3.07, y - 0.30, -0.07 - half), b(-3.05, y + STOREY - 0.30, 0.31 - half), m::STUCCO);
+            toned(mesh, line, tone(house.trim));
+        }
+    }
+}
+
+fn pit_rear(mesh: &mut Mesh, frame: Frame, house: House, half: f32, i: usize) {
+    let b = Vec3::new;
+    let wall = |mesh: &mut Mesh, x: f32, y: [f32; 2], z: [f32; 2], material: u32| mesh.panel([b(x, y[0], z[0]), b(x, y[0], z[1]), b(x, y[1], z[1]), b(x, y[1], z[0])].map(|c| frame.at(c)), material);
+    let plinth = mesh.vertices.len();
+    mesh.block(frame, b(13.98, -0.5, -half), b(14.08, 0.45, half), m::STUCCO);
+    toned(mesh, plinth, tone(Trim::Black));
+    if i % 4 == 3 {
+        wall(mesh, 14.03, [0.10, 2.25], [-1.6, -0.6], m::DARK);
+        mesh.block(frame, b(13.98, 2.45, -1.9), b(15.1, 2.55, 0.2), m::DARK);
+        wall(mesh, 14.03, [1.2, 2.25], [0.4, half - 0.5], m::GLASS);
+    } else {
+        wall(mesh, 14.03, [0.10, 3.05], [-1.75, 1.75], m::ROOF);
+        mesh.block(frame, b(13.98, 3.05, -1.85), b(14.22, 3.35, 1.85), m::WHITE);
+        for z in [-1.85, 1.75] {
+            mesh.block(frame, b(13.98, 0.0, z), b(14.12, 3.05, z + 0.10), m::WHITE);
+        }
+    }
+    mesh.block(frame, b(13.98, 3.72, -0.16), b(14.26, 3.84, 0.16), m::LAMP);
+    for level in 0..house.floors {
+        let y = GROUND_FLOOR + level as f32 * STOREY;
+        let line = mesh.vertices.len();
+        mesh.block(frame, b(13.98, y - 0.25, -half), b(14.14, y + 0.02, half), m::STUCCO);
+        toned(mesh, line, tone(house.trim));
+        let first = mesh.vertices.len();
+        wall(mesh, 14.03, [y + 0.95, y + 2.65], [-half + 0.35, half - 0.35], m::GLASS);
+        let look = 100.0 + ((i / 2 * 5 + level as usize * 3 + 1) % 16) as f32 * 16.0;
+        mesh.vertices[first..].iter_mut().for_each(|vertex| vertex.uv[0] += look);
+        mesh.block(frame, b(13.98, y + 0.85, -half + 0.28), b(14.16, y + 0.95, half - 0.28), m::WHITE);
+        for z in [-half + 0.28, -0.04, half - 0.36] {
+            mesh.block(frame, b(13.98, y + 0.95, z), b(14.10, y + 2.65, z + 0.08), m::WHITE);
+        }
+    }
+    if i % 6 == 2 {
+        mesh.rod(frame.at(b(14.12, 0.0, half - 0.12)), frame.at(b(14.12, GROUND_FLOOR + house.floors as f32 * STOREY, half - 0.12)), 0.07, 8, m::STEEL);
     }
 }
 

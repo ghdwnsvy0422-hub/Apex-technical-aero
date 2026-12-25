@@ -324,3 +324,26 @@ fn no_branch_hangs_in_the_air() {
         assert!(!held.is_empty() && rest.is_empty(), "tree {k}: {} loose", rest.len());
     }
 }
+
+#[test]
+fn zandvoort_lies_between_dunes_that_no_wall_of_sand_cuts_off() {
+    let track = Track::named("zandvoort").unwrap();
+    let mut flat = Track::named("zandvoort").unwrap();
+    flat.surroundings.dunes = 0.0;
+    let mut highest = 0.0f32;
+    for k in 0..400 {
+        let sample = track.at(track.length * k as f32 / 400.0);
+        for step in -16i32..=16 {
+            let p = sample.pos + sample.right * step as f32 * 6.0;
+            let extra = |x: f32, z: f32| track.terrain_height(x, z).0 - flat.terrain_height(x, z).0;
+            let here = extra(p.x, p.z);
+            highest = highest.max(here);
+            if step.abs() <= 1 {
+                assert!(here < 0.3, "sand on the road at {k}: {here}");
+            }
+            let steep = (extra(p.x + 1.0, p.z) - here).abs().max((extra(p.x, p.z + 1.0) - here).abs());
+            assert!(steep < 2.2, "{k}, {} m aside: {steep}", step * 6);
+        }
+    }
+    assert!(highest > 7.0, "{highest}");
+}

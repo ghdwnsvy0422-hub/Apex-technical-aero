@@ -86,12 +86,15 @@ fn the_energy_part_has_a_different_answer_on_different_circuits() {
 
 #[test]
 fn rain_makes_the_lap_slower_and_grip_worth_more() {
-    let ground = Ground::new(Track::named("silverstone").unwrap());
-    let lap = |aero: usize, water: f32| ground.test(&Setup { aero, ..Setup::default() }, &Day { water, ..Day::dry(60.0, 5) }).unwrap().race();
-    let (dry, wet) = ([lap(0, 0.0), lap(2, 0.0)], [lap(0, 0.6), lap(2, 0.6)]);
-    println!("{dry:?} {wet:?}");
-    assert!(wet[0] > dry[0] + 5.0);
-    assert!(wet[0] - wet[1] > dry[0] - dry[1] + 0.1, "{dry:?} {wet:?}");
+    let more: Vec<f32> = ["silverstone", "suzuka", "spa"].iter().map(|name| {
+        let ground = Ground::new(Track::named(name).unwrap());
+        let lap = |aero: usize, water: f32| ground.test(&Setup { aero, ..Setup::default() }, &Day { water, ..Day::dry(60.0, 5) }).unwrap().race();
+        let (dry, wet) = ([lap(0, 0.0), lap(2, 0.0)], [lap(0, 0.6), lap(2, 0.6)]);
+        println!("{name} {dry:?} {wet:?}");
+        assert!(wet[0] > dry[0] + 5.0);
+        (wet[0] - wet[1]) - (dry[0] - dry[1])
+    }).collect();
+    assert!(more.iter().all(|more| *more > 0.0) && more.iter().sum::<f32>() / 3.0 > 0.5, "{more:?}");
 }
 
 #[test]
@@ -113,14 +116,14 @@ fn the_grid_is_set_by_the_same_test_drive_the_engineer_tells_of() {
     std::thread::scope(|scope| {
         for (id, level) in [("monza", 20.0), ("monza", 95.0), ("monaco", 20.0), ("monaco", 95.0)] {
             scope.spawn(move || {
-                let setup = Setup { aero: if id == "monza" { 2 } else { 0 }, wing: if id == "monza" { 1.0 } else { -1.0 }, ..proven(id).unwrap() };
+                let setup = Setup { aero: if id == "monza" { 2 } else { 0 }, wing: if id == "monza" { 1.0 } else { -1.0 }, ..proven_at(id, level).unwrap() };
                 let bench = Bench::default();
                 let day = Day::dry(level, 5);
-                bench.want(id, &[setup, proven(id).unwrap()], &day);
+                bench.want(id, &[setup, proven_at(id, level).unwrap()], &day);
                 while !bench.is_idle() {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                 }
-                let told = bench.told(id, &setup, &day).unwrap().lap - bench.told(id, &proven(id).unwrap(), &day).unwrap().lap;
+                let told = bench.told(id, &setup, &day).unwrap().lap - bench.told(id, &proven_at(id, level).unwrap(), &day).unwrap().lap;
                 let mut game = Game::on(Track::named(id).unwrap(), None);
                 game.set_setup(setup);
                 let since = std::time::Instant::now();

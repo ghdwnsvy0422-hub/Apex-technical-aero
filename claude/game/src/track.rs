@@ -9,6 +9,7 @@ use std::f32::consts::PI;
 use std::sync::{Arc, OnceLock};
 pub use crate::course::KERB_WIDTH;
 
+const DUNE_FOOT: (f32, f32) = (-1.0, 30.0);
 const OVER: f32 = 1.35;
 const LEAVING: f32 = 20.0;
 const LANE_ROOM: f32 = 5.0;
@@ -963,6 +964,22 @@ impl Track {
         }
     }
 
+    fn dune(&self, p: Vec2, away: f32) -> f32 {
+        if self.surroundings.dunes <= 0.0 {
+            return 0.0;
+        }
+        let behind = |sample: &Sample| {
+            let off = p - Vec2::new(sample.pos.x, sample.pos.z);
+            off.length() - sample.barrier[(off.dot(Vec2::new(sample.right.x, sample.right.z)) > 0.0) as usize]
+        };
+        let widest = 60.0;
+        let room = if away > widest + DUNE_FOOT.1 { f32::MAX } else { self.samples.iter().step_by((8.0 / self.step).max(1.0) as usize).map(behind).fold(f32::MAX, f32::min) };
+        let bent = p + Vec2::new(value_noise(p.x * 0.017 + 5.0, p.y * 0.017), value_noise(p.x * 0.017, p.y * 0.017 + 11.0)) * 46.0;
+        let crest = |scale: f32, shift: f32| 1.0 - (2.0 * value_noise(bent.x * scale + shift, bent.y * scale * 0.7 + shift) - 1.0).abs();
+        let ridge = crest(0.0125, 3.0).powi(2) * 0.72 + crest(0.031, 19.0).powi(2) * 0.28;
+        self.surroundings.dunes * ridge * smoothstep(DUNE_FOOT.0, DUNE_FOOT.1, room.min(away - STRIP))
+    }
+
     pub fn terrain_height(&self, x: f32, z: f32) -> (f32, f32) {
         let located = self.locate(x, z, None);
         let sample = self.interpolated(located.index, located.blend);
@@ -974,7 +991,7 @@ impl Track {
         let base = self.between(x, z, &sample, signed);
         if let Some(scene) = &self.scene {
             let p = Vec2::new(x, z);
-            let uneven = (value_noise(x * 0.021, z * 0.021) - 0.5) * 1.6 * smoothstep(60.0, 160.0, nearest);
+            let uneven = (value_noise(x * 0.021, z * 0.021) - 0.5) * 1.6 * smoothstep(60.0, 160.0, nearest) + self.dune(p, nearest);
             let land = self.shaped_ground(x, z, scene.land(p, base, nearest) + uneven);
             return (scene.shaped(p, land, nearest), nearest);
         }

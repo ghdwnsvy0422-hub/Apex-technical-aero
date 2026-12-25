@@ -53,5 +53,5 @@ fn loading_never_needs_much_more_than_what_stays() {
 #[test]
 fn the_light_picture_fits_a_laptop() {
     let found = used("low");
-    assert!(found.kept < 1100 && found.most < 1400, "{} MB at most, {} MB kept", found.most, found.kept);
+    assert!(found.kept < 1000 && found.most < 1300, "{} MB at most, {} MB kept", found.most, found.kept);
 }

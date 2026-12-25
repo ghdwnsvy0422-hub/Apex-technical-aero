@@ -197,6 +197,6 @@
     "building_at_m": -176,
     "garages": 44,
     "lane_speed_kph": 80,
-    "house": {"floors": 3, "roof": "wave", "trim": "white", "gate": "arch"}
+    "house": {"floors": 3, "roof": "wave", "trim": "white", "gate": "arch", "face": "glass"}
   }
 }

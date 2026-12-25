@@ -119,24 +119,27 @@ fn interleaved(p: vec2f) -> f32 {
   return vec4f(gathered, ao);
 }
 
+const ASIDE = vec4f(0.0, 0.0, 0.0, -1.0);
+
 @fragment fn puddle_fragment(in: Screen) -> @location(0) vec4f {
   let size = vec2i(textureDimensions(scene_depth));
   let pixel = vec2i(in.uv * vec2f(size));
   let depth = textureLoad(scene_depth, pixel, 0);
-  if (depth <= 0.00002) { discard; }
+  if (depth <= 0.00002) { return ASIDE; }
   let n = decode_normal(textureLoad(first, pixel, 0).zw);
-  if (n.y < 0.90) { discard; }
+  if (n.y < 0.90) { return ASIDE; }
   let p = world_at(in.uv, depth);
   let eye = world_at(in.uv, 1.0);
   let v = normalize(p - eye);
   let phase = interleaved(in.clip.xy + post.extra.w * 5.588238);
   let sway = (fract(phase * vec2f(7.13, 13.7)) - 0.5) * 0.045;
   let r = normalize(reflect(v, normalize(n + vec3f(sway.x, 0.0, sway.y))));
-  if (r.y <= 0.0) { discard; }
+  if (r.y <= 0.0) { return vec4f(0.0); }
   var before = 0.0;
   var reach = 0.10;
   var found = -1.0;
-  let count = 18;
+  var passed = vec2f(-1.0);
+  let count = 22;
   for (var i = 0; i < count; i++) {
     let along = (reach + phase * 0.35 * reach) * (1.0 + 0.004 * distance(p, eye));
     let at = post.view_proj * vec4f(p + r * along, 1.0);
@@ -149,10 +152,15 @@ fn interleaved(p: vec2f) -> f32 {
       found = along;
       break;
     }
+    if (behind > 0.02 && passed.y < 0.0) { passed = vec2f(before, along); }
     before = along;
-    reach *= 1.42;
+    reach *= 1.32;
   }
-  if (found < 0.0) { discard; }
+  if (found < 0.0 && passed.y > 0.0) {
+    before = passed.x;
+    found = passed.y;
+  }
+  if (found < 0.0) { return vec4f(0.0); }
   var low = before;
   var high = found;
   for (var i = 0; i < 4; i++) {
@@ -164,10 +172,36 @@ fn interleaved(p: vec2f) -> f32 {
   let at = post.view_proj * vec4f(p + r * high, 1.0);
   let uv = at.xy / at.w * vec2f(0.5, -0.5) + 0.5;
   let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-  if (edge < 0.06 * phase) { discard; }
+  if (edge < 0.06 * phase) { return vec4f(0.0); }
   let moved = textureLoad(first, vec2i(uv * vec2f(size)), 0).xy;
   let seen = textureSampleLevel(earlier, smooth_sampler, uv - moved, 0.0).rgb;
   return vec4f(min(seen, vec3f(BRIGHTEST)), 1.0);
+}
+
+@fragment fn pour_fragment(in: Screen) -> @location(0) vec4f {
+  let size = vec2i(textureDimensions(first));
+  let place = in.clip.xy * 0.5 - 0.5;
+  let base = vec2i(floor(place));
+  let part = place - floor(place);
+  var colour = vec3f(0.0);
+  var bright = 0.0;
+  var cover = 0.0;
+  var weight = 0.0;
+  for (var y = -1; y <= 2; y++) {
+    for (var x = -1; x <= 2; x++) {
+      let seen = textureLoad(first, clamp(base + vec2i(x, y), vec2i(0), size - 1), 0);
+      if (seen.a < 0.0) { continue; }
+      let away = abs(vec2f(f32(x), f32(y)) - part);
+      let w = max(2.2 - away.x, 0.0) * max(2.2 - away.y, 0.0);
+      let calm = w / (1.0 + luminance(seen.rgb) * post.look.y * 4.0);
+      colour += seen.rgb * calm;
+      bright += seen.a * calm;
+      cover += seen.a * w;
+      weight += w;
+    }
+  }
+  if (weight <= 0.0 || cover <= 0.0) { discard; }
+  return vec4f(colour / bright, 1.0 - cover / weight);
 }
 
 @fragment fn occlusion_blur_fragment(in: Screen) -> @location(0) vec4f {

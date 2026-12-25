@@ -227,6 +227,7 @@ struct Draw {
 struct Span {
     vertices: Buffer,
     indices: Buffer,
+    format: IndexFormat,
     solid: u32,
     count: u32,
     bounds: Bounds,
@@ -274,6 +275,8 @@ struct Targets {
     main_group: BindGroup,
     ao_group: [BindGroup; 2],
     puddle_group: [BindGroup; 2],
+    puddle: TextureView,
+    pour_groups: [BindGroup; 2],
     steady_group: [BindGroup; 2],
     focus_group: [BindGroup; 2],
     adapt_group: [BindGroup; 2],
@@ -362,6 +365,7 @@ pub struct Renderer {
     probe: Option<Probe>,
     ao_pipeline: RenderPipeline,
     puddle_pipeline: RenderPipeline,
+    pour_pipelines: [RenderPipeline; 2],
     ao_blur_pipeline: RenderPipeline,
     motion_pipeline: RenderPipeline,
     steady_pipeline: RenderPipeline,
@@ -574,14 +578,13 @@ fn face_matrix(face: usize, eye: Vec3) -> Mat4 {
     Mat4::from_cols(row(right), row(-down), Vec4::new(0.0, 0.0, 0.0, NEAR), row(forward)).transpose()
 }
 
-fn span(device: &Device, vertices: &[u8], indices: &[u32], solid: u32, bounds: Bounds) -> Span {
+fn span<T: Pod>(device: &Device, vertices: &[T], indices: &[u32], solid: u32, bounds: Bounds) -> Span {
+    let brief: Option<Vec<u16>> = (vertices.len() <= 1 << 16).then(|| indices.iter().map(|i| *i as u16).collect());
+    let contents = brief.as_ref().map_or(bytemuck::cast_slice(indices), |brief| bytemuck::cast_slice(brief));
     Span {
-        vertices: device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: vertices, usage: BufferUsages::VERTEX }),
-        indices: device.create_buffer_init(&util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(indices),
-            usage: BufferUsages::INDEX,
-        }),
+        vertices: device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(vertices), usage: BufferUsages::VERTEX }),
+        indices: device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage: BufferUsages::INDEX }),
+        format: if brief.is_some() { IndexFormat::Uint16 } else { IndexFormat::Uint32 },
         solid,
         count: indices.len() as u32,
         bounds,
@@ -592,21 +595,32 @@ fn span(device: &Device, vertices: &[u8], indices: &[u32], solid: u32, bounds: B
 }
 
 fn ground_span(device: &Device, chunk: &Chunk<GroundVertex>) -> Span {
-    span(device, bytemuck::cast_slice(&chunk.vertices), &chunk.indices, chunk.indices.len() as u32, chunk.bounds)
+    span(device, &chunk.vertices, &chunk.indices, chunk.indices.len() as u32, chunk.bounds)
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Slim {
     pos: [f32; 3],
-    normal: [i16; 4],
+    normal: [i16; 2],
     uv: [f32; 2],
     material: u32,
 }
 
+pub fn folded(normal: [f32; 3]) -> [i16; 2] {
+    let n = Vec3::from(normal);
+    let sum = n.abs().element_sum();
+    if sum < 1e-12 {
+        return [0, 0];
+    }
+    let flat = Vec2::new(n.x, n.y) / sum;
+    let sign = |x: f32| if x < 0.0 { -1.0 } else { 1.0 };
+    let flat = if n.z < 0.0 { (1.0 - Vec2::new(flat.y, flat.x).abs()) * Vec2::new(sign(flat.x), sign(flat.y)) } else { flat };
+    flat.to_array().map(|x| (x.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16)
+}
+
 fn slim(vertices: &[Vertex]) -> Vec<Slim> {
-    let short = |x: f32| (x.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16;
-    vertices.iter().map(|v| Slim { pos: v.pos, normal: [short(v.normal[0]), short(v.normal[1]), short(v.normal[2]), 0], uv: v.uv, material: v.material }).collect()
+    vertices.iter().map(|v| Slim { pos: v.pos, normal: folded(v.normal), uv: v.uv, material: v.material }).collect()
 }
 
 fn car_span(device: &Device, mesh: &Mesh) -> Span {
@@ -615,7 +629,7 @@ fn car_span(device: &Device, mesh: &Mesh) -> Span {
     let solid = ordered.len() as u32;
     ordered.extend(mesh.indices.chunks(3).filter(helmet).flatten());
     let bounds = Bounds::around(mesh.vertices.iter().map(|v| &v.pos));
-    span(device, bytemuck::cast_slice(&slim(&mesh.vertices)), &ordered, solid, bounds)
+    span(device, &slim(&mesh.vertices), &ordered, solid, bounds)
 }
 
 fn mesh_span(device: &Device, mesh: &Mesh) -> Span {
@@ -627,7 +641,7 @@ fn object_span(device: &Device, vertices: &[Vertex], indices: &[u32], bounds: Bo
     let mut ordered: Vec<u32> = indices.chunks(3).filter(|t| !see_through(t)).flatten().copied().collect();
     let solid = ordered.len() as u32;
     ordered.extend(indices.chunks(3).filter(see_through).flatten());
-    span(device, bytemuck::cast_slice(&slim(vertices)), &ordered, solid, bounds)
+    span(device, &slim(vertices), &ordered, solid, bounds)
 }
 
 fn plants(device: &Device, patches: &[PlantPatch]) -> Plants {
@@ -676,7 +690,7 @@ fn near_trees(device: &Device, patches: &[PlantPatch]) -> Result<NearTrees, Stri
 const GROUND_ATTRIBUTES: [VertexAttribute; 4] =
     vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x4];
 const OBJECT_ATTRIBUTES: [VertexAttribute; 4] =
-    vertex_attr_array![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2, 3 => Uint32];
+    vertex_attr_array![0 => Float32x3, 1 => Snorm16x2, 2 => Float32x2, 3 => Uint32];
 const PLANT_ATTRIBUTES: [VertexAttribute; 3] = vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x4];
 const LEAF_ATTRIBUTES: [VertexAttribute; 4] = vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2];
 const ROOT_ATTRIBUTES: [VertexAttribute; 3] = vertex_attr_array![4 => Float32x3, 5 => Float32, 6 => Float32x4];
@@ -1450,27 +1464,31 @@ impl Renderer {
                 let paint = grid_paint(track);
                 Vec4::new(paint.first, paint.gap, paint.offset, paint.half_width)
             },
-            runoff: Vec4::new(track.surroundings.runoff.paved as u32 as f32, track.surroundings.runoff.coat as u32 as f32, track.surroundings.runoff.kerb as u32 as f32, if track.surroundings.neon { 1.0 } else if track.surroundings.urban { 0.25 } else if track.surroundings.limestone { -1.0 } else { 0.0 }),
+            runoff: Vec4::new(track.surroundings.runoff.paved as u32 as f32, track.surroundings.runoff.coat as u32 as f32, track.surroundings.runoff.kerb as u32 as f32, if track.surroundings.neon { 1.0 } else if track.surroundings.urban { 0.25 } else if track.surroundings.limestone { -1.0 } else if track.surroundings.dunes > 0.0 { -0.5 } else { 0.0 }),
             hall: hall::frame(track).origin.extend(track.surroundings.dry + if track.surroundings.watered { 4.0 } else { 0.0 }),
             share: 1.0,
             lens: 1.0,
             probing: false,
             probe: Probe::new(&device, &queue),
-            puddle_pipeline: forge.pipeline(Recipe {
+            puddle_pipeline: post("puddle_fragment", HDR),
+            pour_pipelines: [
+                (BlendFactor::Zero, BlendFactor::One, BlendFactor::One, BlendFactor::OneMinusSrcAlpha),
+                (BlendFactor::OneMinusDstAlpha, BlendFactor::DstAlpha, BlendFactor::Zero, BlendFactor::One),
+            ].map(|(colour, under, share, kept)| forge.pipeline(Recipe {
                 layout: None,
                 module: &post_module,
                 vertex: "screen_vertex",
-                fragment: Some("puddle_fragment"),
+                fragment: Some("pour_fragment"),
                 buffers: &[],
                 target: Some(HDR),
                 blend: Some(BlendState {
-                    color: BlendComponent { src_factor: BlendFactor::OneMinusDstAlpha, dst_factor: BlendFactor::DstAlpha, operation: BlendOperation::Add },
-                    alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+                    color: BlendComponent { src_factor: colour, dst_factor: under, operation: BlendOperation::Add },
+                    alpha: BlendComponent { src_factor: share, dst_factor: kept, operation: BlendOperation::Add },
                 }),
                 depth: None,
                 samples: 1,
                 ..base()
-            }),
+            })),
             ao_pipeline: post("occlusion_fragment", ao_format),
             ao_blur_pipeline: post("occlusion_blur_fragment", ao_format),
             motion_pipeline: post("motion_fragment", HDR),
@@ -1644,6 +1662,7 @@ impl Renderer {
         let focused = make(w, h, 1, HDR);
         let resolved = make(w, h, 1, HDR);
         let blurred = make(w, h, 1, HDR);
+        let puddle = make(w.div_ceil(2), h.div_ceil(2), 1, HDR);
         let bloom: Vec<TextureView> = (1..=BLOOM_LEVELS).map(|k| make((w >> k).max(1), (h >> k).max(1), 1, HDR)).collect();
         let main_group = shared_group(device, &self.layout, &self.shared, Variable {
             frame: &self.frame_buffer,
@@ -1666,6 +1685,7 @@ impl Renderer {
         let grow_groups = (1..BLOOM_LEVELS)
             .map(|k| group(device, &self.grow_pipeline, &[(1, soft.clone()), (2, view(&bloom[k]))]))
             .collect();
+        let pour_groups = [0, 1].map(|k| group(device, &self.pour_pipelines[k], &[(0, post.clone()), (2, view(&puddle))]));
         self.targets = Some(Targets {
             width: w,
             height: h,
@@ -1673,6 +1693,7 @@ impl Renderer {
             depth: make(w, h, 4, DEPTH),
             ao_group: [1, 0].map(|k| group(device, &self.ao_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
             puddle_group: [1, 0].map(|k| group(device, &self.puddle_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
+            pour_groups,
             steady_group: [1, 0].map(|k| group(device, &self.steady_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&resolved)), (3, view(&thin)), (4, view(&thin_depth)), (5, view(&steady[k]))])),
             focus_group: [0, 1].map(|k| group(device, &self.focus_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&steady[k])), (4, view(&thin_depth))])),
             adapt_group: [1, 0].map(|k| group(device, &self.adapt_pipeline, &[(0, post.clone()), (1, soft.clone()), (2, view(&bloom[BLOOM_LEVELS - 1])), (3, view(&level[k]))])),
@@ -1685,6 +1706,7 @@ impl Renderer {
             steady,
             focused,
             level,
+            puddle,
             resolved,
             thin,
             thin_depth,
@@ -1884,7 +1906,7 @@ impl Renderer {
                 continue;
             }
             pass.set_vertex_buffer(0, span.vertices.slice(..));
-            pass.set_index_buffer(span.indices.slice(..), IndexFormat::Uint32);
+            pass.set_index_buffer(span.indices.slice(..), span.format);
             pass.draw_indexed(range, 0, 0..1);
         }
     }
@@ -1905,7 +1927,7 @@ impl Renderer {
             self.drawn.fetch_add(span.count as usize / 3, Ordering::Relaxed);
             pass.set_bind_group(1, &self.object_group, &[draw.offset]);
             pass.set_vertex_buffer(0, span.vertices.slice(..));
-            pass.set_index_buffer(span.indices.slice(..), IndexFormat::Uint32);
+            pass.set_index_buffer(span.indices.slice(..), span.format);
             pass.draw_indexed(0..if inside && draw.own { span.solid } else { span.count }, 0, 0..1);
         }
         pass.set_bind_group(1, &self.object_group, &[0]);
@@ -2323,6 +2345,7 @@ impl Renderer {
 
     fn puddle_pass(&self, encoder: &mut CommandEncoder) {
         let targets = self.targets.as_ref().unwrap();
+        draw_to(encoder, &targets.puddle, &self.puddle_pipeline, &targets.puddle_group[self.frames % 2]);
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: &targets.resolved,
@@ -2332,9 +2355,11 @@ impl Renderer {
             })],
             ..Default::default()
         });
-        pass.set_pipeline(&self.puddle_pipeline);
-        pass.set_bind_group(0, &targets.puddle_group[self.frames % 2], &[]);
-        pass.draw(0..3, 0..1);
+        for (pipeline, group) in self.pour_pipelines.iter().zip(&targets.pour_groups) {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..3, 0..1);
+        }
     }
 
     fn post_passes(&self, encoder: &mut CommandEncoder, output: &TextureView, hud_vertices: u32) {

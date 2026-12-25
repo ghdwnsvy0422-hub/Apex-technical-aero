@@ -90,6 +90,11 @@ fn grass_surface(world: vec3f, normal: vec3f, near: f32, mown: f32, path: vec2f,
   s.translucency = 0.30;
   let earth = soil(xz, normal, near, 8);
   s = lay(s, earth, clamp(bare_soil(xz) * mix(0.75, 0.45, mown), 0.0, 1.0));
+  if (frame.runoff.w < -0.25 && frame.runoff.w > -0.75) {
+    let blown = smoothstep(0.50, 0.66, layered_noise(xz * 0.037 + 31.0) + (1.0 - normal.y) * 2.2 + (noise(xz * 0.9) - 0.5) * 0.16);
+    let marram = smoothstep(0.52, 0.60, noise(xz * 1.7) * 0.6 + noise(xz * 0.45 + 8.0) * 0.4);
+    s = lay(s, sand_surface(world, normal, near), blown * (1.0 - marram * 0.75) * (1.0 - mown));
+  }
   if (floor_share > 0.0) {
     var litter = soil(xz * 0.8, normal, near, 8);
     litter.albedo *= vec3f(0.62, 0.58, 0.50) * mix(0.7, 1.2, noise(xz * 0.4));

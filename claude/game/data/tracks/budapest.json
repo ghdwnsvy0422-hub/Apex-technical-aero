@@ -183,6 +183,6 @@
     "building_at_m": -156,
     "garages": 44,
     "lane_speed_kph": 80,
-    "house": {"floors": 3, "roof": "pitched", "trim": "green", "gate": "beam"}
+    "house": {"floors": 3, "roof": "pitched", "trim": "green", "gate": "beam", "face": "fins"}
   }
 }

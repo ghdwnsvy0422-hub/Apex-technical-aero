@@ -211,3 +211,25 @@ fn a_slanted_edge_stays_straight_when_the_plate_is_simplified() {
     assert!(off < 0.002, "{off}");
     assert!(thin.vertices.len() < plate.vertices.len() / 8);
 }
+
+#[test]
+fn a_folded_normal_opens_to_the_same_direction() {
+    use glam::Vec3;
+    let unfolded = |[x, y]: [i16; 2]| {
+        let (x, y) = (x as f32 / 32767.0, y as f32 / 32767.0);
+        let depth = 1.0 - x.abs() - y.abs();
+        let under = (-depth).max(0.0);
+        let back = |v: f32| if v >= 0.0 { v - under } else { v + under };
+        Vec3::new(back(x), back(y), depth).normalize()
+    };
+    for i in 0..60 {
+        for k in 0..=30 {
+            let (turn, up) = (i as f32 * 0.10472, k as f32 / 15.0 - 1.0);
+            let level = (1.0 - up * up).max(0.0).sqrt();
+            for normal in [Vec3::new(level * turn.cos(), up, level * turn.sin()), Vec3::new(level * turn.cos(), level * turn.sin(), up)] {
+                let told = unfolded(apex::render::folded(normal.to_array()));
+                assert!(told.distance(normal) < 2e-4, "{normal} came back as {told}");
+            }
+        }
+    }
+}

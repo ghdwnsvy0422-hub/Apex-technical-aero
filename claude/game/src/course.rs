@@ -154,6 +154,8 @@ pub struct Surroundings {
     pub forest: f32,
     pub firs: Option<f32>,
     #[serde(default)]
+    pub dunes: f32,
+    #[serde(default)]
     pub neon: bool,
     #[serde(default)]
     pub urban: bool,
@@ -211,6 +213,15 @@ pub enum Roof {
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
+pub enum Face {
+    Glass,
+    Fins,
+    Bands,
+    Frames,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
 pub enum Gate {
     Truss,
     Beam,
@@ -239,11 +250,12 @@ pub struct House {
     pub roof: Roof,
     pub trim: Trim,
     pub gate: Gate,
+    pub face: Face,
 }
 
 impl Default for House {
     fn default() -> House {
-        House { floors: 2, roof: Roof::Flat, trim: Trim::Red, gate: Gate::Truss }
+        House { floors: 2, roof: Roof::Flat, trim: Trim::Red, gate: Gate::Truss, face: Face::Glass }
     }
 }
 

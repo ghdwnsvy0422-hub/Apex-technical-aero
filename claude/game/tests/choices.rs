@@ -6,7 +6,7 @@ use apex::profile::{Past, Profile, Summary};
 use apex::race::Phase;
 use apex::report::report;
 use apex::rival::Course;
-use apex::setup::{best, improve, proven, Change, Setup};
+use apex::setup::{best, improve, proven, proven_at, Change, Setup};
 use apex::sim::Controls;
 use apex::testing::{Bench, Ground};
 use apex::track::Track;
@@ -16,8 +16,8 @@ fn driven(track: &str, setup: Setup, level: f32) -> Game {
     game.level = level;
     game.set_setup(setup);
     game.set_aids(Aids { auto: true, ..Aids::default() });
-    game.line_up(2, level, 3, 5);
-    for _ in 0..30 * 600 {
+    game.line_up(2, level, 5, 5);
+    for _ in 0..30 * 900 {
         game.advance(Controls::default(), 1.0 / 30.0);
         if game.race.as_ref().unwrap().phase() == Phase::Over {
             break;
@@ -130,7 +130,7 @@ fn the_engineer_names_the_wrong_part_whatever_is_fitted() {
         menu.point(Item::Advise);
         menu.press(Press::Accept);
         let made = *menu.settings.setup();
-        assert_eq!((menu.settings.slot, made), (1, proven("monaco").unwrap()));
+        assert_eq!((menu.settings.slot, made), (1, proven_at("monaco", menu.settings.level).unwrap()));
         assert_eq!(made.aero, 2);
         assert_eq!((menu.settings.kit.setups[0], menu.settings.kit.setups[2]), (others[0], others[2]));
         assert!(menu.advice().unwrap().step.is_none(), "{:?}", menu.advice());
@@ -184,7 +184,7 @@ fn the_result_tells_what_the_new_setup_did() {
     let [title, said, race] = effect(&summary).unwrap();
     println!("{title} / {said} / {race}");
     assert_eq!(title, "공력 다운포스 → 저항 줄임, 날개 각도 +4 → 0");
-    assert!(said.contains("직선에서") && said.contains("벌고") && race.contains("3바퀴에"), "{said} {race}");
+    assert!(said.contains("직선에서") && said.contains("벌고") && race.contains("5바퀴에"), "{said} {race}");
     let ground = Ground::new(Track::named("monza").unwrap());
     let lap = |game: &Game| ground.drive(&game.setup, 60.0, 0.0).unwrap().lap;
     let won = lap(&first) - lap(&second);

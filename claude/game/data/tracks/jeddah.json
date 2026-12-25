@@ -239,6 +239,6 @@
     "building_at_m": -129,
     "garages": 44,
     "lane_speed_kph": 80,
-    "house": {"floors": 4, "roof": "sail", "trim": "green", "gate": "beam"}
+    "house": {"floors": 4, "roof": "sail", "trim": "green", "gate": "beam", "face": "frames"}
   }
 }

@@ -11,7 +11,7 @@ struct Object {
 
 struct ObjectIn {
   @location(0) pos: vec3f,
-  @location(1) normal: vec3f,
+  @location(1) folded: vec2f,
   @location(2) uv: vec2f,
   @location(3) material: u32,
 }
@@ -34,6 +34,12 @@ struct Posed {
   normal: vec3f,
 }
 
+fn unfolded(flat_normal: vec2f) -> vec3f {
+  let depth = 1.0 - abs(flat_normal.x) - abs(flat_normal.y);
+  let under = max(-depth, 0.0);
+  return normalize(vec3f(flat_normal - select(vec2f(-under), vec2f(under), flat_normal >= vec2f(0.0)), depth));
+}
+
 fn hinged(part: Posed, pivot: vec2f, angle: f32) -> Posed {
   let s = sin(angle);
   let c = cos(angle);
@@ -43,7 +49,7 @@ fn hinged(part: Posed, pivot: vec2f, angle: f32) -> Posed {
 }
 
 fn posed(in: ObjectIn) -> Posed {
-  var part = Posed(in.pos, in.normal);
+  var part = Posed(in.pos, unfolded(in.folded));
   if (object.flex.z < 0.5 || object.flex.z > 1.5) { return part; }
   let kind = in.material & 255u;
   let side = abs(in.pos.x);
@@ -119,7 +125,7 @@ fn pressed(at: vec3f, model: mat4x4f, kind: u32) -> vec4f {
   out.world = world.xyz;
   out.normal = (object.model * vec4f(part.normal, 0.0)).xyz;
   out.local = in.pos;
-  out.local_normal = in.normal;
+  out.local_normal = unfolded(in.folded);
   out.uv = in.uv;
   out.material = in.material & 255u;
   out.cover = vec3f(f32((in.material >> 8u) & 255u), f32((in.material >> 16u) & 255u), f32(in.material >> 24u)) / 255.0;
