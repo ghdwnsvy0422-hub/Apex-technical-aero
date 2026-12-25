@@ -209,10 +209,11 @@ pub struct Racer {
 }
 
 impl Racer {
-    pub fn usual_lap(&self) -> Option<f32> {
+    pub fn clear_lap(&self) -> Option<f32> {
         let mut laps = self.laps.clone();
         laps.sort_by(f32::total_cmp);
-        laps.get(laps.len().saturating_sub(1) / 2).copied()
+        laps.truncate(laps.len().div_ceil(2));
+        (!laps.is_empty()).then(|| laps.iter().sum::<f32>() / laps.len() as f32)
     }
 
     pub fn slot(&self) -> f32 {
