@@ -93,7 +93,8 @@ fn the_land_never_rises_over_the_road() {
             for d in [-1.0, -0.5, 0.0, 0.5, 1.0] {
                 let p = sample.pos + sample.right * d * track.half_width;
                 let land = track.terrain_height(p.x, p.z).0;
-                assert!(land < p.y + 0.5, "{} is buried by {} m at sample {i}", track.id, land - p.y);
+                let road = track.profile(sample, d * track.half_width).0;
+                assert!(land < road + 0.5, "{} is buried by {} m at sample {i}", track.id, land - road);
             }
         }
     }

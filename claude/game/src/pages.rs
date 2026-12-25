@@ -1749,7 +1749,8 @@ impl View<'_> {
             let other = summary.report.other.as_ref();
             canvas.text("내 차", grid.at(mine, 712.0), Face::Text, 22.0 * u, 1.0, soft);
             if let (Some(_), Some(ahead)) = (other, &summary.ahead) {
-                canvas.text(ahead, grid.at(theirs, 713.0), Face::Number, 27.0 * u, 1.0, soft);
+                let wide = canvas.text(summary.style.name(), grid.at(theirs, 712.0), Face::Text, 22.0 * u, 1.0, soft) / u;
+                canvas.text(ahead, grid.at(theirs - wide - 8.0, 713.0), Face::Number, 27.0 * u, 1.0, soft);
             }
             let past = summary.past.filter(|_| summary.alike).and_then(|past| past.measured);
             if past.is_some() {

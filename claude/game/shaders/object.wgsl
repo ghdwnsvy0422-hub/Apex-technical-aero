@@ -1177,6 +1177,19 @@ fn tube(distance: f32, pw: f32) -> vec2f {
   return vec2f(core, exp(-max(distance, 0.0) * 7.0));
 }
 
+fn tube_letter(p: vec2f, code: u32) -> f32 {
+  let ends = array<vec4f, 12>(vec4f(-1.0, 1.0, 1.0, 1.0), vec4f(-1.0, -1.0, 1.0, -1.0), vec4f(-1.0, 0.0, -1.0, 1.0), vec4f(-1.0, -1.0, -1.0, 0.0), vec4f(1.0, 0.0, 1.0, 1.0), vec4f(1.0, -1.0, 1.0, 0.0), vec4f(-1.0, 0.0, 1.0, 0.0), vec4f(0.0, -1.0, 0.0, 1.0), vec4f(-1.0, 1.0, 1.0, -1.0), vec4f(-1.0, 1.0, 0.0, 0.0), vec4f(0.0, 0.0, 1.0, 1.0), vec4f(0.0, 0.0, 1.0, -1.0));
+  let half_size = vec2f(0.19, 0.31);
+  var near = 9.0;
+  for (var k = 0u; k < 12u; k++) {
+    if (((code >> k) & 1u) == 0u) { continue; }
+    let a = ends[k].xy * half_size;
+    let along = ends[k].zw * half_size - a;
+    near = min(near, distance(p, a + along * clamp(dot(p - a, along) / dot(along, along), 0.0, 1.0)));
+  }
+  return near;
+}
+
 fn neon_sign(s: ptr<function, Surface>, uv: vec2f, n: vec3f) {
   let kind = min(u32(uv.x / 8.0), 5u);
   let hue = NEON_HUES[kind];
@@ -1184,15 +1197,21 @@ fn neon_sign(s: ptr<function, Surface>, uv: vec2f, n: vec3f) {
   let pw = fwidth(uv.y);
   let q = abs(p) - vec2f(1.94, 0.56);
   let ring = abs(length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - 0.24);
-  let step_x = fract((p.x + 1.8) / 0.72) * 0.72 - 0.36;
-  let place = floor((p.x + 1.8) / 0.72);
-  let arrow = select(9.0, abs(step_x - 0.14 + abs(p.y) * 0.62) * 0.85, abs(p.y) < 0.42 && place >= 0.0 && place < 5.0);
-  let bars = select(9.0, min(abs(p.y - 0.20), abs(p.y + 0.20)), abs(p.x) < 1.6);
-  let disc = min(abs(length(p) - 0.42), min(abs(length(p - vec2f(1.15, 0.0)) - 0.30), abs(length(p + vec2f(1.15, 0.0)) - 0.30)));
-  let inner = select(select(disc, bars, kind % 3u == 1u), arrow, kind % 3u == 0u);
-  let chase = 0.45 + 0.55 * step(0.5, fract(frame.options.z * 0.7 - place * 0.2));
+  let words = array<array<u32, 6>, 6>(
+    array<u32, 6>(15u, 125u, 103u, 128u, 316u, 63u),
+    array<u32, 6>(124u, 63u, 129u, 79u, 14u, 0u),
+    array<u32, 6>(1596u, 63u, 129u, 79u, 14u, 0u),
+    array<u32, 6>(103u, 125u, 14u, 63u, 63u, 316u),
+    array<u32, 6>(93u, 125u, 14u, 125u, 15u, 79u),
+    array<u32, 6>(93u, 63u, 3084u, 79u, 2141u, 0u));
+  let count = select(6.0, 5.0, words[kind][5] == 0u);
+  let mirrored = dpdx(uv.x) * dpdy(uv.y) - dpdy(uv.x) * dpdx(uv.y) > 0.0;
+  let along = select(p.x, -p.x, mirrored) / 0.56 + count * 0.5;
+  let place = clamp(floor(along), 0.0, count - 1.0);
+  let letter = tube_letter(vec2f((along - place - 0.5) * 0.56, p.y), words[kind][u32(place)]);
+  let chase = 0.55 + 0.45 * step(0.25, fract(frame.options.z * 0.35 - place * 0.12));
   let outline = tube(ring, pw);
-  let figure = tube(inner, pw) * select(1.0, chase, kind % 3u == 0u);
+  let figure = tube(letter, pw) * chase;
   let night = clamp(frame.lens.w / 3.0, 0.0, 1.0);
   (*s).albedo = vec3f(0.018, 0.019, 0.022) + vec3f(0.35) * max(outline.x, figure.x);
   (*s).roughness = 0.4;

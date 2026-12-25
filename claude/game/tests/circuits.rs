@@ -75,6 +75,48 @@ fn a_banked_corner_leans_into_the_turn() {
     assert!(track.at(400.0).bank.abs() < 0.01);
 }
 
+#[test]
+fn a_banked_corner_is_faster_and_the_drivers_know_it() {
+    let lap = |angle: f32| {
+        let track = oval(90.0, |data| data["banks"] = json!([{"from_m": 905.0, "to_m": 1180.0, "angle_deg": angle}]));
+        let ladder = std::sync::Arc::new(apex::rival::Ladder::new(&track));
+        let told = ladder.fastest(1041.0);
+        let mut rival = apex::rival::Rival::steady(std::sync::Arc::new(ladder.pace(100.0)));
+        let mut car = Car::on_grid(&track, 300.0, 0.0);
+        car.roll(50.0);
+        let mut slowest = f32::MAX;
+        for _ in 0..(30.0 / TICK) as usize {
+            car.controls = rival.alone(&car, &track);
+            car.step(&track);
+            let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+            if (960.0..1120.0).contains(&place.s) {
+                slowest = slowest.min(car.velocity.length());
+                assert!(!track.is_outside(&place), "{angle} {}", place.d);
+            }
+            if place.s > 1200.0 && place.s < 1300.0 {
+                break;
+            }
+        }
+        (told, slowest)
+    };
+    let (flat, banked) = (lap(0.0), lap(18.0));
+    println!("{flat:?} {banked:?}");
+    assert!(banked.0 > flat.0 * 1.10 && banked.1 > flat.1 * 1.08, "{flat:?} {banked:?}");
+}
+
+#[test]
+fn the_famous_banked_corners_are_banked() {
+    for (name, corners) in [("zandvoort", vec![(790.0, -19.0), (3700.0, 18.0)]), ("madrid", vec![(2630.0, 13.5)]), ("jeddah", vec![(2460.0, -12.0)])] {
+        let track = Track::named(name).unwrap();
+        for (s, angle) in corners {
+            let sample = track.at(s);
+            assert!((sample.bank.to_degrees() - angle).abs() < 0.5 && sample.bank * sample.curvature > 0.0, "{name} {s} {}", sample.bank.to_degrees());
+        }
+        let level = track.samples.iter().filter(|sample| sample.bank == 0.0).count();
+        assert!(level * 10 > track.samples.len() * 8 && track.at(0.0).bank == 0.0, "{name}");
+    }
+}
+
 const REAL: [(&str, f32, f32); 23] = [
     ("melbourne", 5278.0, 1.0),
     ("shanghai", 5451.0, 1.0),

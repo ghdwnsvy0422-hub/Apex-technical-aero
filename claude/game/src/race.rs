@@ -1,6 +1,7 @@
 use crate::assist::FREE;
 use crate::damage::Damage;
 use crate::growth::Growth;
+use crate::style::Style;
 use crate::pits::{self, Lane, REACH, SERVICE, STALLS, TOLERANCE};
 use crate::report::{corners, Corner, Trace};
 use crate::rival::{Course, Ladder, Near, Pace, Rival, LAPPED};
@@ -293,6 +294,8 @@ pub struct Race {
     pub step: f32,
     difficulty: f32,
     growth: Growth,
+    styles: Vec<Style>,
+    ladders: Vec<Arc<Ladder>>,
     prepared: f32,
     pub ladder: Arc<Ladder>,
     hold: f32,
@@ -537,7 +540,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, usher: None, guide: None, resting: false, led: false }
+        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, usher: None, guide: None, resting: false, led: false }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -611,6 +614,7 @@ impl Race {
     pub fn grid(&self, track: &Track, laps: u32) -> Race {
         let mut race = Race::new(track, self.racers.len(), self.player, self.difficulty, laps, self.seed);
         race.develop(track, self.growth);
+        race.lean(track, &self.styles);
         race.seat(track, &self.order());
         race
     }
@@ -870,6 +874,7 @@ impl Race {
     pub fn again(&self, track: &Track, difficulty: f32) -> Race {
         let mut race = Race::new(track, self.racers.len(), self.player, difficulty, self.laps, self.seed.wrapping_add(1));
         race.develop(track, self.growth);
+        race.lean(track, &self.styles);
         race
     }
 
@@ -885,6 +890,30 @@ impl Race {
             racer.car.fit(growth.on(racer.car.tune));
         }
         self.set_difficulty(self.difficulty);
+    }
+
+    pub fn lean(&mut self, track: &Track, styles: &[Style]) {
+        if styles.is_empty() {
+            return;
+        }
+        let course = Course::new(track);
+        let right = proven_at(&track.id, self.difficulty).unwrap_or_else(|| best(&course).0);
+        let known = Style::ALL.map(|style| match style.on(right) {
+            setup if !styles.contains(&style) || Setup { energy: right.energy, ..setup } == right => self.ladder.clone(),
+            setup => Arc::new(course.ladder(&self.growth.on(setup.tune()))),
+        });
+        self.styles = styles.to_vec();
+        self.ladders = (0..self.racers.len()).map(|k| known[self.style(k) as usize].clone()).collect();
+        for k in (0..self.racers.len()).filter(|k| Some(*k) != self.player) {
+            let usual = Setup { energy: (k + self.seed as usize) % 3, ..right };
+            let tune = self.growth.on(self.style(k).on(usual).tune());
+            self.racers[k].car.fit(tune);
+        }
+        self.set_difficulty(self.difficulty);
+    }
+
+    pub fn style(&self, racer: usize) -> Style {
+        self.styles.get(racer).copied().unwrap_or_default()
     }
 
     pub fn fit(&mut self, racer: usize, compound: Compound) {
@@ -1008,9 +1037,12 @@ impl Race {
     pub fn set_difficulty(&mut self, difficulty: f32) {
         self.difficulty = difficulty;
         let paces = paces(&self.ladder, difficulty, self.racers.len());
-        for racer in &mut self.racers {
+        for (k, racer) in self.racers.iter_mut().enumerate() {
             if let Some(rival) = &mut racer.rival {
-                rival.pace = paces[racer.rank].clone();
+                rival.pace = match self.ladders.get(k).filter(|own| !Arc::ptr_eq(own, &self.ladder)) {
+                    Some(own) => Arc::new(own.pace(difficulty - racer.rank as f32 * SPREAD)),
+                    None => paces[racer.rank].clone(),
+                };
             }
         }
         if let Some(rival) = self.player.filter(|_| self.driven).and_then(|k| self.racers[k].rival.as_mut()) {

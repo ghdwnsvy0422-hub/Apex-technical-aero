@@ -74,6 +74,7 @@ pub mod sound;
 pub mod spray;
 pub mod store;
 pub mod street;
+pub mod style;
 pub mod teams;
 pub mod track;
 pub mod troupe;

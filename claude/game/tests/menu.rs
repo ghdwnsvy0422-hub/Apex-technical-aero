@@ -86,6 +86,7 @@ fn summary() -> Summary {
         report: Report { bends: (1..=20).map(|k| (k, k as f32 / 21.0)).collect(), laps: Some(sample_laps()), from: 18, behind: Some(Behind { winner: 0, gap: 88.88, pace: 48.88, pits: 28.88, rest: 11.12 }), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
         rows: (0..22).map(line).collect(),
         ahead: Some("HUL".into()),
+        style: apex::style::Style::Straights,
         gained: Some(-28.4),
         credits: 180,
         grown: 9,

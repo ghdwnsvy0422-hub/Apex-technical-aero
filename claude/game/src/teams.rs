@@ -1,4 +1,5 @@
 use crate::canvas::hex;
+use crate::style::Style;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use serde::Deserialize;
@@ -148,6 +149,8 @@ pub struct Team {
     pub sheet: String,
     pub chassis: String,
     pub power_unit: String,
+    #[serde(default)]
+    pub style: Style,
     #[serde(default)]
     pub shape: Shape,
     #[serde(flatten)]

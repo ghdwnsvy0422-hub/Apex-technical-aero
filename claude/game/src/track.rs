@@ -15,6 +15,7 @@ const LEAVING: f32 = 20.0;
 const LANE_ROOM: f32 = 5.0;
 const PIT_GAP: f32 = 3.7;
 const STREET_PIT_GAP: f32 = 2.4;
+const BANK_WALL: f32 = 4.2;
 const BANK_SLOPE: f32 = 1.5;
 const HOUSE_BACK: f32 = 40.0;
 const PIT_REACH: f32 = 40.6;
@@ -483,6 +484,10 @@ impl Track {
                     });
                     room = room.min(self.bend_room(i, sign) * 0.85);
                     room = room.min(self.bridge_room(i as f32 * self.step));
+                    let steep = smoothstep(2.0, 10.0, -(self.samples[i].bank * sign).to_degrees());
+                    if steep > 0.0 && !self.street {
+                        room = room.min(mix(STRIP, self.half_width + BANK_WALL, steep));
+                    }
                     room.min(self.dry_room(i, sign) - 0.6).min(self.built_room(i, sign) - 0.9)
                 })
                 .collect();
@@ -541,7 +546,10 @@ impl Track {
                 }
                 let built = (lane.building.0 - 12.0..lane.building.1 + 12.0).contains(&along);
                 let wanted = if built { HOUSE_BACK } else { lane.outer };
-                let room = self.neighbour(i, lane.sign(), apart).map_or(f32::MAX, |(away, other, facing)| away - self.samples[other].barrier[facing] - 2.0);
+                let room = self.neighbour(i, lane.sign(), apart).map_or(f32::MAX, |(away, other, facing)| {
+                    let theirs = &self.samples[other];
+                    away - theirs.barrier[facing] * (1.0 + theirs.bank.abs().tan() * BANK_SLOPE) - 2.0
+                });
                 wanted.min(room).max(lane.outer)
             })
             .collect();
@@ -883,7 +891,8 @@ impl Track {
             d * slope
         } else {
             let t = ((a - kerb_edge) / 16.0).min(1.0);
-            sign * slope * (kerb_edge + 16.0 * (t - 0.5 * t * t))
+            let wall = sample.barrier[side].max(kerb_edge) + 1.0;
+            sign * slope * (kerb_edge + 16.0 * (t - 0.5 * t * t)) * (1.0 - smoothstep(wall, sample.reach[side].clamp(wall + 16.0, wall + 55.0), a))
         };
         let crown = -0.012 * a.min(kerb_edge);
         let mut height = sample.pos.y + tilt + crown;

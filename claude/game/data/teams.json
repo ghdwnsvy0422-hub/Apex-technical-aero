@@ -4,6 +4,7 @@
     {
       "name": "McLaren Mastercard F1 Team",
       "short": "McLaren",
+      "style": "bends",
       "sheet": "mclaren",
       "chassis": "MCL40",
       "power_unit": "Mercedes-AMG F1 M17",
@@ -45,6 +46,7 @@
     {
       "name": "Mercedes-AMG Petronas F1 Team",
       "short": "Mercedes",
+      "style": "even",
       "sheet": "mercedes",
       "chassis": "F1 W17",
       "power_unit": "Mercedes-AMG F1 M17",
@@ -85,6 +87,7 @@
     {
       "name": "Oracle Red Bull Racing",
       "short": "Red Bull",
+      "style": "attack",
       "sheet": "redbull",
       "chassis": "RB22",
       "power_unit": "Red Bull Ford DM01",
@@ -131,6 +134,7 @@
     {
       "name": "Scuderia Ferrari HP",
       "short": "Ferrari",
+      "style": "straights",
       "sheet": "ferrari",
       "chassis": "SF-26",
       "power_unit": "Ferrari 067/6",
@@ -171,6 +175,7 @@
     {
       "name": "Atlassian Williams F1 Team",
       "short": "Williams",
+      "style": "straights",
       "sheet": "williams",
       "chassis": "FW48",
       "power_unit": "Mercedes-AMG F1 M17",
@@ -208,6 +213,7 @@
     {
       "name": "Visa Cash App Racing Bulls F1 Team",
       "short": "Racing Bulls",
+      "style": "bends",
       "sheet": "racingbulls",
       "chassis": "VCARB 03",
       "power_unit": "Red Bull Ford DM01",
@@ -261,6 +267,7 @@
     {
       "name": "Aston Martin Aramco F1 Team",
       "short": "Aston Martin",
+      "style": "tyres",
       "sheet": "astonmartin",
       "chassis": "AMR26",
       "power_unit": "Honda RA626H",
@@ -299,6 +306,7 @@
     {
       "name": "TGR Haas F1 Team",
       "short": "Haas",
+      "style": "attack",
       "sheet": "haas",
       "chassis": "VF-26",
       "power_unit": "Ferrari 067/6",
@@ -342,6 +350,7 @@
     {
       "name": "Audi Revolut F1 Team",
       "short": "Audi",
+      "style": "even",
       "sheet": "audi",
       "chassis": "R26",
       "power_unit": "Audi AFR 26 Hybrid",
@@ -378,6 +387,7 @@
     {
       "name": "BWT Alpine F1 Team",
       "short": "Alpine",
+      "style": "tyres",
       "sheet": "alpine",
       "chassis": "A526",
       "power_unit": "Mercedes-AMG F1 M17",
@@ -420,6 +430,7 @@
     {
       "name": "Cadillac Formula 1 Team",
       "short": "Cadillac",
+      "style": "straights",
       "sheet": "cadillac",
       "chassis": "MAC-26",
       "power_unit": "Ferrari 067/6",

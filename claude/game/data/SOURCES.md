@@ -58,3 +58,7 @@
 팀 로고는 `python3 tools/logos.py`로 다시 받는다.
 
 드라이버별 빠르기(`teams.json`의 `rank`)는 [Crash.net의 2026 시즌 최종 순위](https://crash.net/f1/results/1112212/1/formula-1-2026-final-world-championship-standings)를 따랐다.
+
+기울어진 코너의 각도는 잔드보르트 3번 코너 19°·마지막 코너 18°([Formula 1](https://www.formula1.com/en/latest/article/first-look-images-of-zandvoorts-new-banked-corners-revealed.5BXXjRKQadkAX35ZOIWR2F.html), [Motorsport.com](https://au.motorsport.com/f1/news/zandvoort-banked-corner-overtaking/4390069/?nrt=54)), 마드링 라 모누멘탈 24%(약 13.5°)·길이 550 m([Motor Sport](https://www.motorsportmagazine.com/articles/single-seaters/f1/madrings-la-monumental-the-banked-corner-thats-unlike-anything-else-in-f1/)), 제다 13번 코너 12°([Formula 1](https://www.formula1.com/en/latest/article.new-pictures-reveal-jeddahs-sweeping-turn-13-as-construction-continues-ahead.5na8wGmMNk4DDYjMJ5QXV6.html))를 따랐다. 폭 방향 단면은 평평하게 두었다.
+
+`teams.json`의 `style`(직선형, 코너형 따위)은 이 게임을 위해 지어낸 성격이고 실제 팀의 자료가 아니다.

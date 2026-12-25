@@ -63,6 +63,7 @@ const GRIPPY: f32 = 0.85;
 const WASH: (f32, f32) = (0.03, 0.08);
 const SWELL: f32 = 15.0;
 const CREST: f32 = 1.6;
+const LEANT: f32 = 0.2;
 const NOSE: f32 = 1.0;
 const ATTACKING: f32 = 14.0;
 const ALONGSIDE: (f32, f32) = (1.8, 4.5);
@@ -153,6 +154,7 @@ pub struct Course {
     bend: Vec<f32>,
     climb: Vec<f32>,
     swell: Vec<f32>,
+    lean: Vec<[f32; 2]>,
     cramped: Arc<Vec<f32>>,
     laps: Mutex<HashMap<[u32; Tune::PARTS], f32>>,
 }
@@ -169,8 +171,9 @@ impl Course {
         let reach = ((SWELL / track.step) as usize).max(1);
         let swell = (0..n).map(|i| (climb[(i + reach) % n] - climb[(i + n - reach) % n]) / (9.81 * 2.0 * reach as f32 * track.step)).collect();
         let bend = bends(track);
+        let lean = track.samples.iter().map(|sample| (sample.bank * sample.curvature.signum()).sin_cos().into()).collect();
         let cramped = Arc::new(cramped(track, &bend));
-        Course { length: track.length, step: track.step, bend, climb, swell, cramped, laps: Default::default() }
+        Course { length: track.length, step: track.step, bend, climb, swell, lean, cramped, laps: Default::default() }
     }
 
     pub fn ladder(&self, tune: &Tune) -> Ladder {
@@ -229,15 +232,14 @@ impl Course {
     fn plan(&self, grip: f32, tune: &Tune, motor: f32) -> Rung {
         let (bend, climb, step) = (&self.bend, &self.climb, self.step);
         let n = bend.len();
-        let hold = |v: f32, i: usize| cornering_over(v, tune, v * v * self.swell[i] * if self.swell[i] < 0.0 { CREST } else { 1.0 }) * grip * (1.0 - WOUND_UP.2 * smoothstep(WOUND_UP.0, WOUND_UP.1, bend[i]));
-        let mut speed: Vec<f32> = bend
-            .iter()
-            .enumerate()
-            .map(|(i, &k)| {
+        let hold = |v: f32, i: usize| cornering_over(v, tune, v * v * self.swell[i] * if self.swell[i] < 0.0 { CREST } else { 1.0 } + v * v * bend[i] * self.lean[i][0] * LEANT + 9.81 * (self.lean[i][1] - 1.0)) * grip * (1.0 - WOUND_UP.2 * smoothstep(WOUND_UP.0, WOUND_UP.1, bend[i]));
+        let pushed = |v: f32, i: usize| (v * v * bend[i] * self.lean[i][1] - 9.81 * self.lean[i][0]).max(0.0);
+        let mut speed: Vec<f32> = (0..n)
+            .map(|i| {
                 let (mut low, mut high) = (4.0, TOP_SPEED);
                 for _ in 0..14 {
                     let v = (low + high) * 0.5;
-                    if v * v * k > hold(v, i) {
+                    if pushed(v, i) > hold(v, i) {
                         high = v;
                     } else {
                         low = v;
@@ -246,7 +248,7 @@ impl Course {
                 low
             })
             .collect();
-        let spare = |v: f32, i: usize| (1.0 - (v * v * bend[i] / hold(v, i)).min(1.0).powi(2)).sqrt();
+        let spare = |v: f32, i: usize| (1.0 - (pushed(v, i) / hold(v, i)).min(1.0).powi(2)).sqrt();
         let slow = |speed: &mut Vec<f32>| {
             for i in (0..n).rev() {
                 let next = (i + 1) % n;

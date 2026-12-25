@@ -13,6 +13,7 @@ use crate::setup::{Setup, Tune};
 use crate::testing::lost;
 use crate::rival::{Ladder, Rival};
 use crate::skids::{Mark, Skids};
+use crate::style::Style;
 use crate::teams::Season;
 use crate::shop::Dress;
 use crate::spray::{Spray, Wet};
@@ -224,10 +225,12 @@ impl Game {
     pub fn line_up(&mut self, count: usize, level: f32, laps: u32, seed: u32) {
         let mut race = Race::new(&self.track, count, Some(count - 1), level, laps, seed);
         race.develop(&self.track, self.opposed);
+        let teams = Season::load().map(|season| season.teams).unwrap_or_default();
+        let styles: Vec<Style> = (0..count).map(|k| teams.get(self.seat_from(k, count - 1).0).map_or(Style::Even, |team| team.style)).collect();
+        race.lean(&self.track, &styles);
         self.weather = Weather::new(self.sky.over(&self.track.id, seed), race.ladder.lap(1.0) * laps as f32, seed);
         race.expect(self.weather.clone());
         (self.level, self.easiest) = (level, level);
-        let teams = Season::load().map(|season| season.teams).unwrap_or_default();
         self.names = teams.iter().map(name_plates).collect();
         self.ranks = teams.iter().map(|team| std::array::from_fn(|k| team.drivers.get(k).map_or(0.0, |driver| driver.rank as f32))).collect();
         self.enter(race);
@@ -241,6 +244,8 @@ impl Game {
         if qualifying {
             let mut race = Race::qualifying(&self.track, count, Some(count - 1), level, seed);
             race.develop(&self.track, self.opposed);
+            let styles = self.race.as_ref().map_or(Vec::new(), |lined| (0..count).map(|k| lined.style(k)).collect());
+            race.lean(&self.track, &styles);
             race.expect(self.weather.at_first());
             race.prepare(BRIEFING);
             self.enter(race);

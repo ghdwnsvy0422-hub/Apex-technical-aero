@@ -57,6 +57,7 @@ pub struct Radio {
     rejoined: Option<f32>,
     drained: Option<u32>,
     urgent: bool,
+    introduced: bool,
 }
 
 fn gap(ahead: &Racer, behind: &Racer) -> f32 {
@@ -93,8 +94,11 @@ impl Radio {
             let done = game.race.as_ref().filter(|race| race.kind == Kind::Race && race.is_done());
             let place = done.and_then(|race| race.order().iter().position(|k| Some(*k) == race.player));
             let news = place.filter(|_| self.place.is_some()).map(|at| Message { text: format!("완주했습니다. P{}, 수고했습니다", at + 1), age: 0.0 });
+            let lined = game.race.as_ref().filter(|race| race.kind == Kind::Race && race.phase() == Phase::Grid && !race.is_resting());
+            let rival = lined.filter(|_| !self.introduced).and_then(|race| Some((race.nemesis()?, race)));
+            let news = news.or_else(|| rival.map(|(k, race)| Message { text: format!("라이벌은 {}. {}", game.code(k), race.style(k).strength()), age: 0.0 }));
             let rung = news.is_some();
-            *self = Radio { current: news.or(self.current.take()), armed: std::array::from_fn(|call| call != Call::Racing as usize), ..Default::default() };
+            *self = Radio { introduced: lined.is_some(), current: news.or(self.current.take()), armed: std::array::from_fn(|call| call != Call::Racing as usize), ..Default::default() };
             return rung;
         };
         let own = &race.racers[player];
@@ -153,8 +157,8 @@ impl Radio {
             for (call, near) in [(Call::Attack, ahead), (Call::Defend, behind)] {
                 match near {
                     Some((at, seconds)) if seconds < CLOSE => self.call(call, true, || match call {
-                        Call::Attack => format!("앞차 {} {seconds:.1}초. 부스트를 쓰세요", name(at)),
-                        _ => format!("뒤차 {} {seconds:.1}초. 안쪽을 막으세요", name(at)),
+                        Call::Attack => format!("앞차 {} {seconds:.1}초. {}", name(at), race.style(order[at]).chased()),
+                        _ => format!("뒤차 {} {seconds:.1}초. {}", name(at), race.style(order[at]).chasing()),
                     }),
                     Some((_, seconds)) if seconds < APART => self.forget(call),
                     _ => self.call(call, false, String::new),

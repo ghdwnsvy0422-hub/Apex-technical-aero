@@ -10,6 +10,7 @@ use crate::setup::{changes, step, Setup, Step};
 use crate::testing::{Bench, Day};
 use crate::shop::Wallet;
 use crate::store::Store;
+use crate::style::Style;
 use crate::teams::Season;
 use crate::tyres::Compound;
 use serde::{Deserialize, Serialize};
@@ -125,6 +126,7 @@ pub struct Summary {
     pub report: Report,
     pub rows: Vec<Line>,
     pub ahead: Option<String>,
+    pub style: Style,
     pub gained: Option<f32>,
     pub credits: u32,
     pub grown: u32,
@@ -151,6 +153,7 @@ impl Summary {
         let report = report(race)?;
         let order = race.order();
         let ahead = report.against.and_then(|k| order.iter().position(|at| *at == k)).map(|at| board.rows[at].code.clone());
+        let style = report.against.map_or(Style::Even, |k| race.style(k));
         let shown = |(k, row): (usize, &crate::hud::Row)| Line {
             team: row.team,
             code: row.code.clone(),
@@ -176,7 +179,7 @@ impl Summary {
         let lap = |setup: &Setup| course.forecast(&game.tuned(setup), game.level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, gained, credits, grown: 0, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {
