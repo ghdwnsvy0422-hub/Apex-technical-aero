@@ -404,7 +404,7 @@ impl Page {
             Page::Pause if mode == Mode::Season => &[Item::Resume, Item::Restart, Item::Auto, Item::Settings, Item::Leave],
             Page::Result if mode == Mode::Season => &[Item::Season, Item::Garage, Item::Compare, Item::Leave],
             Page::Season => &[Item::Team, Item::Driver, Item::Qualifying, Item::Tyre, Item::Garage, Item::Develop, Item::Auto, Item::Go, Item::Fresh, Item::Back],
-            Page::Develop => &[Item::Area(0), Item::Area(1), Item::Area(2), Item::Area(3), Item::Back],
+            Page::Develop => &[Item::Area(0), Item::Area(1), Item::Area(2), Item::Area(3), Item::Method, Item::Back],
             Page::Founding => &[Item::Team, Item::Driver, Item::Level, Item::Cars, Item::Rounds, Item::Distance, Item::Go, Item::Back],
             Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Compare, Item::Leave],
             Page::School => &[Item::Lesson(ORDER[0]), Item::Lesson(ORDER[1]), Item::Lesson(ORDER[2]), Item::Lesson(ORDER[3]), Item::Back],
@@ -437,6 +437,7 @@ pub enum Item {
     Next,
     Develop,
     Area(usize),
+    Method,
     Race,
     Free,
     Settings,
@@ -556,7 +557,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance | Compare
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance | Compare | Method
         )
     }
 
@@ -570,7 +571,7 @@ impl Item {
 pub enum Act {
     Match,
     Found,
-    Develop(usize),
+    Develop(usize, bool),
     Trial,
     Deal(&'static str),
     Buy(&'static str),
@@ -608,7 +609,8 @@ pub struct Menu {
     heard: usize,
     since: Option<Setup>,
     trying: bool,
-    growth: [usize; AREAS],
+    growth: [u32; AREAS],
+    bold: bool,
     tests: Option<u32>,
     studying: bool,
     comparing: bool,
@@ -685,7 +687,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, growth: [0; AREAS], tests: None, studying: false, comparing: false, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), advice: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, growth: [0; AREAS], bold: false, tests: None, studying: false, comparing: false, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -814,7 +816,7 @@ impl Menu {
         self.season = season.and_then(Championship::next).map(String::from);
         self.seat = season.map(|season| (season.team, season.driver));
         self.terms = season.map(|season| season.terms);
-        self.growth = season.map_or([0; AREAS], |season| season.growth.levels);
+        self.growth = season.map_or([0; AREAS], |season| season.growth.powers());
         self.tests = season.map(Championship::tests_left);
         self.ready = season.is_some_and(|season| !season.is_over() && season.growth.is_ready());
     }
@@ -909,6 +911,10 @@ impl Menu {
 
     pub fn tests_left(&self) -> Option<u32> {
         self.tests.filter(|_| self.is_in_season())
+    }
+
+    pub fn is_bold(&self) -> bool {
+        self.bold
     }
 
     pub fn is_trying(&self) -> bool {
@@ -1238,7 +1244,7 @@ impl Menu {
                 self.open(Page::Founding);
             }
             Item::Develop => self.open(Page::Develop),
-            Item::Area(area) => return Some(Act::Develop(area)),
+            Item::Area(area) => return Some(Act::Develop(area, self.bold)),
             Item::Settings => self.open(Page::Settings),
             Item::Change => self.open(if self.mode == Mode::Free { Page::Free } else { Page::Race }),
             Item::Back => return self.back(),
@@ -1353,6 +1359,7 @@ impl Menu {
             Item::Crowd => louder(&mut chosen.crowd),
             Item::Music => louder(&mut chosen.music),
             Item::Compare => self.comparing = !self.comparing,
+            Item::Method => self.bold = !self.bold,
             Item::Rounds => chosen.rounds = LENGTHS[turned(LENGTHS.iter().position(|known| *known == chosen.rounds).unwrap_or(0), LENGTHS.len(), by)],
             Item::Distance => chosen.distance = SHARES[turned(SHARES.iter().position(|known| *known == chosen.distance).unwrap_or(0), SHARES.len(), by)],
             Item::Qualifying => chosen.qualifying = !chosen.qualifying,

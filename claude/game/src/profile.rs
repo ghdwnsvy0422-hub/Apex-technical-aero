@@ -194,7 +194,7 @@ impl Summary {
             penalty: race.racers[order[k]].conduct.penalty,
         };
         let now = Past::of(game);
-        let day = Day { level: game.level, laps: race.laps, water: race.mean_water(), growth: game.growth.levels };
+        let day = Day { level: game.level, laps: race.laps, water: race.mean_water(), growth: game.growth.powers() };
         let alike = past.zip(now).is_some_and(|(past, now)| now.is_like(&past));
         let course = Course::new(&game.track);
         let lap = |setup: &Setup| course.forecast(&game.tuned(setup), game.level).lap;

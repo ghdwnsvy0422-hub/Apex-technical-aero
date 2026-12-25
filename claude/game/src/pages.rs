@@ -4,7 +4,7 @@ use crate::canvas::{hex, Area, Canvas, Colour, Face};
 use crate::flow::{ease, Flow};
 use crate::game::{parade, Game};
 use crate::weather::chance;
-use crate::growth::PRICES;
+use crate::growth::{Project, PRICES};
 use crate::guess::{rough, symptom, Guess, Symptom};
 use crate::hall::{self, Look};
 use crate::hud::{clock, rubber};
@@ -329,6 +329,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Scale => "그리는 크기",
         Item::Detail => "자세한 성능",
         Item::Compare => "오른쪽 표",
+        Item::Method => "개발 방식",
         Item::Force => "진동과 휠 힘",
         Item::Flipped => "휠 힘 방향",
         Item::Wheel => "휠 민감도",
@@ -412,6 +413,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Line => "빠른 길을 도로 위에 보여 주고, 밟을 때를 화면에 알려 줍니다.",
         Item::Gears => "수동이면 직접 기어를 바꿉니다. 게임패드는 LB와 RB입니다.",
         Item::Scale => "작을수록 빠르고 흐립니다. 자동은 60 FPS에 맞춥니다.",
+        Item::Method => "안전하게는 한 경기 뒤에 약속만큼, 과감하게는 두 경기 뒤에 절반도 두 배도 될 수 있습니다.",
         Item::Compare => "순위표 대신 두 차의 가장 빠른 바퀴를 나란히 보여 줍니다.",
         Item::Detail => "그래픽 카드가 단계마다 쓰는 시간을 보여 줍니다.",
         Item::Force => "패드 진동과 레이싱 휠 힘의 세기입니다.",
@@ -857,7 +859,7 @@ impl View<'_> {
             },
             Page::Develop => {
                 if let Some(season) = &self.profile.championship {
-                    self.develop(canvas, season, focus, grid, tint);
+                    self.develop(canvas, season, menu, grid, tint);
                 }
             }
             Page::Shop | Page::Confirm => self.shop(canvas, menu, grid),
@@ -1058,6 +1060,7 @@ impl View<'_> {
             Item::Time => plain(named(&TIMES, &chosen.time)),
             Item::Weather => plain(SKIES[Sky::ALL.iter().position(|sky| *sky == chosen.weather).unwrap_or(0)]),
             Item::Quality => plain(named(&QUALITIES, &chosen.quality)),
+            Item::Method => plain(["안전하게", "과감하게"][menu.is_bold() as usize]),
             Item::Compare => plain(["순위", "바퀴 비교"][menu.is_comparing() as usize]),
             Item::Detail => plain(SWITCH[chosen.detail as usize]),
             Item::Force => plain(&if chosen.force == 0 { "끔".into() } else { format!("{}%", chosen.force) }),
@@ -1543,7 +1546,7 @@ impl View<'_> {
         }
     }
 
-    fn develop(&self, canvas: &mut Canvas, season: &Championship, focus: Item, grid: Grid, tint: Colour) {
+    fn develop(&self, canvas: &mut Canvas, season: &Championship, menu: &Menu, grid: Grid, tint: Colour) {
         let u = grid.unit;
         let (white, soft, good) = (hex(WHITE, 1.0), hex(SOFT, 1.0), hex(GOOD, 1.0));
         let (w, tall) = (900.0, 150.0);
@@ -1556,7 +1559,10 @@ impl View<'_> {
         canvas.text(&growth.points.to_string(), grid.at(x + 36.0, 194.0), Face::Number, 84.0 * u, 0.0, if growth.is_ready() { good } else { white });
         if let Some(next) = next {
             canvas.text(next.place, grid.at(end, 120.0), Face::Text, 24.0 * u, 1.0, soft);
-            for (k, (name, gain)) in [("내 차", growth.gain(&next.id)), ("상대 차", season.rivals().gain(&next.id))].into_iter().enumerate() {
+            let field = season.rivals();
+            let ahead = season.teams().into_iter().map(|(team, _)| team).find(|team| *team != season.team);
+            let rival = ahead.map(|team| (self.season.teams[team].short.as_str(), field.styled(self.season.teams[team].style).gain(&next.id)));
+            for (k, (name, gain)) in [("내 차", growth.gain(&next.id))].into_iter().chain(rival).enumerate() {
                 let y = 158.0 + k as f32 * 38.0;
                 canvas.text(name, grid.at(end - 260.0, y - 2.0), Face::Text, 24.0 * u, 1.0, soft);
                 canvas.text(&format!("한 바퀴 {gain:.2}초 단축"), grid.at(end, y - 2.0), Face::Text, 24.0 * u, 1.0, white);
@@ -1564,7 +1570,7 @@ impl View<'_> {
         }
         for (area, (name, told)) in AREAS.into_iter().enumerate() {
             let top = 72.0 + (area + 1) as f32 * (tall + 14.0);
-            let on = focus == Item::Area(area);
+            let on = menu.item() == Some(Item::Area(area));
             self.arrive(canvas, 3 + area);
             self.card(canvas, grid.area(x, top, w, tall));
             if on {
@@ -1583,8 +1589,21 @@ impl View<'_> {
                 canvas.text("개발 끝", grid.at(end, top + 88.0), Face::Title, 34.0 * u, 1.0, good);
                 continue;
             };
+            if growth.fresh[area] > 0 {
+                let luck = growth.fresh[area];
+                canvas.text(&format!("새 부품 도착, 기대의 {luck}%"), grid.at(x + 480.0, top + 121.0), Face::Text, 22.0 * u, 0.0, if luck >= 100 { good } else if luck >= 85 { soft } else { hex(BAD, 1.0) });
+            }
+            if let Some(project) = growth.coming[area] {
+                canvas.text("만드는 중", grid.at(end, top + 52.0), Face::Text, 26.0 * u, 1.0, soft);
+                canvas.text(&format!("{}경기 뒤 도착", project.left), grid.at(end, top + 104.0), Face::Title, 34.0 * u, 1.0, white);
+                continue;
+            }
             if let Some(next) = next {
-                canvas.text(&format!("한 바퀴 {:.2}초 단축", crate::growth::worth(&next.id)[area]), grid.at(end, top + 52.0), Face::Text, 26.0 * u, 1.0, white);
+                let gain = crate::growth::worth(&next.id)[area].max(0.0);
+                let (low, high) = Project::range(menu.is_bold());
+                let [least, most] = [low, high].map(|share| format!("{:.2}", gain * share as f32 * 0.01));
+                let range = if least == most { least } else { format!("{least}~{most}") };
+                canvas.text(&format!("한 바퀴 {range}초 단축"), grid.at(end, top + 52.0), Face::Text, 26.0 * u, 1.0, white);
             }
             canvas.text(&format!("{price}점"), grid.at(end, top + 108.0), Face::Title, 42.0 * u, 1.0, if growth.can(area) { good } else { soft });
         }

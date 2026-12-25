@@ -32,7 +32,7 @@ pub struct Day {
     pub level: f32,
     pub laps: u32,
     pub water: f32,
-    pub growth: [usize; AREAS],
+    pub growth: [u32; AREAS],
 }
 
 impl Day {
@@ -108,8 +108,8 @@ impl Ground {
     }
 }
 
-fn grown(setup: &Setup, levels: [usize; AREAS]) -> Tune {
-    Growth { levels, points: 0 }.on(setup.tune())
+fn grown(setup: &Setup, power: [u32; AREAS]) -> Tune {
+    Growth::of(power).on(setup.tune())
 }
 
 fn worn(told: Forecast, fades: &[(f32, f32)], laps: u32) -> Forecast {
@@ -123,7 +123,7 @@ struct Wish {
     setup: [u32; 7],
     level: u32,
     water: u32,
-    growth: [usize; AREAS],
+    growth: [u32; AREAS],
 }
 
 impl Wish {

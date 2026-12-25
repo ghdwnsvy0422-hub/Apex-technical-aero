@@ -940,14 +940,14 @@ impl Race {
         let course = Course::new(track);
         let right = proven_at(&track.id, self.difficulty).unwrap_or_else(|| best(&course).0);
         let known = Style::ALL.map(|style| match style.on(right) {
-            setup if !styles.contains(&style) || Setup { energy: right.energy, ..setup } == right => self.ladder.clone(),
-            setup => Arc::new(course.ladder(&self.growth.on(setup.tune()))),
+            setup if !styles.contains(&style) || Setup { energy: right.energy, ..setup } == right && self.growth.styled(style).levels == self.growth.levels => self.ladder.clone(),
+            setup => Arc::new(course.ladder(&self.growth.styled(style).on(setup.tune()))),
         });
         self.styles = styles.to_vec();
         self.ladders = (0..self.racers.len()).map(|k| known[self.style(k) as usize].clone()).collect();
         for k in (0..self.racers.len()).filter(|k| Some(*k) != self.player) {
             let usual = Setup { energy: (k + self.seed as usize) % 3, ..right };
-            let tune = self.growth.on(self.style(k).on(usual).tune());
+            let tune = self.growth.styled(self.style(k)).on(self.style(k).on(usual).tune());
             self.racers[k].car.fit(tune);
         }
         self.set_difficulty(self.difficulty);

@@ -1,5 +1,5 @@
 use crate::course::BUNDLED;
-use crate::growth::{Growth, FIELD};
+use crate::growth::{Growth, Project, FIELD};
 use crate::rival::HARDEST;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -53,6 +53,7 @@ pub struct Championship {
     field: u32,
     tried: u32,
     tested: u32,
+    luck: u32,
     underway: Vec<usize>,
     paid: bool,
 }
@@ -72,7 +73,7 @@ impl Championship {
         let real = BUNDLED.len() - INVENTED;
         let length = (length as usize).clamp(2, real);
         let circuits = (0..length).map(|k| BUNDLED[INVENTED + (k * (real - 1) + (length - 1) / 2) / (length - 1)].0.to_string()).collect();
-        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), growth: Growth::default(), field: 0, tried: 0, tested: 0, underway: Vec::new(), paid: false }
+        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), growth: Growth::default(), field: 0, tried: 0, tested: 0, luck: (team * 2 + driver) as u32 + 7, underway: Vec::new(), paid: false }
     }
 
     pub fn is_sound(&self, teams: usize) -> bool {
@@ -128,6 +129,8 @@ impl Championship {
         let counts = self.next() == Some(circuit);
         if counts {
             let place = order.iter().position(|seat| *seat == self.own()).unwrap_or(order.len());
+            self.growth.wait(self.luck);
+            self.luck = self.luck.wrapping_mul(1664525).wrapping_add(1013904223 + place as u32);
             self.growth.points += Growth::earned(place, finished);
             self.field += FIELD;
             self.rounds.push(Round { order: order.to_vec(), finished });
@@ -143,6 +146,10 @@ impl Championship {
 
     pub fn test(&mut self) {
         self.tested += 1;
+    }
+
+    pub fn arrives(&self, bold: bool) -> bool {
+        self.done() + (Project::new(bold).left as usize) < self.circuits.len()
     }
 
     pub fn rivals(&self) -> Growth {

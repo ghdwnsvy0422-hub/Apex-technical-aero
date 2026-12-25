@@ -489,7 +489,7 @@ fn a_season_tests_the_developed_car_and_counts_the_runs() {
     menu.open(Page::Garage);
     told(&mut menu);
     let day = menu.day();
-    assert_eq!(day.growth, season.growth.levels);
+    assert_eq!(day.growth, season.growth.powers());
     let ground = Ground::new(Track::named("spa").unwrap());
     let own = *menu.settings.setup();
     let (grown, plain) = (ground.test(&own, &day).unwrap(), ground.test(&own, &apex::testing::Day { growth: [0; 4], ..day }).unwrap());

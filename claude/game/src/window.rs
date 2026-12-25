@@ -965,9 +965,13 @@ impl App {
                 self.menu.follow(self.profile.championship.as_ref());
                 self.menu.show_season();
             }
-            Some(Act::Develop(area)) => {
+            Some(Act::Develop(area, bold)) => {
                 let Some(season) = &mut self.profile.championship else { return };
-                if season.growth.raise(area) {
+                if season.growth.coming[area].is_some() {
+                    self.menu.tell("이미 만들고 있습니다. 도착한 뒤에 이어서 개발할 수 있습니다.".into());
+                } else if !season.arrives(bold) {
+                    self.menu.tell("남은 그랑프리 안에 도착하지 못합니다.".into());
+                } else if season.growth.order(area, bold) {
                     self.menu.follow(self.profile.championship.as_ref());
                     self.keep_profile();
                 } else if season.growth.price(area).is_some() {

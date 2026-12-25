@@ -9,6 +9,7 @@ use apex::rival::Course;
 use apex::setup::{best, proven_at, Setup, HARD};
 use apex::sim::Controls;
 use apex::testing::Ground;
+use apex::style::Style;
 use apex::track::Track;
 use std::collections::BTreeMap;
 
@@ -76,7 +77,7 @@ fn a_developed_car_is_felt_in_the_next_race() {
         }
         game.timer.last.unwrap()
     };
-    let gained = lap(Growth::default()) - lap(Growth { levels: [2; AREAS], points: 0 });
+    let gained = lap(Growth::default()) - lap(Growth { levels: [2; AREAS], ..Growth::default() });
     assert!((0.25..1.2).contains(&gained), "{gained}");
 }
 
@@ -99,7 +100,7 @@ fn the_field_develops_as_well() {
     let mut race = Race::new(&track, 6, Some(5), LEVEL, 3, 1);
     let (before, wing) = (race.ladder.lap(1.0), race.racers[0].car.tune.downforce);
     let own = race.racers[5].car.tune;
-    race.develop(&track, Growth { levels: [2; AREAS], points: 0 });
+    race.develop(&track, Growth { levels: [2; AREAS], ..Growth::default() });
     assert!(race.ladder.lap(1.0) < before - 0.2, "{} {before}", race.ladder.lap(1.0));
     assert!(race.racers[0].car.tune.downforce > wing && race.racers[5].car.tune == own);
     let after = race.ladder.lap(1.0);
@@ -153,8 +154,60 @@ fn the_season_page_leads_to_the_development_page() {
     assert_eq!(menu.item(), Some(Item::Develop), "after a race with points to spend the page points at them");
     assert_eq!((menu.press(Press::Accept), menu.page()), (None, Some(Page::Develop)));
     menu.press(Press::Down);
-    assert_eq!(menu.press(Press::Accept), Some(Act::Develop(1)));
+    assert_eq!(menu.press(Press::Accept), Some(Act::Develop(1, false)));
     assert_eq!(menu.page(), Some(Page::Develop));
     menu.press(Press::Back);
     assert_eq!((menu.page(), menu.item()), (Some(Page::Season), Some(Item::Develop)));
+}
+
+#[test]
+fn a_part_takes_races_to_arrive_and_the_bold_one_is_a_gamble() {
+    let arrived = |bold: bool, team: usize| {
+        let mut season = Championship::new(team % 11, team / 11, 22, 8, Terms::default());
+        season.growth.points = PRICES[0];
+        assert!(season.growth.order(2, bold) && !season.growth.order(2, bold));
+        let mut races = 0;
+        while season.growth.coming[2].is_some() {
+            assert_eq!((season.growth.levels[2], season.growth.powers()[2]), (0, 0));
+            let circuit = season.next().unwrap().to_string();
+            season.score(&circuit, &(0..22).collect::<Vec<_>>(), 22);
+            races += 1;
+        }
+        assert_eq!((season.growth.levels[2], season.growth.fresh[2]), (1, season.growth.powers()[2]));
+        assert!(season.growth.is_sound() && season.is_sound(11));
+        let circuit = season.next().unwrap().to_string();
+        season.score(&circuit, &(0..22).collect::<Vec<_>>(), 22);
+        assert_eq!(season.growth.fresh[2], 0, "old news");
+        (races, season.growth.powers()[2])
+    };
+    let (safe, bold): (Vec<_>, Vec<_>) = ((0..22).map(|team| arrived(false, team)).collect(), (0..22).map(|team| arrived(true, team)).collect());
+    assert!(safe.iter().all(|(races, power)| *races == 1 && (85..=110).contains(power)), "{safe:?}");
+    assert!(bold.iter().all(|(races, power)| *races == 2 && (40..=220).contains(power)), "{bold:?}");
+    let mean = |all: &[(i32, u32)]| all.iter().map(|(_, power)| *power as f32).sum::<f32>() / all.len() as f32;
+    assert!(mean(&bold) > mean(&safe) + 10.0, "{} {}", mean(&bold), mean(&safe));
+    assert!(bold.iter().any(|(_, power)| *power < 80) && bold.iter().any(|(_, power)| *power > 170), "{bold:?}");
+    let mut last = Championship::new(0, 0, 22, 2, Terms::default());
+    assert!(last.arrives(false) && !last.arrives(true));
+    let circuit = last.next().unwrap().to_string();
+    last.score(&circuit, &(0..22).collect::<Vec<_>>(), 22);
+    assert!(!last.arrives(false));
+}
+
+#[test]
+fn an_older_season_keeps_what_was_developed() {
+    let growth: Growth = serde_json::from_str(r#"{"levels":[2,0,1,0],"points":4}"#).unwrap();
+    assert_eq!(growth.powers(), [200, 0, 100, 0]);
+    assert!(growth.is_sound());
+}
+
+#[test]
+fn rival_teams_develop_what_suits_them() {
+    let field = Growth::spread(60);
+    let [straights, bends] = [Style::Straights, Style::Bends].map(|style| field.styled(style));
+    assert!(straights.levels[1] > bends.levels[1] && bends.levels[0] > straights.levels[0], "{straights:?} {bends:?}");
+    assert_eq!(field.styled(Style::Even).levels, field.levels);
+    for style in Style::ALL {
+        let gain = field.styled(style).gain("barcelona") / field.gain("barcelona");
+        assert!((0.75..1.3).contains(&gain), "{style:?} {gain}");
+    }
 }
