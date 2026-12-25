@@ -440,6 +440,10 @@ impl Devices {
         self.connected.values().find(|c| !c.standard && !self.bound(&c.key)).map(|c| c.name.as_str())
     }
 
+    pub fn has_pad(&self) -> bool {
+        self.connected.values().any(|c| c.standard && !self.bound(&c.key))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.connected.is_empty()
     }

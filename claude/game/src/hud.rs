@@ -216,6 +216,7 @@ pub struct Board {
     pub allowed: Option<f32>,
     pub level: f32,
     pub pit_key: &'static str,
+    pub go_key: &'static str,
     pub order_keys: [&'static str; 2],
     pub sign: Option<Sign>,
 }
@@ -438,7 +439,7 @@ impl Hud {
                 self.order(order, board.order_keys, if status.televised { 215.0 } else { 306.0 });
             }
             if let Some(speed) = board.speed.filter(|_| board.pit.service.is_none() && board.briefing.is_none()) {
-                self.haste(speed, if status.televised { 215.0 } else { 306.0 });
+                self.haste(speed, board.go_key, if status.televised { 215.0 } else { 306.0 });
             }
             if !status.televised {
                 self.tyres(status.car, board.sign.as_ref());
@@ -707,11 +708,11 @@ impl Hud {
             self.text("완주", x + 280.0 * u, y + 72.0 * u, 1, 60.0 * u, 0.0, WHITE);
             self.lean = 0.0;
             let next = match (board.over, board.free) {
-                (false, _) => "Enter 결과로 건너뛰기",
-                (true, true) => "Enter 결과 보기     N 새 레이스",
-                (true, false) => "Enter 결과 보기",
+                (false, _) => "결과로 건너뛰기",
+                (true, true) if board.go_key == "Enter" => "결과 보기     N 새 레이스",
+                (true, _) => "결과 보기",
             };
-            self.text(next, x + 272.0 * u, y + 108.0 * u, 0, 24.0 * u, 0.0, MUTED);
+            self.text(&format!("{} {next}", board.go_key), x + 272.0 * u, y + 108.0 * u, 0, 24.0 * u, 0.0, MUTED);
             self.seen = 1.0;
         }
     }
@@ -757,7 +758,7 @@ impl Hud {
         }
         self.rect(left, y + 322.0 * u, w - 112.0 * u, 2.0 * u, EDGE);
         let skip = if briefing.optional { format!("     {} 예선 건너뛰기", board.pit_key) } else { String::new() };
-        self.text(&format!("Enter 시작{skip}"), left, y + 374.0 * u, 1, 32.0 * u, 0.0, WHITE);
+        self.text(&format!("{} 시작{skip}", board.go_key), left, y + 374.0 * u, 1, 32.0 * u, 0.0, WHITE);
         let wait = board.waiting.unwrap_or(0.0).ceil();
         self.text(&format!("{wait:.0}초 뒤 자동으로 시작"), x + w - 56.0 * u, y + 374.0 * u, 0, 23.0 * u, 1.0, MUTED);
         self.seen = 1.0;
@@ -791,9 +792,9 @@ impl Hud {
         let (title, colour, note) = if let Some(left) = board.waiting.filter(|_| !board.qualifying) {
             let compound = own.and_then(|k| board.rows[k].compound).unwrap_or_default();
             let name = ["소프트", "미디엄", "하드", "인터미디어트", "웨트"][compound.index()];
-            (format!("그리드 P{}   {name} 타이어", own.unwrap_or(0) + 1), rubber(compound), format!("{} 타이어 바꾸기     Enter 바로 출발     {left:.0}초", board.pit_key))
+            (format!("그리드 P{}   {name} 타이어", own.unwrap_or(0) + 1), rubber(compound), format!("{} 타이어 바꾸기     {} 바로 출발     {left:.0}초", board.pit_key, board.go_key))
         } else if board.qualifying && board.over {
-            (format!("예선 P{}", own.unwrap_or(0) + 1), GREEN, "Enter 그리드로".to_string())
+            (format!("예선 P{}", own.unwrap_or(0) + 1), GREEN, format!("{} 그리드로", board.go_key))
         } else if let Some(sector) = board.sector {
             let gap = if sector.place == 1 { "가장 빠름".to_string() } else { format!("+{:.3}", sector.gap) };
             (format!("{}구간   P{}", sector.number, sector.place), if sector.place == 1 { PURPLE } else { AMBER }, gap)
@@ -863,7 +864,7 @@ impl Hud {
         }
     }
 
-    fn haste(&mut self, speed: Speed, beside: f32) {
+    fn haste(&mut self, speed: Speed, go: &str, beside: f32) {
         let u = self.unit;
         let (w, h) = (372.0 * u, 40.0 * u);
         let x = 262.0 * u;
@@ -873,7 +874,7 @@ impl Hud {
         self.slant(x, y, w, h, PANEL);
         self.text("배속", x + 20.0 * u, y + 27.0 * u, 0, 18.0 * u, 0.0, MUTED);
         self.text(&if speed.seeking { "건너뛰는 중".to_string() } else { format!("x{}", speed.pace) }, x + 118.0 * u, y + 28.0 * u, 1, if speed.seeking { 18.0 } else { 25.0 } * u, 0.5, if hurried { SIGNAL } else { WHITE });
-        for (key, word, at) in [("←→", "", 176.0), ("ENTER", if speed.seeking { "멈추기" } else { "건너뛰기" }, 230.0)] {
+        for (key, word, at) in [("←→", "", 176.0), (go.to_uppercase().as_str(), if speed.seeking { "멈추기" } else { "건너뛰기" }, 230.0)] {
             let wide = if word.is_empty() { 48.0 } else { 62.0 };
             self.slant(x + at * u, y + 7.0 * u, wide * u, 26.0 * u, TRACK);
             self.text(key, x + (at + wide * 0.5 - 1.0) * u, y + 26.0 * u, 1, 17.0 * u, 0.5, WHITE);

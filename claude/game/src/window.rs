@@ -126,8 +126,7 @@ impl Launch {
         game.formed = mode == Mode::Season;
         game.cast = if game.formed { self.cast.clone() } else { Vec::new() };
         game.duel = self.duel;
-        game.order_keys = [Action::GearDown, Action::GearUp].map(|action| chosen.keys.name(action));
-        (game.pit_key, game.reset_key, game.brake_key) = (chosen.keys.name(Action::Pit), chosen.keys.name(Action::Reset), chosen.keys.name(Action::Brake));
+        game.name_keys(&chosen.keys, false);
         game.sky = if mode == Mode::Race { chosen.weather } else { Sky::Forecast };
         let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
         if !mode.is_alone() && self.start.is_none() {
@@ -721,6 +720,10 @@ impl App {
     }
 
     fn paint(&mut self) -> Result<(), String> {
+        self.game.name_keys(&self.menu.settings.keys, self.devices.has_pad());
+        if self.devices.controls().is_some() {
+            self.game.brake_key = "";
+        }
         let still: Option<Still> = if let Some(replay) = self.replay.as_mut().filter(|_| !self.menu.is_open()) {
             replay.still(&self.game.tape, &self.game.track)
         } else if self.is_showing() { self.opening.as_mut().map(|opening| opening.still(&self.game)) } else { None };
@@ -772,7 +775,7 @@ impl App {
                     board: board.as_ref(),
                     slowing: game.slowing(),
                     helping: game.is_helping(),
-                    brake_key: if self.devices.controls().is_some() { "" } else { game.brake_key },
+                    brake_key: game.brake_key,
                     seconds: game.time,
                 };
                 let team = &self.season.teams[game.team];
@@ -1281,9 +1284,6 @@ impl App {
         self.game.field = self.menu.settings.field as f32;
         self.game.pillar = PILLARS[self.menu.settings.pillar];
         self.stretch();
-        let name = |action| self.menu.settings.keys.name(action);
-        self.game.order_keys = [Action::GearDown, Action::GearUp].map(&name);
-        (self.game.pit_key, self.game.reset_key, self.game.brake_key) = (name(Action::Pit), name(Action::Reset), name(Action::Brake));
         self.keyboard.keys = self.menu.settings.keys.clone();
         if self.sound.is_muted() != self.menu.settings.muted {
             self.sound.toggle_mute();

@@ -361,3 +361,20 @@ fn the_tower_shows_no_gaps_until_the_race_is_on() {
     draw(&mut hud, size, &game, game.board().as_ref(), 0.0, None);
     assert!(gaps(&hud) > 3);
 }
+
+#[test]
+fn the_hints_name_the_buttons_of_the_pad_in_use() {
+    let size = Vec2::new(1920.0, 1080.0);
+    let mut game = Game::on(Track::named("monza").unwrap(), None);
+    game.begin(6, 60.0, 3, 3, true);
+    let mut hud = hud();
+    let told = |hud: &mut Hud, game: &Game| {
+        draw(hud, size, game, game.board().as_ref(), 0.0, None);
+        hud.written.iter().map(|(_, text)| text.clone()).filter(|text| text.contains("시작") || text.contains("건너뛰기")).collect::<Vec<_>>().join(" ")
+    };
+    game.name_keys(&Default::default(), false);
+    assert!(told(&mut hud, &game).contains("Enter 시작     P 예선 건너뛰기"), "{}", told(&mut hud, &game));
+    game.name_keys(&Default::default(), true);
+    assert!(told(&mut hud, &game).contains("A 시작     X 예선 건너뛰기"), "{}", told(&mut hud, &game));
+    assert_eq!(game.order_keys, ["LB", "RB"]);
+}

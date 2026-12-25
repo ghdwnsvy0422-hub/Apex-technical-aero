@@ -147,6 +147,7 @@ impl Lesson {
             Step::Corner => "코너 안쪽을 스치듯 지나 도로 밖으로 나가지 말고 도세요.".into(),
             Step::Boost => format!("곧은 길에서 가속하면서 {} 눌러 부스트를 쓰세요.", object(&key(Action::Boost))),
             Step::Lap => "이제 배운 대로 출발선까지 한 바퀴를 달리세요.".into(),
+            Step::Done if pad => "첫 연습을 마쳤습니다. A 버튼을 누르면 부품을 바꿔 보러 갑니다.".into(),
             Step::Done => "첫 연습을 마쳤습니다. Enter를 누르면 부품을 바꿔 보러 갑니다.".into(),
         })
     }

@@ -1,3 +1,4 @@
+use crate::input::{Action, Keys};
 use crate::broadcast;
 use crate::assist::{guide, help_beside, slowing, trusted, Aids, FREE};
 use crate::cockpit;
@@ -133,6 +134,7 @@ pub struct Game {
     pub field: f32,
     pub pillar: f32,
     pub pit_key: &'static str,
+    pub go_key: &'static str,
     pub order_keys: [&'static str; 2],
     pub reset_key: &'static str,
     pub brake_key: &'static str,
@@ -217,6 +219,7 @@ impl Game {
             field: cockpit::FIELD,
             pillar: 0.5,
             pit_key: "P",
+            go_key: "Enter",
             order_keys: ["Q", "E"],
             reset_key: "R",
             brake_key: "S",
@@ -704,7 +707,14 @@ impl Game {
             }
         });
         let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
-        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), briefing: self.briefing(race), handover: race.handover(), driven: self.is_driven(), order: race.takes_orders().then(|| race.order_given()), speed: None, sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), grid: race.kind == Kind::Race && race.phase() == Phase::Grid, over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, order_keys: self.order_keys, sign: self.sign() })
+        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), briefing: self.briefing(race), handover: race.handover(), driven: self.is_driven(), order: race.takes_orders().then(|| race.order_given()), speed: None, sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), grid: race.kind == Kind::Race && race.phase() == Phase::Grid, over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, go_key: self.go_key, order_keys: self.order_keys, sign: self.sign() })
+    }
+
+    pub fn name_keys(&mut self, keys: &Keys, pad: bool) {
+        let name = |action: Action, button: &'static str| if pad { button } else { keys.name(action) };
+        self.order_keys = [name(Action::GearDown, "LB"), name(Action::GearUp, "RB")];
+        (self.pit_key, self.reset_key, self.brake_key) = (name(Action::Pit, "X"), name(Action::Reset, "BACK"), name(Action::Brake, ""));
+        self.go_key = if pad { "A" } else { "Enter" };
     }
 
     pub fn reset(&mut self) {

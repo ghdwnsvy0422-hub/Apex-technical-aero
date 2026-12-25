@@ -1,4 +1,5 @@
 use crate::game::Game;
+use crate::lesson::object;
 use crate::race::{Kind, Order, Phase, Racer};
 use crate::tyres::Compound;
 
@@ -131,7 +132,7 @@ impl Radio {
         let fighting = working && self.rejoined.is_none();
 
         self.still = if working && own.car.velocity.length() < STILL { self.still + dt } else { 0.0 };
-        self.call(Call::Stuck, self.still > LOST, || format!("차가 멈춰 있습니다. {} 키를 누르면 트랙으로 돌아갑니다", game.reset_key));
+        self.call(Call::Stuck, self.still > LOST, || format!("차가 멈춰 있습니다. {} 누르면 트랙으로 돌아갑니다", object(&if game.go_key == "A" { format!("{} 버튼", game.reset_key) } else { format!("{} 키", game.reset_key) })));
         let slowed = race.neutral().is_some();
         let owing = race.needs_two_compounds() && own.used.iter().all(|compound| *compound == own.used[0]) && lap < race.laps;
         self.call(Call::Racing, !slowed, || "재개됐습니다. 전력으로 달리세요".into());
