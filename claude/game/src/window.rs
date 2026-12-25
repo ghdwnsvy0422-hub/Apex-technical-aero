@@ -21,7 +21,7 @@ use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::opening::{Look, Opening, Still};
 use crate::menu::{Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
-use crate::profile::{Past, Profile, Summary};
+use crate::profile::{Duel, Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{Devices, Signal};
 use crate::pages::{hit, scene, Standing, View as Pages};
@@ -98,6 +98,7 @@ pub struct Launch {
     pub fresh: bool,
     pub proving: bool,
     pub cast: Vec<usize>,
+    pub duel: Option<Duel>,
     pub growth: [Growth; 2],
 }
 
@@ -121,6 +122,7 @@ impl Launch {
         game.strict = mode == Mode::Ranked;
         game.formed = mode == Mode::Season;
         game.cast = if game.formed { self.cast.clone() } else { Vec::new() };
+        game.duel = self.duel;
         game.order_keys = [Action::GearDown, Action::GearUp].map(|action| chosen.keys.name(action));
         (game.pit_key, game.reset_key, game.brake_key) = (chosen.keys.name(Action::Pit), chosen.keys.name(Action::Reset), chosen.keys.name(Action::Brake));
         game.sky = if mode == Mode::Race { chosen.weather } else { Sky::Forecast };
@@ -1143,6 +1145,7 @@ impl App {
                 self.keep_view();
                 self.launch.start = None;
                 self.launch.cast = self.profile.championship.as_ref().and_then(Championship::field).unwrap_or_default();
+                self.launch.duel = self.profile.duel;
                 self.launch.growth = self.profile.championship.as_ref().map_or_else(Default::default, |season| [season.growth, season.rivals()]);
                 self.game = self.launch.game(track, &agreed, mode);
                 self.recall();
@@ -1284,6 +1287,7 @@ impl App {
                     self.keep_profile();
                 }
             }
+            self.game.duel = self.profile.duel;
             let mut grown = 0;
             if let (Mode::Season, Some(season)) = (self.menu.mode(), &mut self.profile.championship) {
                 let (order, finished) = self.game.seats();
@@ -1293,8 +1297,9 @@ impl App {
                     self.settle_season();
                 }
             }
-            self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked), self.record, past);
+            self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked) + self.profile.prize, self.record, past);
             if let Some(summary) = &mut self.summary {
+                summary.duel = self.profile.duel.filter(|duel| outcome.beaten.is_some() && outcome.foe == Some(duel.foe));
                 summary.grown = grown;
                 self.bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&self.bench);

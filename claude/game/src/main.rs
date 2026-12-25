@@ -20,7 +20,7 @@ use apex::menu::{Asked, Menu, Mode, Page, Press, Settings};
 use apex::flow::Flow;
 use apex::overlay::Overlay;
 use apex::championship::{Championship, Terms};
-use apex::profile::{Past, Profile, Summary};
+use apex::profile::{Duel, Past, Profile, Summary};
 use apex::setup::Setup;
 use apex::assist::Aids;
 use apex::probe::STAGES;
@@ -622,6 +622,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             menu.advance(0.0);
             let mut summary = Summary::of(&game, Some(12.0), 108, false, sampled(&game));
             if let Some(summary) = summary.as_mut().filter(|_| menu.page() == Some(Page::Result)) {
+                summary.duel = game.foe().map(|foe| Duel { foe, won: 2, lost: 1 });
                 let bench = Bench::default();
                 bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&bench);
@@ -630,7 +631,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                     summary.learn(&bench);
                 }
             }
-            let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile { championship: Some(sample(options)), ..Default::default() }, summary: summary.as_ref(), flow };
+            let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile { championship: Some(sample(options)), duel: Some(Duel { foe: 8, won: 2, lost: 1 }), ..Default::default() }, summary: summary.as_ref(), flow };
             pages.draw(canvas, menu);
             if let Some((phase, side)) = flow.wipe() {
                 pages.wipe(canvas, menu, phase, side);
@@ -675,6 +676,7 @@ fn start(options: &Options, proving: bool) -> Result<(), String> {
             drop_device: options.drop_device,
             proving,
             cast: Vec::new(),
+            duel: None,
             growth: Default::default(),
             pads: options.pads.clone(),
             effects: Effects::without(&options.without)?,

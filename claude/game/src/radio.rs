@@ -98,7 +98,10 @@ impl Radio {
             let news = place.filter(|_| self.place.is_some()).map(|at| Message { text: format!("완주했습니다. P{}, 수고했습니다", at + 1), age: 0.0 });
             let lined = game.race.as_ref().filter(|race| race.kind == Kind::Race && race.phase() == Phase::Grid && !race.is_resting());
             let rival = lined.filter(|_| !self.introduced).and_then(|race| Some((race.nemesis()?, race)));
-            let news = news.or_else(|| rival.map(|(k, race)| Message { text: format!("라이벌은 {}. {}", game.code(k), race.style(k).strength()), age: 0.0 }));
+            let news = news.or_else(|| rival.map(|(k, race)| Message { text: match game.duel.filter(|duel| !duel.is_decided() && Some(duel.foe) == game.foe()) {
+                Some(duel) => format!("라이벌은 {}, 지금 {}:{}. {}", game.code(k), duel.won, duel.lost, race.style(k).strength()),
+                None => format!("라이벌은 {}. {}", game.code(k), race.style(k).strength()),
+            }, age: 0.0 }));
             let rung = news.is_some();
             *self = Radio { introduced: lined.is_some(), current: news.or(self.current.take()), armed: std::array::from_fn(|call| call != Call::Racing as usize), ..Default::default() };
             return rung;

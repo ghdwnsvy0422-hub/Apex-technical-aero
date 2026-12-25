@@ -56,9 +56,10 @@ fn standing() -> Standing {
 
 fn raced() -> Profile {
     let mut profile = Profile::default();
+    profile.duel = Some(apex::profile::Duel { foe: 17, won: 2, lost: 1 });
     for (id, _) in BUNDLED {
         for place in [21, 22] {
-            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true), pace: None, carried: false, late: false }, true);
+            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true), pace: None, carried: false, late: false, foe: None }, true);
         }
     }
     profile.rating.value = 2088.0;
@@ -91,6 +92,7 @@ fn summary() -> Summary {
         credits: 180,
         grown: 9,
         beaten: Some(false),
+        duel: Some(apex::profile::Duel { foe: 9, won: 1, lost: 3 }),
         record: true,
         carried: true,
         step: Some(Step { change: Change::Part(2, 0), gain: 0.38, bends: 0.88, straights: -0.88, tyres: -0.88 }),

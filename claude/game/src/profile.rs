@@ -23,6 +23,8 @@ const SHOWING_UP: u32 = 60;
 const PER_RIVAL: u32 = 12;
 const WINNING: u32 = 36;
 const NEMESIS: u32 = 30;
+const DUEL: u32 = 150;
+pub const DECIDING: u32 = 3;
 const USUAL_LAPS: f32 = 5.0;
 const LONGEST: f32 = 4.0;
 const ALIKE: f32 = 0.5;
@@ -78,10 +80,27 @@ pub struct Profile {
     pub drawn: Option<String>,
     pub championship: Option<Championship>,
     pub greeted: bool,
+    pub duel: Option<Duel>,
+    pub duels: u32,
+    #[serde(skip)]
+    pub prize: u32,
     #[serde(skip)]
     pub unread: bool,
     #[serde(skip)]
     pub damaged: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Duel {
+    pub foe: usize,
+    pub won: u32,
+    pub lost: u32,
+}
+
+impl Duel {
+    pub fn is_decided(&self) -> bool {
+        self.won.max(self.lost) >= DECIDING
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -103,6 +122,7 @@ pub struct Outcome {
     pub pace: Option<f32>,
     pub carried: bool,
     pub late: bool,
+    pub foe: Option<usize>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -131,6 +151,7 @@ pub struct Summary {
     pub credits: u32,
     pub grown: u32,
     pub beaten: Option<bool>,
+    pub duel: Option<Duel>,
     pub record: bool,
     pub carried: bool,
     pub step: Option<Step>,
@@ -179,7 +200,7 @@ impl Summary {
         let lap = |setup: &Setup| course.forecast(&game.tuned(setup), game.level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, beaten: race.beaten(), record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {
@@ -297,7 +318,7 @@ impl Profile {
     pub fn settle(&mut self) -> Option<f32> {
         let Stake { circuit, level, of } = self.staked.take()?;
         let of = of.clamp(1, STALLS);
-        self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None, pace: None, carried: false, late: false }, true)
+        self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None, pace: None, carried: false, late: false, foe: None }, true)
     }
 
     pub fn reward(outcome: &Outcome, ranked: bool) -> u32 {
@@ -311,8 +332,27 @@ impl Profile {
     }
 
     pub fn finish(&mut self, outcome: &Outcome, ranked: bool) -> Option<f32> {
-        self.wallet.earn(Profile::reward(outcome, ranked));
+        self.prize = self.fight(outcome);
+        self.wallet.earn(Profile::reward(outcome, ranked) + self.prize);
         self.count(outcome, ranked)
+    }
+
+    pub fn opponent(&self) -> Option<usize> {
+        self.duel.filter(|duel| !duel.is_decided()).map(|duel| duel.foe)
+    }
+
+    fn fight(&mut self, outcome: &Outcome) -> u32 {
+        let (Some(foe), Some(beaten)) = (outcome.foe, outcome.beaten) else { return 0 };
+        let mut duel = self.duel.filter(|duel| !duel.is_decided()).unwrap_or(Duel { foe, won: 0, lost: 0 });
+        if duel.foe != foe {
+            return 0;
+        }
+        duel.won += beaten as u32;
+        duel.lost += !beaten as u32;
+        self.duel = Some(duel);
+        let taken = duel.won >= DECIDING;
+        self.duels += taken as u32;
+        if taken { DUEL } else { 0 }
     }
 
     pub fn withholds(&self, circuit: &str) -> bool {

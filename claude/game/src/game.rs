@@ -6,7 +6,7 @@ use crate::driver::{autopilot, LapTimer, Smoother};
 use crate::growth::Growth;
 use crate::hud::{Board, Briefing, PitCall, Row, Sign};
 use crate::mesh::{update_particles, Particle};
-use crate::profile::Outcome;
+use crate::profile::{Duel, Outcome};
 use crate::phantom::{Phantom, Reference};
 use crate::race::{Kind, Phase, Race, Racer, TANK};
 use crate::setup::{Setup, Tune};
@@ -136,6 +136,8 @@ pub struct Game {
     eventful: bool,
     pub formed: bool,
     pub cast: Vec<usize>,
+    pub duel: Option<Duel>,
+    traded: Option<[usize; 2]>,
     kept: Option<(Option<f32>, Vec<f32>)>,
     ranks: Vec<[f32; 2]>,
     pub sky: Sky,
@@ -217,6 +219,8 @@ impl Game {
             eventful: false,
             formed: false,
             cast: Vec::new(),
+            duel: None,
+            traded: None,
             kept: None,
             ranks: Vec::new(),
             sky: Sky::Dry,
@@ -227,6 +231,10 @@ impl Game {
     pub fn line_up(&mut self, count: usize, level: f32, laps: u32, seed: u32) {
         let mut race = Race::new(&self.track, count, Some(count - 1), level, laps, seed);
         race.develop(&self.track, self.opposed);
+        self.traded = None;
+        let met = race.nemesis().map(|k| self.seat_from(k, count - 1)).map(|(team, driver)| team * 2 + driver);
+        let foe = self.duel.filter(|duel| !duel.is_decided() && !self.formed && duel.foe < 22 && duel.foe != self.team * 2 + self.driver);
+        self.traded = met.zip(foe).map(|(met, duel)| [met, duel.foe]);
         let teams = Season::load().map(|season| season.teams).unwrap_or_default();
         let styles: Vec<Style> = (0..count).map(|k| teams.get(self.seat_from(k, count - 1).0).map_or(Style::Even, |team| team.style)).collect();
         race.lean(&self.track, &styles);
@@ -289,7 +297,7 @@ impl Game {
         }
         let player = race.player?;
         let place = race.order().iter().position(|k| *k == player)? + 1;
-        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best.filter(|_| !self.carried), laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured().filter(|_| !self.carried), carried: self.carried, late: self.late })
+        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best.filter(|_| !self.carried), laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured().filter(|_| !self.carried), carried: self.carried, late: self.late, foe: self.foe() })
     }
 
     pub fn settle(&mut self) -> bool {
@@ -304,7 +312,7 @@ impl Game {
             race.racers[player].finish?;
             race.order().iter().position(|k| *k == player)
         });
-        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best.filter(|_| !self.carried), laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten), pace: None, carried: self.carried && place.is_some(), late: self.late }
+        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best.filter(|_| !self.carried), laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten), pace: None, carried: self.carried && place.is_some(), late: self.late, foe: self.foe() }
     }
 
     pub fn fresh_best(&mut self) -> Option<f32> {
@@ -626,7 +634,16 @@ impl Game {
         let mine = self.team * 2 + self.driver;
         let ahead = (racer + 22 - player) % 22;
         let seat = (mine + ahead * 5) % 22;
+        let seat = match self.traded {
+            Some([met, foe]) if seat == met => foe,
+            Some([met, foe]) if seat == foe => met,
+            _ => seat,
+        };
         (seat / 2, seat % 2)
+    }
+
+    pub fn foe(&self) -> Option<usize> {
+        self.race.as_ref().filter(|_| !self.formed).and_then(Race::nemesis).map(|k| self.seat(k)).map(|(team, driver)| team * 2 + driver)
     }
 
     pub fn code(&self, racer: usize) -> String {

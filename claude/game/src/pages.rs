@@ -10,7 +10,7 @@ use crate::input::Action;
 use crate::logos;
 use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press, PRESETS};
 use crate::opening::{Caption, Shot, Still, SKIP};
-use crate::profile::{Profile, Summary};
+use crate::profile::{Duel, Profile, Summary, DECIDING};
 use crate::track::smoothstep;
 use crate::shop::Kind;
 use crate::rating::{artificial, PLACEMENTS};
@@ -807,7 +807,12 @@ impl View<'_> {
                     self.verdict(canvas, summary, grid);
                 }
             }
-            Page::Race | Page::Free => self.circuit(canvas, menu.circuit(), grid, tint),
+            Page::Race | Page::Free => {
+                self.circuit(canvas, menu.circuit(), grid, tint);
+                if let Some(duel) = self.profile.duel.filter(|duel| page == Page::Race && !duel.is_decided()) {
+                    self.duel(canvas, duel, menu.seat(), grid, tint);
+                }
+            }
             Page::Pause => {
                 if let Some(standing) = self.standing {
                     self.status(canvas, standing, grid);
@@ -1135,6 +1140,28 @@ impl View<'_> {
         let at = circuits().iter().position(|c| c.id == circuit.id).unwrap_or(0) + 1;
         let end = grid.at(x + w - 36.0, 516.0);
         canvas.text(&format!("{at} / {}", circuits().len()), end, Face::Number, 28.0 * u, 1.0, hex(SOFT, 1.0));
+    }
+
+    fn duel(&self, canvas: &mut Canvas, duel: Duel, own: (usize, usize), grid: Grid, tint: Colour) {
+        let u = grid.unit;
+        let seat = (duel.foe / 2, duel.foe % 2);
+        let Some(foe) = self.season.teams.get(seat.0).filter(|_| seat != own).and_then(|team| team.drivers.get(seat.1)) else { return };
+        let w = 600.0;
+        let x = grid.from_right(MARGIN + w);
+        self.card(canvas, grid.area(x, 556.0, w, 104.0));
+        let inset = x + 36.0;
+        canvas.text(&format!("라이벌전, 먼저 {DECIDING}승"), grid.at(inset, 590.0), Face::Text, 21.0 * u, 0.0, hex(SOFT, 1.0));
+        let size = canvas.fit(&foe.name, Face::Title, 28.0 * u, (w - 240.0) * u);
+        canvas.text(&foe.name, grid.at(inset, 624.0), Face::Title, size, 0.0, hex(WHITE, 1.0));
+        canvas.text(&format!("{}:{}", duel.won, duel.lost), grid.at(x + w - 36.0, 622.0), Face::Number, 54.0 * u, 1.0, hex(WHITE, 1.0));
+        let [r, g, b] = self.season.teams[seat.0].tint();
+        let theirs = clear([r, g, b, 1.0]);
+        for (k, (from, count, colour)) in [(inset, duel.won, tint), (inset + 276.0, duel.lost, theirs)].into_iter().enumerate() {
+            for at in 0..DECIDING {
+                let full = if k == 0 { at < count } else { at >= DECIDING - count };
+                canvas.slant(grid.area(from + at as f32 * 84.0, 638.0, 72.0, 9.0), LEAN, [if full { colour } else { hex(WHITE, 0.14) }; 2]);
+            }
+        }
     }
 
     fn entry(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
@@ -1586,7 +1613,12 @@ impl View<'_> {
             told.push(("등급 점수", format!("{:.0} ({gained:+.0})", self.profile.rating.value), if gained < 0.0 { bad } else { good }));
         }
         if let (Some(beaten), Some(rival)) = (summary.beaten, summary.rows.iter().find(|row| row.nemesis)) {
-            told.push(("라이벌", format!("{}보다 {}", rival.code, if beaten { "앞" } else { "뒤" }), if beaten { good } else { bad }));
+            let words = match summary.duel {
+                Some(duel) if duel.is_decided() => format!("{} {}:{} {}", rival.code, duel.won, duel.lost, if beaten { "승리" } else { "패배" }),
+                Some(duel) => format!("{}보다 {}, {}:{}", rival.code, if beaten { "앞" } else { "뒤" }, duel.won, duel.lost),
+                None => format!("{}보다 {}", rival.code, if beaten { "앞" } else { "뒤" }),
+            };
+            told.push(("라이벌", words, if beaten { good } else { bad }));
         }
         if summary.grown > 0 {
             told.push(("받은 개발 점수", format!("+{}", summary.grown), good));
