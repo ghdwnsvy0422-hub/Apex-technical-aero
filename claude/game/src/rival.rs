@@ -5,7 +5,7 @@ use crate::setup::Tune;
 use crate::sim::{cornering_over, pull_with, stopping, Car, Controls, TICK};
 use crate::track::{mix, smoothstep, Located, Track};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const HARDEST: f32 = 100.0;
 const SLOWEST: f32 = 1.235;
@@ -33,7 +33,8 @@ const DRIFT: f32 = 3.0;
 const CHASING: f32 = 1.2;
 const BOOSTING: f32 = 50.0;
 const PUSHING: f32 = 38.0;
-const TURNS: [f32; 2] = [0.0125, 0.0048];
+const TURNS: [f32; 2] = [38.0, 58.0];
+const APPROACH: f32 = 45.0;
 const STRAIGHT: f32 = 0.0022;
 const FRESH_MOTOR: f32 = 0.84;
 const TIRED_MOTOR: f32 = 0.10;
@@ -160,6 +161,7 @@ pub struct Course {
     lean: Vec<[f32; 2]>,
     cramped: Arc<Vec<f32>>,
     laps: Mutex<HashMap<[u32; Tune::PARTS], f32>>,
+    kinds: OnceLock<Vec<Option<usize>>>,
 }
 
 impl Course {
@@ -176,7 +178,7 @@ impl Course {
         let bend = bends(track);
         let lean = track.samples.iter().map(|sample| (sample.bank * sample.curvature.signum()).sin_cos().into()).collect();
         let cramped = Arc::new(cramped(track, &bend));
-        Course { length: track.length, step: track.step, bend, climb, swell, lean, cramped, laps: Default::default() }
+        Course { length: track.length, step: track.step, bend, climb, swell, lean, cramped, laps: Default::default(), kinds: OnceLock::new() }
     }
 
     pub fn ladder(&self, tune: &Tune) -> Ladder {
@@ -221,19 +223,13 @@ impl Course {
         self.bend.iter().map(|k| *k > STRAIGHT).collect()
     }
 
-    pub fn kinds(&self) -> Vec<Option<usize>> {
-        let n = self.bend.len();
-        let mut kinds = vec![None; n];
-        let first = self.bend.iter().position(|k| *k <= STRAIGHT).unwrap_or(0);
-        let mut i = 0;
-        while i < n {
-            let long = (i..n).take_while(|k| self.bend[(first + k) % n] > STRAIGHT).count();
-            let tightest = (i..i + long).map(|k| self.bend[(first + k) % n]).fold(0.0, f32::max);
-            let kind = TURNS.iter().filter(|bend| tightest < **bend).count();
-            (i..i + long).for_each(|k| kinds[(first + k) % n] = Some(kind));
-            i += long.max(1);
-        }
-        kinds
+    pub fn kinds(&self) -> &[Option<usize>] {
+        self.kinds.get_or_init(|| {
+            let speed = self.plan(LIMIT, &Tune::default(), TIRED_MOTOR).speed;
+            let (n, reach) = (speed.len(), (APPROACH / self.step) as usize);
+            let slowest = |i: usize| (0..=reach * 2).map(|k| speed[(i + n + k - reach) % n]).fold(f32::MAX, f32::min);
+            (0..n).map(|i| (self.bend[i] > STRAIGHT).then(|| TURNS.iter().filter(|limit| slowest(i) > **limit).count())).collect()
+        })
     }
 
     pub fn straights(&self, longest: f32) -> usize {

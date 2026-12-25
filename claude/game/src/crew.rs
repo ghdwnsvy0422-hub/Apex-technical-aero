@@ -3,6 +3,7 @@ use crate::limbs::{Foot, Hold, Motion, SPAN};
 use crate::mesh::{Frame, Mesh};
 use crate::people::{Head, Person, Who};
 use crate::pits::{Lane, SERVICE};
+use crate::podium::{self, PODIUM};
 use crate::race::Racer;
 use crate::render::CarView;
 use crate::sim::{Car, FRONT_AXLE_Z, REAR_AXLE_Z, TRACK_WIDTH, WHEEL_RADIUS};
@@ -48,19 +49,20 @@ pub struct Works {
     pub wheels: Vec<(usize, Mat4, f32)>,
     pub guns: Vec<Mat4>,
     pub jacks: Vec<Mat4>,
+    pub props: Vec<(usize, Mat4)>,
 }
 
-pub fn tools() -> [(usize, Mesh); 2] {
+pub fn tools() -> [(usize, Mesh); 5] {
     let frame = Frame { origin: Vec3::ZERO, right: Vec3::X, back: Vec3::Z };
     let made = |build: &dyn Fn(&mut Kit)| {
         let mut mesh = Mesh::default();
         build(&mut Kit { mesh: &mut mesh, frame, team: 0.0 });
         mesh
     };
-    [(GUN, made(&|kit| kit.wheel_gun(frame, Vec3::ZERO))), (JACK, made(&|kit| kit.jack(frame)))]
+    [(GUN, made(&|kit| kit.wheel_gun(frame, Vec3::ZERO))), (JACK, made(&|kit| kit.jack(frame))), (PODIUM, podium::stand()), (podium::CUPS[0], podium::cup(true)), (podium::CUPS[1], podium::cup(false))]
 }
 
-fn ground(track: &Track, s: f32, d: f32) -> Mat4 {
+pub(crate) fn ground(track: &Track, s: f32, d: f32) -> Mat4 {
     let sample = track.at(s);
     let place = sample.pos + sample.right * d;
     let height = track.ground(place.x, place.z, Some(track.sample_at(s).0)).0;

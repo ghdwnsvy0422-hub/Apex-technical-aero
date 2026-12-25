@@ -290,6 +290,8 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Wing => "날개 각도",
         Item::Ratio => "기어비",
         Item::Balance => "제동 균형",
+        Item::Height => "차 높이",
+        Item::Pressure => "타이어 압력",
         Item::Trial => "시험 주행",
         Item::Advise => "엔지니어 추천 쓰기",
         Item::Sound => "소리",
@@ -330,6 +332,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Detail => "자세한 성능",
         Item::Compare => "오른쪽 표",
         Item::Method => "개발 방식",
+        Item::Replay => "다시보기",
         Item::Force => "진동과 휠 힘",
         Item::Flipped => "휠 힘 방향",
         Item::Wheel => "휠 민감도",
@@ -397,6 +400,8 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Energy => "출력은 부스트가 세고, 회생은 배터리를 더 채웁니다.",
         Item::Wing => "+는 코너, -는 직선에서 빨라집니다.",
         Item::Ratio => "+는 최고 속도, -는 가속이 좋아집니다.",
+        Item::Height => "낮추면 잘 붙지만, 빠른 코너에서 바닥이 눌리면 힘을 잃습니다.",
+        Item::Pressure => "+는 타이어가 오래가고, -는 한 바퀴가 빠릅니다.",
         Item::Balance => "+는 앞바퀴, -는 뒷바퀴로 더 멈춥니다.",
         Item::Trial => "지금 세팅으로 빈 트랙을 달려 기록을 잽니다. 시즌에서는 그랑프리마다 여섯 번까지입니다.",
         Item::Advise => "이 서킷에 맞는 세팅을 골라 조정까지 바꿉니다.",
@@ -413,6 +418,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Line => "빠른 길을 도로 위에 보여 주고, 밟을 때를 화면에 알려 줍니다.",
         Item::Gears => "수동이면 직접 기어를 바꿉니다. 게임패드는 LB와 RB입니다.",
         Item::Scale => "작을수록 빠르고 흐립니다. 자동은 60 FPS에 맞춥니다.",
+        Item::Replay => "출발, 추월, 결승 장면을 중계 카메라로 봅니다.",
         Item::Method => "안전하게는 한 경기 뒤에 약속만큼, 과감하게는 두 경기 뒤에 절반도 두 배도 될 수 있습니다.",
         Item::Compare => "순위표 대신 두 차의 가장 빠른 바퀴를 나란히 보여 줍니다.",
         Item::Detail => "그래픽 카드가 단계마다 쓰는 시간을 보여 줍니다.",
@@ -464,7 +470,7 @@ fn row(item: Item, page: Page) -> (f32, f32) {
         Page::Settings => (52.0, 27.0),
         Page::Keys => (56.0, 27.0),
         Page::Aids => (57.0, 27.0),
-        Page::Garage => (60.0, 29.0),
+        Page::Garage => (52.0, 27.0),
         _ if matches!(item, Item::Go | Item::Ready) => (78.0, 34.0),
         _ => (66.0, 30.0),
     }
@@ -513,7 +519,7 @@ fn speed(top: f32) -> String {
     format!("{:.0}km/h", top * 3.6)
 }
 
-const NUDGES: [[&str; 3]; 3] = [["한 칸 낮춤", "지금", "한 칸 세움"], ["한 칸 짧게", "지금", "한 칸 길게"], ["한 칸 뒤로", "지금", "한 칸 앞으로"]];
+const NUDGES: [[&str; 3]; 5] = [["한 칸 낮춤", "지금", "한 칸 세움"], ["한 칸 짧게", "지금", "한 칸 길게"], ["한 칸 뒤로", "지금", "한 칸 앞으로"], ["한 칸 낮춤", "지금", "한 칸 높임"], ["한 칸 낮춤", "지금", "한 칸 높임"]];
 
 fn ailment(symptom: Symptom) -> &'static str {
     match symptom {
@@ -615,7 +621,7 @@ fn swapped(before: &Setup, now: &Setup) -> String {
         steps if steps > 0 => format!("+{steps}"),
         steps => steps.to_string(),
     };
-    let trims = [("날개 각도", before.wing, now.wing), ("기어비", before.ratio, now.ratio), ("제동 균형", before.balance, now.balance)];
+    let trims = [("날개 각도", before.wing, now.wing), ("기어비", before.ratio, now.ratio), ("제동 균형", before.balance, now.balance), ("차 높이", before.height, now.height), ("타이어 압력", before.pressure, now.pressure)];
     parts.chain(trims.into_iter().filter(|(_, was, is)| was != is).map(|(name, was, is)| format!("{name} {} → {}", click(was), click(is)))).collect::<Vec<_>>().join(", ")
 }
 
@@ -661,6 +667,8 @@ pub fn hint(step: &Step, own: &Setup) -> [String; 2] {
         Change::Wing(wing) => way(wing > own.wing, ["날개 각도를 더 낮춰 보세요", "날개 각도를 더 세워 보세요"]),
         Change::Ratio(ratio) => way(ratio > own.ratio, ["기어비를 더 짧게 해 보세요", "기어비를 더 길게 해 보세요"]),
         Change::Balance(balance) => way(balance > own.balance, ["제동 균형을 뒤로 옮겨 보세요", "제동 균형을 앞으로 옮겨 보세요"]),
+        Change::Height(height) => way(height > own.height, ["차를 더 낮춰 보세요", "차를 더 높여 보세요"]),
+        Change::Pressure(pressure) => way(pressure > own.pressure, ["타이어 압력을 낮춰 보세요", "타이어 압력을 높여 보세요"]),
     };
     let mut parts = [("코너", step.bends), ("직선", step.straights), ("타이어", step.tyres)];
     parts.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -1117,11 +1125,13 @@ impl View<'_> {
                 }
                 canvas.text(text, Vec2::new(x + lead + gap, baseline), Face::Title, size, 0.0, white);
             }
-            Item::Wing | Item::Ratio | Item::Balance => {
+            Item::Wing | Item::Ratio | Item::Balance | Item::Height | Item::Pressure => {
                 let setup = chosen.setup();
                 let value = match item {
                     Item::Wing => setup.wing,
                     Item::Ratio => setup.ratio,
+                    Item::Height => setup.height,
+                    Item::Pressure => setup.pressure,
                     _ => setup.balance,
                 };
                 let value = self.flow.glide(item, value);
@@ -1507,6 +1517,8 @@ impl View<'_> {
             Some(Item::Energy) => PARTS[3],
             Some(Item::Wing) => NUDGES[0],
             Some(Item::Ratio) => NUDGES[1],
+            Some(Item::Height) => NUDGES[3],
+            Some(Item::Pressure) => NUDGES[4],
             _ => NUDGES[2],
         };
         let ends = [x + 396.0, x + 520.0, x + 636.0, x + w - 28.0];
@@ -2019,6 +2031,25 @@ impl View<'_> {
             canvas.slant(Area::new(left + 18.0 * u, foot - 78.0 * u, room * slide, 78.0 * u), LEAN, [wall(0.82); 2]);
             canvas.text(name, Vec2::new(left + 58.0 * u, foot - 20.0 * u), Face::Title, size, 0.0, hex(WHITE, smoothstep(0.90, 1.0, slide)));
         }
+    }
+
+    pub fn recap(&self, canvas: &mut Canvas, seat: (usize, usize), tag: &str, title: &str, line: &str, since: f32) {
+        let u = Grid::new(self.size).unit;
+        let team = &self.season.teams[seat.0];
+        let [r, g, b] = team.tint();
+        let slide = (1.0 - (-since * 9.0).exp()).min(1.0);
+        let name = tag;
+        let tag = Area::new(64.0 * u, 56.0 * u, 92.0 * u + canvas.width(name, Face::Title, 28.0 * u), 56.0 * u);
+        canvas.slant(tag, LEAN, [wall(0.86); 2]);
+        canvas.disc(Vec2::new(tag.x + 40.0 * u, tag.middle().y), 5.0 * u, 10.0 * u, hex(BAD, 0.55 + 0.45 * (since * 5.0).sin().abs()));
+        canvas.text(name, Vec2::new(tag.x + 64.0 * u, tag.middle().y + 10.0 * u), Face::Title, 28.0 * u, 0.0, hex(WHITE, 1.0));
+        let room = canvas.width(title, Face::Title, 46.0 * u).max(canvas.width(line, Face::Text, 28.0 * u)) + 130.0 * u;
+        let (left, foot) = (64.0 * u, self.size.y - 72.0 * u);
+        canvas.slant(Area::new(left, foot - 116.0 * u, 12.0 * u, 116.0 * u), LEAN * 0.6, [[r, g, b, 1.0]; 2]);
+        canvas.slant(Area::new(left + 18.0 * u, foot - 116.0 * u, room * slide, 116.0 * u), LEAN * 0.6, [wall(0.86); 2]);
+        let shown = smoothstep(0.85, 1.0, slide);
+        canvas.text(title, Vec2::new(left + 62.0 * u, foot - 58.0 * u), Face::Title, 46.0 * u, 0.0, hex(WHITE, shown));
+        canvas.text(line, Vec2::new(left + 62.0 * u, foot - 20.0 * u), Face::Text, 28.0 * u, 0.0, hex(SOFT, shown));
     }
 
     pub fn skippable(&self, canvas: &mut Canvas, clock: f32) {

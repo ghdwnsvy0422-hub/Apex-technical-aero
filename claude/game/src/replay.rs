@@ -1,0 +1,282 @@
+use crate::broadcast;
+use crate::crew::Works;
+use crate::game::{standing, Game};
+use crate::opening::{Look, Shot, Still};
+use crate::podium;
+use crate::race::{Kind, Phase, Race};
+use crate::render::{Camera, CarView, Glass};
+use crate::sim::WHEEL_RADIUS;
+use crate::track::{smoothstep, Track};
+use glam::{Mat4, Vec3};
+use std::collections::VecDeque;
+
+const PACE: f32 = 0.1;
+const KEPT: f32 = 14.0;
+const LOOK_BACK: usize = 30;
+const SETTLED: f32 = 3.0;
+const FOUGHT: f32 = 26.0;
+const UNRULY: f32 = 12.0;
+const AGAIN: f32 = 25.0;
+const MOST_PASSES: usize = 5;
+const SLOW: f32 = 0.55;
+const SLOWED: f32 = 0.9;
+const LONGEST_STEP: f32 = 0.05;
+const RAISED: Vec3 = Vec3::new(0.0, 0.5, 0.0);
+const NARROWEST: f32 = 2.6;
+const WIDEST: f32 = 12.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Play {
+    Start,
+    Pass { by: usize, of: usize, place: usize, lap: u32 },
+    Finish { of: usize, place: usize },
+}
+
+impl Play {
+    fn span(self) -> [f32; 2] {
+        match self {
+            Play::Start => [2.0, 7.5],
+            Play::Pass { .. } => [4.5, 3.0],
+            Play::Finish { .. } => [4.0, 2.0],
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Seen {
+    clock: f32,
+    cars: Vec<(CarView, Vec3)>,
+    distance: Vec<f32>,
+    busy: Vec<bool>,
+}
+
+struct Clip {
+    play: Play,
+    moment: f32,
+    score: f32,
+    seen: Vec<Seen>,
+}
+
+impl Clip {
+    fn leader(&self) -> usize {
+        let first = &self.seen[0].distance;
+        (0..first.len()).max_by(|a, b| first[*a].total_cmp(&first[*b])).unwrap_or(0)
+    }
+}
+
+#[derive(Default)]
+pub struct Tape {
+    ring: VecDeque<Seen>,
+    waiting: Vec<(f32, f32, Play)>,
+    clips: Vec<Clip>,
+    finished: Vec<bool>,
+    passes: Vec<(usize, usize, f32)>,
+}
+
+impl Tape {
+    pub fn is_due(&self, race: &Race) -> bool {
+        race.kind == Kind::Race && self.ring.back().is_none_or(|last| race.clock >= last.clock + PACE) && race.clock > race.hold() - Play::Start.span()[0] - 0.5
+    }
+
+    pub fn plays(&self) -> Vec<Play> {
+        self.clips.iter().map(|clip| clip.play).collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.clips.is_empty()
+    }
+
+    pub fn note(&mut self, race: &Race, track: &Track, view: impl Fn(usize) -> CarView) {
+        let clock = race.clock;
+        let cars = (0..race.racers.len()).map(|k| (view(k), race.racers[k].car.velocity)).collect();
+        let distance = race.racers.iter().map(|racer| racer.distance).collect();
+        let away = |k: usize| race.racers[k].retired || track.lane.is_some_and(|lane| lane.encloses(race.racers[k].s, race.racers[k].d));
+        self.ring.push_back(Seen { clock, cars, distance, busy: (0..race.racers.len()).map(away).collect() });
+        while self.ring.front().is_some_and(|first| first.clock < clock - KEPT) {
+            self.ring.pop_front();
+        }
+        self.look(race, track);
+        let due: Vec<(f32, f32, Play)> = self.waiting.iter().copied().filter(|(moment, _, play)| clock >= moment + play.span()[1] || race.phase() == Phase::Over).collect();
+        self.waiting.retain(|wait| !due.contains(wait));
+        for (moment, score, play) in due {
+            self.cut(moment, score, play);
+        }
+    }
+
+    fn look(&mut self, race: &Race, track: &Track) {
+        let clock = race.clock;
+        if self.finished.len() != race.racers.len() {
+            self.finished = vec![false; race.racers.len()];
+            self.waiting.push((race.hold(), 0.0, Play::Start));
+        }
+        let order = race.order();
+        for (at, k) in order.iter().copied().enumerate() {
+            let done = race.racers[k].finish.is_some() && !race.racers[k].retired;
+            if done && !std::mem::replace(&mut self.finished[k], true) && (at == 0 || Some(k) == race.player) {
+                self.waiting.push((clock, 0.0, Play::Finish { of: k, place: at + 1 }));
+            }
+        }
+        let (Some(now), Some(then)) = (self.ring.back(), self.ring.len().checked_sub(LOOK_BACK + 1).map(|at| &self.ring[at])) else { return };
+        if clock < race.hold() + UNRULY {
+            return;
+        }
+        for (at, k) in order.iter().copied().enumerate() {
+            for of in (0..order.len()).filter(|of| *of != k) {
+                let (gained, was) = (now.distance[k] - now.distance[of], then.distance[of] - then.distance[k]);
+                let quiet = [k, of].into_iter().all(|k| !now.busy[k] && !then.busy[k] && !self.finished[k]);
+                if gained < SETTLED || was < SETTLED || was > FOUGHT || !quiet || self.passes.iter().any(|(by, passed, since)| (*by, *passed) == (k, of) && clock - since < AGAIN) {
+                    continue;
+                }
+                let crossed = self.ring.iter().rev().find(|seen| seen.distance[k] <= seen.distance[of]).map_or(clock, |seen| seen.clock);
+                let own = [k, of].into_iter().any(|k| Some(k) == race.player) as u8 as f32;
+                let lap = (now.distance[k] / track.length).max(0.0) as u32 + 1;
+                self.passes.push((k, of, clock));
+                self.waiting.push((crossed, 10.0 * own + 8.0 / (at + 1) as f32 + 0.02 * lap as f32, Play::Pass { by: k, of, place: at + 1, lap }));
+            }
+        }
+    }
+
+    fn cut(&mut self, moment: f32, score: f32, play: Play) {
+        let [before, after] = play.span();
+        let seen: Vec<Seen> = self.ring.iter().filter(|seen| seen.clock >= moment - before && seen.clock <= moment + after).cloned().collect();
+        if seen.len() < 10 {
+            return;
+        }
+        self.clips.push(Clip { play, moment, score, seen });
+        let passes = self.clips.iter().filter(|clip| matches!(clip.play, Play::Pass { .. }));
+        if passes.clone().count() > MOST_PASSES {
+            let worst = passes.map(|clip| clip.score).fold(f32::MAX, f32::min);
+            self.clips.retain(|clip| !matches!(clip.play, Play::Pass { .. }) || clip.score > worst);
+        }
+        self.clips.sort_by(|a, b| a.moment.total_cmp(&b.moment));
+    }
+}
+
+fn carried(a: Vec3, leaving: Vec3, b: Vec3, coming: Vec3, t: f32) -> Vec3 {
+    let (t2, t3) = (t * t, t * t * t);
+    a * (2.0 * t3 - 3.0 * t2 + 1.0) + leaving * (t3 - 2.0 * t2 + t) + b * (3.0 * t2 - 2.0 * t3) + coming * (t3 - t2)
+}
+
+fn between(a: &(CarView, Vec3), b: &(CarView, Vec3), share: f32, seconds: f32) -> CarView {
+    let ((_, turn, place), (_, next, there)) = (a.0.body.to_scale_rotation_translation(), b.0.body.to_scale_rotation_translation());
+    let body = if place.distance(there) > 20.0 {
+        a.0.body
+    } else {
+        Mat4::from_rotation_translation(turn.slerp(next, share), carried(place, a.1 * seconds, there, b.1 * seconds, share))
+    };
+    let rolled = a.1.length() * share * seconds / WHEEL_RADIUS;
+    let still = a.0.body.inverse();
+    CarView { body, wheels: a.0.wheels.map(|wheel| body * still * wheel * Mat4::from_rotation_x(-rolled)), ..a.0 }
+}
+
+#[derive(Default)]
+pub struct Replay {
+    at: usize,
+    clock: f32,
+    post: Option<(usize, usize, Vec3)>,
+    podium: Option<([usize; 3], [CarView; 3])>,
+}
+
+impl Replay {
+    pub fn of(game: &Game) -> Replay {
+        Replay { podium: game.race.as_ref().and_then(|race| Replay::winners(game, race)), ..Default::default() }
+    }
+
+    fn winners(game: &Game, race: &Race) -> Option<([usize; 3], [CarView; 3])> {
+        let first: [usize; 3] = race.order().get(..3)?.try_into().ok()?;
+        let made = first.iter().all(|k| !race.racers[*k].retired) && race.kind == Kind::Race && !game.tape.is_empty();
+        made.then(|| (first, first.map(|k| standing(&race.racers[k].car, game.seat(k), race.racers[k].car.tyres.compound.index()))))
+    }
+
+    pub fn is_over(&self, tape: &Tape) -> bool {
+        self.at > tape.clips.len() || self.at == tape.clips.len() && self.podium.is_none()
+    }
+
+    pub fn is_on_podium(&self, tape: &Tape) -> bool {
+        self.at == tape.clips.len() && self.podium.is_some()
+    }
+
+    pub fn is_first(&self) -> bool {
+        self.at == 0
+    }
+
+    pub fn since(&self) -> f32 {
+        self.clock
+    }
+
+    pub fn play(&self, tape: &Tape) -> Option<Play> {
+        tape.clips.get(self.at).map(|clip| clip.play)
+    }
+
+    pub fn words(&self, tape: &Tape, name: impl Fn(usize) -> String) -> Option<(usize, String, String)> {
+        if let Some((first, _)) = self.podium.as_ref().filter(|_| self.is_on_podium(tape)) {
+            let [one, two, three] = first.map(name);
+            return Some((first[0], format!("{one} 우승"), format!("2위 {two}, 3위 {three}")));
+        }
+        Some(match self.play(tape)? {
+            Play::Start => (tape.clips[self.at].leader(), "스타트".into(), "신호등이 꺼지는 순간".into()),
+            Play::Pass { by, of, place, lap } => (by, format!("{}, {} 추월", name(by), name(of)), format!("{lap}번째 바퀴, {place}위로")),
+            Play::Finish { of, place } => (of, format!("{} 결승선 통과", name(of)), format!("{place}위")),
+        })
+    }
+
+    pub fn seek(&mut self, tape: &Tape, seconds: f32) {
+        let mut left = seconds;
+        while left > 0.0 && !self.is_over(tape) {
+            self.advance(tape, left.min(LONGEST_STEP));
+            left -= LONGEST_STEP;
+        }
+    }
+
+    pub fn advance(&mut self, tape: &Tape, dt: f32) {
+        let Some(clip) = tape.clips.get(self.at) else {
+            self.clock += dt.min(LONGEST_STEP);
+            self.at += (self.clock >= podium::SECONDS) as usize;
+            return;
+        };
+        let first = clip.seen[0].clock;
+        let near = 1.0 - smoothstep(SLOWED * 0.6, SLOWED, (first + self.clock - clip.moment).abs());
+        let slow = if clip.play == Play::Start { 0.0 } else { near };
+        self.clock += dt.min(LONGEST_STEP) * (1.0 - (1.0 - SLOW) * slow);
+        if first + self.clock >= clip.seen[clip.seen.len() - 1].clock {
+            (self.at, self.clock, self.post) = (self.at + 1, 0.0, None);
+        }
+    }
+
+    pub fn still(&mut self, tape: &Tape, track: &Track) -> Option<Still> {
+        if let Some((_, cars)) = self.podium.as_ref().filter(|_| self.is_on_podium(tape)) {
+            let fresh = self.post.replace((self.at, podium::view(self.clock), Vec3::ZERO)).is_none_or(|(_, view, _)| view != podium::view(self.clock));
+            return Some(Still { fresh, ..podium::still(track, cars, self.clock) });
+        }
+        let clip = tape.clips.get(self.at)?;
+        let clock = clip.seen[0].clock + self.clock;
+        let at = clip.seen.iter().rposition(|seen| seen.clock <= clock).unwrap_or(0).min(clip.seen.len() - 2);
+        let (a, b) = (&clip.seen[at], &clip.seen[at + 1]);
+        let seconds = b.clock - a.clock;
+        let share = ((clock - a.clock) / seconds).clamp(0.0, 1.0);
+        let mut cars: Vec<CarView> = a.cars.iter().zip(&b.cars).map(|(a, b)| between(a, b, share, seconds)).collect();
+        let spot = |k: usize| cars[k].body.w_axis.truncate() + RAISED;
+        let (subject, middle, wide) = match clip.play {
+            Play::Start => {
+                let mut ahead: Vec<usize> = (0..cars.len()).collect();
+                ahead.sort_by(|x, y| a.distance[*y].total_cmp(&a.distance[*x]));
+                let pack = &ahead[..ahead.len().min(7)];
+                (ahead[0], pack.iter().map(|k| spot(*k)).sum::<Vec3>() / pack.len() as f32, 11.0)
+            }
+            Play::Pass { by, of, .. } => (by, (spot(by) + spot(of)) * 0.5, spot(by).distance(spot(of)) * 0.5 + NARROWEST),
+            Play::Finish { of, .. } => (of, spot(of), 3.4),
+        };
+        let s = track.locate(middle.x, middle.z, None).s;
+        let segment = broadcast::segment(track, s);
+        let fresh = self.post.is_none_or(|(at, known, _)| (at, known) != (self.at, segment));
+        if fresh {
+            self.post = Some((self.at, segment, broadcast::post(track, segment)));
+        }
+        let eye = self.post.map_or(middle, |(_, _, eye)| eye);
+        let distance = eye.distance(middle).max(1.0);
+        let camera = Camera { eye, target: middle, up: Vec3::Y, fov: (2.0 * (wide.clamp(NARROWEST, WIDEST) / distance).atan()).clamp(0.06, 1.05) };
+        cars.swap(0, subject);
+        let glass = Glass { flare: 1.0, distance, blur: 4.0, drops: 0.6, ..Default::default() };
+        Some(Still { shot: Shot::Grid, camera, cars, look: Look::default(), glass, fresh, place: None, title: 0.0, since: self.clock, swing: 0.0, indoors: false, works: Works::default(), particles: Vec::new() })
+    }
+}

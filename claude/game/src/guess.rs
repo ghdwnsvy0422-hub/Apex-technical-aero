@@ -42,12 +42,12 @@ pub fn guess(circuit: &str, setup: &Setup, driven: &[Setup], told: Forecast, now
 
 fn likeness(a: &Setup, b: &Setup) -> f32 {
     let parts = (0..PARTS).filter(|part| a.get(*part) != b.get(*part)).count() as f32;
-    let trims = (a.wing - b.wing).abs() + (a.ratio - b.ratio).abs() + (a.balance - b.balance).abs();
+    let trims = (a.wing - b.wing).abs() + (a.ratio - b.ratio).abs() + (a.balance - b.balance).abs() + (a.height - b.height).abs() + (a.pressure - b.pressure).abs();
     (1.0 - parts * 0.4 - trims * 0.4).max(0.0)
 }
 
 fn lean(circuit: &str, setup: &Setup) -> f32 {
-    let trims = [setup.wing, setup.ratio, setup.balance].map(|trim| ((trim + 1.0) * 100.0).round() as u32);
+    let trims = [setup.wing, setup.ratio, setup.balance, setup.height, setup.pressure].map(|trim| ((trim + 1.0) * 100.0).round() as u32);
     let parts = (0..PARTS).map(|part| setup.get(part) as u32);
     let mixed = circuit.bytes().map(u32::from).chain(parts).chain(trims).fold(2166136261u32, |sum, value| (sum ^ value).wrapping_mul(16777619));
     (mixed >> 12 & 1023) as f32 / 1023.0

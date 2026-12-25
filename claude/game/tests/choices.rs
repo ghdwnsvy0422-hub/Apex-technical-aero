@@ -348,7 +348,7 @@ fn the_garage_answers_every_press_at_once() {
     };
     timed("open", &mut || menu.open(Page::Garage));
     for round in 0..2 {
-        for item in [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Slot, Item::Trial, Item::Advise] {
+        for item in [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Height, Item::Pressure, Item::Slot, Item::Trial, Item::Advise] {
             menu.point(item);
             timed("press", &mut || {
                 menu.press(Press::Right);
@@ -439,7 +439,7 @@ fn an_option_shows_a_range_until_it_was_driven() {
         told(menu);
         let now = menu.outlook().unwrap().0.race();
         let mut wide = 0.0;
-        for item in [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance] {
+        for item in [Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Height, Item::Pressure] {
             menu.point(item);
             let (own, choices) = menu.options().unwrap();
             for (k, choice) in choices.into_iter().enumerate().filter(|(k, _)| *k != own) {

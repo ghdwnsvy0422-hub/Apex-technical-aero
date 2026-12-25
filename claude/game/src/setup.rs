@@ -14,6 +14,8 @@ pub const TRIMS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
 const LONG_STRAIGHT: f32 = 500.0;
 const WORTH: f32 = 0.03;
 const FLAPS: f32 = 6.5;
+const SQUASHED: [f32; 2] = [42.0, 82.0];
+const CHOKE: f32 = 0.085;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -25,11 +27,13 @@ pub struct Setup {
     pub wing: f32,
     pub ratio: f32,
     pub balance: f32,
+    pub height: f32,
+    pub pressure: f32,
 }
 
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { aero: 1, gearbox: 1, suspension: 1, energy: 1, wing: 0.0, ratio: 0.0, balance: 0.0 }
+        Setup { aero: 1, gearbox: 1, suspension: 1, energy: 1, wing: 0.0, ratio: 0.0, balance: 0.0, height: 0.0, pressure: 0.0 }
     }
 }
 
@@ -47,20 +51,22 @@ pub struct Tune {
     pub surge: f32,
     pub recovery: f32,
     pub balance: f32,
+    pub choke: f32,
+    pub grip: f32,
 }
 
 impl Tune {
-    pub const PARTS: usize = 12;
+    pub const PARTS: usize = 14;
 
     pub fn key(&self) -> [u32; Tune::PARTS] {
-        let Tune { downforce, drag, gearing, thrust, waste, mechanical, springs, kerbs, wear, surge, recovery, balance } = *self;
-        [downforce, drag, gearing, thrust, waste, mechanical, springs, kerbs, wear, surge, recovery, balance].map(f32::to_bits)
+        let Tune { downforce, drag, gearing, thrust, waste, mechanical, springs, kerbs, wear, surge, recovery, balance, choke, grip } = *self;
+        [downforce, drag, gearing, thrust, waste, mechanical, springs, kerbs, wear, surge, recovery, balance, choke, grip].map(f32::to_bits)
     }
 }
 
 impl Default for Tune {
     fn default() -> Tune {
-        Tune { downforce: 1.0, drag: 1.0, gearing: 1.0, thrust: 0.0, waste: 0.0, mechanical: 0.0, springs: 1.0, kerbs: 1.0, wear: 1.0, surge: 1.0, recovery: 1.0, balance: 0.0 }
+        Tune { downforce: 1.0, drag: 1.0, gearing: 1.0, thrust: 0.0, waste: 0.0, mechanical: 0.0, springs: 1.0, kerbs: 1.0, wear: 1.0, surge: 1.0, recovery: 1.0, balance: 0.0, choke: 0.0, grip: 1.0 }
     }
 }
 
@@ -77,8 +83,14 @@ impl Tune {
         (1.0 - self.downforce) * FLAPS
     }
 
+    pub fn press(&self, speed: f32) -> f32 {
+        let [from, to] = SQUASHED;
+        let deep = ((speed - from) / (to - from)).clamp(0.0, 1.0);
+        self.downforce * (1.0 - self.choke * deep)
+    }
+
     pub fn hold(&self, speed: f32) -> f32 {
-        1.0 + self.mechanical * slow_side(speed, TURNING)
+        self.grip + self.mechanical * slow_side(speed, TURNING)
     }
 }
 
@@ -107,27 +119,33 @@ impl Setup {
             wing: trim(self.wing),
             ratio: trim(self.ratio),
             balance: trim(self.balance),
+            height: trim(self.height),
+            pressure: trim(self.pressure),
         }
     }
 
     pub fn tune(&self) -> Tune {
         let safe = self.sane();
         let of = |values: [f32; 3], choice: usize| values[choice];
-        let Setup { wing, ratio, balance, .. } = safe;
+        let Setup { wing, ratio, balance, height, pressure, .. } = safe;
         let load = 2.0 * (safe.aero as f32 - 1.0) + 0.8 * wing;
+        let springs = of([1.15, 1.0, 0.88], safe.suspension);
+        let squat = (0.25 * load + 2.5 * (1.0 - springs) - height).max(0.0);
         Tune {
-            downforce: of([0.92, 1.0, 1.08], safe.aero) * (1.0 + 0.032 * wing),
-            drag: 1.0 + 0.0515 * load + 0.006 * load * load,
+            downforce: of([0.92, 1.0, 1.08], safe.aero) * (1.0 + 0.032 * wing) * (1.0 - 0.019 * height),
+            drag: (1.0 + 0.0515 * load + 0.006 * load * load) * (1.0 + 0.006 * height),
             gearing: of([1.05, 1.0, 0.96], safe.gearbox) * (1.0 - 0.01 * ratio),
             thrust: of([0.14, 0.0, -0.14], safe.gearbox) - 0.06 * ratio,
-            waste: of([0.003, 0.0, 0.003], safe.gearbox) + 0.004 * ratio * ratio + 0.002 * balance * balance,
+            waste: of([0.003, 0.0, 0.003], safe.gearbox) + 0.004 * ratio * ratio + 0.002 * balance * balance - 0.0015 * pressure,
             mechanical: of([0.036, 0.0, -0.077], safe.suspension),
-            springs: of([1.15, 1.0, 0.88], safe.suspension),
-            kerbs: of([0.95, 1.0, 1.01], safe.suspension),
-            wear: of([1.04, 1.0, 0.955], safe.suspension),
+            springs,
+            kerbs: of([0.95, 1.0, 1.01], safe.suspension) * (1.0 + 0.03 * height.min(0.0)),
+            wear: of([1.04, 1.0, 0.955], safe.suspension) * (1.0 - 0.08 * pressure + 0.01 * pressure * pressure),
             surge: of([3.0, 1.0, 0.2], safe.energy),
             recovery: of([0.872, 1.0, 1.056], safe.energy),
             balance: 0.05 * balance,
+            choke: CHOKE * squat * squat,
+            grip: 1.0 - 0.0085 * pressure - 0.001 * pressure * pressure,
         }
     }
 
@@ -140,7 +158,7 @@ impl Setup {
             (0.5 + slip * 0.24 + 0.6 * (tune.recovery - 1.0)).clamp(0.0, 1.0),
             against(pull(38.0, &tune) * (1.0 + 0.03 * (tune.surge - 1.0)), pull(38.0, &plain), 0.14),
             against(0.65 * cornering(18.0, &tune) / cornering(18.0, &plain) + 0.35 * cornering(58.0, &tune) / cornering(58.0, &plain), 1.0, 0.08),
-            against(tune.kerbs * tune.downforce, 1.0, 0.24),
+            against(tune.kerbs * tune.press(60.0), 1.0, 0.24),
             against(1.0 / tune.wear + 0.3 * (tune.downforce - 1.0), 1.0, 0.18),
         ]
     }
@@ -166,6 +184,8 @@ pub enum Change {
     Wing(f32),
     Ratio(f32),
     Balance(f32),
+    Height(f32),
+    Pressure(f32),
 }
 
 impl Change {
@@ -175,6 +195,8 @@ impl Change {
             Change::Wing(wing) => setup.wing = wing,
             Change::Ratio(ratio) => setup.ratio = ratio,
             Change::Balance(balance) => setup.balance = balance,
+            Change::Height(height) => setup.height = height,
+            Change::Pressure(pressure) => setup.pressure = pressure,
         }
         setup
     }
@@ -182,7 +204,7 @@ impl Change {
 
 pub fn changes(setup: &Setup) -> Vec<Change> {
     let parts = (0..PARTS).flat_map(|part| (0..3).map(move |choice| Change::Part(part, choice)));
-    let trims = TRIMS.into_iter().flat_map(|trim| [Change::Wing(trim), Change::Ratio(trim), Change::Balance(trim)]);
+    let trims = TRIMS.into_iter().flat_map(|trim| [Change::Wing(trim), Change::Ratio(trim), Change::Balance(trim), Change::Height(trim), Change::Pressure(trim)]);
     parts.chain(trims).filter(|change| change.on(*setup) != *setup).collect()
 }
 
@@ -226,7 +248,7 @@ pub struct Advice {
 
 fn trimmed(course: &Course, setup: Setup) -> (Setup, f32) {
     let mut found = (setup, f32::MAX);
-    for turn in [Change::Wing, Change::Ratio, Change::Wing, Change::Ratio] {
+    for turn in [Change::Wing, Change::Height, Change::Ratio, Change::Wing, Change::Height, Change::Ratio] {
         for trim in TRIMS {
             let tried = turn(trim).on(found.0);
             let lap = course.lap(&tried.tune());
@@ -269,13 +291,13 @@ fn leaning(setup: Setup, right: &Setup) -> Setup {
     let apart = |own: usize, right: usize| right as f32 - own as f32;
     let wing = right.wing + 2.0 * apart(setup.aero, right.aero);
     let ratio = right.ratio - apart(setup.gearbox, right.gearbox);
-    Setup { wing, ratio, balance: right.balance, ..setup }.sane()
+    Setup { wing, ratio, balance: right.balance, height: right.height, pressure: right.pressure, ..setup }.sane()
 }
 
 pub fn choices(course: &Course, kit: &Kit, right: Option<&Setup>) -> Vec<(usize, Setup)> {
     let mut found = Vec::new();
     for (pick, setup) in kit.setups.iter().enumerate() {
-        for tried in right.map(|right| leaning(*setup, right)).into_iter().chain([Setup { balance: setup.balance, ..trimmed(course, Setup { wing: 0.0, ratio: 0.0, balance: 0.0, ..*setup }).0 }, *setup]) {
+        for tried in right.map(|right| leaning(*setup, right)).into_iter().chain([Setup { balance: setup.balance, pressure: setup.pressure, ..trimmed(course, Setup { wing: 0.0, ratio: 0.0, balance: 0.0, height: 0.0, pressure: 0.0, ..*setup }).0 }, *setup]) {
             if !found.contains(&(pick, tried)) {
                 found.push((pick, tried));
             }

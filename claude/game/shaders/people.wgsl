@@ -135,7 +135,12 @@ fn person_facing(in: PersonIn) -> mat3x3f {
   return out;
 }
 
+fn is_at_home(look: vec4f) -> bool {
+  return hash21(vec2f(look.y * 83.0 + 5.0, look.x * 71.0)) < abs(frame.fans.w);
+}
+
 fn supported(look: vec4f) -> f32 {
+  if (is_at_home(look)) { return select(-1.0, frame.fans.x, frame.fans.w < 0.0); }
   let pick = hash21(vec2f(look.x * 97.0, look.y * 61.0));
   if (pick > 0.52) { return -1.0; }
   let way = pick / 0.52;
@@ -168,6 +173,7 @@ fn wardrobe(look: vec4f) -> Cloth {
   }
   let team = supported(look);
   if (team >= 0.0) { return Cloth(team_tones(u32(team)).back, team); }
+  if (is_at_home(look)) { return Cloth(frame.fans.rgb * mix(0.62, 1.0, fract(look.y * 7.7)), -1.0); }
   return Cloth(printed_shirt(vec2f(0.0), shirt_pick(look), vec2f(1.0)), -1.0);
 }
 
@@ -199,7 +205,7 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
         var folds = texel.r * 4.0;
         var dye = cloth.colour;
         if (crew) {
-          let suit = in.look.w % 4.0 > 2.5;
+          let suit = in.look.w % 4.0 > 2.5 || in.look.w > 15.5;
           let arm = smoothstep(0.235, 0.24, abs(rest.z)) * step(rest.y, 0.0);
           let leg = step(rest.y, -0.80);
           let outer = smoothstep(0.150, 0.154, abs(rest.z)) * leg;
@@ -242,7 +248,7 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
           }
           dye *= mix(0.62, 1.10, creases(vec3f(rest.z, rest.y * 0.5, rest.y * 0.8 + in.look.x) * 0.75));
         }
-        if (cloth.team < 0.0 && in.rest.w < 0.0) {
+        if (cloth.team < 0.0 && in.rest.w < 0.0 && !is_at_home(in.look)) {
           let torso = vec2f(-rest.z / 0.19, (rest.y + 0.80) / 0.60);
           let wide = vec2f(length(vec2f(dx.z, dy.z)) / 0.19, length(vec2f(dx.y, dy.y)) / 0.60);
           if (torso.y > 0.0 && torso.y < 1.0 && abs(torso.x) < 1.0) { dye = printed_shirt(torso, shirt_pick(in.look), wide); }
@@ -267,7 +273,7 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
         }
         if (cloth.team >= 0.0 && mask > 0.4) {
           let forward = in.rest.w < 0.0;
-          let size = select(select(vec2f(0.20, 0.10), vec2f(0.24, 0.12), !forward), vec2f(0.26, 0.13), in.look.w % 4.0 > 2.5);
+          let size = select(select(vec2f(0.20, 0.10), vec2f(0.24, 0.12), !forward), vec2f(0.26, 0.13), in.look.w % 4.0 > 2.5 || in.look.w > 15.5);
           let centre = vec2f(0.0, select(-0.40, -0.44, forward));
           let hand = select(-1.0, 1.0, forward);
           let at = vec2f((rest.z * hand - centre.x) / size.x + 0.5, (centre.y - rest.y) / size.y + 0.5);
@@ -325,7 +331,8 @@ fn person_surface(in: PersonOut, front: bool) -> Surface {
       let hand = select(1.0, -1.0, in.rest.w < 0.0);
       let size = vec2f(0.40, 0.20);
       let at = vec2f((rest.z - 0.274) * hand / size.x + 0.5, (rest.y + 0.44) / size.y + 0.5);
-      s.albedo = worn_logo(tone.back, side, at, vec2f(dx.z * hand, dx.y) / size, vec2f(dy.z * hand, dy.y) / size);
+      let own = cloth.team < 0.0 && is_at_home(in.look);
+      s.albedo = worn_logo(select(tone.back, cloth.colour, own), side, at + select(0.0, 9.0, own), vec2f(dx.z * hand, dx.y) / size, vec2f(dy.z * hand, dy.y) / size);
       s.roughness = 0.9;
       s.translucency = 0.2;
     }

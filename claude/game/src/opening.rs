@@ -1,5 +1,7 @@
 use crate::game::{portrait, Game, View};
+use crate::crew::Works;
 use crate::menu::circuit;
+use crate::mesh::Particle;
 use crate::props::stand_reach;
 use crate::race::{slot, Kind, Phase};
 use crate::render::{Camera, CarView, Glass};
@@ -148,6 +150,8 @@ pub struct Still {
     pub since: f32,
     pub swing: f32,
     pub indoors: bool,
+    pub works: Works,
+    pub particles: Vec<Particle>,
 }
 
 struct Cut {
@@ -368,6 +372,8 @@ impl Opening {
             since,
             swing,
             indoors: view.indoors,
+            works: Works::default(),
+            particles: Vec::new(),
         }
     }
 

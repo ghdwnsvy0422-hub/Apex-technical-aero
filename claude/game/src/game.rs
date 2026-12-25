@@ -8,6 +8,7 @@ use crate::hud::{Board, Briefing, PitCall, Row, Sign};
 use crate::mesh::{update_particles, Particle};
 use crate::profile::{Duel, Outcome};
 use crate::phantom::{Phantom, Reference};
+use crate::replay::Tape;
 use crate::race::{Kind, Phase, Race, Racer, TANK};
 use crate::setup::{Setup, Tune};
 use crate::testing::lost;
@@ -86,6 +87,7 @@ pub struct Game {
     pub car: Car,
     pub timer: LapTimer,
     phantom: Phantom,
+    pub tape: Tape,
     fresh: bool,
     pub particles: Vec<Particle>,
     pub autopilot: bool,
@@ -167,6 +169,7 @@ impl Game {
         Game {
             timer: LapTimer::new(s.rem_euclid(track.length)),
             phantom: Phantom::default(),
+            tape: Tape::default(),
             fresh: false,
             heading: car.forward(),
             lag: Vec3::ZERO,
@@ -612,6 +615,7 @@ impl Game {
         self.skids = Skids::default();
         self.smoother = Smoother::default();
         self.others = race.racers.iter().map(|r| r.car.clone()).collect();
+        self.tape = Tape::default();
         self.race = Some(race);
         (self.carried, self.late) = (false, false);
         self.hand_over();
@@ -791,6 +795,7 @@ impl Game {
                     }
                 }
                 self.car = race.racers[race.player.unwrap_or(0)].car.clone();
+                self.film();
             } else {
                 self.car.controls = controls;
                 self.car.water = self.weather.water(self.time);
@@ -839,6 +844,18 @@ impl Game {
         let halted = self.race.as_ref().and_then(|race| race.racers[race.player?].service).is_some();
         self.raised += (halted as u8 as f32 - self.raised) * (1.0 - (-dt * if halted { 5.0 } else { 2.5 }).exp());
         self.lag = self.lag.lerp(self.car.acceleration * 0.011, 1.0 - (-dt * 5.0).exp());
+    }
+
+    fn film(&mut self) {
+        let Some(race) = self.race.as_ref().filter(|race| self.tape.is_due(race)) else { return };
+        let mut tape = std::mem::take(&mut self.tape);
+        tape.note(race, &self.track, |k| {
+            let racer = &race.racers[k];
+            let mut view = portrait(&racer.car, self.seat(k), racer.car.tyres.compound.index());
+            crew::handle(&mut view, racer);
+            view
+        });
+        self.tape = tape;
     }
 
     fn choose_direction(&mut self, wanted: &Controls) {
@@ -1024,6 +1041,7 @@ pub(crate) fn portrait(car: &Car, seat: (usize, usize), tyre: usize) -> CarView 
         squash: std::array::from_fn(|k| car.wheels[k].squash()),
         shear: std::array::from_fn(|k| car.wheels[k].shear()),
         worn: car.tyres.wear(),
+        left: false,
     }
 }
 

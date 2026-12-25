@@ -24,6 +24,7 @@ struct Frame {
   outline: array<vec4f, 32>,
   dots: array<vec4f, 24>,
   tarmac: array<vec4f, 2>,
+  fans: vec4f,
 }
 
 struct Lamp {

@@ -58,6 +58,7 @@ fn posed(in: ObjectIn) -> Posed {
     let out_there = side / 0.625;
     part = hinged(part, vec2f(0.140, -2.815 + 0.112 * out_there * out_there), 0.19 * object.pose.x);
   }
+  if (object.params.y > 0.5 && (kind == 4u || kind == 6u || kind == 7u)) { return Posed(vec3f(0.0, 0.32, -0.40), vec3f(0.0, 1.0, 0.0)); }
   if (kind == 4u || kind == 7u) {
     part.pos += clamp(vec3f(object.pose.z * 0.00085, object.flex.y * 0.0003, object.pose.w * 0.0007), vec3f(-0.035), vec3f(0.035)) * smoothstep(0.58, 0.70, in.pos.y);
   }
@@ -2231,7 +2232,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     }
     case 74u: { carbon(&s, in.world, n, 0.7); }
     case 75u: {
-      s.albedo = vec3f(0.60, 0.60, 0.61) * mix(0.88, 1.0, noise(planar(in.world, n) * 40.0));
+      s.albedo = select(vec3f(0.60, 0.60, 0.61), vec3f(0.94, 0.60, 0.20), in.uv.x > 4.0) * mix(0.88, 1.0, noise(planar(in.world, n) * 40.0));
       s.metallic = 1.0;
       s.roughness = 0.24;
     }

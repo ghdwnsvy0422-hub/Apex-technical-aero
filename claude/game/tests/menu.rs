@@ -592,7 +592,7 @@ fn the_garage_keeps_three_setups() {
         menu.press(Press::Right);
         assert_eq!(menu.settings.setup().get(part), (before.setups[slot].get(part) + 1) % 3);
     }
-    for item in [Item::Wing, Item::Ratio, Item::Balance] {
+    for item in [Item::Wing, Item::Ratio, Item::Balance, Item::Height, Item::Pressure] {
         to(&mut menu, item);
         (0..20).for_each(|_| assert_eq!(menu.press(Press::Right), None));
     }
@@ -1156,4 +1156,15 @@ fn a_long_message_leaves_the_result_readable() {
         View { size, pad: false, standing: None, season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
         inspect(&canvas, size, "message");
     }
+}
+
+#[test]
+fn a_finished_race_can_be_watched_again() {
+    let mut menu = menu();
+    menu.open(Page::Result);
+    menu.point(Item::Replay);
+    assert_eq!(menu.item(), Some(Item::Replay));
+    assert_eq!(menu.press(Press::Accept), Some(Act::Replay));
+    menu.shut();
+    assert!(!menu.is_open());
 }

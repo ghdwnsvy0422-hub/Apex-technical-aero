@@ -1,0 +1,23 @@
+{
+  "monza": {"team": 3, "share": 0.72},
+  "zandvoort": {"colour": "#ff6410", "share": 0.70},
+  "spielberg": {"colour": "#ff6410", "share": 0.42},
+  "spa": {"colour": "#ff6410", "share": 0.34},
+  "silverstone": {"team": 0, "share": 0.34},
+  "melbourne": {"team": 0, "share": 0.44},
+  "barcelona": {"team": 6, "share": 0.40},
+  "madrid": {"colour": "#d3142c", "share": 0.36},
+  "interlagos": {"colour": "#f6cf12", "share": 0.46},
+  "mexico": {"colour": "#0b7a46", "share": 0.42},
+  "monaco": {"team": 3, "share": 0.38},
+  "montreal": {"colour": "#d8182a", "share": 0.34},
+  "shanghai": {"team": 3, "share": 0.36},
+  "suzuka": {"colour": "#e9e9ec", "share": 0.30},
+  "baku": {"colour": "#1593b8", "share": 0.24},
+  "bahrain": {"colour": "#c8142a", "share": 0.26},
+  "jeddah": {"colour": "#0d7a3e", "share": 0.28},
+  "lusail": {"colour": "#7a1636", "share": 0.28},
+  "austin": {"team": 10, "share": 0.30},
+  "miami": {"colour": "#28c0c8", "share": 0.28},
+  "las_vegas": {"colour": "#17181c", "share": 0.40}
+}

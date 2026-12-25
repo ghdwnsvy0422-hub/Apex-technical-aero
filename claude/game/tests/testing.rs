@@ -1,6 +1,6 @@
 use apex::course::BUNDLED;
 use apex::rival::Course;
-use apex::setup::{best, changes, proven, proven_at, Setup, GENTLE, HARD};
+use apex::setup::{best, changes, proven, proven_at, Change, Setup, Tune, GENTLE, HARD, PARTS, TRIMS};
 use apex::testing::{Bench, Day, Ground};
 use apex::track::Track;
 use std::sync::Mutex;
@@ -19,6 +19,20 @@ fn prove() {
         let lap = |setup: &Setup| ground.test(setup, &Day::dry(level, 5)).map_or(f32::MAX, |told| told.race());
         let climb = |start: Setup| {
             let (mut own, mut now) = (start, lap(&start));
+            let ways = [Change::Wing as fn(f32) -> Change, Change::Height, Change::Ratio, Change::Balance, Change::Pressure];
+            for _ in 0..3 {
+                let before = now;
+                let parts = (0..PARTS).map(|part| (0..3).map(|choice| Change::Part(part, choice)).collect::<Vec<_>>());
+                for turn in parts.chain(ways.map(|way| TRIMS.map(way).to_vec())) {
+                    for tried in turn.into_iter().map(|change| change.on(own)).filter(|tried| *tried != own).collect::<Vec<_>>() {
+                        let found = lap(&tried);
+                        if found < now - 0.005 {
+                            (own, now) = (tried, found);
+                        }
+                    }
+                }
+                if now > before - 0.015 { break; }
+            }
             for _ in 0..12 {
                 let next = changes(&own).into_iter().map(|change| change.on(own)).map(|setup| (setup, lap(&setup))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
                 if next.1 > now - 0.015 { break; }
@@ -26,7 +40,7 @@ fn prove() {
             }
             (own, now)
         };
-        let starts = [first, Setup { aero: 0, wing: 0.0, ..first }, Setup { aero: 1, wing: 0.0, ..first }, Setup { aero: 2, wing: 0.0, ..first }];
+        let starts = [first, Setup { aero: (first.aero + 1) % 3, wing: 0.0, ..first }, Setup { aero: (first.aero + 2) % 3, wing: 0.0, ..first }];
         let (from, told) = (lap(&first), starts.map(climb).into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap());
         let (setup, found) = told;
         println!("PROVED {name} {} was {from:.2} now {found:.2}", serde_json::to_string(&setup).unwrap());
@@ -147,4 +161,41 @@ fn a_loss_worked_out_once_is_remembered() {
     assert_eq!(apex::testing::lost("spielberg", &odd, 71.0), first);
     assert!(clock.elapsed().as_secs_f32() < 0.01, "{:?}", clock.elapsed());
     assert!(apex::testing::lost("spielberg", &odd, 40.0) != first);
+}
+
+#[test]
+fn corners_are_told_apart_by_how_fast_they_are_taken() {
+    let shares = |name: &str| {
+        let told = Course::new(&Track::named(name).unwrap()).forecast(&Setup::default().tune(), HARD);
+        assert!((told.corners.iter().sum::<f32>() - told.bends).abs() < 0.01, "{name} {told:?}");
+        told.corners.map(|time| time / told.bends)
+    };
+    let (silverstone, monaco, suzuka) = (shares("silverstone"), shares("monaco"), shares("suzuka"));
+    println!("{silverstone:?} {monaco:?} {suzuka:?} {:?}", shares("monza"));
+    assert!(monaco[0] > 0.6 && monaco[2] < silverstone[2] * 0.5, "{monaco:?}");
+    assert!(silverstone[2] > 0.25 && silverstone[0] < 0.5, "{silverstone:?}");
+    assert!(suzuka[2] > 0.15, "{suzuka:?}");
+}
+
+#[test]
+fn a_low_car_wins_slow_corners_and_loses_fast_ones() {
+    let course = |name: &str| Course::new(&Track::named(name).unwrap());
+    let (monaco, silverstone) = (course("monaco"), course("silverstone"));
+    let own = |aero, suspension, height| Setup { aero, suspension, height, ..Setup::default() }.tune();
+    for (aero, suspension) in [(1, 1), (2, 0)] {
+        assert!(monaco.lap(&own(aero, suspension, -1.0)) < monaco.lap(&own(aero, suspension, 0.0)) - 0.03, "{aero} {suspension}");
+    }
+    assert!(silverstone.lap(&own(2, 2, -1.0)) > silverstone.lap(&own(2, 2, 0.0)) + 0.2, "a soft car with big wings sits on its floor");
+    let usual = Tune { downforce: 1.0, ..Tune::default() };
+    for speed in [10.0, 40.0, 70.0, 95.0] {
+        assert_eq!(Setup::default().tune().press(speed), usual.press(speed), "the usual car is unchanged");
+    }
+}
+
+#[test]
+fn tyre_pressure_trades_a_lap_for_a_stint() {
+    let ground = Ground::new(Track::named("bahrain").unwrap());
+    let [soft, hard] = [-1.0, 1.0].map(|pressure| ground.test(&Setup { pressure, ..Setup::default() }, &Day::dry(HARD, 5)).unwrap());
+    assert!(soft.lap < hard.lap - 0.1 && soft.tyres > hard.tyres + 0.1, "{soft:?} {hard:?}");
+    assert!((soft.race() - hard.race()).abs() < 0.2, "{} {}", soft.race(), hard.race());
 }

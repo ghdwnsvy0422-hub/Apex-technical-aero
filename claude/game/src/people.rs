@@ -313,6 +313,12 @@ impl Person {
         Person { act: [(count_of_rows() + number / FRAMES) as f32, (number % FRAMES) as f32 / FRAMES as f32, person.act[2], 0.0], ..person }
     }
 
+    pub fn driver(frame: Frame, who: &Who, number: usize) -> Person {
+        let mut person = Person::led(frame, &Who { head: Head::Helmet, ..*who }, number);
+        person.look[3] = (HEADS.iter().position(|head| *head == Head::Cap).unwrap() + 16) as f32;
+        person
+    }
+
     pub fn stance(&self) -> Mat4 {
         let (sin, cos) = self.place[3].sin_cos();
         Mat4::from_cols(Vec4::new(cos, 0.0, sin, 0.0), Vec4::Y, Vec4::new(-sin, 0.0, cos, 0.0), self.spot().extend(1.0))
@@ -351,7 +357,7 @@ impl Person {
     }
 
     pub fn held(&self) -> Held {
-        HANDFULS[self.look[3] as usize / 4]
+        HANDFULS[self.look[3] as usize / 4 % 4]
     }
 }
 

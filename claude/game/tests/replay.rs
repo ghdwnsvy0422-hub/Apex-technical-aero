@@ -1,0 +1,143 @@
+use apex::assist::Aids;
+use apex::game::{standing, Game};
+use apex::podium;
+use apex::race::Phase;
+use apex::replay::{Play, Replay, Tape};
+use apex::sim::Controls;
+use apex::track::Track;
+use glam::Vec3;
+
+fn raced(cars: usize, laps: u32) -> Game {
+    let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    game.begin(cars, 70.0, laps, 5, false);
+    while game.race.as_ref().unwrap().phase() != Phase::Over {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    game
+}
+
+#[test]
+fn a_race_leaves_its_start_its_passes_and_its_finish() {
+    let game = raced(12, 3);
+    let plays = game.tape.plays();
+    println!("{plays:?}");
+    assert_eq!(plays[0], Play::Start);
+    let player = game.race.as_ref().unwrap().player.unwrap();
+    let order = game.race.as_ref().unwrap().order();
+    assert!(plays.iter().any(|play| matches!(play, Play::Finish { of, .. } if *of == player)), "{plays:?}");
+    assert!(plays.iter().any(|play| matches!(play, Play::Finish { place: 1, .. })), "{plays:?} {order:?}");
+    let passes = plays.iter().filter(|play| matches!(play, Play::Pass { .. })).count();
+    assert!((1..=5).contains(&passes), "{plays:?}");
+}
+
+#[test]
+fn the_replay_moves_smoothly_and_keeps_its_car_in_the_picture() {
+    let game = raced(8, 2);
+    let mut replay = Replay::default();
+    let mut last: Option<(usize, Vec3, f32)> = None;
+    let (mut frames, mut shown) = (0, 0);
+    while let Some(still) = replay.still(&game.tape, &game.track) {
+        let place = still.cars[0].body.w_axis.truncate();
+        assert!(place.is_finite() && still.camera.eye.is_finite() && still.camera.fov.is_finite());
+        let (_, look) = (still.camera.eye, (still.camera.target - still.camera.eye).normalize());
+        let off = look.angle_between(place - still.camera.eye);
+        if !matches!(replay.play(&game.tape), Some(Play::Start)) {
+            assert!(off < still.camera.fov, "{off} {} {:?}", still.camera.fov, replay.play(&game.tape));
+        }
+        if let Some((_, before, since)) = last.filter(|(_, _, since)| replay.since() > *since) {
+            let speed = place.distance(before) / (replay.since() - since);
+            assert!(speed < 115.0, "{speed} m/s at {:?}", replay.play(&game.tape));
+            shown += (speed > 5.0) as usize;
+        }
+        last = Some((0, place, replay.since()));
+        assert!(replay.words(&game.tape, |k| game.code(k)).is_some_and(|(_, title, line)| !title.is_empty() && !line.is_empty()));
+        replay.advance(&game.tape, 1.0 / 60.0);
+        frames += 1;
+        assert!(frames < 20_000);
+    }
+    assert!(replay.is_over(&game.tape) && frames > 600 && shown > 400, "{frames} {shown}");
+}
+
+#[test]
+fn a_new_race_forgets_the_old_one() {
+    let mut game = raced(4, 1);
+    assert!(!game.tape.is_empty());
+    game.restart();
+    assert!(game.tape.is_empty());
+    assert!(Replay::default().is_over(&Tape::default()));
+}
+
+#[test]
+fn the_first_three_stand_on_the_podium_at_the_end() {
+    let mut game = raced(6, 1);
+    let mut replay = Replay::of(&game);
+    while !replay.is_on_podium(&game.tape) {
+        replay.advance(&game.tape, 1.0 / 60.0);
+        assert!(!replay.is_over(&game.tape));
+    }
+    let order = game.race.as_ref().unwrap().order();
+    let (first, title, line) = replay.words(&game.tape, |k| game.code(k)).unwrap();
+    assert_eq!(first, order[0]);
+    assert!(title.contains(&game.code(order[0])) && line.contains(&game.code(order[1])) && line.contains(&game.code(order[2])), "{title} {line}");
+    let mut views = 0;
+    while !replay.is_over(&game.tape) {
+        let still = replay.still(&game.tape, &game.track).unwrap();
+        views += still.fresh as usize;
+        assert_eq!(still.works.people.len(), 3);
+        for (k, person) in still.works.people.iter().enumerate() {
+            assert_eq!(person.team(), Some(game.seat(order[k]).0 as f32));
+            assert!(person.spot().distance(still.works.people[0].spot()) < 3.0);
+        }
+        let heights: Vec<f32> = still.works.people.iter().map(|person| person.spot().y).collect();
+        assert!(heights[0] > heights[1] && heights[1] > heights[2], "{heights:?}");
+        assert!(still.cars.iter().all(|car| car.body.w_axis.truncate().distance(still.works.people[0].spot()) < 9.0));
+        let floor = game.track.ground(still.camera.eye.x, still.camera.eye.z, None).0;
+        assert!(still.camera.eye.y > floor + 0.4);
+        replay.advance(&game.tape, 1.0 / 60.0);
+    }
+    assert_eq!(views, 3);
+    game.restart();
+    assert!(Replay::of(&game).is_over(&game.tape));
+    let two = raced(2, 1);
+    assert!(!Replay::of(&two).is_on_podium(&Tape::default()));
+}
+
+#[test]
+fn the_podium_fits_between_the_walls_of_every_circuit() {
+    let mut wrong = Vec::new();
+    for (name, _) in apex::course::BUNDLED {
+        let game = Game::on(Track::named(name).unwrap(), None);
+        let car = standing(&game.car, (0, 0), 0);
+        let inside = |spot: Vec3, spare: f32| {
+            let near = game.track.locate(spot.x, spot.z, None);
+            let walls = game.track.at(near.s).barrier;
+            let side = (near.d > 0.0) as usize;
+            walls[side] - near.d.abs() - spare
+        };
+        let at = podium::place(&game.track);
+        for x in [-4.3, 4.3] {
+            let left = inside(at.transform_point3(Vec3::new(x, 0.0, -1.9)), 0.0);
+            if left < 0.0 {
+                wrong.push(format!("{name}: the board stands {left:.2} m behind the wall"));
+            }
+        }
+        for step in 0..130 {
+            let still = podium::still(&game.track, &[car; 3], step as f32 * 0.1);
+            let left = inside(still.camera.eye, 0.3);
+            if left < 0.0 {
+                wrong.push(format!("{name}: the camera is {left:.2} m behind the wall at {step}"));
+                break;
+            }
+            for car in &still.cars {
+                for z in [-2.7, 2.4] {
+                    let left = inside(car.body.transform_point3(Vec3::new(0.0, 0.0, z)), 0.2);
+                    if left < 0.0 && step == 0 {
+                        wrong.push(format!("{name}: a car is {left:.2} m into the wall"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

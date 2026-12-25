@@ -16,6 +16,7 @@ use apex::haste::Speed;
 use apex::hud::{Board, Status};
 use apex::light::{Effects, Time};
 use apex::opening::{Look, Opening};
+use apex::replay::Replay;
 use apex::race::Phase;
 use apex::menu::{Asked, Item, Menu, Mode, Page, Press, Settings};
 use apex::flow::Flow;
@@ -95,6 +96,7 @@ struct Options {
     struck: Option<f32>,
     pad: bool,
     opening: Option<String>,
+    replay: Option<f32>,
     film: Option<f32>,
     rain: Vec<f32>,
 }
@@ -148,6 +150,7 @@ fn defaults() -> Options {
         struck: None,
         pad: false,
         opening: None,
+        replay: None,
         film: None,
         rain: Vec::new(),
     }
@@ -229,6 +232,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--menu" => options.menu = Some(value.into()),
             "--turn" => options.turn = value.parse().unwrap_or(0),
             "--row" => options.row = value.parse().unwrap_or(0),
+            "--replay" => options.replay = value.parse().ok(),
             "--opening" => options.opening = Some(value.into()),
             "--film" => options.film = value.parse().ok(),
             "--pad-hints" => options.pad = true,
@@ -562,6 +566,19 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             game.advance(held, frame);
         }
     }
+    let mut replay = Replay::default();
+    if let Some(seconds) = options.replay {
+        while game.race.as_ref().is_some_and(|race| race.phase() != Phase::Over) {
+            game.advance(held, frame);
+        }
+        println!("{:?}", game.tape.plays());
+        replay = Replay::of(&game);
+        while seconds < 0.0 && !replay.is_on_podium(&game.tape) && !replay.is_over(&game.tape) {
+            replay.advance(&game.tape, frame);
+        }
+        replay.seek(&game.tape, seconds.abs());
+    }
+    let still = options.replay.and_then(|_| replay.still(&game.tape, &game.track));
     let moving = options.pit.is_some() || steps > 0 || !options.inputs.is_empty();
     let target = canvas_texture(renderer, options.size);
     let view = target.create_view(&Default::default());
@@ -586,6 +603,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 }
                 _ => camera,
             };
+            let (camera, cars) = still.as_ref().map_or((camera, cars), |still| (still.camera, still.cars.clone()));
             let mut cars = cars;
             if !staged {
                 cars.extend(renderer.parked(&cars, camera.eye));
@@ -594,10 +612,11 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 renderer.load_bodies(&cars);
             }
             let guide = game.guide();
-            let works = if staged { Default::default() } else { game.works(camera.eye) };
+            let made = if staged || still.is_some() { Default::default() } else { game.works(camera.eye) };
+            let works = still.as_ref().map_or(&made, |still| &still.works);
             renderer.hud.display(&game.car, &game.timer);
             renderer.hud.clear();
-            if options.hud && shown.is_none() {
+            if options.hud && shown.is_none() && still.is_none() {
                 let board = game.board().map(|board| Board { speed: options.pace.map(|pace| Speed { pace, seeking: pace == 0 }), ..board });
                 let status = Status { slowing: game.slowing(), helping: game.is_helping(), brake_key: game.brake_key, board: board.as_ref(), car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, radio: radio.message(), note: None, prompt: None, inside: options.orbit.is_none() && game.view == View::Cockpit, televised: options.orbit.is_none() && game.view == View::Trackside, seconds: game.time };
                 renderer.hud.tint = Season::load()?.teams[game.team].tint();
@@ -606,8 +625,8 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             renderer.render(&view, options.size, &Scene {
                 camera,
                 cars: &cars,
-                particles: &game.particles,
-                works: &works,
+                particles: still.as_ref().map_or(&game.particles, |still| &still.particles),
+                works,
                 skids: &game.skids,
                 guide: &guide,
                 dress: &game.dress,
@@ -618,10 +637,18 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 mirrors: options.orbit.is_none() && !staged && matches!(game.view, View::Cockpit | View::Overhead),
                 wet: if staged && !shown.as_ref().is_some_and(|shown| shown.menu.page().is_some_and(|page| !page.is_indoors())) { Default::default() } else { game.wet() },
                 refresh_reflections: pass == 0 && game.time == started,
-                glass: if staged || options.orbit.is_some() { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
+                glass: if let Some(still) = &still { still.glass } else if staged || options.orbit.is_some() { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
                 look: Look::default(),
                 fresh: false,
             });
+        }
+        if let Some(told) = still.as_ref().and_then(|_| replay.words(&game.tape, |k| game.code(k))) {
+            let (season, profile) = (Season::load()?, Profile::default());
+            let mut canvas = Canvas::new()?;
+            canvas.begin();
+            let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() };
+            pages.recap(&mut canvas, game.seat(told.0), if replay.is_on_podium(&game.tape) { "시상대" } else { "다시보기" }, &told.1, &told.2, replay.since());
+            Overlay::new(renderer.device(), renderer.queue(), FORMAT)?.draw(&view, options.size, &mut canvas, false);
         }
         if !renderer.hud.captions.is_empty() {
             let mut canvas = Canvas::new()?;

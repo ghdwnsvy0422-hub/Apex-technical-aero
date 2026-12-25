@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::assets::{self, Ink, Pixels, Sky};
 use crate::opening::Look;
 use crate::outline::{self, Outline};
+use crate::fans::Fans;
 use crate::tarmac::Tarmac;
 use crate::people::{Person, Skinned};
 use crate::troupe::{Troupe, Watched};
@@ -15,6 +16,7 @@ use crate::probe::{Probe, STAGES};
 use crate::shop::Dress;
 use crate::spray::{rainfall, Wet};
 use crate::hall;
+use crate::podium::PODIUM;
 use crate::hud::{Hud, HudVertex, PANEL_SIZE};
 use crate::marks::{Marks, COLUMNS, HALF_SPAN, ROWS};
 use crate::mesh::{material, Bounds, GroundVertex, Mesh, Particle, Vertex};
@@ -123,6 +125,7 @@ struct FrameData {
     outline: [Vec4; outline::PAIRS],
     dots: [Vec4; outline::DOTS],
     tarmac: [Vec4; 2],
+    fans: Vec4,
 }
 
 #[repr(C)]
@@ -193,6 +196,7 @@ pub struct CarView {
     pub squash: [f32; 4],
     pub shear: [f32; 4],
     pub worn: f32,
+    pub left: bool,
 }
 
 pub struct Scene<'a> {
@@ -357,6 +361,7 @@ pub struct Renderer {
     grid_paint: Vec4,
     outline: Outline,
     tarmac: Tarmac,
+    fans: Vec4,
     runoff: Vec4,
     hall: Vec4,
     pub share: f32,
@@ -1466,6 +1471,7 @@ impl Renderer {
             dressed: None,
             outline: Outline::new(track),
             tarmac: Tarmac::of(&track.id),
+            fans: Fans::packed(&track.id),
             grid_paint: {
                 let paint = grid_paint(track);
                 Vec4::new(paint.first, paint.gap, paint.offset, paint.half_width)
@@ -1870,7 +1876,7 @@ impl Renderer {
                 }
             };
             let level_of_body = if self.car_spans.contains_key(&(4 + car.team + level)) { level } else { SIMPLER };
-            place(4 + car.team + level_of_body, car.body, Vec4::new(live, 0.0, car.braking, paint), pose, true);
+            place(4 + car.team + level_of_body, car.body, Vec4::new(live, car.left as u8 as f32, car.braking, paint), pose, true);
             for (k, wheel) in car.wheels.iter().enumerate() {
                 let spin = if car.spin > 45.0 { 1.0 } else { 0.0 };
                 let hand = wheel.x_axis.dot(car.body.x_axis).signum();
@@ -1882,14 +1888,15 @@ impl Renderer {
             let inner = COCKPIT + detail::choose_inner(away * self.quality.plainness, scene.camera.fov) * SIMPLER;
             let pose = cockpit::pose(car.turn);
             place(inner, car.body * pose.wheel, Vec4::new(car.lights, if first { 1.0 } else { 0.0 }, 0.0, paint), [Vec4::ZERO; 2], near);
-            for (k, arm) in pose.arms.iter().enumerate() {
+            for (k, arm) in pose.arms.iter().enumerate().filter(|_| !car.left) {
                 place(inner + 1 + k % 2, car.body * *arm, Vec4::new(0.0, 0.0, 0.0, paint), [Vec4::ZERO; 2], near);
             }
         }
-        let extra = scene.works.wheels.iter().map(|(k, model, compound)| (*k, *model, *compound)).chain(scene.works.guns.iter().map(|model| (crew::GUN, *model, 0.0))).chain(scene.works.jacks.iter().map(|model| (crew::JACK, *model, 0.0)));
+        let extra = scene.works.wheels.iter().map(|(k, model, compound)| (*k, *model, *compound)).chain(scene.works.guns.iter().map(|model| (crew::GUN, *model, 0.0))).chain(scene.works.jacks.iter().map(|model| (crew::JACK, *model, 0.0))).chain(scene.works.props.iter().map(|(part, model)| (*part, *model, 0.0)));
         for (part, model, compound) in extra.take(MAX_OBJECTS as usize - matrices.len()) {
             let centre = model.w_axis.truncate();
-            let bounds = Bounds { low: centre - Vec3::splat(1.8), high: centre + Vec3::splat(1.8) };
+            let reach = Vec3::splat(if part == PODIUM { 5.0 } else { 1.8 });
+            let bounds = Bounds { low: centre - reach, high: centre + reach };
             let part = if part < 4 { part + detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness, scene.camera.fov) * SIMPLER } else { part };
             let slot = matrices.len();
             write(slot, model, model, Vec4::new(0.0, 0.0, compound, 0.0), Vec4::ZERO, [Vec4::Y, Vec4::new(0.0, 0.0, 2.0, 0.0)]);
@@ -2052,6 +2059,7 @@ impl Renderer {
             outline: self.outline.points,
             dots: self.outline.dots(scene.cars.iter().map(|car| (car.body.w_axis.truncate(), car.team)).filter(|(p, _)| p.y > hall::ROOF)),
             tarmac: self.tarmac.packed(),
+            fans: self.fans,
         };
         self.queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&data));
         for (buffer, matrix) in self.cascade_buffers.iter().zip(cascades) {

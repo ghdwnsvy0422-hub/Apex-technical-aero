@@ -399,16 +399,16 @@ impl Page {
     fn items(self, mode: Mode) -> &'static [Item] {
         match self {
             Page::Pause if mode == Mode::Ranked => &[Item::Resume, Item::Auto, Item::Settings, Item::Leave],
-            Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Garage, Item::Compare, Item::Leave],
+            Page::Result if mode == Mode::Ranked => &[Item::Ranked, Item::Garage, Item::Compare, Item::Replay, Item::Leave],
             Page::Pause if matches!(mode, Mode::School(_)) => &[Item::Resume, Item::Restart, Item::Settings, Item::Leave],
             Page::Pause if mode == Mode::Season => &[Item::Resume, Item::Restart, Item::Auto, Item::Settings, Item::Leave],
-            Page::Result if mode == Mode::Season => &[Item::Season, Item::Garage, Item::Compare, Item::Leave],
+            Page::Result if mode == Mode::Season => &[Item::Season, Item::Garage, Item::Compare, Item::Replay, Item::Leave],
             Page::Season => &[Item::Team, Item::Driver, Item::Qualifying, Item::Tyre, Item::Garage, Item::Develop, Item::Auto, Item::Go, Item::Fresh, Item::Back],
             Page::Develop => &[Item::Area(0), Item::Area(1), Item::Area(2), Item::Area(3), Item::Method, Item::Back],
             Page::Founding => &[Item::Team, Item::Driver, Item::Level, Item::Cars, Item::Rounds, Item::Distance, Item::Go, Item::Back],
             Page::Result if matches!(mode, Mode::School(_)) => &[Item::Again, Item::School, Item::Compare, Item::Leave],
             Page::School => &[Item::Lesson(ORDER[0]), Item::Lesson(ORDER[1]), Item::Lesson(ORDER[2]), Item::Lesson(ORDER[3]), Item::Back],
-            Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Advise, Item::Auto, Item::Ready, Item::Back],
+            Page::Prepare => &[Item::Slot, Item::Wing, Item::Ratio, Item::Balance, Item::Height, Item::Pressure, Item::Advise, Item::Auto, Item::Ready, Item::Back],
             Page::Main => &MAIN,
             Page::Shop => &[Item::Kind, Item::Goods, Item::Deal, Item::Credits, Item::Back],
             Page::Confirm => &[Item::Back, Item::Pay],
@@ -422,12 +422,12 @@ impl Page {
             Page::Keys => &KEY_ROWS,
             Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Auto, Item::Settings, Item::Leave],
             Page::Garage => &[
-                Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Trial, Item::Advise, Item::Back,
+                Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Height, Item::Pressure, Item::Trial, Item::Advise, Item::Back,
             ],
             Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
             Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Pillar, Item::Typed, Item::Pits, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
             Page::Records => &[Item::Back],
-            Page::Result => &[Item::Again, Item::Garage, Item::Compare, Item::Change, Item::Leave],
+            Page::Result => &[Item::Again, Item::Garage, Item::Compare, Item::Replay, Item::Change, Item::Leave],
         }
     }
 }
@@ -438,6 +438,7 @@ pub enum Item {
     Develop,
     Area(usize),
     Method,
+    Replay,
     Race,
     Free,
     Settings,
@@ -474,6 +475,8 @@ pub enum Item {
     Wing,
     Ratio,
     Balance,
+    Height,
+    Pressure,
     Trial,
     Advise,
     Sound,
@@ -557,7 +560,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance | Compare | Method
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Height | Pressure | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance | Compare | Method
         )
     }
 
@@ -572,6 +575,7 @@ pub enum Act {
     Match,
     Found,
     Develop(usize, bool),
+    Replay,
     Trial,
     Deal(&'static str),
     Buy(&'static str),
@@ -965,6 +969,8 @@ impl Menu {
             Item::Wing => (own.wing, Change::Wing),
             Item::Ratio => (own.ratio, Change::Ratio),
             Item::Balance => (own.balance, Change::Balance),
+            Item::Height => (own.height, Change::Height),
+            Item::Pressure => (own.pressure, Change::Pressure),
             _ => return None,
         };
         Some((1, [-TRIM, 0.0, TRIM].map(|by| Some(value + by).filter(|value| value.abs() <= 1.0).map(|value| change(value).on(own)))))
@@ -1034,7 +1040,7 @@ impl Menu {
         let fitted = self.page() == Some(Page::Prepare);
         let own = *self.settings.setup();
         let recent: Vec<Setup> = if fitted { Vec::new() } else { self.recent().collect() };
-        let nudged: Vec<Setup> = if fitted { Vec::new() } else { [-TRIM, TRIM].into_iter().flat_map(|by| [Change::Wing(own.wing + by), Change::Ratio(own.ratio + by), Change::Balance(own.balance + by)]).map(|change| change.on(own)).filter(|setup| setup.sane() == *setup).collect() };
+        let nudged: Vec<Setup> = if fitted { Vec::new() } else { [-TRIM, TRIM].into_iter().flat_map(|by| [Change::Wing(own.wing + by), Change::Ratio(own.ratio + by), Change::Balance(own.balance + by), Change::Height(own.height + by), Change::Pressure(own.pressure + by)]).map(|change| change.on(own)).filter(|setup| setup.sane() == *setup).collect() };
         let rainy: Vec<(Setup, Day)> = self.wet().filter(|_| !fitted).map_or(Vec::new(), |day| recent.iter().filter(|setup| **setup == own).chain(&recent).map(|setup| (*setup, day)).collect());
         if let (Some(bench), Some(course), Some(advice)) = (self.bench.clone(), &course, &mut self.advice) {
             let circuit = &self.matched.as_ref().map_or(&self.settings.circuit, |found| &found.circuit).clone();
@@ -1215,6 +1221,10 @@ impl Menu {
         None
     }
 
+    pub fn shut(&mut self) {
+        self.pages.clear();
+    }
+
     fn close(&mut self, act: Act) -> Option<Act> {
         self.pages.clear();
         Some(act)
@@ -1245,6 +1255,7 @@ impl Menu {
             }
             Item::Develop => self.open(Page::Develop),
             Item::Area(area) => return Some(Act::Develop(area, self.bold)),
+            Item::Replay => return Some(Act::Replay),
             Item::Settings => self.open(Page::Settings),
             Item::Change => self.open(if self.mode == Mode::Free { Page::Free } else { Page::Race }),
             Item::Back => return self.back(),
@@ -1371,6 +1382,8 @@ impl Menu {
             Item::Wing => trim(&mut chosen.kit.setups[chosen.slot].wing),
             Item::Ratio => trim(&mut chosen.kit.setups[chosen.slot].ratio),
             Item::Balance => trim(&mut chosen.kit.setups[chosen.slot].balance),
+            Item::Height => trim(&mut chosen.kit.setups[chosen.slot].height),
+            Item::Pressure => trim(&mut chosen.kit.setups[chosen.slot].pressure),
             Item::Preset => {
                 let all = PRESETS.map(|(_, aids)| aids());
                 let auto = chosen.aids.auto;
@@ -1404,7 +1417,7 @@ impl Menu {
             _ => {}
         }
         match item {
-            Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy | Item::Balance | Item::Slot | Item::Wing | Item::Ratio => self.weigh_against(was),
+            Item::Aero | Item::Gearbox | Item::Suspension | Item::Energy | Item::Balance | Item::Height | Item::Pressure | Item::Slot | Item::Wing | Item::Ratio => self.weigh_against(was),
             _ => {}
         }
     }

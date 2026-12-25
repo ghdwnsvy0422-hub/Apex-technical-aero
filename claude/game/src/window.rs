@@ -21,6 +21,7 @@ use crate::scale::{shutter, Governor};
 use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::opening::{Look, Opening, Still};
+use crate::replay::Replay;
 use crate::menu::{Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
 use crate::profile::{Duel, Past, Profile, Summary};
 use crate::overlay::Overlay;
@@ -204,6 +205,7 @@ struct App {
     summary: Option<Summary>,
     lesson: Option<Lesson>,
     opening: Option<Opening>,
+    replay: Option<Replay>,
     due: bool,
     showed: bool,
     governor: Governor,
@@ -274,6 +276,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         summary: None,
         lesson: None,
         opening: None,
+        replay: None,
         due: false,
         showed: false,
         governor: Governor::default(),
@@ -579,7 +582,8 @@ impl App {
             self.hushed += dt;
         }
         self.introduce();
-        self.sound.score(score(self.menu.page(), self.game.race.as_ref().map(|race| race.phase()), self.opening.as_ref().filter(|opening| !opening.is_skipped()).map(Opening::tune)));
+        let page = self.menu.page().or(self.replay.as_ref().map(|_| Page::Result));
+        self.sound.score(score(page, self.game.race.as_ref().map(|race| race.phase()), self.opening.as_ref().filter(|opening| !opening.is_skipped()).map(Opening::tune)));
         let mut push = Push::default();
         let held = self.clicked.or_else(|| self.keyboard.direction()).or_else(|| self.devices.direction());
         if !self.menu.is_open() {
@@ -591,6 +595,11 @@ impl App {
         if self.menu.is_open() {
             self.show_choice();
             self.work_ahead();
+        } else if let Some(replay) = &mut self.replay {
+            replay.advance(&self.game.tape, dt);
+            if replay.is_over(&self.game.tape) {
+                self.end_replay();
+            }
         } else if self.is_showing() {
             if let Some(opening) = self.opening.as_mut().filter(|opening| opening.tune().is_ready()) {
                 opening.advance(dt);
@@ -712,7 +721,9 @@ impl App {
     }
 
     fn paint(&mut self) -> Result<(), String> {
-        let still: Option<Still> = if self.is_showing() { self.opening.as_mut().map(|opening| opening.still(&self.game)) } else { None };
+        let still: Option<Still> = if let Some(replay) = self.replay.as_mut().filter(|_| !self.menu.is_open()) {
+            replay.still(&self.game.tape, &self.game.track)
+        } else if self.is_showing() { self.opening.as_mut().map(|opening| opening.still(&self.game)) } else { None };
         let left = std::mem::replace(&mut self.showed, still.is_some()) && still.is_none();
         let Some(screen) = &mut self.screen else { return Ok(()) };
         if self.renderer.is_none() {
@@ -782,17 +793,20 @@ impl App {
                 bays.retain(|car| renderer.has_bodies(&[*car]));
                 cars.extend(bays);
             }
-            let works = if staged || still.is_some() { Default::default() } else { game.works(camera.eye) };
+            let made = if staged || still.is_some() { Default::default() } else { game.works(camera.eye) };
+            let works = still.as_ref().map_or(&made, |still| &still.works);
+            let plain = crate::shop::Dress::default();
+            let own = cars.first().is_none_or(|car| (car.team, car.driver) == (game.team, game.driver));
             let guide = if staged || still.is_some() { Vec::new() } else { game.guide() };
             renderer.hud.display(&game.car, &game.timer);
             renderer.render(&target, size, &Scene {
                 camera,
                 cars: &cars,
-                works: &works,
-                particles: if still.is_some() { &[] } else { &game.particles },
+                works,
+                particles: still.as_ref().map_or(&game.particles, |still| &still.particles),
                 skids: &game.skids,
                 guide: &guide,
-                dress: &game.dress,
+                dress: if own || staged { &game.dress } else { &plain },
                 time: game.time + self.opening.as_ref().map_or(0.0, |opening| opening.clock().min(opening.seconds())),
                 shutter: if staged { 0.0 } else if still.is_some() { 0.7 } else { shutter(self.menu.settings.blur, self.rate.shown.map_or(0.0, |rate| 1.0 / rate.max(1.0))) },
                 start_lights: game.race.as_ref().map_or(0.0, |race| race.lights()),
@@ -820,7 +834,12 @@ impl App {
         } else if self.renderer.is_none() {
             pages.loading(&mut self.canvas, &self.menu, self.waited, screen.forge.stage());
         }
-        if let (Some(still), Some(opening)) = (&still, &self.opening) {
+        if let Some((replay, told)) = self.replay.as_ref().filter(|_| still.is_some()).and_then(|replay| Some((replay, replay.words(&game.tape, |k| game.code(k))?))) {
+            pages.recap(&mut self.canvas, game.seat(told.0), if replay.is_on_podium(&game.tape) { "시상대" } else { "다시보기" }, &told.1, &told.2, replay.since());
+            if replay.is_first() {
+                pages.skippable(&mut self.canvas, replay.since());
+            }
+        } else if let (Some(still), Some(opening)) = (&still, &self.opening) {
             pages.reel(&mut self.canvas, opening.caption(), still);
             pages.skippable(&mut self.canvas, opening.clock());
         }
@@ -980,6 +999,14 @@ impl App {
                     self.menu.tell("이미 끝까지 개발했습니다.".into());
                 }
             }
+            Some(Act::Replay) => {
+                if self.game.tape.is_empty() {
+                    self.menu.tell("다시 볼 장면이 없습니다.".into());
+                } else {
+                    self.menu.shut();
+                    self.replay = Some(Replay::of(&self.game));
+                }
+            }
             Some(Act::Trial) => {
                 if let Some(season) = &mut self.profile.championship {
                     season.test();
@@ -1089,7 +1116,7 @@ impl App {
 
     fn forget(&mut self) {
         (self.summary, self.ended, self.record) = (None, None, false);
-        self.opening = None;
+        (self.opening, self.replay) = (None, None);
     }
 
     fn find_match(&mut self) {
@@ -1394,7 +1421,18 @@ impl App {
         }
     }
 
+    fn end_replay(&mut self) {
+        self.replay = None;
+        self.menu.open(Page::Result);
+        self.menu.point(Item::Replay);
+        self.show_cursor();
+    }
+
     fn pass_over(&mut self) -> bool {
+        if self.replay.is_some() && !self.menu.is_open() {
+            self.end_replay();
+            return true;
+        }
         let showing = self.is_showing();
         if let Some(opening) = self.opening.as_mut().filter(|_| showing) {
             opening.skip();
@@ -1403,7 +1441,9 @@ impl App {
     }
 
     fn pause(&mut self) {
-        self.pass_over();
+        if self.pass_over() && self.menu.is_open() {
+            return;
+        }
         self.menu.pause();
         self.show_cursor();
     }
@@ -1706,7 +1746,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.clicked = None,
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                self.pass_over();
+                if self.pass_over() {
+                    return;
+                }
                 if let Some(held) = self.flow.hurry() {
                     self.carry(held);
                 }

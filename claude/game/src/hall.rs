@@ -84,7 +84,7 @@ impl Look {
         match item {
             Some(Item::Aero | Item::Wing) => near(50.0, 14.0, 2.9, 1.05, 2.0),
             Some(Item::Gearbox | Item::Ratio) => Look { aside: STAND.x, ..near(64.0, 15.0, 2.9, 0.90, STAND.z + 0.50) },
-            Some(Item::Suspension | Item::Balance) => Look { bare: 1.0, ..near(146.0, 21.0, 2.9, 0.47, -1.80) },
+            Some(Item::Suspension | Item::Balance | Item::Height | Item::Pressure) => Look { bare: 1.0, ..near(146.0, 21.0, 2.9, 0.47, -1.80) },
             Some(Item::Energy) => Look { aside: STAND.x, ..near(110.0, 17.0, 3.1, 0.94, STAND.z - 0.35) },
             _ => Look::default(),
         }

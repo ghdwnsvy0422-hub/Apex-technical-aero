@@ -19,7 +19,7 @@ struct PuffOut {
 
 @vertex fn puff_vertex(@builtin(vertex_index) index: u32, puff: Puff) -> PuffOut {
   let corner = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0))[index];
-  let raining = puff.look.w > 6.5;
+  let raining = puff.look.w > 6.5 && puff.look.w < 7.5;
   let ahead = normalize(vec3f(frame.view_proj[0].w, frame.view_proj[1].w, frame.view_proj[2].w));
   let lens = length(vec3f(frame.view_proj[0].y, frame.view_proj[1].y, frame.view_proj[2].y));
   let off = puff.pos - frame.eye.xyz;
@@ -43,6 +43,7 @@ struct PuffOut {
     let turned = right * cos(angle) + up * sin(angle);
     up = up * cos(angle) - right * sin(angle);
     right = turned;
+    if (puff.look.w > 7.5) { extent.y *= 0.62 * cos(puff.age * (5.0 + 6.0 * puff.look.z) + puff.look.z * 40.0); }
   }
   var out: PuffOut;
   out.world = pos + right * corner.x * extent.x + up * corner.y * extent.y;
@@ -85,6 +86,14 @@ struct PuffOut {
     let top = normalize(vec3f(in.uv.x * 0.5, 0.8 + in.uv.y * 0.4, 0.2));
     let lit = sky_irradiance(top) / PI + frame.sun_colour.rgb * sun_visibility(in.world, top, in.clip.xy) * 0.55 / PI + lamp_glow(in.world) * 0.5 / PI;
     return vec4f(haze(matter * lit, in.world), 1.0);
+  }
+  if (kind == 8u) {
+    let pick = fract(in.look.z * 13.7);
+    let bright = select(select(select(vec3f(0.80, 0.80, 0.82), vec3f(0.86, 0.58, 0.10), pick > 0.25), vec3f(0.80, 0.05, 0.05), pick > 0.5), vec3f(0.06, 0.24, 0.80), pick > 0.75);
+    let top = vec3f(0.0, 1.0, 0.0);
+    let glint = 0.55 + 0.45 * cos(in.age * (5.0 + 6.0 * in.look.z) * 2.0);
+    let lit = sky_irradiance(top) / PI + frame.sun_colour.rgb * sun_visibility(in.world, top, in.clip.xy) * glint / PI + lamp_glow(in.world) * 0.5 / PI;
+    return vec4f(bright * lit, 1.0);
   }
   let swirl = vec2f(noise(in.uv * 1.1 + in.look.z * 31.0 + in.age * 0.5), noise(in.uv * 1.1 + in.look.z * 57.0 - in.age * 0.4)) - 0.5;
   let texture_noise = layered_noise(in.uv * 1.7 + swirl * 1.1 + in.look.z * 50.0 + in.age * 0.35);

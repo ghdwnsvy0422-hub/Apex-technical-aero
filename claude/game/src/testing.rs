@@ -48,7 +48,7 @@ impl Ground {
         let stop = pits::loss(&track, &ladder);
         let law = Arc::new(Law::new(&ladder, USUAL_LAPS, stop));
         let fades = Arc::new((1..=MOST_LAPS).map(|laps| fading(&Law::new(&ladder, laps, stop), laps, stop)).collect());
-        Ground { kinds: course.kinds(), track, law, fades }
+        Ground { kinds: course.kinds().to_vec(), track, law, fades }
     }
 
     pub fn test(&self, setup: &Setup, day: &Day) -> Option<Forecast> {
@@ -120,7 +120,7 @@ fn worn(told: Forecast, fades: &[(f32, f32)], laps: u32) -> Forecast {
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 struct Wish {
     circuit: String,
-    setup: [u32; 7],
+    setup: [u32; 9],
     level: u32,
     water: u32,
     growth: [u32; AREAS],
@@ -128,9 +128,9 @@ struct Wish {
 
 impl Wish {
     fn new(circuit: &str, setup: &Setup, day: &Day) -> Wish {
-        let Setup { aero, gearbox, suspension, energy, wing, ratio, balance } = setup.sane();
+        let Setup { aero, gearbox, suspension, energy, wing, ratio, balance, height, pressure } = setup.sane();
         let trim = |value: f32| ((value + 1.0) * 100.0).round() as u32;
-        Wish { circuit: circuit.into(), setup: [aero as u32, gearbox as u32, suspension as u32, energy as u32, trim(wing), trim(ratio), trim(balance)], level: day.level.round() as u32, water: (day.water * 100.0).round() as u32, growth: day.growth }
+        Wish { circuit: circuit.into(), setup: [aero as u32, gearbox as u32, suspension as u32, energy as u32, trim(wing), trim(ratio), trim(balance), trim(height), trim(pressure)], level: day.level.round() as u32, water: (day.water * 100.0).round() as u32, growth: day.growth }
     }
 }
 

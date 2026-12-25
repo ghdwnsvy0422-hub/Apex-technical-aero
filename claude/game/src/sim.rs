@@ -260,7 +260,7 @@ pub fn cornering(speed: f32, tune: &Tune) -> f32 {
 }
 
 pub fn cornering_over(speed: f32, tune: &Tune, heave: f32) -> f32 {
-    let down = 0.5 * AIR * speed * speed * DOWNFORCE_AREA * tune.downforce;
+    let down = 0.5 * AIR * speed * speed * DOWNFORCE_AREA * tune.press(speed);
     let axle = |balance: f32, weight: f32| {
         let load = (MASS * (GRAVITY + heave).max(LIGHTEST) * weight + down * balance) * 0.5;
         2.0 * TYRE_FRICTION * REFERENCE_LOAD * (load / REFERENCE_LOAD).powf(LOAD_SENSITIVITY)
@@ -446,7 +446,7 @@ impl Car {
         let pressure = 0.5 * AIR * speed;
         self.move_wings(track, speed);
         force -= self.velocity * pressure * DRAG_AREA * self.tune.drag * mix(1.0, OPEN_DRAG, self.wing) * (1.0 - TOW_DRAG * self.tow);
-        let down = -self.up() * pressure * speed * DOWNFORCE_AREA * self.tune.downforce * mix(1.0, OPEN_DOWNFORCE, self.wing) * (1.0 - TOW_DOWNFORCE * self.tow);
+        let down = -self.up() * pressure * speed * DOWNFORCE_AREA * self.tune.press(speed) * mix(1.0, OPEN_DOWNFORCE, self.wing) * (1.0 - TOW_DOWNFORCE * self.tow);
         let origin = self.mount_origin();
         for (z, share) in [(FRONT_AXLE_Z, AERO_BALANCE * self.damage.front()), (REAR_AXLE_Z, 1.0 - AERO_BALANCE)] {
             let arm = origin + self.rotation * Vec3::new(0.0, 0.0, z) - self.position;
