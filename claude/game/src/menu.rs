@@ -18,7 +18,7 @@ use crate::tyres::Compound;
 use crate::weather::{Sky, Weather};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use winit::keyboard::KeyCode;
@@ -219,8 +219,8 @@ impl Settings {
     }
 
     pub fn load(store: &Store) -> Settings {
-        match store.load::<Value>(FILE) {
-            Ok(kept) => kept.map_or_else(Settings::default, |kept| Settings::read(&kept)),
+        match store.load::<Map<String, Value>>(FILE) {
+            Ok(kept) => kept.map_or_else(Settings::default, |kept| Settings::read(&Value::Object(kept))),
             Err(error) => {
                 eprintln!("설정을 읽을 수 없어 기본값으로 시작합니다: {error}");
                 Settings { unread: store.folder().join(FILE).exists(), ..Settings::default() }

@@ -259,6 +259,10 @@ impl Default for House {
     }
 }
 
+fn usual_bay() -> f32 {
+    GARAGE
+}
+
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Pit {
@@ -268,6 +272,8 @@ pub struct Pit {
     pub to_m: f32,
     pub building_at_m: f32,
     pub garages: usize,
+    #[serde(default = "usual_bay")]
+    pub bay_m: f32,
     pub lane_speed_kph: f32,
     #[serde(default)]
     pub house: House,
@@ -649,7 +655,10 @@ impl Course {
             if !within(pit.house.floors, (1, 4)) {
                 found.push(format!("pit 건물이 {}층입니다. 1~4층이어야 합니다.", pit.house.floors));
             }
-            let building = (pit.building_at_m, pit.building_at_m + pit.garages as f32 * GARAGE);
+            let building = (pit.building_at_m, pit.building_at_m + pit.garages as f32 * pit.bay_m);
+            if !within(pit.bay_m, (4.0, 8.0)) {
+                found.push(format!("pit의 bay_m이 {}입니다. 4~8 m여야 합니다.", pit.bay_m));
+            }
             if building.0 < pit.from_m || building.1 > pit.to_m {
                 found.push(format!("pit 건물이 {:.0}~{:.0} m를 차지해서 pit 구간 {}~{} m를 벗어납니다. garages나 building_at_m을 고쳐야 합니다.", building.0, building.1, pit.from_m, pit.to_m));
             }

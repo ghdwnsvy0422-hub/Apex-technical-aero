@@ -71,6 +71,12 @@ impl Radio {
         self.current.as_ref()
     }
 
+    pub fn linger(&mut self, seconds: f32) {
+        if let Some(message) = &mut self.current {
+            message.age = (message.age - seconds).max(0.0);
+        }
+    }
+
     fn call(&mut self, call: Call, now: bool, text: impl FnOnce() -> String) {
         let armed = std::mem::replace(&mut self.armed[call as usize], !now);
         let held = self.waiting.iter().any(|(known, _)| *known == call);

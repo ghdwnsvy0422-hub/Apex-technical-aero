@@ -15,6 +15,9 @@ const LEAVING: f32 = 20.0;
 const LANE_ROOM: f32 = 5.0;
 const PIT_GAP: f32 = 3.7;
 const STREET_PIT_GAP: f32 = 2.4;
+const STEEPEST: f32 = 0.16;
+const MERGE_ROOM: f32 = 3.5;
+const ELSEWHERE: f32 = 6.0;
 const SLIDING: f32 = 0.6;
 const BANK_WALL: f32 = 4.2;
 const BANK_SLOPE: f32 = 1.5;
@@ -484,7 +487,8 @@ impl Track {
                         }
                         if away < 2.0 * STRIP { (away - bank.min(away * 0.4)) * 0.5 - 0.35 } else { f32::MAX }
                     });
-                    room = room.min(self.bend_room(i, sign) * 0.85);
+                    let climb = (self.samples[(i + 4) % n].pos.y - self.samples[(i + n - 4) % n].pos.y).abs() / (8.0 * self.step);
+                    room = room.min(self.bend_room(i, sign) * (1.0 - 1.0 / (STEEPEST / climb.max(0.001)).max(1.5)).min(0.85)).min(self.own_room(i, side));
                     room = room.min(self.bridge_room(i as f32 * self.step));
                     let steep = smoothstep(2.0, 10.0, -(self.samples[i].bank * sign).to_degrees());
                     if steep > 0.0 && !self.street {
@@ -625,12 +629,20 @@ impl Track {
 
     fn open_pits(&mut self) {
         let Some(lane) = self.lane else { return };
-        for i in 0..self.samples.len() {
+        let n = self.samples.len();
+        let spread = (12.0 / self.step) as usize;
+        let before: Vec<f32> = self.samples.iter().map(|sample| sample.barrier[lane.side]).collect();
+        let merging: Vec<bool> = (0..n).map(|i| self.lane_open(&lane, i) > 0.0 && !lane.is_walled(lane.along(i as f32 * self.step))).collect();
+        merging.iter().enumerate().filter(|(_, merging)| **merging).for_each(|(i, _)| self.samples[i].barrier[lane.side] = self.samples[i].barrier[lane.side].max(lane.outer));
+        let own: Vec<f32> = (0..n).map(|i| if merging[i] { self.own_room(i, lane.side) } else { f32::MAX }).collect();
+        for i in 0..n {
             let along = lane.along(i as f32 * self.step);
             let open = self.lane_open(&lane, i);
+            let needed = lane.path(along, 0.0, self.half_width, None).abs() + MERGE_ROOM;
+            let outer = (0..=2 * spread).map(|k| own[(i + n + k - spread) % n]).fold(lane.outer, f32::min).max(needed);
             let sample = &mut self.samples[i];
             let barrier = &mut sample.barrier[lane.side];
-            *barrier = if lane.is_walled(along) { lane.wall } else { mix(*barrier, lane.outer, open) };
+            *barrier = if lane.is_walled(along) { lane.wall } else { mix(before[i], outer, open) };
         }
     }
 
@@ -655,7 +667,8 @@ impl Track {
             return if lane.side == 1 { (lane.wall, lane.outer) } else { (-lane.outer, -lane.wall) };
         }
         if along > 0.0 && along < lane.end {
-            barrier[lane.side] = if walled { lane.wall } else { lane.outer };
+            let clear = if along < lane.walled.0 { along.min(lane.walled.0 - self.step) } else { along.max(lane.walled.1 + self.step) };
+            barrier[lane.side] = if walled { lane.wall } else { self.at(s + clear - along).barrier[lane.side] };
         }
         (-barrier[0], barrier[1])
     }
@@ -679,6 +692,22 @@ impl Track {
         let n = self.samples.len();
         let tightest = (0..9).map(|k| self.samples[(i + n + k - 4) % n].curvature * sign).fold(1e-4, f32::max);
         1.0 / tightest
+    }
+
+    fn own_room(&self, i: usize, side: usize) -> f32 {
+        let sample = &self.samples[i];
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let n = self.samples.len() as f32;
+        let mut away = self.half_width;
+        while away < sample.barrier[side] + 1.0 {
+            let p = sample.pos + sample.right * sign * away;
+            let moved = (self.locate(p.x, p.z, Some(i)).index as f32 - i as f32).abs();
+            if moved.min(n - moved) * self.step > ELSEWHERE {
+                return away - 1.5;
+            }
+            away += 0.5;
+        }
+        f32::MAX
     }
 
     fn dry_room(&self, i: usize, sign: f32) -> f32 {
@@ -833,7 +862,7 @@ impl Track {
     pub fn garage_floor(&self, x: f32, z: f32, room: f32) -> Option<f32> {
         let pit = self.pit.as_ref()?;
         let sign = if self.pit_side == 1 { 1.0 } else { -1.0 };
-        let half = crate::course::GARAGE * 0.5;
+        let half = pit.bay_m * 0.5;
         let front = self.pit_wall + GARAGE_DOOR;
         (0..pit.garages)
             .filter_map(|bay| {
@@ -958,7 +987,7 @@ impl Track {
         let (left, _) = self.profile(&sample, located.d - reach);
         let (right, _) = self.profile(&sample, located.d + reach);
         let next = self.samples[(located.index + 1) % self.samples.len()].pos.y;
-        let climb = (next - self.samples[located.index].pos.y) / self.step;
+        let climb = (next - self.samples[located.index].pos.y) / self.step / (1.0 - located.d * sample.curvature).max(0.15);
         let across = (right - left) / (2.0 * reach);
         let normal = (Vec3::Y - sample.right * across - sample.tangent * climb).normalize();
         (height, normal, surface, located)

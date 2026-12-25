@@ -1,6 +1,6 @@
 use apex::assist::{guide, help, help_beside, slowing, trusted, Aids, GUIDES};
 use apex::skids::Mark;
-use apex::driver::LapTimer;
+use apex::driver::{held, LapTimer};
 use apex::rival::Ladder;
 use apex::setup::{proven, Setup};
 use apex::sim::{Car, Controls, Device, TICK};
@@ -25,7 +25,7 @@ fn flat_out(name: &str, aids: Aids, boosted: Option<Setup>) -> Run {
     car.tune = boosted.unwrap_or_default().tune();
     let mut timer = LapTimer::new(start);
     let mut run = Run { lap: None, outside: 0.0, hardest: 0.0 };
-    let mut steer = 0.0f32;
+    let (mut steer, mut pressed) = (0.0f32, 0.0f32);
     let mut late = std::collections::VecDeque::from(vec![0.0f32; 48]);
     for _ in 0..(320.0 / TICK) as usize {
         let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
@@ -36,8 +36,9 @@ fn flat_out(name: &str, aids: Aids, boosted: Option<Setup>) -> Run {
         let seen = late.pop_front().unwrap();
         let key = if seen.abs() < 0.015 { 0.0 } else { seen.signum() };
         steer += (key - steer).clamp(-3.0 * TICK, 3.0 * TICK);
+        pressed = held(pressed, key, TICK);
         car.boost = if boosted.is_some() { 1.0 } else { car.boost };
-        let wanted = Controls { throttle: 1.0, steer, boost: boosted.is_some(), device: Device::Stick, ..Default::default() };
+        let wanted = Controls { throttle: 1.0, steer, held: pressed, boost: boosted.is_some(), device: Device::Stick, ..Default::default() };
         car.controls = help(&car, &track, &ladder, &aids, wanted, None);
         car.step(&track);
         run.hardest = run.hardest.max(car.impact);
@@ -379,4 +380,49 @@ fn the_steering_aid_leaves_room_to_a_car_alongside() {
     }
     println!("{nearest:.2} m to the room asked for");
     assert!(nearest.abs() < 0.5, "{nearest}");
+}
+
+fn pushed(name: &str, s: f32, device: Device, side: f32) -> (Vec<f32>, f32) {
+    let track = Track::named(name).unwrap();
+    let ladder = Ladder::new(&track);
+    let mut car = Car::on_grid(&track, s, track.at(s).line);
+    car.aided = true;
+    car.roll(55.0);
+    let mut hands = apex::driver::Smoother::default();
+    let (mut moved, mut widest) = (Vec::new(), 0.0f32);
+    for tick in 0..(6.0 / TICK) as usize {
+        let steer = if (tick as f32) < 2.0 / TICK { side } else { 0.0 };
+        let wanted = hands.advance(Controls { throttle: 1.0, steer, device, ..Default::default() }, TICK);
+        car.controls = help(&car, &track, &ladder, &Aids::all(), wanted, None);
+        car.step(&track);
+        let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+        widest = widest.max(place.d.abs());
+        if tick % 120 == 119 {
+            moved.push((place.d - track.at(place.s).line) * side);
+        }
+    }
+    (moved, widest)
+}
+
+#[test]
+fn the_steering_aid_lets_the_driver_choose_a_side_of_the_road() {
+    for name in ["monza", "bahrain", "baku"] {
+        let s = longest_straight(&Track::named(name).unwrap()) + 100.0;
+        for device in [Device::Keys, Device::Stick] {
+            for side in [-1.0, 1.0] {
+                let track = Track::named(name).unwrap();
+                let (moved, widest) = pushed(name, s, device, side);
+                let start = track.at(s).line * side;
+                let room = track.half_width - 1.0 - start;
+                if room < 2.0 {
+                    continue;
+                }
+                println!("{name} {device:?} {side} room {room:.1} widest {widest:.1} moved {moved:.1?}");
+                assert!(moved[1] > (room * 0.5).min(3.5), "{name} {device:?} {side} {moved:?}");
+                assert!(moved[3] > room * 0.6, "{name} {device:?} {side} {moved:?} {room}");
+                assert!(widest < track.half_width + 0.3, "{name} {device:?} {side} {widest}");
+                assert!(moved.last().unwrap().abs() < 2.0, "{name} {device:?} {side} {moved:?}");
+            }
+        }
+    }
 }

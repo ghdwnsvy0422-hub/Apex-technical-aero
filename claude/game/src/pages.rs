@@ -405,7 +405,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Full => "전체 화면이나 창으로 바꿉니다. 달리는 중에는 F11을 누르세요.",
         Item::Field => "운전석 시점의 시야각입니다. 다른 시점도 같은 비율로 넓어집니다.",
         Item::Blur => "빠르게 달릴 때 흐려지는 정도입니다. 끄면 가장 또렷합니다.",
-        Item::Auto => "켜면 차가 스스로 달립니다. 달리는 동안 변속 키로 페이스를 정합니다. 경쟁전 점수와 랩 기록에는 넣지 않습니다.",
+        Item::Auto => "켜면 차가 스스로 달립니다. 달리는 동안 변속 키로 페이스를, 좌우 키로 배속을 정하고 Enter로 다음 사건까지 건너뜁니다. 경쟁전 점수와 랩 기록에는 넣지 않습니다.",
         Item::Pits => "피트를 부르면 들어가서 서고 나올 때까지 차가 스스로 달립니다.",
         Item::Typed => "키보드로 달릴 때 길을 따라 핸들을 잡아 주고 미끄러지지 않게 합니다.",
         Item::Shake => "끄면 카메라 떨림과 화면 전환 효과가 사라집니다.",
@@ -772,7 +772,8 @@ impl View<'_> {
         let mut lines = folded(canvas, advice, 24.0 * u, 690.0 * u);
         let mut size = 24.0 * u;
         let taken = slots.last().map_or(0.0, |slot| slot.area.y + slot.area.h);
-        if lines.len() > 1 && taken > grid.at(0.0, 930.0 - 33.0 * (lines.len() - 1) as f32).y {
+        let crowded = page == Page::Result && self.summary.is_some_and(|summary| effect(summary).is_some());
+        if lines.len() > 1 && (crowded || taken > grid.at(0.0, 930.0 - 33.0 * (lines.len() - 1) as f32).y) {
             size = canvas.fit(advice, Face::Text, size, 720.0 * u);
             lines = vec![advice.to_string()];
         }
@@ -1581,7 +1582,8 @@ impl View<'_> {
                 98.0
             };
             canvas.text(&row.code, grid.at(x + code, y), Face::Number, 28.0 * u, 0.0, white);
-            canvas.text(&row.time, grid.at(x + table - 24.0, y), Face::Number, 28.0 * u, 1.0, if row.player { white } else { soft });
+            let (face, size) = if row.time.is_ascii() { (Face::Number, 28.0) } else { (Face::Title, 22.0) };
+            canvas.text(&row.time, grid.at(x + table - 24.0, y), face, size * u, 1.0, if row.player { white } else { soft });
             if !full {
                 continue;
             }

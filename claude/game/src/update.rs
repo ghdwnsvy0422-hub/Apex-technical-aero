@@ -81,7 +81,8 @@ fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let told = |error: std::io::Error| format!("{}: {error}", path.display());
     let fresh = path.with_extension("new");
     fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).map_err(told)?;
-    fs::write(&fresh, serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?).map_err(told)?;
+    let text = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
+    File::create(&fresh).and_then(|mut file| file.write_all(&text).and_then(|_| file.sync_all())).map_err(told)?;
     fs::rename(&fresh, path).map_err(told)
 }
 
@@ -95,6 +96,18 @@ fn inside(path: &str) -> bool {
     !path.is_empty() && !path.contains(['\\', ':']) && Path::new(path).components().all(|part| matches!(part, Component::Normal(_)))
 }
 
+fn print_of(mut source: impl Read, taken: &mut dyn FnMut(&[u8]) -> std::io::Result<()>) -> std::io::Result<String> {
+    let (mut print, mut piece) = (Sha256::new(), vec![0; 1 << 16]);
+    loop {
+        let count = source.read(&mut piece)?;
+        if count == 0 {
+            return Ok(print.finalize().iter().map(|byte| format!("{byte:02x}")).collect());
+        }
+        taken(&piece[..count])?;
+        print.update(&piece[..count]);
+    }
+}
+
 impl Parts {
     pub fn of(folder: &Path) -> Option<Parts> {
         read(&folder.join(LIST))
@@ -104,13 +117,29 @@ impl Parts {
         write(&folder.join(LIST), self)
     }
 
+    fn found(folder: &Path, news: &News) -> Parts {
+        let whole = |part: &&Part| {
+            let place = folder.join(&part.path);
+            inside(&part.path) && fs::metadata(&place).is_ok_and(|about| about.len() == part.size) && File::open(&place).and_then(|file| print_of(file, &mut |_| Ok(()))).is_ok_and(|print| print == part.sha)
+        };
+        Parts { number: 0, refused: 0, parts: news.parts.iter().filter(whole).cloned().collect() }
+    }
+
     fn has(&self, wanted: &Part) -> bool {
         self.parts.iter().any(|part| part.path == wanted.path && part.sha == wanted.sha)
     }
 }
 
 pub fn fetch(folder: &Path, news: &News, reach: Reach, told: &mut dyn FnMut(f32)) -> Result<bool, String> {
-    let Some(own) = Parts::of(folder) else { return Ok(false) };
+    let own = match Parts::of(folder) {
+        Some(own) => own,
+        None if folder.join(LIST).exists() => {
+            let own = Parts::found(folder, news);
+            own.keep(folder)?;
+            own
+        }
+        None => return Ok(false),
+    };
     if news.number <= own.number.max(own.refused) {
         return Ok(false);
     }
@@ -133,21 +162,16 @@ pub fn fetch(folder: &Path, news: &News, reach: Reach, told: &mut dyn FnMut(f32)
         let target = folder.join(FRESH).join(&part.path);
         let failed = |error: std::io::Error| format!("{}: {error}", part.path);
         fs::create_dir_all(target.parent().unwrap_or(folder)).map_err(failed)?;
-        let mut source = GzDecoder::new(reach(pack)?).take(part.size + 1);
-        let (mut file, mut print, mut size) = (File::create(&target).map_err(failed)?, Sha256::new(), 0);
-        let mut piece = vec![0; 1 << 16];
-        loop {
-            let count = source.read(&mut piece).map_err(failed)?;
-            if count == 0 {
-                break;
-            }
-            file.write_all(&piece[..count]).map_err(failed)?;
-            print.update(&piece[..count]);
-            size += count as u64;
+        let source = GzDecoder::new(reach(pack)?).take(part.size + 1);
+        let (mut file, mut size) = (File::create(&target).map_err(failed)?, 0);
+        let print = print_of(source, &mut |piece| {
+            file.write_all(piece)?;
+            size += piece.len() as u64;
             told((done + size) as f32 / total as f32);
-        }
+            Ok(())
+        });
+        let print = print.map_err(failed)?;
         file.sync_all().map_err(failed)?;
-        let print: String = print.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
         if size != part.size || print != part.sha {
             return Err(format!("{}: 받은 파일이 온전하지 않습니다", part.path));
         }
@@ -265,7 +289,7 @@ fn look(folder: &Path, told: &mut dyn FnMut(f32)) -> Result<bool, String> {
 }
 
 pub fn watch() -> Option<Receiver<Word>> {
-    let folder = folder().filter(|folder| Parts::of(folder).is_some())?;
+    let folder = folder().filter(|folder| folder.join(LIST).exists())?;
     let (send, receive) = channel();
     thread::spawn(move || {
         let mut said = String::new();

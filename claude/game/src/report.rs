@@ -102,7 +102,7 @@ fn behind(race: &Race, player: usize, winner: usize) -> Option<Behind> {
     }
     let gap = own.finish? + own.conduct.penalty - first.finish? - first.conduct.penalty;
     let pits = (own.stops as f32 - first.stops as f32) * race.toll + own.conduct.penalty - first.conduct.penalty;
-    let pace = ((own.best? - first.best?) * race.laps as f32).clamp(0.0, (gap - pits).max(0.0));
+    let pace = ((own.usual_lap()? - first.usual_lap()?) * race.laps as f32).clamp(0.0, (gap - pits).max(0.0));
     Some(Behind { winner, gap, pace, pits, rest: gap - pits - pace })
 }
 

@@ -194,7 +194,7 @@
     "side": "left",
     "from_m": -237,
     "to_m": 276,
-    "building_at_m": -176,
+    "building_at_m": -165,
     "garages": 44,
     "lane_speed_kph": 80,
     "house": {"floors": 3, "roof": "wave", "trim": "white", "gate": "arch", "face": "glass"}

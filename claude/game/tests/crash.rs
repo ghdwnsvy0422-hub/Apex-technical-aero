@@ -1,5 +1,5 @@
 use apex::game::Game;
-use apex::sim::{Car, Controls, TICK};
+use apex::sim::{Car, Controls, Device, TICK};
 use apex::track::Track;
 use glam::{Quat, Vec3};
 
@@ -130,6 +130,77 @@ fn nothing_becomes_infinite_when_a_car_is_never_rescued() {
                     assert!(car.position.is_finite() && car.velocity.length() < 130.0, "{id} {:?} {:?}", car.position, car.velocity);
                 }
                 assert_ne!(car.position, Vec3::ZERO);
+            });
+        }
+    });
+}
+
+fn slid(track: &Track, s: f32, d: f32, turn: f32, speed: f32) -> (f32, bool) {
+    let mut car = Car::on_grid(track, s, d);
+    car.aided = true;
+    car.roll(speed);
+    let turned = Quat::from_axis_angle(car.up(), turn);
+    car.rotation = (turned * car.rotation).normalize();
+    car.velocity = turned * car.velocity;
+    let mut moved = 0.0f32;
+    for tick in 0..(4.0 / TICK) as usize {
+        car.controls = Controls { throttle: if tick < 480 { 0.6 } else { 0.0 }, brake: if tick > 480 { 1.0 } else { 0.0 }, device: Device::Stick, ..Default::default() };
+        let (before, speed) = (car.position, car.velocity.length());
+        car.step(track);
+        let extra = before.distance(car.position) - speed.max(car.velocity.length()) * TICK;
+        moved += if extra > 0.3 { extra } else { 0.0 };
+        if car.needs_rescue() {
+            return (moved, true);
+        }
+    }
+    (moved, false)
+}
+
+#[test]
+fn a_car_in_the_run_off_is_never_thrown_across_it() {
+    std::thread::scope(|scope| {
+        for id in ["singapore", "austin", "spielberg", "baku"] {
+            scope.spawn(move || {
+                let track = Track::named(id).unwrap();
+                let (mut thrown, mut tipped) = (Vec::new(), 0);
+                for k in 0..(track.length / 15.0) as usize {
+                    for d in [-0.6, 0.6] {
+                        for turn in [-0.9, -0.5, -0.25, 0.25, 0.5, 0.9] {
+                            for speed in [30.0, 55.0] {
+                                let (moved, rescued) = slid(&track, k as f32 * 15.0, d * track.half_width, turn, speed);
+                                tipped += rescued as usize;
+                                if moved > 2.0 {
+                                    thrown.push((k * 15, moved));
+                                }
+                            }
+                        }
+                    }
+                }
+                println!("{id} thrown {} {:?} tipped {tipped}", thrown.len(), &thrown[..thrown.len().min(5)]);
+                assert!(thrown.is_empty() && tipped == 0, "{id} {} {tipped}", thrown.len());
+            });
+        }
+    });
+}
+
+#[test]
+fn the_wall_of_a_banked_corner_does_not_launch_a_car() {
+    std::thread::scope(|scope| {
+        for (id, spots) in [("jeddah", [2364.0, 2388.0]), ("zandvoort", [732.0, 768.0]), ("madrid", [2454.0, 2490.0])] {
+            scope.spawn(move || {
+                let track = Track::named(id).unwrap();
+                let mut tipped = 0;
+                for s in spots {
+                    let (low, high) = track.bounds(s, 0.0);
+                    for turn in [0.1, 0.3, 0.6, 0.9, 1.2f32].into_iter().flat_map(|turn| [turn, -turn]) {
+                        for share in [0.1, 0.5, 0.9] {
+                            for speed in [15.0, 25.0, 50.0, 65.0] {
+                                tipped += slid(&track, s, low + 1.4 + (high - low - 2.8) * share, turn, speed).1 as usize;
+                            }
+                        }
+                    }
+                }
+                assert_eq!(tipped, 0, "{id}");
             });
         }
     });

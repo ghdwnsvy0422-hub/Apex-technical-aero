@@ -42,6 +42,7 @@ fn nothing_on_the_hud_overlaps_or_leaves_the_screen() {
                 board.flag = verdict.map(|_| Flag::Yellow);
                 board.lights = 0.0;
                 board.order = verdict.map(|_| apex::race::Order::Push);
+                board.speed = verdict.map(|given| apex::haste::Speed { pace: 8, seeking: given == Verdict::Warned(2) });
                 let mut hud = hud();
                 draw(&mut hud, Vec2::new(w, h), &game, Some(&board), 0.0, None);
                 for (k, (area, text)) in hud.written.iter().enumerate() {

@@ -694,7 +694,7 @@ impl Game {
             }
         });
         let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
-        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), briefing: self.briefing(race), handover: race.handover(), driven: self.is_driven(), order: race.takes_orders().then(|| race.order_given()), sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, order_keys: self.order_keys, sign: self.sign() })
+        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), briefing: self.briefing(race), handover: race.handover(), driven: self.is_driven(), order: race.takes_orders().then(|| race.order_given()), speed: None, sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, order_keys: self.order_keys, sign: self.sign() })
     }
 
     pub fn reset(&mut self) {

@@ -261,7 +261,7 @@
     "side": "right",
     "from_m": -286,
     "to_m": 247,
-    "building_at_m": -81,
+    "building_at_m": -124,
     "garages": 44,
     "lane_speed_kph": 80,
     "house": {"floors": 2, "roof": "pitched", "trim": "black", "gate": "truss", "face": "frames"}

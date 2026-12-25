@@ -25,6 +25,7 @@ pub mod gear;
 pub mod gpu;
 pub mod growth;
 pub mod hall;
+pub mod haste;
 pub mod hud;
 pub mod input;
 pub mod landmarks;

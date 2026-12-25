@@ -12,7 +12,7 @@ fn dressed(floors: u32, roof: Roof, gate: Gate) -> Track {
 
 fn beside(track: &Track, keep: impl Fn(u32) -> bool) -> Vec<(f32, f32, f32)> {
     let pit = track.pit.as_ref().unwrap();
-    let (from, long) = (pit.building_at_m, pit.garages as f32 * apex::course::GARAGE);
+    let (from, long) = (pit.building_at_m, pit.garages as f32 * pit.bay_m);
     let (chunks, ..) = apex::props::build(track);
     let mut seen = Vec::new();
     for vertex in chunks.iter().flat_map(|c| &c.vertices).filter(|v| keep(v.material)) {

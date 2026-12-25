@@ -11,6 +11,9 @@ const STRAY: f32 = 0.16;
 const LINE_ROOM: f32 = 1.3;
 const RETREAT: f32 = 3.0;
 const MARK: f32 = 10.0;
+const HOLDING: f32 = 0.3;
+const BRISK: f32 = 60.0;
+const ASIDE: (f32, f32) = (0.6, 3.4);
 const ASTRAY: f32 = 3.0;
 const REJOINING: (f32, f32) = (1.3, 0.6);
 const FLOWING: (f32, f32) = (25.0, 45.0);
@@ -64,6 +67,18 @@ pub fn steer_back(car: &Car, track: &Track, place: &Located, free: (f32, f32)) -
     })
 }
 
+pub fn steer_aside(car: &Car, track: &Track, place: &Located, free: (f32, f32), share: f32) -> Controls {
+    let edge = (track.half_width - LINE_ROOM) * share.signum();
+    let pace = (car.velocity.length() / BRISK).clamp(0.15, 1.0);
+    steer_towards(car, track, place, 0.0, |s| {
+        let line = track.at(s).line;
+        let wanted = mix(line, edge, share.abs());
+        let wanted = if free.0 > free.1 { (free.0 + free.1) * 0.5 } else { wanted.clamp(free.0, free.1) };
+        let calm = if s == place.s { ASIDE.0 } else { ASIDE.1 } * share.abs() * pace;
+        wanted.clamp(place.d - calm, place.d + calm)
+    })
+}
+
 pub fn steer_towards(car: &Car, track: &Track, place: &Located, close: f32, path: impl Fn(f32) -> f32) -> Controls {
     let s = place.s;
     let speed = car.velocity.length();
@@ -102,6 +117,14 @@ fn approach(value: f32, target: f32, step: f32) -> f32 {
     value + (target - value).clamp(-step, step)
 }
 
+pub fn held(before: f32, steer: f32, dt: f32) -> f32 {
+    match steer {
+        steer if steer.abs() < HOLDING => 0.0,
+        steer if steer * before < 0.0 => 0.0,
+        steer => before + steer.signum() * dt,
+    }
+}
+
 impl Smoother {
     pub fn advance(&mut self, target: Controls, dt: f32) -> Controls {
         let returning = target.steer.abs() < 0.01 || target.steer * self.current.steer < 0.0;
@@ -117,6 +140,7 @@ impl Smoother {
             device: target.device,
             boost: target.boost,
             back: target.back,
+            held: held(self.current.held, target.steer, dt),
         };
         self.current
     }

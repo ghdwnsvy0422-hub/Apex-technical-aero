@@ -24,7 +24,7 @@ fn the_report_splits_the_time_to_the_winner() {
     let mut game = Game::on(Track::named("budapest").unwrap(), None);
     game.set_aids(Aids { auto: true, ..Aids::default() });
     game.set_setup(Setup { aero: 0, wing: -1.0, ..Setup::default() });
-    game.begin(6, 60.0, 4, 3, false);
+    game.begin(6, 60.0, 8, 3, false);
     game.proceed();
     let race = |game: &Game| game.race.as_ref().unwrap().phase();
     let mut steps = 0;

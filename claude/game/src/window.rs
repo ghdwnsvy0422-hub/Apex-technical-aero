@@ -7,7 +7,7 @@ use crate::driver::autopilot;
 use crate::game::{parade, Game, View};
 use crate::growth::Growth;
 use crate::gpu::Gpu;
-use crate::hud::Status;
+use crate::hud::{Board, Status};
 use crate::assets;
 use crate::weather::{Sky, Weather};
 use crate::flow::Flow;
@@ -15,6 +15,7 @@ use crate::feel::{Feel, Push};
 use crate::force::Force;
 use crate::lesson::{Lesson, TRYOUT};
 use crate::quest::Quest;
+use crate::haste::Haste;
 use crate::radio::Radio;
 use crate::scale::{shutter, Governor};
 use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
@@ -63,6 +64,7 @@ const UNKNOWN: &str = "새 조작 장치를 찾았습니다. F2를 눌러 설정
 const UNPLUGGED: &str = "조작 장치가 빠졌습니다. 키보드로 조작하세요";
 const CURTAIN_SECONDS: f32 = 0.55;
 const SLOWEST: f32 = 0.1;
+const HASTING: Duration = Duration::from_millis(40);
 const NOTHING: &str = "연결된 조작 장치가 없습니다";
 const READY: &str = "조작 장치 준비 완료";
 const SOUND: [&str; 2] = ["소리 켬", "소리 끔"];
@@ -206,6 +208,7 @@ struct App {
     showed: bool,
     governor: Governor,
     radio: Radio,
+    haste: Haste,
     feel: Feel,
     force: Force,
     ended: Option<f32>,
@@ -275,6 +278,7 @@ pub fn run(mut launch: Launch) -> Result<(), String> {
         showed: false,
         governor: Governor::default(),
         radio: Radio::default(),
+        haste: Haste::default(),
         feel: Feel::default(),
         force: Force::default(),
         ended: None,
@@ -597,8 +601,18 @@ impl App {
             }
             let controller = self.devices.controls().filter(|_| self.focused);
             let wanted = choose(self.keyboard.controls(), controller);
-            for _ in 0..self.trying_out().map_or(1, Tryout::pace) {
-                self.game.advance(wanted, dt.min(SLOWEST));
+            let watched = self.trying_out().map_or(1, Tryout::pace);
+            for _ in 0..watched {
+                let rung = match watched {
+                    1 => self.haste.run(&mut self.game, &mut self.radio, wanted, dt.min(SLOWEST), HASTING),
+                    _ => {
+                        self.game.advance(wanted, dt.min(SLOWEST));
+                        false
+                    }
+                };
+                if rung {
+                    self.sound.ring(Chime::Radio);
+                }
                 if let Some(tryout) = self.lesson.as_mut().and_then(|lesson| lesson.tryout.as_mut()).filter(|tryout| tryout.stage == Stage::Driving) {
                     tryout.watch(&self.game.timer);
                     if tryout.stage != Stage::Driving {
@@ -614,9 +628,6 @@ impl App {
             }
             self.warned = due;
             push = self.feel.watch(&self.game.car, dt);
-            if self.radio.listen(&self.game, dt) {
-                self.sound.ring(Chime::Radio);
-            }
             self.count(dt);
         }
         self.shake(push);
@@ -735,7 +746,7 @@ impl App {
                 let help = if self.devices.controls().is_some() { PAD_HELP.to_string() } else { help(&self.keyboard.keys) };
                 let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && self.lesson.is_none()).then_some(if game.is_driven() { DRIVEN } else { help.as_str() }));
                 let prompt = self.devices.prompt();
-                let board = game.board();
+                let board = game.board().map(|board| Board { speed: self.haste.shown(game), ..board });
                 let status = Status {
                     car: &game.car,
                     track: &game.track,
@@ -1334,6 +1345,10 @@ impl App {
                 None => {}
             }
         }
+        if self.haste.shown(&self.game).is_some() {
+            self.haste.seek(&self.game);
+            return self.sound.ring(Chime::Accept);
+        }
         let over = self.game.race.as_ref().is_some_and(|race| race.kind == Kind::Race && race.phase() == Phase::Over);
         if over && self.summary.is_some() {
             self.show_result();
@@ -1464,6 +1479,9 @@ impl App {
             Command::Press(press @ (Press::Left | Press::Right)) => {
                 if let Some(tryout) = self.lesson.as_mut().and_then(|lesson| lesson.tryout.as_mut()).filter(|tryout| tryout.stage == Stage::Choosing) {
                     tryout.turn(if press == Press::Left { -1 } else { 1 });
+                    self.sound.ring(Chime::Change);
+                } else if self.haste.shown(&self.game).is_some() {
+                    self.haste.turn(if press == Press::Left { -1 } else { 1 });
                     self.sound.ring(Chime::Change);
                 }
             }
@@ -1647,7 +1665,7 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let command = self.keyboard.press(code);
-                if let Some(press @ (Press::Left | Press::Right)) = menu_key(code).filter(|_| !event.repeat && !self.menu.is_open() && self.trying_out().is_some()) {
+                if let Some(press @ (Press::Left | Press::Right)) = menu_key(code).filter(|_| !event.repeat && !self.menu.is_open() && (self.trying_out().is_some() || self.haste.shown(&self.game).is_some())) {
                     return self.obey(Command::Press(press));
                 }
                 if event.repeat {

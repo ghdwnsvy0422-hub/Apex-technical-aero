@@ -6,6 +6,7 @@ use crate::flow::ease;
 use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
 use crate::pads::Prompt;
+use crate::haste::Speed;
 use crate::race::{Flag, Order, Sector};
 use crate::rules::{Verdict, WARNINGS};
 use crate::sim::{Car, BRAKE_BALANCE, MAX_RPM};
@@ -201,6 +202,7 @@ pub struct Board {
     pub handover: Option<f32>,
     pub driven: bool,
     pub order: Option<Order>,
+    pub speed: Option<Speed>,
     pub sector: Option<Sector>,
     pub lap: u32,
     pub laps: u32,
@@ -431,6 +433,9 @@ impl Hud {
             self.verdict(board, below);
             if let Some(order) = board.order.filter(|_| board.pit.service.is_none() && board.briefing.is_none()) {
                 self.order(order, board.order_keys, if status.televised { 215.0 } else { 306.0 });
+            }
+            if let Some(speed) = board.speed.filter(|_| board.pit.service.is_none() && board.briefing.is_none()) {
+                self.haste(speed, if status.televised { 215.0 } else { 306.0 });
             }
             if !status.televised {
                 self.tyres(status.car, board.sign.as_ref());
@@ -852,6 +857,24 @@ impl Hud {
         for (key, at) in [(format!("{} -", keys[0]), 250.0), (format!("{} +", keys[1]), 306.0)] {
             self.slant(x + at * u, y + 7.0 * u, 50.0 * u, 26.0 * u, TRACK);
             self.text(&key, x + (at + 24.0) * u, y + 27.0 * u, 1, 20.0 * u, 0.5, WHITE);
+        }
+    }
+
+    fn haste(&mut self, speed: Speed, beside: f32) {
+        let u = self.unit;
+        let (w, h) = (372.0 * u, 40.0 * u);
+        let x = 262.0 * u;
+        let fits = x + w + 16.0 * u < self.size.x * 0.5 - beside * u;
+        let y = self.size.y - if fits { 120.0 } else { 260.0 } * u;
+        let hurried = speed.seeking || speed.pace > 1;
+        self.slant(x, y, w, h, PANEL);
+        self.text("배속", x + 20.0 * u, y + 27.0 * u, 0, 18.0 * u, 0.0, MUTED);
+        self.text(&if speed.seeking { "건너뛰는 중".to_string() } else { format!("x{}", speed.pace) }, x + 118.0 * u, y + 28.0 * u, 1, if speed.seeking { 18.0 } else { 25.0 } * u, 0.5, if hurried { SIGNAL } else { WHITE });
+        for (key, word, at) in [("←→", "", 176.0), ("ENTER", if speed.seeking { "멈추기" } else { "건너뛰기" }, 230.0)] {
+            let wide = if word.is_empty() { 48.0 } else { 62.0 };
+            self.slant(x + at * u, y + 7.0 * u, wide * u, 26.0 * u, TRACK);
+            self.text(key, x + (at + wide * 0.5 - 1.0) * u, y + 26.0 * u, 1, 17.0 * u, 0.5, WHITE);
+            self.text(word, x + (at + wide + 6.0) * u, y + 26.0 * u, 0, 16.0 * u, 0.0, MUTED);
         }
     }
 

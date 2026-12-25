@@ -81,7 +81,7 @@ fn sample_laps() -> [Vec<[f32; 2]>; 2] {
 }
 
 fn summary() -> Summary {
-    let line = |k: usize| Line { code: "HUL".into(), team: k % 11, colour: [0.9, 0.2, 0.1], time: format!("+{}:28.888", k % 10), player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
+    let line = |k: usize| Line { code: "HUL".into(), team: k % 11, colour: [0.9, 0.2, 0.1], time: match k { 19 => "리타이어".into(), 20 => "+1바퀴".into(), _ => format!("+{}:28.888", k % 10) }, player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
     Summary {
         circuit: "monaco".into(),
         report: Report { bends: (1..=20).map(|k| (k, k as f32 / 21.0)).collect(), laps: Some(sample_laps()), from: 18, behind: Some(Behind { winner: 0, gap: 88.88, pace: 48.88, pits: 28.88, rest: 11.12 }), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
@@ -1126,4 +1126,33 @@ fn the_open_page_tells_which_drive_comes_next() {
     menu.follow(Some(&season));
     menu.show_season();
     assert_eq!(menu.heading(), Mode::Season);
+}
+
+#[test]
+fn settings_that_are_not_a_list_of_choices_are_kept_aside() {
+    for text in ["[]", "null", "5"] {
+        let folder = std::env::temp_dir().join(format!("apex odd settings {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("settings.json"), text).unwrap();
+        let found = Settings::load(&Store::at(folder.clone()));
+        assert_eq!(found, Settings { unread: found.unread, ..Settings::default() });
+        assert_eq!(std::fs::read_to_string(folder.join("settings.json.broken")).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_long_message_leaves_the_result_readable() {
+    let season = Season::load().unwrap();
+    let mut canvas = Canvas::new().unwrap();
+    let (profile, summary) = (raced(), summary());
+    for size in [[1024.0, 768.0], [1280.0, 720.0], [1920.0, 1080.0], [3840.0, 2160.0]] {
+        let size = Vec2::from(size);
+        let mut menu = menu();
+        menu.open(Page::Result);
+        menu.tell("새 버전을 다 받았습니다. 게임을 껐다가 다시 켜면 새 버전으로 바뀌고, 그동안의 기록과 설정은 그대로 남습니다.".into());
+        canvas.begin();
+        View { size, pad: false, standing: None, season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
+        inspect(&canvas, size, "message");
+    }
 }

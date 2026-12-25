@@ -1,4 +1,4 @@
-use crate::driver::{steer_back, steer_for, steer_towards};
+use crate::driver::{steer_aside, steer_back, steer_for, steer_towards};
 use crate::rival::{Ladder, TOP_SPEED};
 use crate::sim::{useful_steer, Car, Controls, Device};
 use crate::skids::{Mark, Print};
@@ -11,6 +11,10 @@ const AIDED: f32 = 12.0;
 const SPARE: (f32, f32) = (0.912, 1.06);
 const MARKED: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
+const HELD: (f32, f32) = (0.3, 0.6);
+const CROSSING: f32 = 2.4;
+const PULLING: (f32, f32) = (30.0, 60.0);
+const BENT: (f32, f32) = (0.0006, 0.0025);
 const EASING: f32 = 0.35;
 const FOLLOWING: f32 = 0.8;
 const SETTLED: (f32, f32) = (6.0, 14.0);
@@ -113,7 +117,13 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
     }
     if aids.steer && speed > 3.0 {
         let guidance = mix(1.0, GUIDANCE, wanted.steer.abs().min(1.0));
-        given.steer = mix(wanted.steer, steer_back(car, track, &place, free).steer, guidance).clamp(-1.0, 1.0);
+        let led = mix(wanted.steer, steer_back(car, track, &place, free).steer, guidance);
+        let bend = (0..14).map(|k| track.at(place.s + speed * 0.25 * k as f32).curvature.abs()).fold(0.0, f32::max);
+        let facing = car.forward().dot(track.at(place.s).right.cross(Vec3::NEG_Y));
+        let chosen = (1.0 - smoothstep(BENT.0, BENT.1, bend)) * smoothstep(0.15, 0.8, wanted.steer.abs()) * smoothstep(0.6, 0.9, facing) * smoothstep(HELD.0, HELD.1, wanted.held.abs()) * smoothstep(PULLING.0, PULLING.1, speed);
+        let aside = if chosen > 0.0 { steer_aside(car, track, &place, free, wanted.steer.clamp(-1.0, 1.0)).steer } else { led };
+        let most = steer_for((TYPED_TURN / speed).min(CROSSING / (speed * speed)), speed);
+        given.steer = (led + ((aside - led) * chosen).clamp(-most, most)).clamp(-1.0, 1.0);
     }
     if aids.brake {
         let grip = trusted(car, ladder, aids);

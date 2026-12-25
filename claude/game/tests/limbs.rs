@@ -9,7 +9,7 @@ use apex::tyres::Compound;
 use glam::Vec3;
 use std::collections::BTreeMap;
 
-const HELD: Controls = Controls { throttle: 1.0, brake: 0.0, steer: 0.0, boost: false, back: false, device: Device::Keys };
+const HELD: Controls = Controls { throttle: 1.0, brake: 0.0, steer: 0.0, boost: false, back: false, device: Device::Keys, held: 0.0 };
 
 fn stopped(id: &str, mut watch: impl FnMut(&Game, f32)) {
     let mut game = Game::on(Track::named(id).unwrap(), None);

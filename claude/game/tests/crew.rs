@@ -8,7 +8,7 @@ use apex::track::Track;
 use apex::tyres::Compound;
 use glam::Vec3;
 
-const HELD: Controls = Controls { throttle: 1.0, brake: 0.0, steer: 0.0, boost: false, back: false, device: Device::Keys };
+const HELD: Controls = Controls { throttle: 1.0, brake: 0.0, steer: 0.0, boost: false, back: false, device: Device::Keys, held: 0.0 };
 
 fn called(id: &str, aids: Aids) -> Game {
     let mut game = Game::on(Track::named(id).unwrap(), None);

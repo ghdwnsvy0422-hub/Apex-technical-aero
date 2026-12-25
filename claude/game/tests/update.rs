@@ -192,3 +192,24 @@ fn a_power_cut_while_the_new_files_are_moved_in_never_runs_a_mix() {
     }
     assert_eq!(paths.map(|path| text(&folder, path).starts_with("new")), [false, false]);
 }
+
+#[test]
+fn a_damaged_list_of_parts_is_made_again_from_the_files() {
+    for text_found in ["", "\0\0\0\0", "{\"number\":", "[]"] {
+        let folder = home("list");
+        install(&folder, 1, &[("Apex.exe", b"old game"), ("assets/sky.hdr", b"sky"), ("assets/songs/spa.ogg", b"spa")]);
+        fs::write(folder.join("assets/parts.json"), text_found).unwrap();
+        assert_eq!(update::begin(&folder), Begin::Go);
+        let (news, feed) = publish(2, &[("Apex.exe", b"new game", true), ("assets/sky.hdr", b"sky", false), ("assets/songs/spa.ogg", b"spa", true)]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let reach = |name: &str| {
+            asked.borrow_mut().push(name.to_string());
+            reach(&feed)(name)
+        };
+        assert_eq!(update::fetch(&folder, &news, &reach, &mut |_| ()), Ok(true), "{text_found:?}");
+        assert_eq!(asked.borrow().len(), 1);
+        assert_eq!(update::begin(&folder), Begin::Again);
+        assert_eq!(text(&folder, "Apex.exe"), "new game");
+        assert_eq!((update::begin(&folder), Parts::of(&folder).unwrap().number), (Begin::Prove, 2));
+    }
+}

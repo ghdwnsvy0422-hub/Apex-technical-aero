@@ -90,7 +90,11 @@ const REBOUND: f32 = 1.10;
 const GRAZE: f32 = 0.25;
 const MOST_TURN: f32 = 6.0;
 const MOST_TUMBLE: f32 = 12.0;
-const DEEPEST: f32 = 0.5;
+const LEDGE: f32 = 0.12;
+const CLIMBING: f32 = 3.0;
+const LEAP: f32 = 0.5;
+const DEEPEST: f32 = 0.15;
+const LEVELLING: (f32, f32) = (16.0, 6.0);
 const UPRIGHT: f32 = 0.35;
 const RESTING: f32 = 0.30;
 const HEAVIEST: f32 = 60_000.0;
@@ -114,6 +118,7 @@ pub struct Controls {
     pub device: Device,
     pub boost: bool,
     pub back: bool,
+    pub held: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -131,6 +136,8 @@ pub struct Wheel {
     pub contact: Vec3,
     pub surface: Surface,
     pub heat: f32,
+    pub floor: Option<f32>,
+    pub sunk: f32,
 }
 
 impl Default for Wheel {
@@ -149,6 +156,8 @@ impl Default for Wheel {
             contact: Vec3::ZERO,
             surface: Surface::Road,
             heat: 0.0,
+            floor: None,
+            sunk: 0.0,
         }
     }
 }
@@ -207,6 +216,8 @@ pub struct Car {
     shift_timer: f32,
     cooldown: f32,
     hint: usize,
+    beyond: f32,
+    spared: f32,
 }
 
 fn magic(slip: f32, b: f32, c: f32, e: f32) -> f32 {
@@ -339,6 +350,8 @@ impl Car {
             shift_timer: 0.0,
             cooldown: 0.0,
             hint: index,
+            beyond: f32::MAX,
+            spared: 0.0,
         }
     }
 
@@ -357,8 +370,8 @@ impl Car {
     }
 
     pub fn placed(&self, track: &Track, s: f32, d: f32) -> Car {
-        let Car { tyres, damage, soil, boost, chasing, charge, tune, aided, manual, .. } = self.clone();
-        Car { tyres, damage, soil, boost, chasing, charge, tune, aided, manual, ..Car::on_grid(track, s, d) }
+        let Car { tyres, damage, soil, boost, chasing, charge, tune, haste, aided, manual, .. } = self.clone();
+        Car { tyres, damage, soil, boost, chasing, charge, tune, haste, aided, manual, ..Car::on_grid(track, s, d) }
     }
 
     pub fn forward(&self) -> Vec3 {
@@ -450,6 +463,10 @@ impl Car {
         let local_spin = self.rotation.inverse() * self.spin;
         let local_torque = self.rotation.inverse() * torque - local_spin.cross(inertia * local_spin);
         self.spin = (self.spin + self.rotation * (local_torque / inertia) * TICK).clamp_length_max(MOST_TUMBLE);
+        if self.wheels.iter().all(|wheel| wheel.load <= 0.0) {
+            let tumbling = self.spin.with_y(0.0);
+            self.spin += (self.up().cross(Vec3::Y) * LEVELLING.0 - tumbling * LEVELLING.1) * TICK;
+        }
         self.position += self.velocity * TICK;
         self.rotation = (Quat::from_scaled_axis(self.spin * TICK) * self.rotation).normalize();
         self.resolve_barriers(track);
@@ -601,7 +618,12 @@ impl Car {
         let up = self.up();
         let mount = self.mount_origin() + self.rotation * wheel_mount(index);
         let (height, normal, surface, located) = track.ground(mount.x, mount.z, Some(self.hint));
-        let height = height + track.bump(&located, surface);
+        let moved = self.velocity.with_y(0.0).length() * TICK;
+        let wheel = &mut self.wheels[index];
+        let rise = height - wheel.floor.replace(height).unwrap_or(height);
+        let sudden = if rise.abs() > LEDGE + moved { rise } else { 0.0 };
+        wheel.sunk = (wheel.sunk + sudden - (wheel.sunk * 4.0).min(CLIMBING) * TICK).max(0.0);
+        let height = height - wheel.sunk + track.bump(&located, surface);
         let distance = (mount.y - height) * normal.y / up.dot(normal).max(0.2);
         let bias = BRAKE_BALANCE + self.tune.balance;
         let share = if front { bias } else { 1.0 - bias };
@@ -690,7 +712,9 @@ impl Car {
         let centre = track.locate(self.position.x, self.position.z, Some(self.hint)).d;
         let (mut deepest, mut facing, mut touched, mut share) = (0.0f32, Vec3::ZERO, Vec3::ZERO, 0.0f32);
         let mut heading = Vec3::ZERO;
-        for (x, z) in HULL {
+        let mut beyond = 0.0f32;
+        let mut found = [None; HULL.len()];
+        for ((x, z), found) in HULL.into_iter().zip(&mut found) {
             let local = Vec3::new(x, 0.0, z);
             let point = self.position + self.rotation * local;
             let located = track.locate(point.x, point.z, Some(self.hint));
@@ -698,6 +722,17 @@ impl Car {
             let (low, high) = track.bounds_from(&sample, located.s, centre);
             let side = (located.d > (low + high) * 0.5) as usize;
             let (inside, inward) = if side == 1 { (located.d - high, -sample.right) } else { (low - located.d, sample.right) };
+            if inside <= 0.0 {
+                continue;
+            }
+            beyond = beyond.max(inside);
+            *found = Some((local, located, sample, [low, high], side, inside, inward));
+        }
+        let expected = self.beyond + self.velocity.length() * TICK + LEAP;
+        self.spared = if beyond > expected { beyond } else { self.spared.min(beyond) };
+        self.beyond = beyond;
+        for (local, located, sample, [low, high], side, inside, inward) in found.into_iter().flatten() {
+            let inside = inside - self.spared;
             if inside <= 0.0 {
                 continue;
             }
@@ -728,7 +763,9 @@ impl Car {
         let push = closing * REBOUND / (1.0 / MASS + lever * lever / yaw_inertia);
         let along = (heading - normal * heading.dot(normal)) * self.velocity.dot(heading).signum();
         let impulse = normal * push - along * push * GRAZE;
+        let floor = track.ground(self.position.x, self.position.z, Some(self.hint)).1;
         self.velocity += impulse / MASS;
+        self.velocity.y -= impulse.dot(floor) / (MASS * floor.y);
         self.spin.y = (self.spin.y + arm.cross(impulse).y / yaw_inertia).clamp(-MOST_TURN, MOST_TURN);
         self.impact = self.impact.max(closing);
         self.damage.hit(local.x, local.z, closing / self.toughness);

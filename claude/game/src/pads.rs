@@ -411,6 +411,7 @@ impl Devices {
                     device: if wheel { Device::Wheel } else { Device::Stick },
                     boost: self.connected.values().any(|c| binding.uses(&c.key) && c.boost.is_some()),
                     back: false,
+                    held: 0.0,
                 });
             }
         }

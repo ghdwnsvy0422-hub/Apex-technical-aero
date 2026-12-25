@@ -136,9 +136,10 @@
   },
   "pit": {
     "from_m": -302,
-    "to_m": 22,
-    "building_at_m": -296,
+    "to_m": 60,
+    "building_at_m": -228,
     "garages": 44,
+    "bay_m": 5.09,
     "lane_speed_kph": 60,
     "house": {"floors": 3, "roof": "flat", "trim": "white", "gate": "truss", "face": "glass"}
   }

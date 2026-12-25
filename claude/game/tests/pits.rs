@@ -268,9 +268,9 @@ fn no_ground_rises_through_a_garage_floor() {
         let sign = if track.pit_side == 1 { 1.0 } else { -1.0 };
         let (mut seen, mut worst, mut count) = (0, (0.0, String::new()), 0);
         for bay in 0..pit.garages {
-            let sample = track.at(pit.building_at_m + (bay as f32 + 0.5) * GARAGE);
+            let sample = track.at(pit.building_at_m + (bay as f32 + 0.5) * pit.bay_m);
             for depth in [0.6, 2.0, 4.0, 6.0, 8.0] {
-                for across in [-2.6, 0.0, 2.6] {
+                for across in [-0.37, 0.0, 0.37].map(|share| share * pit.bay_m) {
                     let p = sample.pos + sample.right * sign * (track.pit_wall + 17.0 + depth) + sample.tangent * across;
                     let p = Vec2::new(p.x, p.z);
                     let near = cells.get(&((p.x / 8.0).floor() as i32, (p.y / 8.0).floor() as i32)).into_iter().flatten();
@@ -469,4 +469,22 @@ fn a_released_car_never_blocks_the_pit_lane_behind_an_occupied_box() {
     });
     let (stood, broken) = found.iter().fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
     assert!(stood <= 1 && broken <= 1, "stood {stood} broken {broken}");
+}
+
+#[test]
+fn every_team_stops_in_front_of_its_own_garage() {
+    for (id, _) in apex::course::BUNDLED {
+        let track = Track::named(id).unwrap();
+        let (Some(lane), Some(pit)) = (track.lane, track.pit.as_ref()) else { continue };
+        let teams = 11;
+        for stall in 0..2 * teams {
+            let (team, seat) = (stall / 2, stall % 2);
+            let spare = pit.garages - teams * 4;
+            let bay = if lane.side == 1 { spare + (teams - 1 - team) * 4 } else { team * 4 } + 2 * seat;
+            let (from, to) = (lane.building.0 + bay as f32 * pit.bay_m, lane.building.0 + (bay + 2) as f32 * pit.bay_m);
+            let place = lane.stall(stall).0;
+            assert!((from + 2.0..to - 2.0).contains(&place), "{id} stall {stall}: {place} is not in {from}..{to}");
+            assert!(place > lane.walled.0 + 23.0 && place < lane.walled.1 - 13.0, "{id} stall {stall}: {place} in {:?}", lane.walled);
+        }
+    }
 }

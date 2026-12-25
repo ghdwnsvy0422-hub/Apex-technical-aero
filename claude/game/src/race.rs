@@ -177,6 +177,7 @@ pub struct Racer {
     pub conduct: Conduct,
     pub splits: [Option<f32>; SECTORS],
     pub best: Option<f32>,
+    pub laps: Vec<f32>,
     pub trace: Trace,
     pub clean: bool,
     crossed: f32,
@@ -196,6 +197,12 @@ pub struct Racer {
 }
 
 impl Racer {
+    pub fn usual_lap(&self) -> Option<f32> {
+        let mut laps = self.laps.clone();
+        laps.sort_by(f32::total_cmp);
+        laps.get(laps.len().saturating_sub(1) / 2).copied()
+    }
+
     pub fn slot(&self) -> f32 {
         self.slot
     }
@@ -538,6 +545,7 @@ impl Race {
                     conduct: Conduct::default(),
                     splits: [None; SECTORS],
                     best: None,
+                    laps: Vec::new(),
                     trace: Trace::default(),
                     clean: true,
                     crossed: f32::NEG_INFINITY,
@@ -1096,7 +1104,8 @@ impl Race {
     pub fn set_difficulty(&mut self, difficulty: f32) {
         self.difficulty = difficulty;
         let paces = paces(&self.ladder, difficulty, self.racers.len());
-        for (k, racer) in self.racers.iter_mut().enumerate() {
+        let own = self.player.filter(|_| self.driven);
+        for (k, racer) in self.racers.iter_mut().enumerate().filter(|(k, _)| Some(*k) != own) {
             if let Some(rival) = &mut racer.rival {
                 rival.pace = match self.ladders.get(k).filter(|own| !Arc::ptr_eq(own, &self.ladder)) {
                     Some(own) => Arc::new(own.pace(difficulty - racer.rank as f32 * SPREAD)),
@@ -1451,6 +1460,7 @@ impl Race {
                 let quickest = done.is_some_and(|lap| racer.best.is_none_or(|best| lap < best));
                 racer.trace.lap(quickest);
                 racer.best = if quickest { done } else { racer.best };
+                racer.laps.extend(done);
                 (racer.began, racer.clean) = (Some(now), true);
             }
             if crossing && laps >= 0.0 {

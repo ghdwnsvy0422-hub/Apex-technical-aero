@@ -585,7 +585,7 @@ impl Props<'_> {
         let track = self.track;
         let Some(pit) = &track.pit else { return };
         let teams = crate::teams::Season::load().map(|season| season.teams.len()).unwrap_or(11);
-        let bay = crate::course::GARAGE;
+        let bay = pit.bay_m;
         let bays = pit.garages;
         let house = pit.house;
         let top = GROUND_FLOOR + house.floors as f32 * STOREY;
@@ -702,7 +702,7 @@ impl Props<'_> {
     }
 
     fn yard(&self, s: f32) -> f32 {
-        let bay = crate::course::GARAGE;
+        let bay = self.track.pit.as_ref().map_or(crate::course::GARAGE, |pit| pit.bay_m);
         let frame = self.pit_frame(s + bay * 0.5, self.track.pit_wall + GARAGE_DOOR);
         let clear = |back: f32| {
             [-0.5, 0.5].iter().all(|z| {

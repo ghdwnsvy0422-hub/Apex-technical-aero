@@ -37,7 +37,9 @@ fn only_a_race_that_was_finished_against_the_same_rival_counts() {
 #[test]
 fn a_lost_duel_pays_nothing_and_brings_a_new_rival() {
     let mut profile = Profile::default();
-    (0..3).for_each(|_| drop(profile.finish(&raced(9, Some(false)), false)));
+    (0..3).for_each(|_| {
+        profile.finish(&raced(9, Some(false)), false);
+    });
     assert_eq!((profile.duels, profile.prize, profile.opponent()), (0, 0, None));
 }
 

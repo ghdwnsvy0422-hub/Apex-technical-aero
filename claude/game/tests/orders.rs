@@ -2,7 +2,7 @@ use apex::assist::Aids;
 use apex::game::Game;
 use apex::hud::{Hud, Status};
 use apex::race::{Order, Phase};
-use apex::setup::proven;
+use apex::setup::{proven, Setup};
 use apex::sim::Controls;
 use apex::track::Track;
 
@@ -104,4 +104,33 @@ fn the_screen_shows_the_order_and_its_keys() {
         hud.build(glam::Vec2::new(1600.0, 900.0), &status);
         assert!(hud.written.iter().any(|(_, text)| text.contains(word)), "{word}");
     }
+}
+
+#[test]
+fn an_order_costs_the_same_after_a_reset() {
+    let mut game = driven("suzuka", 1, 8, 3);
+    game.proceed();
+    game.shift(1);
+    let advance = |game: &mut Game, seconds: usize| (0..seconds * 30).for_each(|_| game.advance(Controls::default(), 1.0 / 30.0));
+    advance(&mut game, 20);
+    let before = game.race.as_ref().unwrap().racers[0].car.haste;
+    game.reset();
+    advance(&mut game, 1);
+    assert!(before > 1.2);
+    assert_eq!(game.race.as_ref().unwrap().racers[0].car.haste, before);
+}
+
+#[test]
+fn the_same_level_again_leaves_the_own_plan_alone() {
+    let mut game = Game::on(Track::named("monaco").unwrap(), None);
+    game.set_setup(Setup { aero: 0, ..proven("monaco").unwrap() });
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    game.begin(4, 60.0, 5, 3, false);
+    let lap = |game: &Game| {
+        let race = game.race.as_ref().unwrap();
+        race.racers[race.player.unwrap()].rival.as_ref().unwrap().pace.lap
+    };
+    let before = lap(&game);
+    game.set_level(60.0);
+    assert_eq!(lap(&game), before);
 }

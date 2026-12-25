@@ -1,4 +1,4 @@
-use crate::course::{Pit, GARAGE};
+use crate::course::Pit;
 use crate::rival::Ladder;
 use crate::setup::Tune;
 use crate::sim::pull;
@@ -15,6 +15,7 @@ const SHORTEST_MERGE: f32 = 55.0;
 const APRON: f32 = 12.0;
 const HUG: f32 = 90.0;
 const SWING: f32 = 20.0;
+const SETTLING: f32 = 4.0;
 const STRAIGHT: f32 = 5.0;
 const EDGE: f32 = 1.7;
 const FAST_LANE: f32 = 8.4;
@@ -38,16 +39,18 @@ pub struct Lane {
     from: f32,
     length: f32,
     first: f32,
+    bay: f32,
 }
 
 impl Lane {
     pub fn new(pit: &Pit, wall: f32, length: f32) -> Lane {
         let end = pit.to_m - pit.from_m;
         let building = pit.building_at_m - pit.from_m;
-        let (start, stop) = (building - APRON, building + pit.garages as f32 * GARAGE + APRON);
+        let wide = pit.garages as f32 * pit.bay_m;
+        let (start, stop) = (building + pit.bay_m - SWING - SETTLING, building + wide + APRON);
         let walled = (start.clamp(SHORTEST_MERGE, LONGEST_MERGE), end - (end - stop).clamp(SHORTEST_MERGE, LONGEST_MERGE));
         let spare = pit.garages as usize - TEAMS * BAYS;
-        let first = building + if pit.side.index() == 1 { spare as f32 * GARAGE } else { 0.0 };
+        let first = building + if pit.side.index() == 1 { spare as f32 * pit.bay_m } else { 0.0 };
         Lane {
             side: pit.side.index(),
             wall,
@@ -56,10 +59,11 @@ impl Lane {
             walled,
             limited: (start.max(walled.0), stop.min(walled.1)),
             end,
-            building: (building, building + pit.garages as f32 * GARAGE),
+            building: (building, building + wide),
             from: pit.from_m,
             length,
             first,
+            bay: pit.bay_m,
         }
     }
 
@@ -96,11 +100,8 @@ impl Lane {
     pub fn stall(&self, stall: usize) -> (f32, f32) {
         let (team, seat) = (stall / 2 % TEAMS, stall % 2);
         let place = if self.side == 1 { TEAMS - 1 - team } else { team };
-        let at = |bay: f32| self.first + bay * GARAGE;
-        let (low, high) = (at(1.0), at((TEAMS * BAYS) as f32 - 1.0));
-        let (from, to) = (low.max(self.walled.0 + SWING + 4.0), high.min(self.walled.1 - SWING * 0.5 - 4.0));
-        let along = at((place * BAYS) as f32 + 1.0 + 2.0 * seat as f32);
-        (mix(from, to, (along - low) / (high - low)), self.sign() * (self.wall + STALL))
+        let bay = (place * BAYS + 1 + 2 * seat) as f32;
+        (self.first + bay * self.bay, self.sign() * (self.wall + STALL))
     }
 
     pub fn path(&self, along: f32, line: f32, half: f32, stall: Option<usize>) -> f32 {
