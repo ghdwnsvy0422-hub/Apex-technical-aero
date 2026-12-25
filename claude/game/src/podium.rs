@@ -8,7 +8,7 @@ use crate::people::Person;
 use crate::render::{Camera, CarView, Glass};
 use crate::teams::Season;
 use crate::track::{mix, smoothstep, Track};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 use std::sync::LazyLock;
 
@@ -27,6 +27,9 @@ const DIGITS: [&[[f32; 4]]; 3] = [
     &[[-0.16, 0.42, 0.16, 0.50], [0.07, 0.21, 0.16, 0.50], [-0.16, 0.21, 0.16, 0.29], [-0.16, 0.0, -0.07, 0.29], [-0.16, 0.0, 0.16, 0.08]],
     &[[-0.16, 0.42, 0.16, 0.50], [0.07, 0.0, 0.16, 0.50], [-0.10, 0.21, 0.16, 0.29], [-0.16, 0.0, 0.16, 0.08]],
 ];
+const BRANDS: [[f32; 2]; 5] = [[0.0, 3.0], [5.0, 1.0], [2.0, 6.0], [7.0, 4.0], [11.0, 10.0]];
+const SHOWN: f32 = 0.60;
+const HANDLE: usize = 22;
 const SHOWERS: usize = 420;
 const FALL: f32 = 5.5;
 const SPARE: [usize; 3] = [11, 25, 14];
@@ -52,12 +55,13 @@ pub fn stand() -> Mesh {
     for (low, high, material) in [(3.52, 3.60, m::WHITE), (3.30, 3.46, m::RED), (0.40, 0.44, m::WHITE)] {
         block(mesh, [-4.1, low, -1.75], [4.1, high, -1.735], material);
     }
-    for x in 0..11 {
-        let left = -4.1 + x as f32 * 8.2 / 11.0;
-        for row in 0..2 {
-            if (x + row) % 2 == 0 {
-                block(mesh, [left, 2.96 + row as f32 * 0.14, -1.75], [left + 8.2 / 11.0, 3.10 + row as f32 * 0.14, -1.738], m::WHITE);
-            }
+    for (row, pair) in BRANDS.into_iter().enumerate() {
+        let low = 0.52 + row as f32 * 0.56;
+        for (k, brand) in pair.into_iter().enumerate() {
+            let (left, right) = (-4.04 + k as f32 * 4.06, -0.02 + k as f32 * 4.06);
+            let corners = [(left, low), (right, low), (right, low + 0.52), (left, low + 0.52)].map(|(x, y)| Vec3::new(x, y, -1.742));
+            let (from, to) = (0.5 - SHOWN * 0.5, 0.5 + SHOWN * 0.5);
+            mesh.quad(corners, [(from, 0.0), (to, 0.0), (to, 0.999), (from, 0.999)].map(|(u, v)| Vec2::new(u, brand + v)), m::BOARD);
         }
     }
     for x in [-4.25, 4.25] {
@@ -99,13 +103,21 @@ pub fn cup(gold: bool) -> Mesh {
     }
     turned(&mut mesh, (0.385, 0.104), (0.25, 0.066), metal, true);
     for side in [-1.0, 1.0] {
-        let points = [(0.086, 0.35), (0.140, 0.36), (0.158, 0.32), (0.138, 0.26), (0.060, 0.225)].map(|(x, y)| Vec3::new(side * x, y, 0.0));
-        points.windows(2).for_each(|pair| mesh.rod(pair[0], pair[1], 0.0075, 8, metal));
+        let points: Vec<Vec3> = (0..=HANDLE).map(|k| handle(k as f32 / HANDLE as f32, side)).collect();
+        points.windows(2).for_each(|pair| mesh.rod(pair[0], pair[1], 0.0085, 10, metal));
     }
     if gold {
         mesh.vertices.iter_mut().for_each(|vertex| vertex.uv[0] += 8.0);
     }
     mesh
+}
+
+fn handle(t: f32, side: f32) -> Vec3 {
+    let turn = mix(0.62 * PI, -0.70 * PI, t);
+    let from = Vec3::new(0.092, 0.345, 0.0);
+    let round = Vec3::new(0.112 + 0.052 * turn.cos(), 0.295 + 0.066 * turn.sin(), 0.0);
+    let shape = from.lerp(round, smoothstep(0.0, 0.12, t));
+    shape.lerp(Vec3::new(0.055, 0.215, 0.0), smoothstep(0.86, 1.0, t)) * Vec3::new(side, 1.0, 1.0)
 }
 
 fn turned(mesh: &mut Mesh, (low, inner): (f32, f32), (high, outer): (f32, f32), metal: u32, hollow: bool) {
@@ -132,14 +144,14 @@ fn joy(k: usize, stand: Mat4, clock: f32) -> (Motion, Mat4) {
     let sway = beat.sin() * 0.05 * lift;
     let pump = (beat * 1.9).sin() * 0.045 * lift;
     let base = if k == 0 {
-        Vec3::new(sway, mix(1.08, 1.98, lift) + pump, mix(0.30, 0.10, lift))
+        Vec3::new(sway, mix(1.00, 1.84, lift) + pump, mix(0.32, 0.17, lift))
     } else {
         Vec3::new(-0.25 + sway * 0.4, mix(1.02, 1.14, lift) + pump * 0.4, 0.31)
     };
     let world = |v: Vec3| stand.transform_point3(v);
     let way = |v: Vec3| stand.transform_vector3(v);
     let grip = |at: Vec3, along: Vec3, palm: Vec3| Some(Hold { at: world(at), along: way(along.normalize()), palm: way(palm.normalize()), share: 1.0 });
-    let holding = |side: f32| grip(base + Vec3::new(side * 0.066, 0.19, 0.0), Vec3::new(0.0, 1.0, 0.25), Vec3::new(-side, 0.0, 0.0));
+    let holding = |side: f32| grip(base + Vec3::new(side * 0.162, 0.29, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(-side, 0.0, 0.15));
     let free = grip(Vec3::new(0.34 + (beat * 2.3).sin() * 0.10 * lift, mix(1.02, 1.93, lift) + pump, mix(0.20, 0.14, lift)), Vec3::new(0.10, 1.0, 0.0), Vec3::Z);
     let hands = if k == 0 { [holding(1.0), holding(-1.0)] } else { [free, grip(base + Vec3::new(-0.02, 0.16, 0.0), Vec3::new(1.0, 0.25, 0.6), Vec3::Y)] };
     let feet = [1.0, -1.0].map(|side| Foot { at: world(Vec3::new(side * (SPAN + 0.02), 0.0, 0.0)), pitch: 0.0 });

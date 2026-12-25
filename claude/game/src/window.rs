@@ -846,6 +846,7 @@ impl App {
         let pages = Pages { size: room, pad: self.devices.hold() == Hold::Pad, standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
         if open {
             pages.draw(&mut self.canvas, &self.menu);
+            pages.ruler(&mut self.canvas, &self.menu, game, self.waited, self.flow.look());
             if self.renderer.is_none() {
                 pages.awaiting(&mut self.canvas, &self.menu, self.waited, screen.forge.stage());
             }

@@ -678,6 +678,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             }
             let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile { championship: Some(sample(options)), duel: Some(Duel { foe: 8, won: 2, lost: 1 }), ..Default::default() }, summary: summary.as_ref(), flow };
             pages.draw(canvas, menu);
+            pages.ruler(canvas, menu, &game, options.run, Seat::at(menu.item()));
             if let Some((phase, side)) = flow.wipe() {
                 pages.wipe(canvas, menu, phase, side);
             }

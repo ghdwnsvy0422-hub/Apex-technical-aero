@@ -1551,6 +1551,24 @@ impl View<'_> {
         }
     }
 
+    pub fn ruler(&self, canvas: &mut Canvas, menu: &Menu, game: &Game, seconds: f32, look: Look) {
+        if menu.page() != Some(Page::Garage) || menu.item() != Some(Item::Height) {
+            return;
+        }
+        let (camera, cars) = scene(game, menu, self.size, seconds, 0, look);
+        let ([floor, ground], gap) = hall::gap(&camera, &cars[0], self.size);
+        let u = Grid::new(self.size).unit;
+        let white = hex(WHITE, 1.0);
+        for y in [floor.y, ground.y] {
+            canvas.fill(Area::new(floor.x - 34.0 * u, y - 1.5 * u, 68.0 * u, 3.0 * u), white);
+        }
+        canvas.fill(Area::new(floor.x - 1.5 * u, floor.y, 3.0 * u, ground.y - floor.y), white);
+        let text = format!("바닥 틈 {:.0} mm", gap * 1000.0);
+        let wide = canvas.width(&text, Face::Title, 34.0 * u);
+        self.card(canvas, Area::new(floor.x + 46.0 * u, (floor.y + ground.y) * 0.5 - 28.0 * u, wide + 36.0 * u, 56.0 * u));
+        canvas.text(&text, Vec2::new(floor.x + 64.0 * u, (floor.y + ground.y) * 0.5 + 12.0 * u), Face::Title, 34.0 * u, 0.0, white);
+    }
+
     fn options(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
         let Some((own, choices)) = menu.options() else { return };
         let u = grid.unit;

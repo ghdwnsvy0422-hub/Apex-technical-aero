@@ -28,6 +28,8 @@ const SWING_SECONDS: f32 = 80.0;
 const NEAREST_WALL: f32 = 0.6;
 pub const STAND: Vec3 = Vec3::new(5.0, 0.0, 3.7);
 const BARED: usize = 1;
+const FLOOR: f32 = 0.086;
+const EDGE: Vec2 = Vec2::new(0.70, -0.30);
 const PULLED: Vec3 = Vec3::new(0.75, 0.0, 1.35);
 
 pub fn frame(track: &Track) -> Frame {
@@ -85,7 +87,7 @@ impl Look {
             Some(Item::Aero | Item::Wing) => near(50.0, 14.0, 2.9, 1.05, 2.0),
             Some(Item::Gearbox | Item::Ratio) => Look { aside: STAND.x, ..near(64.0, 15.0, 2.9, 0.90, STAND.z + 0.50) },
             Some(Item::Suspension | Item::Balance | Item::Pressure) => Look { bare: 1.0, ..near(146.0, 21.0, 2.9, 0.47, -1.80) },
-            Some(Item::Height) => near(112.0, 3.0, 4.6, 0.42, -0.55),
+            Some(Item::Height) => Look { swing: 3.0, ..near(104.0, 2.0, 2.7, 0.22, -0.42) },
             Some(Item::Energy) => Look { aside: STAND.x, ..near(110.0, 17.0, 3.1, 0.94, STAND.z - 0.35) },
             _ => Look::default(),
         }
@@ -107,6 +109,18 @@ pub fn camera(track: &Track, size: Vec2, seconds: f32, look: Look) -> Camera {
     let place = Vec3::new(away.dot(right), away.y, away.dot(back)).clamp(LOW + NEAREST_WALL, HIGH - NEAREST_WALL);
     camera.eye = origin + right * place.x + Vec3::Y * place.y + back * place.z;
     camera
+}
+
+pub fn gap(camera: &Camera, car: &CarView, size: Vec2) -> ([Vec2; 2], f32) {
+    let ground = car.wheels.iter().map(|wheel| wheel.w_axis.y).sum::<f32>() / 4.0 - WHEEL_RADIUS;
+    let edge = [-1.0, 1.0].map(|side| car.body.transform_point3(Vec3::new(side * EDGE.x, FLOOR, EDGE.y)));
+    let near = if edge[0].distance(camera.eye) < edge[1].distance(camera.eye) { edge[0] } else { edge[1] };
+    let view = Mat4::perspective_infinite_reverse_rh(camera.fov, size.x / size.y, 0.1) * Mat4::look_at_rh(camera.eye, camera.target, camera.up);
+    let ends = [near.y, ground].map(|y| {
+        let seen = view.project_point3(near.with_y(y));
+        Vec2::new(0.5 + seen.x * 0.5, 0.5 - seen.y * 0.5) * size
+    });
+    (ends, near.y - ground)
 }
 
 fn furnish(kit: &mut Kit) {

@@ -170,3 +170,23 @@ fn the_garage_is_as_bright_beside_every_circuit() {
         }
     }
 }
+
+#[test]
+fn the_gap_under_the_car_is_in_view_and_grows_with_its_height() {
+    use apex::game::standing;
+    use apex::setup::Setup;
+    let size = Vec2::new(1600.0, 900.0);
+    let look = Look::at(Some(Item::Height));
+    let mut game = Game::new(None);
+    let gaps = [-1.0, 0.0, 1.0].map(|height| {
+        game.car.fit(Setup { height, ..Setup::default() }.tune());
+        let camera = hall::camera(&game.track, size, 0.0, look);
+        let ([floor, ground], gap) = hall::gap(&camera, &hall::park(&game.track, &standing(&game.car, (0, 0), 0), look), size);
+        assert!(floor.x > size.x * 0.48 && floor.x < size.x * 0.8 && ground.y < size.y * 0.74 && floor.y > size.y * 0.45, "{floor} {ground}");
+        assert!((ground.y - floor.y) > 25.0, "{floor} {ground}");
+        gap
+    });
+    for pair in gaps.windows(2) {
+        assert!((pair[1] - pair[0] - 0.024).abs() < 0.002, "{gaps:?}");
+    }
+}
