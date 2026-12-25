@@ -650,11 +650,10 @@ fn the_engineer_picks_a_setup_for_the_circuit() {
         assert_eq!(menu.page(), Some(Page::Prepare));
         let kit = menu.settings.kit.clone();
         let advice = menu.advice().unwrap().clone();
+        menu.settings.slot = (advice.pick + 1) % 3;
         assert_eq!(choose(&mut menu, Item::Advise), None);
         assert_eq!((menu.settings.slot, *menu.settings.setup()), (advice.pick, advice.setup));
-        for part in 0..apex::setup::PARTS {
-            assert_eq!(menu.settings.setup().get(part), kit.setups[advice.pick].get(part));
-        }
+        assert_eq!(menu.settings.kit, kit, "picking a setup leaves the three setups as they were");
         advice.pick
     };
     assert_eq!((picked("monza"), picked("monaco"), picked("lusail")), (0, 1, 2));

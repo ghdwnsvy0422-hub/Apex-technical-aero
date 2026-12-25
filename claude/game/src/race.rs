@@ -34,7 +34,6 @@ const CAR: f32 = 5.3;
 const TRAILING: f32 = 0.7;
 const LEAP: f32 = 100.0;
 pub const SPREAD: f32 = 0.8;
-const PLANS: u32 = 24;
 const TODAY: (f32, f32) = (0.965, 1.010);
 const TOW_REACH: f32 = 120.0;
 const STUCK_SECONDS: f32 = 4.0;
@@ -214,6 +213,10 @@ impl Racer {
         laps.sort_by(f32::total_cmp);
         laps.truncate(laps.len().div_ceil(2));
         (!laps.is_empty()).then(|| laps.iter().sum::<f32>() / laps.len() as f32)
+    }
+
+    fn wears(&self) -> f32 {
+        self.car.tune.wear * self.car.haste
     }
 
     pub fn slot(&self) -> f32 {
@@ -418,11 +421,11 @@ fn shared(a: usize, b: usize) -> usize {
 struct Costs([Vec<f32>; 3]);
 
 impl Costs {
-    fn new(law: &Law, laps: u32, favour: [f32; 3]) -> Costs {
+    fn new(law: &Law, laps: u32, wear: f32, favour: [f32; 3]) -> Costs {
         Costs(Compound::ALL.map(|compound| {
             let mut sum = 0.0;
             let more = |lap: u32| {
-                sum += law.loss(compound, lap as f32 + 0.5) * favour[compound.index()];
+                sum += law.loss(compound, (lap as f32 + 0.5) * wear) * favour[compound.index()];
                 sum
             };
             std::iter::once(0.0).chain((0..laps).map(more)).collect()
@@ -437,7 +440,7 @@ impl Costs {
 fn suited(law: &Law, racer: &Racer, laps: u32, two: bool, length: f32, stop: f32) -> Compound {
     let left = laps.saturating_sub(racer.lap(length)).max(1);
     let bound = |compound: Compound| two && racer.used.iter().all(|used| *used == compound);
-    let costs = Costs::new(law, left, [1.0; 3]);
+    let costs = Costs::new(law, left, racer.wears(), [1.0; 3]);
     let cost = |next: Compound| {
         let last = Compound::ALL.into_iter().filter(|last| !(bound(next) && bound(*last)));
         let split = last.flat_map(|last| (1..left).map(move |at| (last, at))).map(|(last, at)| costs.stint(next, at) + costs.stint(last, left - at) + stop);
@@ -449,7 +452,7 @@ fn suited(law: &Law, racer: &Racer, laps: u32, two: bool, length: f32, stop: f32
 fn onward(law: &Law, racer: &Racer, laps: u32, two: bool, length: f32, stop: f32) -> Vec<(u32, Compound)> {
     let now = racer.lap(length);
     let left = laps.saturating_sub(now);
-    let costs = Costs::new(law, left, [1.0; 3]);
+    let costs = Costs::new(law, left, racer.wears(), [1.0; 3]);
     let on = racer.car.tyres.compound;
     let enough = |next: &[Compound]| !two || racer.used.iter().chain(next).any(|used| *used != racer.used[0]);
     let mut best = (if enough(&[]) { costs.stint(on, left) } else { f32::MAX }, Vec::new());
@@ -472,12 +475,20 @@ fn onward(law: &Law, racer: &Racer, laps: u32, two: bool, length: f32, stop: f32
 }
 
 fn strategy(law: &Law, laps: u32, stop: f32, seed: u32) -> (Compound, Vec<(u32, Compound)>) {
-    let mut random = seed;
+    planned(law, laps, stop, Some(seed), 1.0, &Compound::ALL)
+}
+
+pub fn scheme(law: &Law, laps: u32, stop: f32, wear: f32, start: Compound) -> Vec<(u32, Compound)> {
+    planned(law, laps, stop, None, wear, &[start]).1
+}
+
+fn planned(law: &Law, laps: u32, stop: f32, seed: Option<u32>, wear: f32, starts: &[Compound]) -> (Compound, Vec<(u32, Compound)>) {
+    let mut random = seed.unwrap_or(0);
     let mut taste = |reach: f32| {
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        1.0 + ((random >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * reach
+        1.0 + ((random >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * if seed.is_some() { reach } else { 0.0 }
     };
-    let costs = Costs::new(law, laps, Compound::ALL.map(|_| taste(FAVOUR)));
+    let costs = Costs::new(law, laps, wear, Compound::ALL.map(|_| taste(FAVOUR)));
     let mut best = (f32::MAX, Compound::Medium, Vec::new());
     let mut consider = |cost: f32, start: Compound, plan: Vec<(u32, Compound)>| {
         let cost = cost * taste(CHOOSY);
@@ -485,7 +496,7 @@ fn strategy(law: &Law, laps: u32, stop: f32, seed: u32) -> (Compound, Vec<(u32, 
             best = (cost, start, plan);
         }
     };
-    for start in Compound::ALL {
+    for start in starts.iter().copied() {
         if laps < SHORTEST_WITH_STOPS {
             consider(costs.stint(start, laps), start, Vec::new());
             continue;
@@ -523,14 +534,23 @@ pub fn fading(law: &Law, laps: u32, stop: f32) -> (f32, f32) {
     ((cost(1.0) / count - law.loss(Compound::Soft, 0.0)).max(0.0), (cost(1.0 + SAVING) - cost(1.0 - SAVING)) / (2.0 * SAVING * count))
 }
 
+fn ruled(track: &Track, ladder: &Ladder, laps: u32) -> (Arc<Law>, f32) {
+    let stop = pits::loss(track, ladder);
+    (Arc::new(Law::new(ladder, laps, stop)), stop)
+}
+
 impl Race {
+    pub fn rules(track: &Track, level: f32, laps: u32) -> (Arc<Law>, f32) {
+        let course = Course::new(track);
+        ruled(track, &course.ladder(&proven_at(&track.id, level).unwrap_or_else(|| best(&course).0).tune()), laps)
+    }
+
     pub fn new(track: &Track, count: usize, player: Option<usize>, difficulty: f32, laps: u32, seed: u32) -> Race {
         let course = Course::new(track);
         let right = proven_at(&track.id, difficulty).unwrap_or_else(|| best(&course).0);
         let tune = right.tune();
         let ladder = Arc::new(course.ladder(&tune));
-        let stop = pits::loss(track, &ladder);
-        let law = Arc::new(Law::new(&ladder, laps, stop));
+        let (law, stop) = ruled(track, &ladder, laps);
         let stride = STRIDES.into_iter().find(|stride| shared(*stride, count) == 1).unwrap_or(1);
         let mut racers: Vec<Racer> = (0..count)
             .map(|place| {
@@ -1054,10 +1074,9 @@ impl Race {
         let racer = &mut self.racers[player];
         if self.kind == Kind::Race && self.stops && self.weather.is_dry() {
             let start = racer.used.first().copied().unwrap_or(racer.car.tyres.compound);
-            let plans = (0..PLANS).map(|k| strategy(&self.law, laps, self.toll, self.seed.wrapping_add(k * 7919))).collect::<Vec<_>>();
-            let plan = plans.iter().find(|(first, _)| *first == start).or(plans.iter().find(|(_, plan)| plan.iter().any(|(_, next)| *next != start)));
+            let plan = scheme(&self.law, laps, self.toll, racer.wears(), start);
             let now = racer.lap(length);
-            racer.plan = plan.map(|(_, plan)| plan.iter().skip(racer.stops as usize).map(|(lap, next)| ((*lap).max(now), *next)).filter(|(lap, _)| racer.stops == 0 || *lap < laps).collect()).unwrap_or_default();
+            racer.plan = plan.into_iter().skip(racer.stops as usize).map(|(lap, next)| (lap.max(now), next)).filter(|(lap, _)| racer.stops == 0 || *lap < laps).collect();
             let first = racer.used.first().copied();
             if racer.stops > 0 && two && racer.used.iter().chain(racer.plan.iter().map(|(_, next)| next)).all(|used| Some(*used) == first) {
                 racer.plan = onward(&self.law, racer, laps, two, length, self.toll);

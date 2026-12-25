@@ -241,3 +241,42 @@ fn a_setup_changed_on_the_way_is_driven_like_one_chosen_from_the_start() {
         assert!((whole - changed).abs() < 0.3, "{whole} {changed}");
     }
 }
+
+#[test]
+fn a_car_that_wears_its_tyres_faster_is_planned_to_change_them_earlier() {
+    let track = Track::named("spielberg").unwrap();
+    let (law, stop) = apex::race::Race::rules(&track, 60.0, 12);
+    let first = |wear: f32| apex::race::scheme(&law, 12, stop, wear, Compound::Soft)[0].0;
+    assert!(first(1.3) < first(0.8), "{} {}", first(1.3), first(0.8));
+    let planned = |setup: apex::setup::Setup| {
+        let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+        game.tyre = 0;
+        game.set_setup(setup);
+        game.set_aids(Aids { auto: true, ..Aids::default() });
+        game.begin(6, 60.0, 12, 3, false);
+        game.proceed();
+        game.advance(Controls::default(), 1.0 / 60.0);
+        let race = game.race.as_ref().unwrap();
+        race.racers[race.player.unwrap()].plan.clone()
+    };
+    let setup = apex::setup::Setup { suspension: 0, pressure: -1.0, ..Default::default() };
+    let hungry = planned(setup);
+    assert_eq!(hungry, apex::race::scheme(&law, 12, stop, setup.tune().wear, Compound::Soft));
+}
+
+#[test]
+fn a_slow_lap_home_after_the_flag_is_not_timed() {
+    let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+    game.begin(2, 60.0, 1, 3, false);
+    game.proceed();
+    let player = game.race.as_ref().unwrap().player.unwrap();
+    for _ in 0..240 {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    game.race.as_mut().unwrap().racers[player].finish = Some(60.0);
+    let (lap, current) = (game.timer.lap, game.timer.current);
+    for _ in 0..120 {
+        game.advance(Controls { throttle: 1.0, ..Controls::default() }, 1.0 / 60.0);
+    }
+    assert_eq!((game.timer.lap, game.timer.current), (lap, current));
+}

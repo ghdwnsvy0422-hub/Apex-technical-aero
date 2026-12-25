@@ -75,7 +75,7 @@ fn the_engineer_is_close_to_the_best_setup() {
     for (name, _) in apex::course::BUNDLED {
         let track = Track::named(name).unwrap();
         let course = apex::rival::Course::new(&track);
-        let advice = advise(&course, &Kit::default(), None);
+        let advice = advise(&course, &Kit::default());
         let (_, fastest) = best(&course);
         let loss = per_seventy(course.lap(&advice.setup.tune()) - fastest, fastest);
         println!("{name} {advice:?} {loss}");

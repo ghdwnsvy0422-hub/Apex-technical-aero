@@ -793,6 +793,7 @@ impl Game {
                     None => wanted,
                 }
             };
+            let home = self.race.as_ref().and_then(|race| race.racers[race.player?].finish).is_some();
             if let Some(race) = &mut self.race {
                 if self.leftover < TICK {
                     self.others.clear();
@@ -814,7 +815,7 @@ impl Game {
             }
             let located = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
             self.safe = located.s;
-            if self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid) {
+            if !home && self.race.as_ref().is_none_or(|race| race.phase() != Phase::Grid) {
                 let (lap, goal) = (self.timer.lap, self.timer.goal());
                 self.timer.advance(located.s, self.track.length, TICK);
                 if self.timer.lap != lap {

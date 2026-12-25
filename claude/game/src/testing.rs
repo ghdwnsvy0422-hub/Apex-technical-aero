@@ -1,6 +1,6 @@
 use crate::growth::{Growth, POWERS};
 use crate::pits;
-use crate::race::{fading, TANK};
+use crate::race::{fading, scheme, Race, TANK};
 use crate::rival::{Course, Forecast, Ladder, Rival};
 use crate::setup::{best, changes, proven_at, Setup, Step, Tune};
 use crate::sim::{Car, TICK};
@@ -150,6 +150,26 @@ pub struct Bench(Arc<Shared>);
 
 fn locked(shared: &Shared) -> MutexGuard<'_, Board> {
     shared.0.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+type Rules = (Arc<Law>, f32);
+type Asked = (String, u32, bool);
+
+pub fn stops(circuit: &str, day: &Day, setup: &Setup, start: Compound) -> Option<Vec<(u32, Compound)>> {
+    static KNOWN: LazyLock<Mutex<HashMap<Asked, Option<Rules>>>> = LazyLock::new(Default::default);
+    let known = || KNOWN.lock().unwrap_or_else(|broken| broken.into_inner());
+    let asked = (circuit.to_string(), day.laps, proven_at(circuit, day.level) == proven_at(circuit, 0.0));
+    let found = known().get(&asked).cloned();
+    let Some(rules) = found else {
+        known().insert(asked.clone(), None);
+        let level = day.level;
+        thread::spawn(move || {
+            let rules = std::panic::catch_unwind(|| Track::named(&asked.0).ok().map(|track| Race::rules(&track, level, asked.1))).ok().flatten();
+            known().insert(asked, rules);
+        });
+        return None;
+    };
+    rules.map(|(law, stop)| scheme(&law, day.laps, stop, grown(setup, day.growth).wear, start))
 }
 
 fn ground(circuit: &str) -> Option<Arc<Ground>> {

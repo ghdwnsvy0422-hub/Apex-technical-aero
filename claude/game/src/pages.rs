@@ -411,7 +411,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Balance => "+는 앞바퀴, -는 뒷바퀴로 더 멈춥니다.",
         Item::Trial => "지금 세팅으로 빈 트랙을 달려 기록을 잽니다. 시즌에서는 그랑프리마다 여섯 번까지입니다.",
         Item::Advise if page == Page::Garage => "가장 먼저 고칠 한 가지를 바꾸고 시험 주행까지 합니다.",
-        Item::Advise => "이 서킷에 맞는 세팅을 골라 조정까지 바꿉니다.",
+        Item::Advise => "세 세팅 가운데 맞는 것을 고르고, 다시 누르면 한 가지씩 고칩니다.",
         Item::Sound => "엔진, 다른 차, 관중 소리를 따로 조절합니다.",
         Item::Aids => "브레이크와 핸들을 도와주는 기능입니다.",
         Item::Engine => "내 차의 엔진, 변속, 터보 소리입니다.",
@@ -1457,6 +1457,16 @@ impl View<'_> {
             }
             y += 10.0;
         }
+        let Some(stops) = menu.stops() else { return };
+        let mut at = inset;
+        canvas.text(if stops.len() > 1 { "피트 계획" } else { "교체 없이" }, grid.at(at, 466.0), Face::Text, 23.0 * u, 0.0, soft);
+        at += 104.0;
+        for (tyre, laps) in stops {
+            canvas.disc(grid.at(at + 12.0, 458.0), 11.0 * u, 6.5 * u, hex(TYRES[tyre.index()].1, 1.0));
+            let words = format!("{laps}바퀴");
+            canvas.text(&words, grid.at(at + 30.0, 466.0), Face::Text, 23.0 * u, 0.0, white);
+            at += 30.0 + canvas.width(&words, Face::Text, 23.0 * u) / u + 18.0;
+        }
     }
 
     fn feels(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour, [x, w, top]: [f32; 3]) {
@@ -1506,33 +1516,33 @@ impl View<'_> {
             return;
         };
         let gain = outlook.map_or(0.0, |(own, right)| own.race() - right.race());
-        let fitted = menu.page() == Some(Page::Prepare);
-        let testing = menu.progress();
-        let title = match advice.step {
+        let elsewhere = advice.setup != *menu.settings.setup();
+        let testing = menu.progress().filter(|_| !elsewhere);
+        let title = match advice.step.filter(|_| !elsewhere) {
+            _ if elsewhere => format!("엔지니어: {}번 세팅을 추천합니다", advice.pick + 1),
             _ if testing.is_some() => testing.map(|(done, all)| format!("엔지니어: 시험 주행 중 {done}/{all}")).unwrap_or_default(),
             Some(step) => format!("엔지니어: {}", hint(&step, menu.settings.setup())[0]),
-            None if fitted => format!("엔지니어: {}번 세팅을 추천합니다", advice.pick + 1),
-            None if gain > 0.005 => "엔지니어: 추천 세팅을 쓰세요".to_string(),
-            None => "엔지니어: 지금 세팅이 가장 빠릅니다".to_string(),
+            None => "엔지니어: 이 서킷에 잘 맞습니다".to_string(),
         };
         let size = canvas.fit(&title, Face::Title, 32.0 * u, (w - 56.0) * u);
         canvas.text(&title, grid.at(inset, 132.0), Face::Title, size, 0.0, white);
         let straights = if advice.straights == 0 { "긴 직선 없음".to_string() } else { format!("긴 직선 {}개", advice.straights) };
-        let wing = match advice.setup.wing {
-            w if w < 0.0 => "날개를 낮추면 직선에서 추월하기 쉽습니다.",
-            w if w > 0.0 => "날개를 세우면 코너에서 더 벌 수 있습니다.",
-            _ => "날개는 가운데가 가장 빠릅니다.",
-        };
         let reason = match advice.step {
+            _ if elsewhere && gain > 0.005 => format!("그 세팅으로 바꾸면 한 바퀴에 {} 빨라질 듯합니다.", about(gain)),
+            _ if elsewhere => "그 세팅이 이 서킷에 더 맞습니다.".to_string(),
+            _ if testing.is_some() => "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".to_string(),
             Some(step) => hint(&step, menu.settings.setup())[1].clone(),
-            None => wing.to_string(),
+            None => "한 가지만 바꿔서는 더 빨라지지 않습니다.".to_string(),
         };
-        let gain = if testing.is_some() { "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".to_string() } else if gain > 0.005 { format!("{} 한 바퀴 {gain:.2}초 빨라집니다.", if fitted { "추천을 쓰면" } else { "추천을 모두 쓰면" }) } else { "지금 세팅이 추천만큼 빠릅니다.".to_string() };
+        let sky = match menu.odds() {
+            odds if odds < 0.05 => "비는 오지 않을 듯합니다.".to_string(),
+            odds => format!("비 올 확률 {:.0}%. 젖은 노면에서는 낮은 차가 불리합니다.", odds * 100.0),
+        };
         let place = format!("{}, {straights}", menu.circuit().place);
         let size = canvas.fit(&place, Face::Text, 24.0 * u, (w - 56.0) * u);
         canvas.text(&place, grid.at(inset, 184.0), Face::Text, size, 0.0, soft);
         let mut y = 232.0;
-        for words in [reason, gain] {
+        for words in [reason, sky] {
             for line in folded(canvas, &words, 26.0 * u, (w - 56.0) * u) {
                 canvas.text(&line, grid.at(inset, y), Face::Text, 26.0 * u, 0.0, white);
                 y += 36.0;
@@ -2143,7 +2153,7 @@ impl View<'_> {
                 let [change, reason] = hint(&step, &summary.now.map_or(Setup::default(), |now| now.setup));
                 [format!("다음에는 {change}."), reason]
             }
-            None => ["이 서킷에 가장 빠른 세팅입니다.".to_string(), "부품을 바꿔도 더 빨라지지 않습니다.".to_string()],
+            None => ["한 가지만 바꿔서는 더 빨라지지 않습니다.".to_string(), "이대로 달리거나 차고에서 두 가지를 함께 바꿔 보세요.".to_string()],
         };
         for (words, y) in next.into_iter().zip([878.0, 916.0]) {
             let size = canvas.fit(&words, Face::Title, 27.0 * u, 640.0 * u);

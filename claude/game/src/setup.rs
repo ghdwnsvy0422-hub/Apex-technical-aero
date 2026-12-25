@@ -307,31 +307,21 @@ pub fn proven_at(circuit: &str, level: f32) -> Option<Setup> {
     KNOWN[(level > (GENTLE + HARD) * 0.5) as usize].get(circuit).copied()
 }
 
-fn leaning(setup: Setup, right: &Setup) -> Setup {
-    let apart = |own: usize, right: usize| right as f32 - own as f32;
-    let wing = right.wing + 2.0 * apart(setup.aero, right.aero);
-    let ratio = right.ratio - apart(setup.gearbox, right.gearbox);
-    Setup { wing, ratio, balance: right.balance, height: right.height, pressure: right.pressure, ..setup }.sane()
-}
-
-pub fn choices(course: &Course, kit: &Kit, right: Option<&Setup>) -> Vec<(usize, Setup)> {
-    let mut found = Vec::new();
+pub fn choices(kit: &Kit) -> Vec<(usize, Setup)> {
+    let mut found: Vec<(usize, Setup)> = Vec::new();
     for (pick, setup) in kit.setups.iter().enumerate() {
-        for tried in right.map(|right| leaning(*setup, right)).into_iter().chain([Setup { balance: setup.balance, pressure: setup.pressure, ..trimmed(course, Setup { wing: 0.0, ratio: 0.0, balance: 0.0, height: 0.0, pressure: 0.0, ..*setup }).0 }, *setup]) {
-            if !found.contains(&(pick, tried)) {
-                found.push((pick, tried));
-            }
+        if found.iter().all(|(_, known)| known != setup) {
+            found.push((pick, *setup));
         }
     }
     found
 }
 
-pub fn advise(course: &Course, kit: &Kit, right: Option<&Setup>) -> Advice {
-    let (pick, setup, lap) = choices(course, kit, right)
+pub fn advise(course: &Course, kit: &Kit) -> Advice {
+    let (pick, setup, lap) = choices(kit)
         .into_iter()
-        .map(|(pick, setup)| (pick, setup, if right == Some(&setup) { 0.0 } else { course.lap(&setup.tune()) }))
+        .map(|(pick, setup)| (pick, setup, course.lap(&setup.tune())))
         .min_by(|a, b| a.2.total_cmp(&b.2))
-        .map(|(pick, setup, _)| (pick, setup, course.lap(&setup.tune())))
         .expect("three setups");
     told(course, pick, setup, lap)
 }

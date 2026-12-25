@@ -22,7 +22,7 @@ use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::opening::{Look, Opening, Still};
 use crate::replay::Replay;
-use crate::menu::{Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
+use crate::menu::{noted, Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
 use crate::profile::{Duel, Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{Devices, Hold, Signal};
@@ -998,6 +998,7 @@ impl App {
             Some(Act::Match) => self.find_match(),
             Some(Act::Found) => {
                 self.profile.championship = Some(self.menu.found());
+                self.menu.settings.forget_the_season();
                 self.keep_profile();
                 self.menu.follow(self.profile.championship.as_ref());
                 self.menu.show_season();
@@ -1358,7 +1359,7 @@ impl App {
                     self.keep_profile();
                 }
             }
-            self.menu.settings.know(&self.game.track.id, self.game.raced_setup());
+            self.menu.settings.know(&noted(&self.game.track.id, self.menu.mode() == Mode::Season), self.game.raced_setup());
             self.kept = self.menu.settings.clone();
             self.keep();
             self.game.duel = self.profile.duel;

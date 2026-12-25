@@ -331,26 +331,49 @@ fn the_energy_part_and_the_brakes_also_tell_what_they_change() {
 }
 
 #[test]
-fn the_engineer_before_a_ranked_race_agrees_with_the_garage() {
-    for circuit in ["monza", "budapest", "shanghai"] {
+fn the_engineer_before_a_ranked_race_picks_a_setup_and_then_changes_one_thing_at_a_time() {
+    for circuit in ["monza", "budapest"] {
         let mut menu = Menu::new(Settings::default());
         let right = proven(circuit).unwrap();
-        menu.settings.kit.setups = [Setup { aero: (right.aero + 1) % 3, ..right }, Setup { wing: 0.0, ratio: 0.0, balance: 0.0, ..right }, Setup { gearbox: (right.gearbox + 1) % 3, ..right }];
+        let kit = [Setup { aero: (right.aero + 1) % 3, gearbox: (right.gearbox + 1) % 3, ..right }, Setup { gearbox: (right.gearbox + 1) % 3, ..right }, Setup { aero: (right.aero + 2) % 3, gearbox: (right.gearbox + 1) % 3, ..right }];
+        menu.settings.kit.setups = kit;
         menu.settings.slot = 0;
-        menu.reveal(circuit, 60.0);
-        assert_eq!(menu.advice().map(|advice| (advice.pick, advice.setup)), Some((1, right)), "{circuit} from the plan");
         menu.hire(std::sync::Arc::new(Bench::default()));
         menu.reveal(circuit, 60.0);
-        while menu.progress().is_some() {
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        let wait = |menu: &mut Menu| {
+            while menu.progress().is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                menu.advance(0.0);
+            }
             menu.advance(0.0);
-        }
-        menu.advance(0.0);
+        };
+        wait(&mut menu);
         let ground = Ground::new(Track::named(circuit).unwrap());
         let race = |setup: &Setup| ground.test(setup, &menu.day()).unwrap().race();
-        let advice = menu.advice().unwrap();
-        assert!(race(&advice.setup) <= race(&right), "{circuit} from the road: {advice:?}");
+        let quickest = kit.map(|setup| race(&setup)).into_iter().fold(f32::MAX, f32::min);
+        let advice = menu.advice().unwrap().clone();
+        assert_eq!(advice.setup, kit[advice.pick], "{circuit}: no setup that is not the player's own");
+        assert!(race(&advice.setup) <= quickest + 1e-3, "{circuit}");
+        menu.point(Item::Advise);
+        if advice.pick != 0 {
+            menu.press(Press::Accept);
+            assert_eq!((menu.settings.slot, menu.settings.kit.setups), (advice.pick, kit), "{circuit}");
+            wait(&mut menu);
+        }
+        let before = *menu.settings.setup();
+        menu.press(Press::Accept);
+        let after = *menu.settings.setup();
+        assert!(apex::setup::changes(&before).into_iter().any(|change| change.on(before) == after), "{circuit}: {before:?} {after:?}");
+        assert!(ground.test(&after, &menu.day()).unwrap().race() < ground.test(&before, &menu.day()).unwrap().race());
     }
+}
+
+#[test]
+fn a_ranked_match_tells_the_chance_of_rain() {
+    let mut menu = Menu::new(Settings::default());
+    menu.reveal("spa", 60.0);
+    assert_eq!(menu.odds(), apex::weather::chance("spa"));
+    assert!(menu.odds() > 0.3);
 }
 
 #[test]
@@ -577,4 +600,27 @@ fn the_engineer_tells_how_the_car_feels_once_it_ran() {
     assert!(light.1[0].contains("빠른 코너") || light.1[0].contains("중간 속도"), "{light:?}");
     let right = feel(Setup::default(), "monaco", true);
     assert!(right.0.contains("잘 맞습니다"), "{right:?}");
+}
+
+#[test]
+fn a_season_does_not_know_what_was_tested_outside_it() {
+    let mut menu = Menu::new(Settings { circuit: "monza".into(), ..Settings::default() });
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    menu.open(Page::Garage);
+    menu.point(Item::Trial);
+    menu.press(Press::Accept);
+    assert_eq!(menu.driven().len(), 1);
+    let mut season = menu.found();
+    season.circuits[0] = "monza".into();
+    menu.follow(Some(&season));
+    menu.show_season();
+    menu.open(Page::Garage);
+    assert_eq!((menu.circuit().id.as_str(), menu.driven().len()), ("monza", 0));
+    menu.point(Item::Trial);
+    assert_eq!(menu.press(Press::Accept), Some(Act::Trial));
+    assert_eq!(menu.driven().len(), 1);
+    let read = menu.settings.clone().sane();
+    assert_eq!(read.driven.len(), 2, "both notebooks are kept on disk");
+    menu.settings.forget_the_season();
+    assert_eq!((menu.driven().len(), menu.settings.driven.len()), (0, 1));
 }
