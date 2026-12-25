@@ -993,6 +993,17 @@ fn plaster_tone(seed: f32) -> vec3f {
   return tones[u32(seed) % 8u] * mix(0.88, 1.06, hash21(vec2f(seed, 3.0)));
 }
 
+fn render_tone(seed: f32) -> vec3f {
+  let tones = array<vec3f, 7>(
+    vec3f(0.70, 0.67, 0.60), vec3f(0.69, 0.60, 0.44), vec3f(0.68, 0.51, 0.39), vec3f(0.71, 0.70, 0.67),
+    vec3f(0.70, 0.62, 0.36), vec3f(0.66, 0.45, 0.33), vec3f(0.70, 0.64, 0.54));
+  return tones[u32(hash21(vec2f(seed, 17.0)) * 6.999)] * mix(0.94, 1.04, hash21(vec2f(seed, 31.0)));
+}
+
+fn modern_tone(seed: f32) -> vec3f {
+  return select(select(render_tone(seed), limestone(seed + 7.0), is_limestone()), mix(plaster_tone(seed), vec3f(0.66, 0.62, 0.55), 0.5), hash21(vec2f(seed, 11.0)) > 0.55);
+}
+
 fn shutter_tone(seed: f32) -> vec3f {
   if (is_limestone()) { return limestone(seed) * 0.80; }
   return array<vec3f, 6>(vec3f(0.045, 0.13, 0.085), vec3f(0.11, 0.18, 0.21), vec3f(0.20, 0.115, 0.065), vec3f(0.36, 0.35, 0.32), vec3f(0.05, 0.09, 0.055), vec3f(0.16, 0.20, 0.19))[u32(seed) % 6u];
@@ -1069,14 +1080,16 @@ fn window_glass(s: ptr<function, Surface>, cell: vec2f, seed: f32, at: vec2f, n:
   let lit = step(0.64, hash21(cell * 1.7 + seed + 4.0) * 0.45 + hash21(vec2f(floor(cell.x / 6.0), cell.y) + seed * 3.0) * 0.40 + noise(vec2f(cell.x * 0.13, cell.y * 0.21) + seed) * 0.30);
   let use_of = hash21(cell * 2.3 + seed + 9.0);
   let room = mix(vec3f(0.012, 0.013, 0.014), vec3f(0.20, 0.185, 0.16), curtain * 0.7);
-  (*s).albedo = room;
-  (*s).roughness = 0.05;
-  (*s).coat = 1.0;
+  let blind = step(1.0 - min(hash21(cell + 12.0) * 1.15, 1.0), at.y) * step(0.50, use_of);
+  let slat = mix(0.86, mix(0.70, 1.0, smoothstep(0.15, 0.5, abs(fract(at.y * 26.0) - 0.5))), exp(-fwidth(at.y) * 60.0));
+  let cover = mix(vec3f(0.52, 0.51, 0.48), vec3f(0.46, 0.41, 0.33), step(0.6, hash21(vec2f(seed, 53.0)))) * slat;
+  (*s).albedo = mix(room, cover, blind * 0.92);
+  (*s).roughness = mix(0.05, 0.45, blind);
+  (*s).coat = 1.0 - blind * 0.7;
   let lean = (vec3f(hash21(cell + 1.0), hash21(cell + 2.0), hash21(cell + 3.0)) - 0.5) * 0.012;
   (*s).normal = normalize(n + lean);
   let warm = mix(vec3f(1.0, 0.62, 0.30), vec3f(0.95, 0.85, 0.70), hash21(cell + 6.0));
   let near = exp(-fwidth(at.x) * 5.0);
-  let blind = step(1.0 - hash21(cell + 12.0) * 0.75, at.y) * step(0.55, use_of);
   let shelf = step(at.y, 0.18 + 0.30 * hash21(vec2f(floor(at.x * 4.0) + cell.x * 5.0, cell.y + seed)));
   let lamp = exp(-length((at - vec2f(0.25 + 0.5 * use_of, 0.62)) * vec2f(3.0, 4.0)));
   let ceiling = mix(0.45, 1.15, smoothstep(0.15, 0.85, at.y));
@@ -1091,7 +1104,7 @@ fn window_glass(s: ptr<function, Surface>, cell: vec2f, seed: f32, at: vec2f, n:
 
 fn terraced(s: ptr<function, Surface>, cell: vec2f, at: vec2f, seed: f32, wall: vec3f, n: vec3f, pw: vec2f, slide: vec2f, detail: f32) {
   let kind = u32(seed) % 3u;
-  let blank = step(hash21(vec2f(cell.x, seed + 40.0)), 0.10);
+  let blank = step(hash21(vec2f(cell.x, seed + 40.0)), 0.17);
   let deep = at - slide * 0.38 * detail;
   let opening = band(at.y, 0.0, 0.90, pw.y) * (1.0 - blank);
   let pier = 1.0 - band(at.x, 0.07, 0.93, pw.x);
@@ -1100,8 +1113,8 @@ fn terraced(s: ptr<function, Surface>, cell: vec2f, at: vec2f, seed: f32, wall: 
   let mullion = 1.0 - smoothstep(0.012, 0.012 + pw.x * 1.5, abs(fract(deep.x * 3.0) - 0.5) / 3.0);
   let inner = max(1.0 - band(deep.y, 0.02, 0.78, pw.y), 1.0 - band(deep.x, 0.10, 0.90, pw.x));
   var colour = mix(glass.albedo, vec3f(0.42, 0.41, 0.39), mullion * 0.8);
-  colour = mix(colour, wall * 0.62, inner);
-  let shaded = mix(0.30, 0.80, smoothstep(0.95, 0.40, at.y));
+  colour = mix(colour, wall * 0.80, inner);
+  let shaded = mix(0.42, 0.90, smoothstep(0.95, 0.40, at.y));
   let share = opening * (1.0 - pier * select(0.55, 1.0, kind == 2u));
   (*s).albedo = mix((*s).albedo, colour * mix(1.0, shaded, inner), share);
   (*s).occlusion = min((*s).occlusion, mix(1.0, shaded, share));
@@ -1117,12 +1130,23 @@ fn terraced(s: ptr<function, Surface>, cell: vec2f, at: vec2f, seed: f32, wall: 
     (*s).coat *= 1.0 - rail;
     (*s).emission *= 1.0 - rail;
   } else if (kind == 1u) {
-    (*s).albedo = mix((*s).albedo, vec3f(0.17, 0.23, 0.235), rail * 0.55);
+    (*s).albedo = mix((*s).albedo, vec3f(0.33, 0.41, 0.42), rail * 0.62);
     (*s).coat = max((*s).coat, rail * 0.8);
     (*s).albedo = mix((*s).albedo, vec3f(0.55), band(at.y, 0.315, 0.345, pw.y));
+  } else {
+    let slats = mix(0.62, smoothstep(0.30, 0.45, abs(fract(at.y * 18.0) - 0.5) * 2.0), exp(-pw.y * 40.0));
+    (*s).albedo = mix((*s).albedo, vec3f(0.66, 0.66, 0.64), rail * slats);
+    (*s).coat *= 1.0 - rail * slats;
+    (*s).emission *= 1.0 - rail * slats;
   }
+  let own = hash21(cell + vec2f(seed, 71.0));
+  let tall = 0.33 + 0.15 * noise(vec2f(at.x * 11.0 + own * 30.0, seed)) + 0.05 * noise(vec2f(at.x * 37.0, own * 9.0));
+  let bed = step(own, 0.26) * band(at.x, 0.10, mix(0.45, 0.92, hash21(cell + 13.0)), pw.x) * band(at.y, 0.27, tall, pw.y) * (1.0 - blank);
+  (*s).albedo = mix((*s).albedo, mix(vec3f(0.030, 0.065, 0.018), vec3f(0.075, 0.125, 0.035), noise(at * vec2f(60.0, 60.0) + own * 40.0)), bed);
+  (*s).roughness = mix((*s).roughness, 0.9, bed);
+  (*s).coat *= 1.0 - bed;
   let slab_edge = 1.0 - band(at.y, 0.0, 0.935, pw.y);
-  (*s).albedo = mix((*s).albedo, wall * 1.05, slab_edge);
+  (*s).albedo = mix((*s).albedo, vec3f(0.68, 0.67, 0.64) * mix(0.96, 1.04, own), slab_edge);
   (*s).occlusion = mix((*s).occlusion, 1.0, slab_edge);
 }
 
@@ -1354,7 +1378,7 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   let dirt = stains(in.world, max(level, 0.0) + 0.05);
   let rough_cast = untiled(vec2f(bay * 3.3, level * 3.1) * 0.35, 10, 0.12);
   let grain = clamp(grey(rough_cast.colour.rgb) / max(grey(mean_colour(10)), 1e-3), 0.6, 1.35);
-  let pale = select(select(vec3f(0.68, 0.67, 0.64), limestone(seed + 7.0), is_limestone()), mix(tone, vec3f(0.66, 0.62, 0.55), 0.5), hash21(vec2f(seed, 11.0)) > 0.55);
+  let pale = modern_tone(seed);
   var wall = mix(tone, pale, select(0.0, 1.0, style > 0.5)) * mix(1.0, grain, 0.7);
   if (style > 1.5 && style < 2.5) {
     let coating = array<vec3f, 5>(wall, vec3f(0.115, 0.135, 0.155), vec3f(0.175, 0.135, 0.095), vec3f(0.36, 0.38, 0.39), vec3f(0.060, 0.090, 0.110));
@@ -1422,8 +1446,11 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
   var glass = plain_surface(n);
   window_glass(&glass, cell, seed + style * 50.0, span, n);
   if (shop) {
-    let goods = hash21(floor(vec2f(bay * 9.0, level * 7.0)) + seed);
-    glass.albedo = mix(vec3f(0.03), vec3f(0.16, 0.12, 0.09), step(0.7, goods) * step(span.y, 0.5));
+    let own = hash21(cell + seed * 3.0);
+    let middle = mix(0.24, 0.76, own);
+    let poster = band(span.x, middle - 0.13, middle + 0.13, pw.x * 2.0) * band(span.y, 0.16, 0.66, pw.y * 2.0) * step(0.35, hash21(cell + seed + 2.0));
+    let inside = mix(vec3f(0.075, 0.062, 0.050), vec3f(0.022, 0.021, 0.020), smoothstep(0.05, 0.75, span.y));
+    glass.albedo = mix(inside, mix(vec3f(0.42, 0.40, 0.36), render_tone(own * 90.0) * 0.7, smoothstep(0.30, 0.36, span.y)), poster);
     glass.emission = vec3f(1.0, 0.82, 0.58) * mix(0.04, 0.55, step(0.25, hash21(vec2f(cell.x * 0.5, seed)))) * frame.lens.w * mix(0.5, 1.0, span.y);
   }
   let frame_tone = select(select(vec3f(0.58, 0.57, 0.54), vec3f(0.045, 0.047, 0.05), style > 0.5), vec3f(0.05, 0.045, 0.04), shop);
@@ -2213,13 +2240,27 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
     }
     case 66u: { s.albedo = vec3f(0.6); s.emission = (vec3f(4.6, 4.2, 3.6) * step(n.y, -0.5) + vec3f(0.8, 0.74, 0.62)) * frame.forward.w; }
     case 67u: {
-      let glazed = in.uv.y > 3.5;
-      let y = in.uv.y - select(0.0, 4.0, glazed);
+      let solid = in.uv.y > 7.5;
+      let slatted = in.uv.y > 5.5 && !solid;
+      let glazed = in.uv.y > 3.5 && !slatted && !solid;
+      let owner = floor((in.uv.y - 8.0) * 0.5);
+      let y = select(in.uv.y - select(select(0.0, 6.0, slatted), 4.0, glazed), in.uv.y - 8.0 - owner * 2.0, solid);
       let pw = max(fwidth(in.uv.x), fwidth(in.uv.y));
       let hand = smoothstep(0.93 - pw, 0.93 + pw, y);
-      if (glazed) {
-        alpha = max(0.42, hand);
-        s.albedo = mix(vec3f(0.10, 0.14, 0.145), vec3f(0.55), hand);
+      if (solid) {
+        let rain = noise(vec2f(in.uv.x * 7.0, owner)) * smoothstep(0.1, 0.9, y);
+        s.albedo = mix(modern_tone(owner), vec3f(0.66, 0.65, 0.62), hand) * (1.0 - rain * 0.16);
+        s.roughness = 0.85;
+      } else if (slatted) {
+        let slat = smoothstep(0.42 - pw * 6.0, 0.42 + pw * 6.0, abs(fract(y * 7.0) - 0.5) * 2.0);
+        let post = 1.0 - smoothstep(0.02, 0.02 + pw * 1.5, abs(fract(in.uv.x / 1.6) - 0.5) * 1.6);
+        alpha = max(mix(slat, 0.62, smoothstep(0.03, 0.10, pw)), max(hand, post));
+        if (alpha < 0.2) { alpha = 0.0; }
+        s.albedo = vec3f(0.64, 0.64, 0.62);
+        s.roughness = 0.45;
+      } else if (glazed) {
+        alpha = max(0.46, hand);
+        s.albedo = mix(vec3f(0.19, 0.25, 0.255), vec3f(0.55), hand);
         s.roughness = 0.08;
       } else {
         let bar = abs(fract(in.uv.x / 0.125) - 0.5) * 2.0;

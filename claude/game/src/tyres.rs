@@ -32,7 +32,7 @@ const COLD: f32 = 0.11;
 const HOT: f32 = 0.16;
 const WARM: [f32; 2] = [35.0, 90.0];
 const BAKING: [f32; 2] = [102.0, 165.0];
-const SOONER: [f32; 5] = [-4.0, 0.0, 4.0, -25.0, -35.0];
+const SOONER: [[f32; 2]; 5] = [[-4.0, -4.0], [0.0, 0.0], [4.0, 4.0], [-25.0, 14.0], [-35.0, 14.0]];
 const BLISTER: f32 = 0.4;
 const COMFORT: [f32; 2] = [80.0, 104.0];
 const ROLLING_WEAR: f32 = 0.88;
@@ -65,7 +65,12 @@ impl Compound {
     }
 
     pub fn comfort(self) -> [f32; 2] {
-        COMFORT.map(|heat| heat + SOONER[self.index()])
+        let [low, high] = SOONER[self.index()];
+        [COMFORT[0] + low, COMFORT[1] + high]
+    }
+
+    fn baked(self, heat: f32) -> f32 {
+        smoothstep(BAKING[0], BAKING[1], heat - SOONER[self.index()][1])
     }
 
     pub fn is_grooved(self) -> bool {
@@ -148,9 +153,8 @@ fn share(step: usize) -> f32 {
 }
 
 pub fn warmth(compound: Compound, heat: f32) -> f32 {
-    let heat = heat - SOONER[compound.index()];
-    let cold = COLD * (1.0 - smoothstep(WARM[0], WARM[1], heat));
-    let hot = HOT * smoothstep(BAKING[0], BAKING[1], heat);
+    let cold = COLD * (1.0 - smoothstep(WARM[0], WARM[1], heat - SOONER[compound.index()][0]));
+    let hot = HOT * compound.baked(heat);
     1.0 - cold - hot
 }
 
@@ -211,7 +215,7 @@ impl Tyres {
         if let Some(law) = &self.law {
             let effort = ROLLING_WEAR + WORK * rubbed / 60_000.0 + 1.5 * (strain - 1.05).max(0.0);
             let chewed = self.compound.chewed(water);
-            self.used[index] += speed * TICK / law.length * effort * chewed * self.care * (1.0 + BLISTER * smoothstep(BAKING[0], BAKING[1], self.heat[index] - SOONER[self.compound.index()]));
+            self.used[index] += speed * TICK / law.length * effort * chewed * self.care * (1.0 + BLISTER * self.compound.baked(self.heat[index]));
             grip *= law.grip(self.compound, self.used[index]);
         }
         self.grip[index] = grip;

@@ -1,7 +1,7 @@
 use crate::setup::{Setup, TRIMS};
 use serde::Deserialize;
 
-const SHIFT: f32 = 1.0;
+const SHIFT: f32 = 1.2;
 const LEAST: f32 = -3.4;
 const MOST: f32 = 3.4;
 

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 const UNDER: f32 = 0.98;
 const AIDED: f32 = 12.0;
-const SPARE: (f32, f32) = (0.912, 1.06);
+const SPARE: (f32, f32) = (0.924, 1.06);
 const MARKED: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
 const HELD: (f32, f32) = (0.3, 0.6);

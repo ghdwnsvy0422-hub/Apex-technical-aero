@@ -6,7 +6,7 @@
   {
     "name": "sunset", "sky": "sky_sunset.hdr", "scale": 1.0, "tint": [1.0, 0.70, 0.45], "balance": 1.6, "ceiling": 1.6,
     "disc": 700.0, "exposure": 1.15, "lamps": 0.35, "shimmer": 0.4, "haze": 1.7, "contrast": 1.08, "saturation": 1.04,
-    "glow": [1.35, 0.84, 0.50]
+    "glow": [1.38, 0.83, 0.485]
   },
   {
     "name": "night", "sky": "sky_night.hdr", "scale": 0.05, "tint": [0.62, 0.76, 1.0], "balance": 1.0, "ceiling": 1.0,

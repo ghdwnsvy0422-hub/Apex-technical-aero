@@ -43,11 +43,11 @@ fn drive(game: &mut Game, person: &mut Person, pits: bool, seconds: f32, done: i
     false
 }
 
-fn begin(track: &str, aids: Aids) -> (Game, Person) {
+fn begin(track: &str, cars: usize, aids: Aids) -> (Game, Person) {
     let mut game = Game::on(Track::named(track).unwrap(), None);
     game.level = 70.0;
     game.set_aids(aids);
-    game.begin(2, 70.0, 6, 5, false);
+    game.begin(cars, 70.0, 6, 5, false);
     game.proceed();
     let person = Person::new(&game.track);
     (game, person)
@@ -58,7 +58,7 @@ fn switching_the_driver_on_at_the_box_without_the_pit_aid_does_not_break_the_car
     let mut broken = Vec::new();
     for track in ["spielberg", "melbourne", "monza"] {
         for left in [1.5, -9.0] {
-            let (mut game, mut person) = begin(track, EXPERT);
+            let (mut game, mut person) = begin(track, 1, EXPERT);
             assert!(drive(&mut game, &mut person, false, 60.0, |own| own.distance > 300.0), "{track} does not start");
             assert!(drive(&mut game, &mut person, true, 200.0, |own| if left > 0.0 { own.service.is_some_and(|now| now < left) } else { own.served && own.service.is_none() }), "{track} does not reach the box");
             assert_eq!((game.car.damage.wing, game.car.damage.suspension), (0, 0));
@@ -78,7 +78,7 @@ fn switching_the_driver_on_at_the_box_without_the_pit_aid_does_not_break_the_car
 #[test]
 fn switching_the_driver_off_after_the_stop_ends_the_stop() {
     let aids = Aids { brake: true, ..EXPERT };
-    let (mut game, mut person) = begin("spielberg", Aids { auto: true, ..aids });
+    let (mut game, mut person) = begin("spielberg", 2, Aids { auto: true, ..aids });
     assert!(drive(&mut game, &mut person, false, 60.0, |own| own.distance > 300.0));
     game.race.as_mut().unwrap().call(Some(Compound::Medium));
     assert!(drive(&mut game, &mut person, false, 200.0, |own| own.served && own.service.is_none()));
@@ -108,7 +108,7 @@ fn a_called_stop_survives_the_switch() {
         for at in [-160.0f32, -100.0, -50.0, 20.0, 45.0] {
             for on in [true, false] {
                 let aids = Aids { pits: true, ..EXPERT };
-                let (mut game, mut person) = begin(track, Aids { auto: !on, ..aids });
+                let (mut game, mut person) = begin(track, 1, Aids { auto: !on, ..aids });
                 let lane = game.track.lane.unwrap();
                 assert!(drive(&mut game, &mut person, false, 60.0, |own| own.distance > 300.0));
                 game.race.as_mut().unwrap().call(Some(Compound::Medium));

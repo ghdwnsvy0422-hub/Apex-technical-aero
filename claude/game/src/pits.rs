@@ -23,6 +23,7 @@ const STALL: f32 = 14.4;
 const GARAGES: f32 = 16.2;
 const BEHIND: f32 = 400.0;
 const ENTRY_BRAKING: f32 = 16.0;
+const EARLY: f32 = 5.0;
 const STALL_BRAKING: f32 = 9.0;
 const MERGING: f32 = 15.0;
 
@@ -129,7 +130,7 @@ impl Lane {
             speed = speed.min(braking(gentle(self.walled.0), 0.0, ENTRY_BRAKING));
         }
         if along < self.limited.1 {
-            speed = speed.min(braking(self.limit - 0.4, self.limited.0, ENTRY_BRAKING));
+            speed = speed.min(braking(self.limit - 0.4, self.limited.0 - EARLY, ENTRY_BRAKING));
         } else if along < self.end {
             speed = speed.min(gentle(self.end - self.walled.1));
         }

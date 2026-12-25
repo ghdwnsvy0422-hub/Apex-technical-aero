@@ -307,6 +307,12 @@ impl Builder<'_> {
             self.ledge(ring, centre, street + STOREY * 1.32, 0.22, 0.16, tone(2.0));
         }
         let pattern = pick.next();
+        let rail = match seed as usize % 3 {
+            _ if style == 0 => 0.0,
+            0 => 4.0,
+            1 => 6.0,
+            _ => 8.0 + seed * 2.0,
+        };
         for ((a, b), open) in edges.iter().zip(&open) {
             let length = a.distance(*b);
             let e = (*b - *a) / length.max(1e-3);
@@ -326,12 +332,12 @@ impl Builder<'_> {
                 let whole = style == 1 || floor == 2 || floor + 1 == floors as usize || pattern > 0.8;
                 let depth = if style == 1 { 1.35 } else { 0.85 };
                 if whole {
-                    self.balcony(*a, e, out, [0.35, length - 0.35], y, depth, style, tone(2.0));
+                    self.balcony(*a, e, out, [0.35, length - 0.35], y, depth, rail, tone(2.0));
                 } else if pattern > 0.25 {
                     for k in 0..bays as usize {
                         if (k + floor * (pattern > 0.55) as usize) % 2 == 0 {
                             let mid = (k as f32 + 0.5) * bay;
-                            self.balcony(*a, e, out, [mid - 1.15, mid + 1.15], y, 0.65, style, tone(2.0));
+                            self.balcony(*a, e, out, [mid - 1.15, mid + 1.15], y, 0.65, rail, tone(2.0));
                         }
                     }
                 }
@@ -613,7 +619,7 @@ impl Builder<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn balcony(&mut self, a: Vec2, e: Vec2, out: Vec2, span: [f32; 2], y: f32, depth: f32, style: usize, uv: Vec2) {
+    fn balcony(&mut self, a: Vec2, e: Vec2, out: Vec2, span: [f32; 2], y: f32, depth: f32, kind: f32, uv: Vec2) {
         let at = |t: f32, d: f32, y: f32| up(a + e * t + out * d, y);
         let [t0, t1] = span;
         let mesh = self.mesh(a);
@@ -627,7 +633,6 @@ impl Builder<'_> {
         ] {
             mesh.quad(corners, [uv; 4], m::STUCCO);
         }
-        let kind = style as f32 * 4.0;
         let inset = depth - 0.05;
         for (from, to, wide) in [((t1, inset), (t0, inset), t1 - t0), ((t0, inset), (t0, 0.0), inset), ((t1, 0.0), (t1, inset), inset)] {
             let point = |p: (f32, f32), y: f32| at(p.0, p.1, y);
