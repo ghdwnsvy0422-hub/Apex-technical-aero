@@ -235,7 +235,7 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   let gripping = clamp(rubbed * 1.75 * mix(1.0, 0.70 + 0.4 * grain, near), 0.0, 0.86) * (1.0 - paint * 0.72);
   colour *= mix(1.0, mix(1.20, 0.92, smoothstep(0.02, 0.22, worn.x)), is_road * (1.0 - paint));
   colour = mix(colour, vec3f(0.0170, 0.0166, 0.0170) * mix(1.0, grain, 0.45 * near), gripping * 0.86);
-  rough = mix(rough, mix(0.47, 0.40, after_dark()), gripping * 0.85);
+  rough = mix(rough, mix(0.70, 0.40, after_dark()), gripping * 0.85);
   relief *= 1.0 - gripping * 0.55;
 
   let settled = clamp(worn.y * mix(1.35, 0.75, clamp(grain * 0.5, 0.0, 1.0)) + (1.0 - is_road) * 0.18, 0.0, 1.0) * (1.0 - paint * 0.5) * mix(1.0, smoothstep(0.35, 1.15, laid.x), is_road);
@@ -243,7 +243,7 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   rough = mix(rough, 0.95, settled);
 
   let roll = vec3f(noise(uv * vec2f(0.55, 0.16)) - 0.5, 0.0, noise(uv * vec2f(0.4, 0.22) + 30.0) - 0.5) * 0.022;
-  s.metallic = 0.55 * (1.0 - paint) * (1.0 - settled * 0.5);
+  s.metallic = 0.30 * (1.0 - paint) * (1.0 - settled * 0.5);
   s.albedo = colour * mix(1.0, 1.30, s.metallic);
   s.roughness = rough;
   let dome = (fine.lean * fine_seen * 0.42 + coarse.lean * coarse_seen * 0.20) * relief;
