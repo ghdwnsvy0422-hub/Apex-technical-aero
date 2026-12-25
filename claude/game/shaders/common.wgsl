@@ -15,7 +15,7 @@ struct Frame {
   forward: vec4f,
   marks: vec4f,
   lens: vec4f,
-  shades: array<mat4x4f, 4>,
+  shades: array<mat4x4f, 6>,
   cover: array<vec4f, 12>,
   hall: vec4f,
   runoff: vec4f,
@@ -260,6 +260,31 @@ fn car_shade(world: vec3f, lamp: vec3f) -> f32 {
   return mix(0.15, 1.0, clear);
 }
 
+fn off_box(p: vec2f, half_size: vec2f) -> f32 {
+  let q = abs(p) - half_size;
+  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0);
+}
+
+fn beneath_cars(world: vec3f) -> f32 {
+  var open = 1.0;
+  for (var i = 0; i < i32(frame.blob.y); i++) {
+    let p = (frame.shades[i] * vec4f(world, 1.0)).xyz;
+    if (dot(p, p) > 20.0 || p.y > 0.25) { continue; }
+    let floor_shade = 1.0 - smoothstep(-0.35, 0.75, off_box(p.xz - vec2f(0.0, 0.1), vec2f(0.72, 1.75)));
+    let nose = 1.0 - smoothstep(-0.15, 0.45, off_box(p.xz - vec2f(0.0, -2.45), vec2f(0.85, 0.30)));
+    let tail = 1.0 - smoothstep(-0.20, 0.60, off_box(p.xz - vec2f(0.0, 2.30), vec2f(0.45, 0.25)));
+    var own = (1.0 - 0.88 * floor_shade) * (1.0 - 0.35 * nose) * (1.0 - 0.45 * tail);
+    for (var k = 0; k < 4; k++) {
+      let side = f32(k & 1) * 2.0 - 1.0;
+      let back = f32(k >> 1);
+      let off = off_box(p.xz - vec2f(side * 0.80, mix(-1.72, 1.68, back)), vec2f(mix(0.14, 0.18, back), 0.06));
+      own *= 1.0 - 0.90 * exp(-max(off, 0.0) * 5.5);
+    }
+    open = min(open, own);
+  }
+  return open;
+}
+
 fn after_dark() -> f32 {
   return smoothstep(0.6, 2.0, frame.lens.w);
 }
@@ -361,7 +386,8 @@ fn shade_from(s: Surface, world: vec3f, lit_from: vec3f, pixel: vec2f) -> vec3f 
   let f0 = under_lacquer(mix(vec3f(0.04) * (1.0 - s.translucency * 0.7), s.albedo, s.metallic), s.coat);
   let diffuse_colour = s.albedo * (1.0 - s.metallic);
   let around = textureLoad(occlusion, clamp(vec2i(pixel * frame.options.y), vec2i(0), vec2i(textureDimensions(occlusion)) - 1), 0);
-  let ao = min(s.occlusion, mix(1.0, around.a, frame.options.x)) * sheltered(world);
+  var ao = min(s.occlusion, mix(1.0, around.a, frame.options.x)) * sheltered(world);
+  if (s.local_reflection <= 0.0 && n.y > 0.7) { ao = min(ao, beneath_cars(world)); }
 
   var light = vec3f(0.0);
   var sun = 0.0;

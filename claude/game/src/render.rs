@@ -57,7 +57,7 @@ pub const MAX_HUD: u64 = 60_000;
 const MAX_PANEL: u64 = 2000;
 const NEAR: f32 = 0.1;
 const MAX_NEAR_TREES: usize = 2048;
-const SHADED_CARS: usize = 4;
+const SHADED_CARS: usize = 6;
 const TOP_SPEED: f32 = 90.0;
 const NIGHT_GRADE: f32 = 0.3;
 const INDOOR_EXPOSURE: f32 = 0.52;
@@ -2011,7 +2011,9 @@ impl Renderer {
         let nudge = if smooth { jitter(self.frames) * 2.0 / Vec2::new(width as f32, height as f32) } else { Vec2::ZERO };
         let view_proj = Mat4::from_translation(nudge.extend(0.0)) * still;
         let phase = if smooth { (self.frames % 8) as f32 } else { 0.0 };
-        let shaded = scene.cars.iter().filter(|car| self.time.lamps > 0.0 || car.body.w_axis.y < hall::ROOF).filter(|car| car.body.w_axis.truncate().distance(camera.eye) < 90.0);
+        let away = |car: &&CarView| car.body.w_axis.truncate().distance(camera.eye);
+        let mut shaded: Vec<&CarView> = scene.cars.iter().filter(|car| away(car) < 90.0).collect();
+        shaded.sort_by(|a, b| away(a).total_cmp(&away(b)));
         let mut shades = [Mat4::IDENTITY; SHADED_CARS];
         let mut shade_count = 0;
         for (slot, car) in shades.iter_mut().zip(shaded) {
