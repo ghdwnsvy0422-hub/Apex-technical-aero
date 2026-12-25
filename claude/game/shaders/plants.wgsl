@@ -20,6 +20,7 @@ const TREE_SPAN = array<f32, 8>(SPANS);
 
 const FAR_SHADE: f32 = 0.42;
 const FAR_SUNNY: f32 = 0.84;
+const SHARP: f32 = 0.5;
 
 fn place_tree(index: u32, plant: PlantIn, toward: vec3f) -> TreeOut {
   let corner = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0))[index];
@@ -62,8 +63,8 @@ fn tree_uv(uv: vec2f, view: f32, row: f32) -> vec2f {
 
 fn tree_alpha(in: TreeOut) -> vec4f {
   let blend = smoothstep(0.35, 0.65, in.view.y);
-  let dx = dpdx(in.uv) / vec2f(8.0, 8.0);
-  let dy = dpdy(in.uv) / vec2f(8.0, 8.0);
+  let dx = dpdx(in.uv) * SHARP / vec2f(8.0, 8.0);
+  let dy = dpdy(in.uv) * SHARP / vec2f(8.0, 8.0);
   let a = textureSampleGrad(tree_colour, clamped, tree_uv(in.uv, in.view.x, in.look.x), dx, dy);
   let b = textureSampleGrad(tree_colour, clamped, tree_uv(in.uv, in.view.x + 1.0, in.look.x), dx, dy);
   return mix(a, b, blend);
@@ -76,27 +77,31 @@ fn tree_alpha(in: TreeOut) -> vec4f {
 @fragment fn tree_fragment(in: TreeOut) -> @location(0) vec4f {
   var texel = tree_alpha(in);
   let place = in.uv * TREE_SPAN[u32(in.look.x)] + in.look.zz * 97.0;
-  let close = 1.0 - smoothstep(0.035, 0.12, fwidth(place.y));
+  let grain = fwidth(place.y);
+  let tuft = noise(place * 1.7) * 0.55 + mix(noise(place * 5.1), 0.5, smoothstep(0.08, 0.20, grain)) * 0.45;
+  texel.a -= smoothstep(0.50, 0.20, tuft) * 0.55 * (1.0 - smoothstep(0.25, 0.60, grain));
+  let close = 1.0 - smoothstep(0.035, 0.12, grain);
   var leaf = Chips(0.5, 0.3, vec2f(0.0));
   if (close > 0.0 && texel.a > 0.02) {
     leaf = chips(place * vec2f(0.8, 1.15) + (noise(place * 1.3) - 0.5) * 0.5, 0.24, 21.0);
     texel.a += (leaf.tone - 0.62) * 0.75 * close * (1.0 - smoothstep(0.75, 1.0, texel.a));
     texel = vec4f(texel.rgb * mix(1.0, mix(0.55, 1.45, leaf.tone * leaf.tone) * mix(0.72, 1.0, smoothstep(0.0, 0.25, leaf.gap)), close), texel.a);
   }
-  let width = max(fwidth(texel.a), 0.08);
-  let alpha = clamp((texel.a - 0.38) / width + 0.5, 0.0, 1.0) * in.fade;
+  let width = max(fwidth(texel.a), 0.30);
+  let alpha = clamp((texel.a - 0.40) / width + 0.5, 0.0, 1.0) * in.fade;
   if (alpha < 0.05) { discard; }
   let relief = textureSampleLevel(tree_normal, clamped, tree_uv(in.uv, in.view.x + step(0.5, in.view.y), in.look.x), 0.5);
   let packed = relief.xyz * 2.0 - 1.0 + vec3f(leaf.lean * 0.9 + leaf.tone - 0.5, 0.0) * close;
   let forward = cross(in.right, vec3f(0.0, 1.0, 0.0));
   let bulge = vec3f((in.uv.x - 0.5) * 1.6, (0.55 - in.uv.y) * 1.2, 0.55);
-  let mixed = normalize(packed * 0.95 + bulge * 0.55);
+  let mixed = normalize(packed * 0.95 + bulge * 0.25);
   let n = normalize(in.right * mixed.x + vec3f(0.0, 1.0, 0.0) * mixed.y + forward * mixed.z);
-  let open = mix(0.70, 1.0, relief.a * relief.a);
+  let open = mix(0.62, 1.0, relief.a);
+  let lit = mix(0.30, 1.46, relief.a) * mix(0.62, 1.30, tuft);
   let around = normalize(in.right * bulge.x * 1.5 + vec3f(0.0, 1.0, 0.0) * bulge.y * 1.3 + forward * 0.35);
   let facet = normalize(in.right * packed.x + vec3f(0.0, 1.0, 0.0) * packed.y + forward * packed.z);
-  let sunward = smoothstep(-0.55, 0.75, dot(around, frame.sun_direction.xyz) + (dot(facet, frame.sun_direction.xyz) - 0.45) * 0.9);
-  let s = leaf_surface(mix(vec3f(grey(texel.rgb)), texel.rgb, 0.70) * season(in.look) * 1.08 * mix(FAR_SHADE, FAR_SUNNY, sunward), n, open);
+  let sunward = smoothstep(-0.55, 0.75, dot(around, frame.sun_direction.xyz) * 0.55 + (dot(facet, frame.sun_direction.xyz) - 0.20) * 1.1);
+  let s = leaf_surface(mix(vec3f(grey(texel.rgb)), texel.rgb, 0.55) * season(in.look) * lit * mix(FAR_SHADE, FAR_SUNNY, sunward), n, open);
   let ahead = in.world + frame.sun_direction.xyz * TREE_SPAN[u32(in.look.x)] * 0.42;
   let colour = haze(shade_from(s, in.world, ahead, in.clip.xy), in.world);
   return vec4f(colour, alpha);

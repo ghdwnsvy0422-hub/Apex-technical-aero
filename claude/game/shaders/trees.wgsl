@@ -60,7 +60,7 @@ fn season(look: vec4f) -> vec3f {
   let warm = mix(vec3f(0.49, 0.62, 0.48), vec3f(0.56, 0.63, 0.44), look.z);
   let town = select(vec3f(1.0), vec3f(0.60, 0.66, 0.62), frame.marks.w > 0.5);
   let parched = mix(vec3f(1.0), vec3f(1.04, 0.90, 0.70), smoothstep(0.1, 0.9, select(frame.hall.w, frame.hall.w - 4.0, frame.hall.w > 2.0)));
-  let needles = select(vec3f(1.0), vec3f(0.50, 0.66, 0.74), look.x < 2.5);
+  let needles = select(vec3f(1.0), vec3f(0.56, 0.64, 0.62), look.x < 2.5);
   return needles * town * dyed(look.w) * parched * warm * mix(0.72, 1.08, hash21(vec2f(look.z * 91.0, 3.0)));
 }
 
@@ -98,7 +98,7 @@ fn leaf_surface(colour: vec3f, normal: vec3f, open: f32) -> Surface {
   let packed = textureSample(leaf_normal, clamped, in.uv).xyz * 2.0 - 1.0;
   let base = normalize(in.normal);
   let n = perturb(base, vec3f(0.94, 0.0, 0.34), vec3f(packed.xy * 1.1, 0.9), 1.0);
-  let s = leaf_surface(mix(vec3f(grey(texel.rgb)), texel.rgb, 0.66) * season(in.look) * 1.10, n, mix(0.70, 1.0, in.extra.x * in.extra.x));
+  let s = leaf_surface(mix(vec3f(grey(texel.rgb)), texel.rgb, 0.52) * season(in.look) * 1.10, n, mix(0.70, 1.0, in.extra.x * in.extra.x));
   return vec4f(haze(shade_from(s, in.world, sun_side, in.clip.xy), in.world), alpha);
 }
 

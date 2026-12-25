@@ -2179,6 +2179,38 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
       let bulb = step(0.93, hash21(floor(in.world.xz * 0.8) + floor(in.world.y * 0.8) * 7.31));
       s.emission = after_dark() * vec3f(1.0, 0.56, 0.19) * (0.42 + 0.30 * clamp(-n.y, 0.0, 1.0) + bulb * 2.4);
     }
+    case 72u: {
+      let at = planar(in.world, n);
+      let near = 1.0 - smoothstep(0.0004, 0.0016, max(length(fwidth(in.world)), 0.00001));
+      let grit = noise(at * 900.0) * 0.6 + noise(at * 2100.0) * 0.4;
+      let oil = smoothstep(0.52, 0.80, noise(at * 9.0) * 0.6 + noise(at * 31.0) * 0.4);
+      s.albedo = vec3f(0.50, 0.49, 0.465) * mix(1.0, mix(0.72, 1.12, grit), near) * mix(0.84, 1.04, noise(at * 26.0)) * mix(1.0, 0.42, oil);
+      s.metallic = 0.92;
+      s.roughness = mix(0.46, 0.30, oil);
+      s.normal = bump(n, in.world, grit * 0.00022 * near);
+    }
+    case 73u: {
+      let run = in.uv.y;
+      let heat = clamp(0.95 - run * 1.35 + (noise(vec2f(run * 11.0, in.uv.x * 3.0)) - 0.5) * 0.55, 0.0, 1.0);
+      let straw = mix(vec3f(0.55, 0.53, 0.50), vec3f(0.56, 0.44, 0.29), smoothstep(0.05, 0.35, heat));
+      let violet = mix(straw, vec3f(0.37, 0.25, 0.26), smoothstep(0.38, 0.62, heat));
+      let bead = 1.0 - smoothstep(0.0012, 0.0030 + fwidth(run), abs(fract(run / 0.105 + 0.5) - 0.5) * 0.105);
+      s.albedo = mix(violet, vec3f(0.23, 0.27, 0.36), smoothstep(0.66, 0.92, heat)) * mix(1.0, 0.45, bead);
+      s.metallic = 1.0;
+      s.roughness = mix(0.27, 0.42, noise(planar(in.world, n) * 60.0));
+    }
+    case 74u: { carbon(&s, in.world, n, 0.7); }
+    case 75u: {
+      s.albedo = vec3f(0.60, 0.60, 0.61) * mix(0.88, 1.0, noise(planar(in.world, n) * 40.0));
+      s.metallic = 1.0;
+      s.roughness = 0.24;
+    }
+    case 76u: {
+      let at = planar(in.world, n);
+      s.albedo = vec3f(0.062, 0.062, 0.065) * mix(0.75, 1.25, noise(at * 340.0)) * mix(0.85, 1.1, noise(at * 45.0));
+      s.metallic = 0.35;
+      s.roughness = 0.36;
+    }
     default: { s.albedo = vec3f(1.0, 0.0, 1.0); }
   }
   s.coat_normal = lacquer;

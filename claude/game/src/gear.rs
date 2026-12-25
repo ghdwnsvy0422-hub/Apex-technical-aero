@@ -253,10 +253,10 @@ impl Kit<'_> {
             for row in 0..2 {
                 let (y, z) = (0.46 + row as f32 * 0.76, -1.14 + column as f32 * 0.76);
                 let first = self.mesh.vertices.len();
-                self.mesh.drum(frame.at(b(-0.19, y, z)), frame.at(b(0.19, y, z)), 0.355, 22, m::TYRES);
+                self.mesh.drum(frame.at(b(-0.19, y, z)), frame.at(b(0.19, y, z)), 0.355, 48, m::TYRES);
                 self.mesh.vertices[first..].iter_mut().for_each(|vertex| vertex.uv[0] += compound * 10.0);
                 let first = self.mesh.vertices.len();
-                self.mesh.rod(frame.at(b(-0.165, y, z)), frame.at(b(0.165, y, z)), 0.374, 22, m::EMBLEM);
+                self.mesh.rod(frame.at(b(-0.165, y, z)), frame.at(b(0.165, y, z)), 0.374, 48, m::EMBLEM);
                 let cloth = crate::logos::plain(Ground::Wall, self.team);
                 self.mesh.vertices[first..].iter_mut().for_each(|vertex| vertex.uv = cloth);
                 self.cable(frame, &[b(0.10, y + 0.37, z), b(0.30, y + 0.44, z + 0.06), b(0.40, 1.70, z + 0.10)], 0.010, m::DARK);

@@ -118,6 +118,11 @@ pub mod material {
     pub const EMBLEM: u32 = 69;
     pub const NEON: u32 = 70;
     pub const GILDED: u32 = 71;
+    pub const CAST: u32 = 72;
+    pub const SCORCHED: u32 = 73;
+    pub const WOVEN: u32 = 74;
+    pub const TURNED: u32 = 75;
+    pub const GRAPHITE: u32 = 76;
 }
 
 #[derive(Default, Clone)]

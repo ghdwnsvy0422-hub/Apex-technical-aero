@@ -7,7 +7,8 @@ const TILE: usize = 384;
 const FINE: usize = 2;
 const LEAF_CUT: f32 = 0.42;
 const BARK: Vec3 = Vec3::new(0.120, 0.092, 0.068);
-const EDITION: u32 = 2;
+const EDITION: u32 = 3;
+const REACHES: [usize; 3] = [3, 9, 27];
 
 struct Spot {
     colour: Vec3,
@@ -16,6 +17,36 @@ struct Spot {
     depth: f32,
 }
 
+fn crevices(spots: &mut [Spot], size: usize, scale: f32) {
+    let row = size + 1;
+    let mut sums = vec![(0.0f64, 0u32); row * row];
+    for y in 0..size {
+        let mut line = (0.0, 0);
+        for x in 0..size {
+            let depth = spots[y * size + x].depth;
+            if depth > f32::MIN {
+                line = (line.0 + depth as f64, line.1 + 1);
+            }
+            let above = sums[y * row + x + 1];
+            sums[(y + 1) * row + x + 1] = (above.0 + line.0, above.1 + line.1);
+        }
+    }
+    let ahead = |x: usize, y: usize, reach: usize| {
+        let (left, right) = (x.saturating_sub(reach), (x + reach + 1).min(size));
+        let (top, low) = (y.saturating_sub(reach * 3 / 2), (y + reach / 2 + 1).min(size));
+        let [a, b, c, d] = [(top, left), (top, right), (low, left), (low, right)].map(|(y, x)| sums[y * row + x]);
+        ((d.0 - b.0 - c.0 + a.0) / (d.1 + a.1 - b.1 - c.1).max(1) as f64) as f32
+    };
+    for y in 0..size {
+        for x in 0..size {
+            let k = y * size + x;
+            if spots[k].depth > f32::MIN {
+                let sunk: f32 = REACHES.iter().map(|reach| ((ahead(x, y, *reach) - spots[k].depth) * scale / *reach as f32).clamp(-0.5, 1.5)).sum();
+                spots[k].open = (spots[k].open * (1.0 - 0.30 * sunk)).clamp(0.0, 1.0);
+            }
+        }
+    }
+}
 
 fn pick(sheet: &Pixels, level: usize, uv: Vec2) -> [f32; 4] {
     let (wide, high) = ((sheet.width as usize >> level).max(1), (sheet.height as usize >> level).max(1));
@@ -41,7 +72,7 @@ fn plate(shape: &TreeShape, span: f32, view: usize, leaves: &Pixels) -> Vec<Spot
         let uvs = corners.map(|v| Vec2::new(v[6], v[7]));
         let texels = (uvs[1] - uvs[0]).perp_dot(uvs[2] - uvs[0]).abs() * (leaves.width * leaves.height) as f32 / whole.abs();
         let level = (texels.max(1.0).log2() * 0.5).round() as usize;
-        let level = level.min(leaves.levels.len() - 1);
+        let level = level.saturating_sub(1).min(leaves.levels.len() - 1);
         let leafy = corners[0][9] > 0.0;
         let low = flat[0].min(flat[1]).min(flat[2]).floor().max(Vec2::ZERO);
         let high = flat[0].max(flat[1]).max(flat[2]).ceil().min(Vec2::splat(size as f32 - 1.0));
@@ -78,6 +109,7 @@ fn plate(shape: &TreeShape, span: f32, view: usize, leaves: &Pixels) -> Vec<Spot
             }
         }
     }
+    crevices(&mut spots, size, scale);
     spots
 }
 
@@ -138,6 +170,7 @@ pub fn trees(shapes: &[TreeShape], spans: &[f32]) -> Result<(Pixels, Pixels), St
         None => {
             let (leaves, _) = assets::atlas("leaves")?;
             let (colour, normal) = bake(shapes, spans, &leaves);
+            (0..EDITION).for_each(|old| drop(std::fs::remove_file(kept.with_file_name(format!("plates_{old}.bin")))));
             let saved = std::fs::create_dir_all(kept.parent().unwrap()).and_then(|_| std::fs::write(&kept, [&colour[..], &normal[..]].concat()));
             if let Err(error) = saved {
                 eprintln!("{}: {error}", kept.display());
