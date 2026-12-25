@@ -307,7 +307,7 @@ impl Game {
     }
 
     pub fn recall(&mut self, reference: Reference) {
-        if (reference.length - self.track.length).abs() < 1.0 && reference.marks.iter().chain(reference.trail.iter().flatten()).all(|value| value.is_finite()) {
+        if (reference.length - self.track.length).abs() < 1.0 && reference.marks.iter().chain(reference.trail.iter().flatten()).all(|value| value.is_finite()) && reference.marks.windows(2).all(|pair| pair[0] <= pair[1]) && reference.marks.first().is_none_or(|first| *first >= 0.0) {
             if let Some((_, marks)) = &mut self.kept {
                 marks.clone_from(&reference.marks);
             }
@@ -428,6 +428,9 @@ impl Game {
         self.shown.tune = self.car.tune;
         if let Some(race) = &mut self.race {
             race.tune(race.player.unwrap_or(0), self.car.tune);
+        }
+        if self.chauffeur.is_some() {
+            self.chauffeur = Some(Rival::new(Arc::new(plan(&mut self.planned, &self.track, &self.car.tune).pace(self.level)), 1));
         }
     }
 

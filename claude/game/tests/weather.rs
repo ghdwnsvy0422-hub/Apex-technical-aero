@@ -276,3 +276,28 @@ fn a_rival_forgets_a_wet_stop_when_the_rain_does_not_come() {
     }
     assert!(!race.racers[2].pitting && race.racers[2].plan.is_empty(), "{:?}", race.racers[2].plan);
 }
+
+#[test]
+fn nobody_changes_wet_tyres_for_wet_tyres_in_a_short_race() {
+    let mean = |seed: u32, allowed: bool| {
+        let track = Track::named("aurora_speedway").unwrap();
+        let mut race = Race::new(&track, 8, None, 60.0, 5, seed);
+        race.expect(Weather::new(Sky::Rain, race.ladder.lap(1.0) * 5.0, seed));
+        while race.phase() != Phase::Over && race.clock < 1300.0 {
+            race.step(&track, Controls::default());
+            for racer in race.racers.iter_mut().filter(|racer| !allowed && !racer.car.damage.is_serious()) {
+                racer.plan.clear();
+                racer.pitting = false;
+            }
+        }
+        race.racers.iter().map(|racer| racer.finish.unwrap()).sum::<f32>() / 8.0
+    };
+    std::thread::scope(|scope| {
+        for seed in 1..=3 {
+            scope.spawn(move || {
+                let (free, kept) = (mean(seed, true), mean(seed, false));
+                assert!(free < kept + 3.0, "{seed}: stopping costs {:.1} s a car", free - kept);
+            });
+        }
+    });
+}

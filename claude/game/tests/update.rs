@@ -173,3 +173,22 @@ fn two_broken_versions_in_a_row_still_lead_back_to_the_one_that_worked() {
     assert_eq!((text(&folder, "Apex.exe"), text(&folder, "assets/a.png")), ("one".into(), "a".into()));
     assert_eq!(update::fetch(&folder, &third, &reach(&feed), &mut |_| ()), Ok(true));
 }
+
+#[test]
+fn a_power_cut_while_the_new_files_are_moved_in_never_runs_a_mix() {
+    let folder = home("cut");
+    let paths = ["Apex.exe", "assets/cars.bin"];
+    install(&folder, 1, &paths.map(|path| (path, b"old".as_slice())));
+    let before = fs::read(folder.join("assets/parts.json")).unwrap();
+    let (news, feed) = publish(2, &[(paths[0], b"new one", true), (paths[1], b"new two", true)]);
+    assert_eq!(update::fetch(&folder, &news, &reach(&feed), &mut |_| {}), Ok(true));
+    assert_eq!(update::begin(&folder), Begin::Again);
+    fs::create_dir_all(folder.join("assets/update/fresh/assets")).unwrap();
+    fs::rename(folder.join(paths[1]), folder.join("assets/update/fresh/assets/cars.bin")).unwrap();
+    fs::rename(folder.join("assets/update/old/assets/cars.bin"), folder.join(paths[1])).unwrap();
+    fs::write(folder.join("assets/parts.json"), before).unwrap();
+    if update::begin(&folder) == Begin::Again {
+        update::begin(&folder);
+    }
+    assert_eq!(paths.map(|path| text(&folder, path).starts_with("new")), [false, false]);
+}

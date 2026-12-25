@@ -1,6 +1,7 @@
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 use std::fs::{self, File, TryLockError};
+use std::io::Write;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -67,13 +68,18 @@ impl Store {
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
         serde_json::from_slice(&text).map(Some).map_err(|error| {
-            let _ = fs::rename(&path, self.folder.join(format!("{name}.broken")));
+            let _ = fs::rename(&path, self.aside(name));
             format!("{}: {error}", path.display())
         })
     }
 
     pub fn copy_aside(&self, name: &str) {
-        let _ = fs::copy(self.folder.join(name), self.folder.join(format!("{name}.broken")));
+        let _ = fs::copy(self.folder.join(name), self.aside(name));
+    }
+
+    fn aside(&self, name: &str) -> PathBuf {
+        let place = |k: u32| self.folder.join(if k == 1 { format!("{name}.broken") } else { format!("{name}.broken{k}") });
+        (1..9).map(place).find(|path| !path.exists()).unwrap_or_else(|| place(9))
     }
 
     pub fn mended<T: DeserializeOwned + Default + Serialize>(&self, name: &str) -> Result<(Option<T>, bool), String> {
@@ -112,7 +118,8 @@ impl Store {
         let text = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
         let fresh = self.folder.join(format!("{name}.new"));
         fs::create_dir_all(&self.folder)
-            .and_then(|_| fs::write(&fresh, text))
+            .and_then(|_| fs::File::create(&fresh))
+            .and_then(|mut file| file.write_all(&text).and_then(|_| file.sync_all()))
             .and_then(|_| fs::rename(&fresh, self.folder.join(name)))
             .map_err(|error| format!("{}: {error}", self.folder.join(name).display()))
     }

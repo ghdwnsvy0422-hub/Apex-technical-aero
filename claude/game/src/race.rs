@@ -195,6 +195,10 @@ pub struct Racer {
 }
 
 impl Racer {
+    pub fn slot(&self) -> f32 {
+        self.slot
+    }
+
     pub fn put(&mut self, track: &Track, s: f32, d: f32) {
         self.car = self.car.placed(track, s, d);
     }
@@ -282,7 +286,7 @@ pub struct Race {
     spare: f32,
     pub bump: f32,
     pub law: Arc<Law>,
-    toll: f32,
+    pub toll: f32,
     pub kind: Kind,
     pub corners: Vec<Corner>,
     pub bent: Vec<bool>,
@@ -796,7 +800,7 @@ impl Race {
             let mut worn = worn;
             let mut lap = |water: &f32| {
                 let grip = compound.hold(*water) * self.law.grip(compound, worn);
-                let taken = self.ladder.lap(grip) + (SAFE_GRIP - grip).max(0.0) * DANGER;
+                let taken = self.ladder.lap(grip) + (SAFE_GRIP - compound.hold(*water)).max(0.0) * DANGER;
                 worn += compound.chewed(*water);
                 taken
             };
@@ -903,7 +907,7 @@ impl Race {
         }
         (self.driven, self.usher, self.led) = (itself, None, false);
         racer.plan.clear();
-        racer.pitting &= racer.served || racer.service.is_some();
+        racer.pitting &= racer.served || racer.service.is_some() || racer.call.is_some();
         racer.rival = itself.then(|| Rival::new(Arc::new(ladder(&racer.car.tune).pace(self.difficulty)), self.seed.wrapping_mul(977) + player as u32));
         if itself {
             self.plan_stops(player);
@@ -914,15 +918,15 @@ impl Race {
         let Some(player) = self.player.filter(|_| !self.driven) else { return };
         if (called || led) != self.usher.is_some() {
             self.usher = (called || led).then(|| Rival::new(Arc::new(self.ladder.pace(self.difficulty)), self.seed));
-            self.racers[player].pitting &= self.usher.is_some();
         }
+        self.racers[player].pitting &= self.usher.is_some();
         if led == self.led {
             return;
         }
         self.led = led;
         let racer = &mut self.racers[player];
         racer.plan.clear();
-        racer.pitting &= racer.served || racer.service.is_some();
+        racer.pitting &= racer.served || racer.service.is_some() || racer.call.is_some();
         if led {
             self.plan_stops(player);
         }
@@ -1225,7 +1229,7 @@ impl Race {
                 racer.pitting = match racer.pitting {
                     true if own && !due && along < -COMMITTED => false,
                     true => along < lane.end + AWAY && (!lane.is_walled(along) || lane.encloses(racer.s, racer.d)),
-                    false if own && !racer.served && along < lane.stall(racer.stall).0 - TURNING_IN && lane.encloses(racer.s, racer.d) => !grid && !racer.broken && racer.finish.is_none(),
+                    false if own && (racer.rival.is_some() && lane.holds(racer.s, racer.d) || lane.encloses(racer.s, racer.d) && (racer.served || along < lane.stall(racer.stall).0 - TURNING_IN)) => !grid && !racer.broken && racer.finish.is_none(),
                     false => due && !grid && !racer.broken && along < -COMMITTED && along > -CALLED && racer.finish.is_none(),
                 };
             }

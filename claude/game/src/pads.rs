@@ -165,7 +165,7 @@ impl Range {
     }
 
     fn usable(&self) -> bool {
-        (self.full - self.rest).abs() >= WHEEL_TRAVEL * 0.5
+        self.full.is_finite() && self.rest.is_finite() && (self.full - self.rest).abs() >= WHEEL_TRAVEL * 0.5
     }
 }
 

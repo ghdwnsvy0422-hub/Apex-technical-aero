@@ -217,3 +217,27 @@ fn switched_on_after_a_stop_for_the_same_tyre_it_still_keeps_the_rule() {
         assert_eq!(own.conduct.penalty, 0.0, "{track}");
     }
 }
+
+#[test]
+fn a_setup_changed_on_the_way_is_driven_like_one_chosen_from_the_start() {
+    let slow = Setup { aero: 2, wing: 1.0, gearbox: 0, ..Setup::default() };
+    let fast = proven("monza").unwrap();
+    let lap = |first: Setup, then: Setup| {
+        let mut game = Game::on(Track::named("monza").unwrap(), None);
+        game.level = 70.0;
+        game.set_setup(first);
+        game.set_aids(Aids { auto: true, ..Aids::default() });
+        for _ in 0..200 {
+            game.advance(Controls::default(), 0.02);
+        }
+        game.set_setup(then);
+        while game.timer.lap < 3 && game.time < 400.0 {
+            game.advance(Controls::default(), 0.02);
+        }
+        game.timer.last.unwrap()
+    };
+    for (first, then) in [(slow, fast), (fast, slow)] {
+        let (whole, changed) = (lap(then, then), lap(first, then));
+        assert!((whole - changed).abs() < 0.3, "{whole} {changed}");
+    }
+}

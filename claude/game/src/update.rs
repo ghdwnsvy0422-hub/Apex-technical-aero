@@ -212,6 +212,10 @@ pub fn begin(folder: &Path) -> Begin {
         return Begin::Go;
     }
     let Some(mut trial) = read::<Trial>(&folder.join(TRIAL)) else { return Begin::Go };
+    if trial.starts == 0 && own.number != trial.number {
+        restore(folder, &trial, trial.before.refused);
+        return Begin::Again;
+    }
     trial.starts += 1;
     if trial.starts > TRIES {
         eprintln!("version {} never came up, going back to {}", trial.number, trial.before.number);

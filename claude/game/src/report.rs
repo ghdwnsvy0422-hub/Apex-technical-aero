@@ -73,6 +73,8 @@ pub struct Measured {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Report {
+    pub from: usize,
+    pub behind: Option<Behind>,
     pub place: usize,
     pub of: usize,
     pub best: Option<f32>,
@@ -82,6 +84,26 @@ pub struct Report {
     pub other: Option<Measured>,
     pub laps: Option<[Vec<[f32; 2]>; 2]>,
     pub bends: Vec<(usize, f32)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Behind {
+    pub winner: usize,
+    pub gap: f32,
+    pub pace: f32,
+    pub pits: f32,
+    pub rest: f32,
+}
+
+fn behind(race: &Race, player: usize, winner: usize) -> Option<Behind> {
+    let [own, first] = [player, winner].map(|k| &race.racers[k]);
+    if player == winner || own.lapped > 0 || own.retired {
+        return None;
+    }
+    let gap = own.finish? + own.conduct.penalty - first.finish? - first.conduct.penalty;
+    let pits = (own.stops as f32 - first.stops as f32) * race.toll + own.conduct.penalty - first.conduct.penalty;
+    let pace = ((own.best? - first.best?) * race.laps as f32).clamp(0.0, (gap - pits).max(0.0));
+    Some(Behind { winner, gap, pace, pits, rest: gap - pits - pace })
 }
 
 pub fn corners(track: &Track) -> Vec<Corner> {
@@ -232,5 +254,6 @@ pub fn report(race: &Race) -> Option<Report> {
     };
     let length = race.ladder.length;
     let bends = race.corners.iter().map(|corner| (corner.number, (corner.from + (corner.to - corner.from).rem_euclid(length) * 0.5).rem_euclid(length) / length)).collect();
-    Some(Report { place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured), laps: line(own).zip(against.and_then(|k| line(&race.racers[k]))).map(|(own, other)| [own, other]), bends })
+    let from = race.racers.iter().filter(|racer| racer.slot() > own.slot()).count() + 1;
+    Some(Report { from, behind: behind(race, player, order[0]), place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured), laps: line(own).zip(against.and_then(|k| line(&race.racers[k]))).map(|(own, other)| [own, other]), bends })
 }

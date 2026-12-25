@@ -591,19 +591,19 @@ pub fn lesson(summary: &Summary) -> Option<String> {
     })
 }
 
-fn hint(step: &Step, own: &Setup) -> [String; 2] {
-    let (place, won) = [("코너", step.bends), ("직선", step.straights), ("타이어", step.tyres)].into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).expect("three places");
-    let said = match place {
-        "타이어" => format!("타이어가 빨리 닳아 바퀴마다 {won:.2}초 잃습니다."),
-        place => format!("{place}에서 {won:.2}초 더 벌 수 있습니다."),
-    };
+pub fn hint(step: &Step, own: &Setup) -> [String; 2] {
     let way = |up: bool, ways: [&str; 2]| ways[up as usize].to_string();
-    [match step.change {
+    let title = match step.change {
         Change::Part(part, _) => format!("{} 다시 골라 보세요", FITTED[part]),
         Change::Wing(wing) => way(wing > own.wing, ["날개 각도를 더 낮춰 보세요", "날개 각도를 더 세워 보세요"]),
         Change::Ratio(ratio) => way(ratio > own.ratio, ["기어비를 더 짧게 해 보세요", "기어비를 더 길게 해 보세요"]),
         Change::Balance(balance) => way(balance > own.balance, ["제동 균형을 뒤로 옮겨 보세요", "제동 균형을 앞으로 옮겨 보세요"]),
-    }, said]
+    };
+    let mut parts = [("코너", step.bends), ("직선", step.straights), ("타이어", step.tyres)];
+    parts.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let sides: Vec<String> = parts.into_iter().filter(|(_, won)| won.abs() >= 0.01).map(|(name, won)| format!("{name} {:.2}초 {}", won.abs(), if won > 0.0 { "이득" } else { "손해" })).collect();
+    let colon = if sides.is_empty() { "" } else { ": " };
+    [title, format!("한 바퀴 {:.2}초 단축{colon}{}", step.gain, sides.join(", "))]
 }
 
 fn slower(loss: &Loss) -> String {
@@ -1343,7 +1343,9 @@ impl View<'_> {
         let (x, top) = (grid.from_right(MARGIN + w), 1080.0 - MARGIN - 196.0);
         self.card(canvas, grid.area(x, top, w, 196.0));
         let ends = [x + 400.0, x + 540.0, x + 646.0, x + 758.0, x + w - 28.0];
-        for (name, end) in ["한 바퀴", "레이스 평균", "차이", "최고 속도", "평소 대비 마모"].into_iter().zip(ends) {
+        let wears: Vec<i32> = told.iter().flatten().map(|told| ((told.used - 1.0) * 100.0).round() as i32).collect();
+        let shown = if wears.windows(2).any(|pair| pair[0] != pair[1]) { 5 } else { 4 };
+        for (name, end) in ["한 바퀴", "레이스 평균", "차이", "최고 속도", "평소 대비 마모"].into_iter().zip(ends).take(shown) {
             canvas.text(name, grid.at(end, top + 34.0), Face::Text, 21.0 * u, 1.0, soft);
         }
         let quickest = told.iter().flatten().map(|told| told.race()).fold(f32::MAX, f32::min);
@@ -1367,7 +1369,7 @@ impl View<'_> {
                 None => (String::new(), soft),
             };
             let texts = [clock(found.lap)[..7].to_string(), clock(found.race())[..7].to_string(), apart, format!("{:.0}", found.top * 3.6), format!("{:+.0}%", (found.used - 1.0) * 100.0 + 0.0)];
-            for ((text, end), colour) in texts.iter().zip(ends).zip([white, best, shade, white, white]) {
+            for ((text, end), colour) in texts.iter().zip(ends).zip([white, best, shade, white, white]).take(shown) {
                 canvas.text(text, grid.at(end, y + 1.0), Face::Number, 30.0 * u, 1.0, colour);
             }
         }
@@ -1576,40 +1578,54 @@ impl View<'_> {
         canvas.text("가장 빠른 바퀴", grid.at(inset, 274.0), Face::Text, 23.0 * u, 0.0, soft);
         let best = report.best.map_or("-:--.---".into(), clock);
         canvas.text(&best, grid.at(x + w - 32.0, 276.0), Face::Number, 38.0 * u, 1.0, if summary.record { hex(GOOD, 1.0) } else { white });
-        let mut y = 328.0;
+        let from = format!("출발 {}위", report.from);
+        canvas.text(&from, grid.at(x + w - 32.0, 120.0), Face::Text, 23.0 * u, 1.0, soft);
+        let (good, bad) = (hex(GOOD, 1.0), hex(BAD, 1.0));
+        let mut told: Vec<(&str, String, Colour)> = Vec::new();
         if let Some(gained) = summary.gained {
-            self.card(canvas, grid.area(x, y, w, 66.0));
-            canvas.text("등급 점수", grid.at(inset, y + 43.0), Face::Text, 23.0 * u, 0.0, soft);
-            let sign = format!("{gained:+.0}");
-            let end = x + w - 32.0;
-            let used = canvas.text(&sign, grid.at(end, y + 47.0), Face::Number, 40.0 * u, 1.0, hex(if gained < 0.0 { BAD } else { GOOD }, 1.0)) / u;
-            canvas.text(&format!("{:.0}", self.profile.rating.value), grid.at(end - used - 22.0, y + 47.0), Face::Number, 40.0 * u, 1.0, white);
-            y += 80.0;
+            told.push(("등급 점수", format!("{:.0} ({gained:+.0})", self.profile.rating.value), if gained < 0.0 { bad } else { good }));
         }
         if let (Some(beaten), Some(rival)) = (summary.beaten, summary.rows.iter().find(|row| row.nemesis)) {
-            self.card(canvas, grid.area(x, y, w, 66.0));
-            canvas.text("라이벌", grid.at(inset, y + 43.0), Face::Text, 23.0 * u, 0.0, soft);
-            let words = if beaten { "보다 앞" } else { "보다 뒤" };
-            let end = x + w - 32.0;
-            let used = canvas.text(words, grid.at(end, y + 44.0), Face::Title, 28.0 * u, 1.0, hex(if beaten { GOOD } else { BAD }, 1.0)) / u;
-            canvas.text(&rival.code, grid.at(end - used - 6.0, y + 47.0), Face::Number, 40.0 * u, 1.0, white);
-            y += 80.0;
+            told.push(("라이벌", format!("{}보다 {}", rival.code, if beaten { "앞" } else { "뒤" }), if beaten { good } else { bad }));
         }
         if summary.grown > 0 {
-            self.card(canvas, grid.area(x, y, w, 66.0));
-            canvas.text("받은 개발 점수", grid.at(inset, y + 43.0), Face::Text, 23.0 * u, 0.0, soft);
-            canvas.text(&format!("+{}", summary.grown), grid.at(x + w - 32.0, y + 47.0), Face::Number, 40.0 * u, 1.0, hex(GOOD, 1.0));
-            y += 80.0;
+            told.push(("받은 개발 점수", format!("+{}", summary.grown), good));
         }
-        self.card(canvas, grid.area(x, y, w, 66.0));
-        canvas.text("받은 크레딧", grid.at(inset, y + 43.0), Face::Text, 23.0 * u, 0.0, soft);
-        canvas.text(&format!("+{}", grouped((summary.credits as f32 * self.flow.grow()).round() as u32)), grid.at(x + w - 32.0, y + 47.0), Face::Number, 40.0 * u, 1.0, white);
-        y += 80.0;
-        self.card(canvas, grid.area(x, y, w, if report.worst.is_some() { 346.0 } else { 196.0 }));
+        told.push(("받은 크레딧", format!("+{}", grouped((summary.credits as f32 * self.flow.grow()).round() as u32)), white));
+        let mut y = 322.0;
+        let tall = 26.0 + told.len() as f32 * 40.0;
+        self.card(canvas, grid.area(x, y, w, tall));
+        for (k, (name, value, colour)) in told.into_iter().enumerate() {
+            let line = y + 42.0 + k as f32 * 40.0;
+            canvas.text(name, grid.at(inset, line), Face::Text, 23.0 * u, 0.0, soft);
+            canvas.text(&value, grid.at(x + w - 32.0, line), Face::Title, 27.0 * u, 1.0, colour);
+        }
+        y += tall + 14.0;
+        if let Some(behind) = &report.behind {
+            let own = summary.step.filter(|_| !summary.testing).map_or(0.0, |step| step.gain * summary.day.laps as f32).clamp(0.0, behind.pace);
+            let rows = [("세팅", own), (if summary.carried { "차 속도" } else { "운전" }, behind.pace - own), ("피트와 벌점", behind.pits), ("막힘과 실수", behind.rest)];
+            self.card(canvas, grid.area(x, y, w, 226.0));
+            canvas.text(&format!("{}보다 {:.1}초 뒤", summary.rows.first().map_or("1위", |row| row.code.as_str()), behind.gap), grid.at(inset, y + 48.0), Face::Title, 29.0 * u, 0.0, white);
+            let most = rows.iter().map(|(_, lost)| *lost).fold(0.1, f32::max);
+            for (k, (name, lost)) in rows.into_iter().enumerate() {
+                let line = y + 90.0 + k as f32 * 37.0;
+                let main = lost == most;
+                canvas.text(name, grid.at(inset, line), Face::Text, 23.0 * u, 0.0, if main { white } else { soft });
+                canvas.fill(grid.area(inset + 138.0, line - 14.0, (w - 292.0) * (lost / most).clamp(0.0, 1.0), 12.0), if main { bad } else { hex(WHITE, 0.4) });
+                let words = if lost.abs() < 0.05 { "0.0초".to_string() } else { format!("{:+.1}초", lost) };
+                canvas.text(&words, grid.at(x + w - 32.0, line), Face::Title, 25.0 * u, 1.0, if lost < -0.05 { good } else if main { bad } else { white });
+            }
+            y += 240.0;
+        }
+        let floor = if effect(summary).is_some() { 942.0 } else { 1056.0 };
+        let map = (floor - y - 200.0).min(136.0);
+        self.card(canvas, grid.area(x, y, w, if report.worst.is_some() && map >= 70.0 { map + 210.0 } else { 196.0 }));
         let ahead = summary.ahead.as_deref().unwrap_or("-");
         let lines = match &report.worst {
             Some(loss) => {
-                self.lost(canvas, crate::menu::circuit(&summary.circuit), grid.area(inset, y + 186.0, w - 64.0, 136.0), u, loss.place);
+                if map >= 70.0 {
+                    self.lost(canvas, crate::menu::circuit(&summary.circuit), grid.area(inset, y + 180.0, w - 64.0, map), u, loss.place);
+                }
                 ["가장 손해 본 코너".to_string(), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), lesson(summary).unwrap_or_default()]
             }
             None if report.best.is_none() => ["코너 비교".to_string(), "끝까지 달린 바퀴가 없어".to_string(), "비교할 기록이 없습니다.".to_string()],
