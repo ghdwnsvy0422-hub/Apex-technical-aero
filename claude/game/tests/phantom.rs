@@ -1,3 +1,4 @@
+use apex::assist::Aids;
 use apex::game::Game;
 use apex::track::Track;
 use glam::Vec3;
@@ -96,4 +97,43 @@ fn a_recalled_ghost_drives_the_recorded_line() {
     for (a, b) in own.wheels.iter().zip(&recalled.wheels) {
         assert!(a.transform_point3(Vec3::ZERO).distance(b.transform_point3(Vec3::ZERO)) < 0.2);
     }
+}
+
+#[test]
+fn a_lap_driven_by_the_computer_does_not_replace_the_drivers_ghost() {
+    let track = Track::aurora();
+    let mut game = Game::on(track.clone(), None);
+    game.level = 100.0;
+    game.autopilot = true;
+    while game.timer.best.is_none() {
+        game.advance(Default::default(), FRAME);
+    }
+    game.autopilot = false;
+    let own = game.fresh_reference().unwrap();
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    let start = game.timer.lap;
+    while game.timer.lap < start + 3 {
+        game.advance(Default::default(), FRAME);
+    }
+    game.set_aids(Aids::default());
+    game.autopilot = true;
+    let lap = game.timer.lap;
+    while game.timer.lap == lap {
+        game.advance(Default::default(), FRAME);
+    }
+    game.autopilot = false;
+    for _ in 0..(3.0 / FRAME) as usize {
+        game.advance(Default::default(), FRAME);
+    }
+    game.autopilot = true;
+    let (mut worst, mut seen) = (0.0f32, 0);
+    for _ in 0..(20.0 / FRAME) as usize {
+        game.advance(Default::default(), FRAME);
+        let views = game.views();
+        let Some(ghost) = views.iter().find(|view| view.ghost) else { continue };
+        seen += 1;
+        let known = own.trail[(game.timer.current / 0.1) as usize];
+        worst = worst.max(place(ghost).distance(Vec3::new(known[0], known[1], known[2])));
+    }
+    assert!(seen > 600 && worst < 12.0, "seen {seen}, {worst} m away from the driver's own lap");
 }

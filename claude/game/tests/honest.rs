@@ -239,3 +239,22 @@ fn the_brake_aid_also_sees_a_slow_car_ahead() {
         assert!(nearest < 15.0, "{id} never came close: {nearest}");
     });
 }
+
+#[test]
+fn a_called_stop_is_made_with_only_the_steering_aid_on() {
+    together(["bahrain", "monza", "monaco", "spa"], |id| {
+        let mut game = Game::on(Track::named(id).unwrap(), None);
+        game.set_aids(Aids { steer: true, ..Aids::none() });
+        game.line_up(2, 0.0, 5, 1);
+        while game.race.as_ref().unwrap().phase() == Phase::Grid {
+            game.advance(Controls::default(), 1.0 / 30.0);
+        }
+        game.approach_the_pits();
+        game.call_pit();
+        for _ in 0..30 * 45 {
+            game.advance(Controls { throttle: 0.6, ..Controls::default() }, 1.0 / 30.0);
+        }
+        let race = game.race.as_ref().unwrap();
+        assert_eq!(race.racers[race.player.unwrap()].stops, 1, "{id}");
+    });
+}

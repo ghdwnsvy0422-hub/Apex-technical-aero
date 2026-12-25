@@ -458,7 +458,7 @@ impl Game {
             if auto {
                 race.racers[race.player.unwrap_or(0)].car.manual = false;
             }
-            race.lead_to_the_pits(self.aids.pits && !auto, self.aids.steer && self.aids.brake && !auto);
+            race.lead_to_the_pits((self.aids.pits || self.aids.steer) && !auto, self.aids.steer && self.aids.brake && !auto);
         }
         self.car.manual &= !auto;
     }
@@ -713,7 +713,7 @@ impl Game {
                 self.timer.advance(located.s, self.track.length, TICK);
                 if self.timer.lap != lap {
                     let better = self.timer.goal() != goal;
-                    self.phantom.finish(better);
+                    self.phantom.finish(better && self.chauffeur.is_none());
                     self.fresh |= better;
                     if self.race.is_none() {
                         self.car.boost = TANK * self.car.tune.surge;

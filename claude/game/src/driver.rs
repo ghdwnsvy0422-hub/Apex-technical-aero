@@ -57,7 +57,8 @@ pub fn steer_back(car: &Car, track: &Track, place: &Located, free: (f32, f32)) -
     steer_towards(car, track, place, 0.0, |s| {
         let line = track.at(s).line;
         let room = (track.half_width - LINE_ROOM).max(line.abs()).max(place.d.abs().min(track.half_width) * far);
-        let wanted = (line + shift).max(free.0).min(free.1.max(free.0)).clamp(-room, room);
+        let between = if free.0 > free.1 { (free.0 + free.1) * 0.5 } else { (line + shift).clamp(free.0, free.1) };
+        let wanted = between.clamp(-room, room);
         if s == place.s { wanted.clamp(place.d - calm, place.d + calm) } else { wanted }
     })
 }

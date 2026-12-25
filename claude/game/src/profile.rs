@@ -204,6 +204,9 @@ impl Profile {
         match store.mended(FILE) {
             Ok((known, damaged)) => {
                 let mut known = Profile { damaged, ..known.unwrap_or_default() };
+                for past in known.circuits.values_mut().filter_map(|record| record.last.as_mut()) {
+                    past.setup = past.setup.sane();
+                }
                 let teams = Season::load().map_or(0, |season| season.teams.len());
                 if known.championship.as_ref().is_some_and(|season| teams > 0 && !season.is_sound(teams)) {
                     eprintln!("시즌 기록이 손상되어 따로 두고 새로 시작합니다");

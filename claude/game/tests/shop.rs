@@ -1,5 +1,6 @@
 use apex::livery::{dressed, Paintwork, HEADER};
-use apex::profile::{Outcome, Profile};
+use apex::menu::Settings;
+use apex::profile::{Outcome, Past, Profile};
 use apex::shop::{catalogue, Answer, Dress, Kind, Refusal, Till};
 use apex::store::Store;
 use apex::teams::Season;
@@ -262,4 +263,32 @@ fn switching_the_driver_on_near_the_end_does_not_save_a_ranked_loss() {
     };
     assert_eq!((ended(false, 8), ended(false, 1), ended(true, 1)), (0.0, 0.0, 0.0));
     assert!(ended(true, 8) < 0.0);
+}
+
+#[test]
+fn settings_that_can_not_be_read_are_not_written_over() {
+    let folder = std::env::temp_dir().join(format!("apex unread settings {}", std::process::id()));
+    std::fs::create_dir_all(folder.join("settings.json")).unwrap();
+    let store = Store::at(folder.clone());
+    let settings = Settings::load(&store);
+    assert!(settings.unread && settings.save(&store).is_err());
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    let fresh = Settings::load(&store);
+    assert!(!fresh.unread && fresh.save(&store).is_ok());
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_saved_setup_out_of_range_is_put_right() {
+    let folder = std::env::temp_dir().join(format!("apex odd setup {}", std::process::id()));
+    let store = Store::at(folder.clone());
+    let mut profile = Profile::default();
+    let mut setup = apex::setup::Setup::default();
+    (setup.aero, setup.wing) = (3, 9.0);
+    profile.remember("monza", Past { setup, lap: 80.0, level: 60.0, carried: false, laps: 5, cars: 8, water: 0.0, measured: None });
+    profile.save(&store).unwrap();
+    let read = Profile::load(&store).circuits["monza"].last.unwrap().setup;
+    assert_eq!((read.aero, read.wing), (2, 1.0));
+    std::fs::remove_dir_all(&folder).unwrap();
 }

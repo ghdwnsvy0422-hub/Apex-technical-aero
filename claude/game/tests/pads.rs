@@ -1,6 +1,7 @@
 use apex::driver::autopilot;
 use apex::game::Game;
 use apex::input::{choose, Command, Keyboard};
+use apex::menu::Press;
 use apex::pads::{Binding, Devices, Part, Signal};
 use apex::sim::{Car, Controls, Device};
 use apex::store::Store;
@@ -370,4 +371,59 @@ fn a_binding_saved_before_the_new_buttons_still_loads() {
     }
     let read: Binding = serde_json::from_value(value).unwrap();
     assert_eq!(read, Binding { boost: None, pit: None, pause: None, up: None, down: None, ..old });
+}
+
+#[test]
+fn a_separate_button_box_does_what_it_was_set_up_for() {
+    for (standard, part) in [(false, Part::Other), (true, Part::Pit)] {
+        let mut devices = Devices::new(None);
+        connect(&mut devices, WHEEL, "wheel", false);
+        connect(&mut devices, PEDALS, "box", standard);
+        devices.begin_setup();
+        for (code, far, rest) in [(0, -0.20, 0.0), (5, -1.0, 1.0), (6, -0.8, 1.0)] {
+            sweep(&mut devices, WHEEL, code, if code == 0 { 0.02 } else { 1.0 }, far);
+            sweep(&mut devices, WHEEL, code, far, rest);
+        }
+        for code in 40..45 {
+            button(&mut devices, WHEEL, code, true, Part::Other);
+        }
+        for code in [7, 8] {
+            button(&mut devices, PEDALS, code, true, part);
+        }
+        assert!(devices.binding().is_some());
+        assert_eq!(button(&mut devices, PEDALS, 7, true, part), Some(Command::ShiftUp));
+        assert_eq!(button(&mut devices, PEDALS, 8, true, part), Some(Command::ShiftDown));
+        assert!(devices.unknown().is_none());
+        devices.apply(Signal::Disconnected { device: WHEEL });
+        assert!(devices.controls().is_none(), "a box on its own can not drive the car");
+    }
+}
+
+#[test]
+fn a_gamepad_set_up_by_hand_still_works_in_the_menu() {
+    let mut devices = pad();
+    devices.begin_setup();
+    for (code, far) in [(0, -1.0), (5, 1.0), (6, 1.0)] {
+        sweep(&mut devices, PAD, code, 0.0, far);
+        sweep(&mut devices, PAD, code, far, 0.0);
+    }
+    for (code, part) in [(103, Part::View), (108, Part::Reset), (100, Part::Accept), (102, Part::Pit), (109, Part::Pause), (101, Part::Back), (104, Part::ShiftDown)] {
+        button(&mut devices, PAD, code, true, part);
+        button(&mut devices, PAD, code, false, part);
+    }
+    assert!(devices.binding().is_some());
+    assert_eq!(button(&mut devices, PAD, 100, true, Part::Accept), Some(Command::Press(Press::Accept)));
+    assert!(devices.controls().unwrap().boost);
+    assert_eq!(button(&mut devices, PAD, 101, true, Part::Back), Some(Command::ShiftUp));
+    devices.in_menu(true);
+    assert_eq!(button(&mut devices, PAD, 101, true, Part::Back), Some(Command::Press(Press::Back)));
+    assert_eq!(button(&mut devices, PAD, 109, true, Part::Pause), Some(Command::Pause));
+}
+
+#[test]
+fn losing_only_the_wheel_is_noticed_while_the_pedals_stay() {
+    let mut devices = set_up(PEDALS);
+    assert!(devices.is_whole());
+    devices.apply(Signal::Disconnected { device: WHEEL });
+    assert!(!devices.is_whole());
 }

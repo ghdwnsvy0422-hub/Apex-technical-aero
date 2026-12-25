@@ -108,6 +108,8 @@ pub fn circuits() -> &'static [Circuit] {
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(skip)]
+    pub unread: bool,
     pub level: f32,
     pub circuit: String,
     pub team: usize,
@@ -152,6 +154,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
+            unread: false,
             level: 15.0,
             circuit: BUNDLED[0].0.into(),
             team: 0,
@@ -219,12 +222,15 @@ impl Settings {
             Ok(kept) => kept.map_or_else(Settings::default, |kept| Settings::read(&kept)),
             Err(error) => {
                 eprintln!("설정을 읽을 수 없어 기본값으로 시작합니다: {error}");
-                Settings::default()
+                Settings { unread: store.folder().join(FILE).exists(), ..Settings::default() }
             }
         }
     }
 
     pub fn save(&self, store: &Store) -> Result<(), String> {
+        if self.unread {
+            return Err("설정 파일을 읽지 못해 덮어쓰지 않습니다".into());
+        }
         store.save(FILE, self)
     }
 

@@ -135,6 +135,7 @@ pub struct Devices {
     setup: Option<Setup>,
     fresh: bool,
     pub reach: f32,
+    menu: bool,
 }
 
 const STEPS: [&str; 13] = [
@@ -169,8 +170,13 @@ impl Range {
 }
 
 impl Binding {
-    fn uses(&self, key: &str) -> bool {
+    fn drives(&self, key: &str) -> bool {
         [&self.left, &self.throttle, &self.brake].iter().any(|range| range.source.device == key)
+    }
+
+    fn uses(&self, key: &str) -> bool {
+        let buttons = [&self.view, &self.reset, &self.boost, &self.pit, &self.pause, &self.up, &self.down];
+        self.drives(key) || buttons.into_iter().flatten().any(|source| source.device == key)
     }
 
     fn usable(&self) -> bool {
@@ -249,7 +255,15 @@ impl Setup {
 
 impl Devices {
     pub fn new(binding: Option<Binding>) -> Devices {
-        Devices { connected: BTreeMap::new(), binding: binding.filter(Binding::usable), setup: None, fresh: false, reach: 1.0 }
+        Devices { connected: BTreeMap::new(), binding: binding.filter(Binding::usable), setup: None, fresh: false, reach: 1.0, menu: false }
+    }
+
+    pub fn in_menu(&mut self, open: bool) {
+        self.menu = open;
+    }
+
+    pub fn is_whole(&self) -> bool {
+        self.binding.as_ref().is_some_and(|binding| [&binding.left, &binding.throttle, &binding.brake].iter().all(|range| self.connected.values().any(|c| c.key == range.source.device)))
     }
 
     pub fn finished(&mut self) -> Option<Binding> {
@@ -300,7 +314,7 @@ impl Devices {
             }
             return None;
         }
-        if let Some(binding) = self.binding.as_ref().filter(|binding| binding.uses(&found.key)) {
+        if let Some(binding) = self.binding.as_ref().filter(|binding| binding.uses(&found.key) && !(self.menu && found.standard && part.press().is_some())) {
             let chosen = [
                 (&binding.view, Command::NextView),
                 (&binding.reset, Command::Reset),
@@ -313,7 +327,7 @@ impl Devices {
                 return Some(command);
             } else if binding.boost.as_ref() == Some(&source) {
                 found.boost = Some(code);
-                return None;
+                return part.press().filter(|_| found.standard).map(Command::Press);
             } else if matches!(part, Part::View | Part::Reset) {
                 return None;
             }
@@ -388,7 +402,7 @@ impl Devices {
             let read = |range: &Range| {
                 find(range).and_then(|c| c.values.get(&range.source.code)).copied().unwrap_or(range.rest)
             };
-            if self.connected.values().any(|c| binding.uses(&c.key)) {
+            if self.connected.values().any(|c| binding.drives(&c.key)) {
                 let wheel = find(&binding.left).is_some();
                 result = Some(Controls {
                     throttle: binding.throttle.pedal(read(&binding.throttle)),

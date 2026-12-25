@@ -972,6 +972,9 @@ impl App {
         if self.profile.unread {
             self.menu.tell("기록 파일을 읽지 못해 이번에는 기록을 저장하지 않습니다. 게임을 껐다가 다시 켜 주세요.".into());
         }
+        if self.kept.unread {
+            self.menu.tell("설정 파일을 읽지 못해 이번에는 바꾼 설정을 저장하지 않습니다. 게임을 껐다가 다시 켜 주세요.".into());
+        }
         if self.profile.damaged {
             self.menu.tell("기록 파일이 손상되어 읽을 수 있는 것만 되살렸습니다. 원래 파일은 profile.json.broken으로 남겼습니다.".into());
         }
@@ -1244,7 +1247,9 @@ impl App {
 
     fn keep(&mut self) {
         let saved = self.kept.save(&self.store);
-        self.warn(saved);
+        if !self.kept.unread {
+            self.warn(saved);
+        }
     }
 
     fn warn(&mut self, saved: Result<(), String>) {
@@ -1293,11 +1298,12 @@ impl App {
             self.force.find(window);
         }
         for signal in signals {
-            let (before, unknown) = (self.devices.controls().is_some(), self.devices.unknown().is_some());
+            self.devices.in_menu(self.menu.is_open());
+            let (before, whole, unknown) = (self.devices.controls().is_some(), self.devices.is_whole(), self.devices.unknown().is_some());
             let command = self.devices.apply(signal);
             if self.devices.unknown().is_some() && !unknown {
                 self.say(UNKNOWN);
-            } else if before && self.devices.controls().is_none() && self.devices.prompt().is_none() {
+            } else if (before && self.devices.controls().is_none() || whole && !self.devices.is_whole()) && self.devices.prompt().is_none() {
                 self.say(UNPLUGGED);
             }
             if let Some(command) = command.filter(|_| self.focused) {
