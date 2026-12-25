@@ -327,6 +327,14 @@ fn segment_mask(value: f32, period: f32, duty: f32, width: f32) -> f32 {
   return band(p, 0.0, duty * period, width) + band(p, period, period + duty * period, width);
 }
 
+fn paint_left(uv: vec2f, grain: f32, rubbed: f32, near: f32) -> f32 {
+  let age = layered_noise(uv * vec2f(0.55, 0.16));
+  let speck = noise(uv * vec2f(17.0, 9.0)) * 0.30 + noise(uv * vec2f(46.0, 31.0)) * 0.24 + noise(uv * vec2f(5.1, 1.7)) * 0.16 + clamp(grain, 0.4, 1.6) * 0.22;
+  let bare = mix(0.20, 0.50, smoothstep(0.30, 0.80, age)) + rubbed * 0.22;
+  let soft = mix(0.16, 0.05, near);
+  return smoothstep(bare - soft, bare + soft, speck);
+}
+
 struct Palette {
   first: vec3f,
   behind: vec3f,
@@ -463,7 +471,7 @@ fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
   if (paved > 0.0) {
     var r = road_surface(in.world, n, uv, worn, is_road, pit * (1.0 + step(barrier, pit_wall() + 0.5)), near, vec2f(pw, length_width));
     let painted = band(a, kerb_edge + 0.35, kerb_edge + 1.75, pw) * in_asphalt * step(0.05, kerb) * (1.0 - step(0.5, pit)) * select(1.0, 0.0, street);
-    let chipped = smoothstep(0.28, 0.60, layered_noise(uv * vec2f(3.1, 1.3)) + 0.12 - worn.x * 0.6);
+    let chipped = paint_left(uv + 31.0, 1.0, worn.x, near);
     let slant = segment_mask(s_along + a * 1.0, 3.2, 0.5, max(length_width + pw, 0.004));
     let palette = kerb_palette();
     let tint = mix(palette.behind, select(palette.behind * 0.9, vec3f(0.52, 0.52, 0.50), palette.striped), slant);
@@ -472,7 +480,7 @@ fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
     let coat = select(1.0, 0.0, frame.runoff.y < 0.5) * in_asphalt * (1.0 - step(0.5, pit)) * coated(a, s_along, kerb_edge, barrier, street, pw);
     if (coat > 0.0) {
       let shine = grey(r.albedo) / 0.10;
-      let bare = smoothstep(0.30, 0.52, layered_noise(uv * vec2f(1.9, 0.8)) + 0.10 - worn.x * 0.5);
+      let bare = paint_left(uv + 77.0, shine, worn.x, near);
       let fresh = coat_colour(a, s_along, pw + 0.16 * length_width) * clamp(shine, 0.6, 1.5) * mix(0.78, 1.06, layered_noise(uv * 0.13));
       r.albedo = mix(r.albedo, fresh, coat * mix(0.45, 0.94, bare));
       r.roughness = mix(r.roughness, 0.62, coat * bare);
@@ -493,8 +501,7 @@ fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
     let slab = untiled(uv * 0.55, 14, 0.2);
     let grain = grey(slab.colour.rgb) / max(grey(mean_colour(14)), 1e-3);
     var c = plain_surface(perturb(n, vec3f(1.0, 0.0, 0.0), slab.normal, 0.9 * near));
-    let flake = noise(uv * vec2f(19.0, 13.0)) * 0.14 + noise(uv * vec2f(57.0, 43.0)) * 0.08 * near;
-    let chipped = smoothstep(0.52, 0.60, layered_noise(uv * vec2f(2.7, 1.1)) * 0.62 + grain * 0.22 + flake - worn.x * 0.5);
+    let chipped = paint_left(uv, grain, worn.x, near);
     c.albedo = mix(vec3f(0.245, 0.232, 0.205) * clamp(grain, 0.5, 1.5), vec3f(0.022, 0.088, 0.036) * mix(0.70, 1.2, layered_noise(uv * 0.9)), chipped * 0.90);
     let gap = abs(fract(s_along / 4.8) - 0.5) * 4.8;
     c.albedo *= 1.0 - 0.7 * (1.0 - smoothstep(0.012, 0.03 + length_width, 2.4 - gap));
@@ -511,8 +518,7 @@ fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
     let slab = untiled(uv * 0.6, 14, 0.2);
     let grain = grey(slab.colour.rgb) / max(grey(mean_colour(14)), 1e-3);
     let scuffed = layered_noise(uv * vec2f(2.2, 0.7)) * 0.6 + noise(uv * vec2f(9.0, 3.0)) * 0.4;
-    let flake = noise(uv * vec2f(23.0, 17.0)) * 0.10 + noise(uv * vec2f(61.0, 53.0)) * 0.06 * near;
-    let chips = smoothstep(0.62, 0.66, layered_noise(uv * vec2f(5.0, 3.4)) * 0.62 + scuffed * 0.30 + flake + (1.0 - grain) * 0.10);
+    let chips = 1.0 - paint_left(uv * 1.3 + 11.0, grain, worn.x * 0.5 - 0.25, near);
     let period = fract(s_along / 0.30);
     let ridge_near = exp(-length_width * 14.0);
     let ramp = smoothstep(0.0, 0.72, period) * (1.0 - smoothstep(0.80, 1.0, period));
@@ -546,7 +552,7 @@ fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
   s.coat_normal = n;
   var clear = 1.0;
   if (frame.weather.x > 0.01) {
-    s = soaked(s, in.world, n, paved * (1.0 - in_kerb * 0.3), worn.x * is_road, a / half_width, pw);
+    s = soaked(s, in.world, n, paved * (1.0 - in_kerb * 0.3), worn.x * is_road, a / half_width, pw, select(uv, in.world.xz * vec2f(1.0, 1.0), street && a > barrier));
     let nv = clamp(dot(s.coat_normal, normalize(frame.eye.xyz - in.world)), 0.0, 1.0);
     clear = 1.0 - s.coat * (0.04 + 0.96 * pow(clamp(1.0 - nv, 0.0, 1.0), 5.0)) * paved;
   }
@@ -568,15 +574,15 @@ fn drops(p: vec2f, time: f32) -> vec2f {
   return lean;
 }
 
-fn soaked(dry: Surface, world: vec3f, n: vec3f, paved: f32, line: f32, side: f32, pw: f32) -> Surface {
+fn soaked(dry: Surface, world: vec3f, n: vec3f, paved: f32, line: f32, side: f32, pw: f32, uv: vec2f) -> Surface {
   var s = dry;
   let water = frame.weather.x;
-  let level = layered_noise(world.xz * 0.17 + 3.0) * 0.62 + layered_noise(world.xz * vec2f(0.61, 0.53) + 21.0) * 0.38;
+  let level = layered_noise(uv * vec2f(0.42, 0.075) + 3.0) * 0.58 + layered_noise(uv * vec2f(1.15, 0.34) + 21.0) * 0.42;
   let drying = smoothstep(0.02, 0.10, water - frame.weather.y);
   let film = clamp(water * 3.4 - line * drying * 1.5 - (level - 0.5) * 0.9 * (1.0 - smoothstep(0.10, 0.45, water)), 0.0, 1.0);
   let brink = 0.70 - water * 0.24 - smoothstep(0.55, 1.05, side) * 0.07 + line * 0.05;
-  let pool = smoothstep(brink - 0.05, brink + 0.09, level + (noise(world.xz * 5.0) - 0.5) * 0.05) * smoothstep(0.12, 0.40, water) * paved;
-  s.albedo *= mix(1.0, mix(0.66, 0.46, paved), film);
+  let pool = smoothstep(brink - 0.02, brink + 0.045, level + (noise(world.xz * 5.0) - 0.5) * 0.05) * smoothstep(0.12, 0.40, water) * paved;
+  s.albedo *= mix(1.0, mix(0.66, 0.36, paved), film);
   s.albedo *= mix(1.0, 0.70, pool);
   s.metallic *= 1.0 - film * 0.9;
   s.roughness = mix(s.roughness, mix(0.62, 0.42, paved), film);
@@ -588,9 +594,9 @@ fn soaked(dry: Surface, world: vec3f, n: vec3f, paved: f32, line: f32, side: f32
   }
   s.coat_normal = skin;
   let graze = clamp(dot(n, normalize(frame.eye.xyz - world)), 0.0, 1.0);
-  let ruffled = max(graze, mix(0.20, 0.11, pool));
+  let ruffled = max(graze, mix(0.22, 0.045, pool));
   let kept = (0.04 + 0.96 * pow(clamp(1.0 - ruffled, 0.0, 1.0), 5.0)) / (0.04 + 0.96 * pow(clamp(1.0 - graze, 0.0, 1.0), 5.0));
-  s.coat = film * mix(0.10, mix(0.62, 1.0, pool), paved) * kept;
+  s.coat = film * mix(0.10, mix(0.22, 1.0, pool), paved) * kept;
   s.normal = normalize(mix(s.normal, n, film * 0.45 + pool * 0.4));
   return s;
 }

@@ -45,3 +45,19 @@ fn the_report_splits_the_time_to_the_car_ahead_it_is_compared_with() {
     assert!((behind.pace + behind.pits + behind.rest - behind.gap).abs() < 1e-3);
     assert!(behind.pace > 0.0 && behind.pace <= behind.gap.max(0.0) + behind.pits.abs() + 1e-3, "{behind:?}");
 }
+
+#[test]
+fn the_advice_after_a_race_aims_at_where_time_was_lost() {
+    use apex::setup::Lost;
+    use apex::testing::chosen;
+    let straight = step(Change::Part(3, 0), 0.20, -0.10, 0.30);
+    let bend = step(Change::Wing(0.5), 0.14, 0.24, -0.10);
+    let weak = step(Change::Height(0.5), 0.06, 0.10, -0.04);
+    let lost = Lost::between(0.36, 0.01);
+    assert_eq!(lost, Some(Lost::Bends));
+    assert_eq!(chosen(vec![straight, bend, weak], lost), Some(bend));
+    assert_eq!(chosen(vec![straight, weak], lost), Some(straight), "a far bigger gain elsewhere comes first");
+    assert_eq!(chosen(vec![straight, bend], None), Some(straight));
+    assert_eq!(chosen(Vec::new(), lost), None);
+    assert_eq!(Lost::between(-0.2, 0.01), None);
+}

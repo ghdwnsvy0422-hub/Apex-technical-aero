@@ -112,6 +112,8 @@ const STAYING: f32 = 8.0;
 const BUNCH: (usize, f32) = (4, 30.0);
 const BUNCHING: f32 = 42.0;
 const HAIRPIN: f32 = 24.0;
+const LINK: f32 = 22.0;
+const LINKED: (f32, f32, f32) = (0.025, 0.040, 0.9);
 pub const LAPPED: f32 = 0.6;
 const BEND_REACH: usize = 6;
 
@@ -391,6 +393,11 @@ fn file(track: &Track, s: f32, side: f32) -> f32 {
     track.at(s).line.clamp(-most, most) + side * FILES
 }
 
+fn linked(track: &Track, s: f32) -> f32 {
+    let [now, next] = [0.0, LINK].map(|ahead| track.at(s + ahead).curvature);
+    if now * next < 0.0 { smoothstep(LINKED.0, LINKED.1, now.abs().min(next.abs())) } else { 0.0 }
+}
+
 fn bends(track: &Track) -> Vec<f32> {
     let n = track.samples.len();
     let line = |i: usize| track.samples[i % n].line_pos;
@@ -559,6 +566,7 @@ impl Rival {
             let demand = (soon.max(target) - speed) * 0.5 + (soon - target).max(0.0) * 2.0;
             controls.throttle *= demand.clamp(0.0, (0.30 + speed / 16.0).min(1.0));
             controls.throttle *= 1.0 - PLOUGHING * smoothstep(SLIPPING.0, SLIPPING.1, slip) * smoothstep(FLOWING.0, FLOWING.1, speed);
+            controls.throttle *= 1.0 - LINKED.2 * linked(track, located.s + 4.0);
             let here = track.at(located.s);
             let sliding = car.velocity.dot(here.right);
             let (foresight, near_edge, over) = WALLWARD;

@@ -140,6 +140,29 @@ fn spots(uv: vec2f, cell: f32, share: f32, seed: f32) -> f32 {
   return (1.0 - smoothstep(0.10, 0.28, length(place) + (noise(uv * 30.0) - 0.5) * 0.12)) * (0.4 + 0.6 * pick.y);
 }
 
+fn speckle(uv: vec2f, pw: vec2f) -> f32 {
+  let wide = 0.016 * exp2(ceil(max(log2(pw.x * 1.3 / 0.016), 0.0)));
+  let level = max(log2(pw.y * 1.3 / 0.016), 0.0);
+  let long = 0.016 * exp2(floor(level));
+  let close = noise(uv / vec2f(wide, long) + 13.0);
+  let far = noise(uv / vec2f(wide, long * 2.0) + 13.0);
+  let spread = inverseSqrt(1.0 + pow(wide * long / 0.000256, 0.62));
+  return (mix(close, far, fract(level)) - 0.5) * spread * 1.414;
+}
+
+fn crumbs(uv: vec2f, soft: f32, share: f32) -> f32 {
+  let q = uv / vec2f(0.105, 0.150);
+  let id = floor(q);
+  let pick = hash22(id + 71.0);
+  if (pick.x > share) { return 0.0; }
+  let place = (fract(q) - mix(vec2f(0.25), vec2f(0.75), hash22(id * 1.9 + 23.0))) * vec2f(0.105, 0.150);
+  let turn = pick.y * 6.283;
+  let along = vec2f(cos(turn), sin(turn));
+  let far = length(vec2f(dot(place, along) * 0.45, dot(place, vec2f(-along.y, along.x))));
+  let size = mix(0.004, 0.011, hash21(id + 5.0));
+  return (1.0 - smoothstep(size, size + 0.004 + soft * 0.7, far)) * size / (size + soft * 0.35);
+}
+
 fn pit_wall() -> f32 {
   return frame.blob.x + select(3.7, 2.4, frame.marks.w > 0.5);
 }
@@ -208,6 +231,9 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   colour *= mix(vec3f(1.0), mix(vec3f(0.96, 0.99, 1.04), vec3f(1.06, 1.0, 0.93), hash21(vec2f(coarse.tone * 91.0, 3.0))), coarse_seen);
   let mottle = noise(uv * vec2f(11.0, 7.0)) * 0.5 + noise(uv * vec2f(27.0, 19.0)) * 0.5;
   colour *= mix(1.0, mix(0.87, 1.13, mottle), 1.0 - smoothstep(0.04, 0.20, soft));
+  if (soft < 0.9) {
+    colour *= 1.0 + speckle(uv, pw) * 0.82 * rocky * (1.0 - smoothstep(0.35, 0.9, soft));
+  }
   var rough = mix(0.78, 0.93, stone.colour.a);
   var relief = 0.62;
 
@@ -237,6 +263,13 @@ fn road_surface(world: vec3f, n: vec3f, uv: vec2f, worn: vec2f, is_road: f32, pi
   colour = mix(colour, vec3f(0.0170, 0.0166, 0.0170) * mix(1.0, grain, 0.45 * near), gripping * 0.86);
   rough = mix(rough, mix(0.70, 0.40, after_dark()), gripping * 0.85);
   relief *= 1.0 - gripping * 0.55;
+
+  if (soft < 0.16) {
+    let swept = smoothstep(0.42, 0.75, noise(vec2f(uv.x * 0.55, uv.y * 0.018) + 7.0)) * (1.0 - smoothstep(0.02, 0.20, worn.x)) * is_road;
+    let marble = crumbs(uv, soft, swept * 0.62) * (1.0 - smoothstep(0.05, 0.16, soft));
+    colour *= 1.0 - marble * 0.80;
+    relief = mix(relief, 0.2, marble);
+  }
 
   let settled = clamp(worn.y * mix(1.35, 0.75, clamp(grain * 0.5, 0.0, 1.0)) + (1.0 - is_road) * 0.18, 0.0, 1.0) * (1.0 - paint * 0.5) * mix(1.0, smoothstep(0.35, 1.15, laid.x), is_road);
   colour = mix(colour, vec3f(0.205, 0.183, 0.148), settled * 0.46);

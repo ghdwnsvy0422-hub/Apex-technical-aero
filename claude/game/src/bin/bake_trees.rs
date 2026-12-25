@@ -21,6 +21,7 @@ const CELL_SHARE: [f32; 8] = [0.050, 0.055, 0.058, 0.040, 0.058, 0.062, 0.090, 0
 const CARDS: usize = 3;
 const STOUT: f32 = 0.55;
 const FIRS: usize = 3;
+const SPRUCE: usize = 0;
 const MOST_BARK: usize = 5200;
 
 const SHADER: &str = r#"
@@ -549,6 +550,44 @@ fn foliage(shape: &mut Shape, clumps: &[Clump], cell: f32, row: usize) {
     }
 }
 
+fn spruce(shape: &mut Shape, size: f32) {
+    let mut dice = Dice(41);
+    let top = size * 0.985;
+    let mut y = size * 0.045;
+    while y < top {
+        let up = y / top;
+        let reach = size * 0.172 * (1.0 - up).powf(0.86) + size * 0.006;
+        let round = dice.range(0.86, 1.10);
+        let count = (5.0 + 5.0 * (1.0 - up)).round() as usize;
+        let start = dice.next() * std::f32::consts::TAU;
+        for k in 0..count {
+            let yaw = start + (k as f32 + dice.range(-0.28, 0.28)) / count as f32 * std::f32::consts::TAU;
+            let long = reach * round * dice.range(0.74, 1.14);
+            let out = Vec3::new(yaw.cos(), 0.0, yaw.sin());
+            let droop = dice.range(0.20, 0.42) * (1.0 - up * 1.35);
+            let along = (out - Vec3::Y * droop).normalize();
+            let side = Vec3::Y.cross(out).normalize();
+            let root = Vec3::new(0.0, y + dice.range(-0.010, 0.010) * size, 0.0);
+            for (sheet, wide) in [(0, long * 0.36 + size * 0.010), (1, long * 0.20 + size * 0.008)] {
+                let roll: f32 = if sheet == 0 { dice.range(-0.35, 0.35) } else { std::f32::consts::FRAC_PI_2 + dice.range(-0.3, 0.3) };
+                let across = side * roll.cos() + along.cross(side) * roll.sin();
+                let pick = (dice.next() * CLUMPS as f32) as u32 % CLUMPS;
+                let flip = if dice.next() > 0.5 { -1.0 } else { 1.0 };
+                let base = shape.vertices.len() as u32;
+                for (x, share) in [(-1.0f32, 0.02f32), (1.0, 0.02), (1.0, 1.06), (-1.0, 1.06)] {
+                    let p = root + along * long * share + across * x * wide;
+                    let n = (out * (0.35 + 0.45 * share) + Vec3::Y * 0.55 + across * x * 0.25).normalize();
+                    let u = (pick as f32 + 0.5 + x * flip * 0.440) / CLUMPS as f32;
+                    let v = (0.5 - (share * 2.0 - 1.08) * 0.440) / SPECIES.len() as f32;
+                    shape.vertices.push([p.x, p.y, p.z, n.x, n.y, n.z, u, v, 0.30 + 0.70 * share.min(1.0), (long * share + y * 0.10) * 0.014 + 0.008]);
+                }
+                shape.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+            }
+        }
+        y += size * (0.030 - 0.014 * up);
+    }
+}
+
 fn main() {
     let studio = Studio::open();
     let rows = SPECIES.len() as u32;
@@ -589,7 +628,11 @@ fn main() {
         }
         let mut shape = bark(&primitives, size, row < FIRS);
         let wood = shape.indices.len() / 3;
-        foliage(&mut shape, &clumps, cell, row);
+        if row == SPRUCE {
+            spruce(&mut shape, size);
+        } else {
+            foliage(&mut shape, &clumps, cell, row);
+        }
         packed.extend((shape.vertices.len() as u32).to_le_bytes());
         packed.extend((shape.indices.len() as u32).to_le_bytes());
         packed.extend(bytemuck::cast_slice::<_, u8>(&shape.vertices));

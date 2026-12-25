@@ -7,7 +7,7 @@ const TILE: usize = 384;
 const FINE: usize = 2;
 const LEAF_CUT: f32 = 0.42;
 const BARK: Vec3 = Vec3::new(0.120, 0.092, 0.068);
-const EDITION: u32 = 3;
+const EDITION: u32 = 4;
 const REACHES: [usize; 3] = [3, 9, 27];
 
 struct Spot {

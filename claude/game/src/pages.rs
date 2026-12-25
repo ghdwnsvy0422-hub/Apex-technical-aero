@@ -21,7 +21,7 @@ use crate::rating::{artificial, PLACEMENTS};
 use crate::render::{Camera, CarView};
 use crate::report::{Loss, Tip};
 use crate::rival::Forecast;
-use crate::setup::{Change, Setup, Step};
+use crate::setup::{Change, Lost, Setup, Step};
 use crate::tarmac::Tarmac;
 use crate::teams::Season;
 use crate::tryout::{Stage, Tryout, CHOICES};
@@ -2151,6 +2151,10 @@ impl View<'_> {
             _ if summary.testing => ["엔지니어가 더 빠른 세팅을 찾고 있습니다.".to_string(), "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".to_string()],
             Some(step) => {
                 let [change, reason] = hint(&step, &summary.now.map_or(Setup::default(), |now| now.setup));
+                let reason = match summary.lost() {
+                    Some(lost) if lost.won_by(&step) < 0.02 => format!("{} 손해보다 여기서 벌 시간이 더 큽니다. 한 바퀴에 {}.", if lost == Lost::Bends { "코너" } else { "직선" }, about(step.gain)),
+                    _ => reason,
+                };
                 [format!("다음에는 {change}."), reason]
             }
             None => ["한 가지만 바꿔서는 더 빨라지지 않습니다.".to_string(), "이대로 달리거나 차고에서 두 가지를 함께 바꿔 보세요.".to_string()],

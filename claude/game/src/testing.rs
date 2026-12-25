@@ -2,7 +2,7 @@ use crate::growth::{Growth, POWERS};
 use crate::pits;
 use crate::race::{fading, scheme, Race, TANK};
 use crate::rival::{Course, Forecast, Ladder, Rival};
-use crate::setup::{best, changes, proven_at, Setup, Step, Tune};
+use crate::setup::{best, changes, proven_at, Lost, Setup, Step, Tune};
 use crate::sim::{Car, TICK};
 use crate::track::Track;
 use crate::tyres::{Compound, Law, Tyres};
@@ -17,6 +17,8 @@ const SEED: u32 = 1;
 const DRIVERS: usize = 4;
 const REMEMBERED: usize = 64;
 const WORTH: f32 = 0.05;
+const AIMED: f32 = 0.03;
+const NEARLY: f32 = 0.45;
 const USUAL_LAPS: u32 = 5;
 const MOST_LAPS: u32 = 80;
 
@@ -299,12 +301,22 @@ impl Bench {
     }
 
     pub fn step(&self, circuit: &str, setup: &Setup, day: &Day) -> Option<Step> {
-        let own = self.told(circuit, setup, day)?;
+        chosen(self.steps(circuit, setup, day), None)
+    }
+
+    pub fn steps(&self, circuit: &str, setup: &Setup, day: &Day) -> Vec<Step> {
+        let Some(own) = self.told(circuit, setup, day) else { return Vec::new() };
         changes(setup)
             .into_iter()
             .filter_map(|change| Some((change, self.told(circuit, &change.on(*setup), day)?)))
-            .min_by(|a, b| a.1.race().total_cmp(&b.1.race()))
             .map(|(change, then)| Step { change, gain: own.race() - then.race(), bends: own.bends - then.bends, straights: own.straights - then.straights, tyres: own.tyres - then.tyres })
             .filter(|step| step.gain > WORTH)
+            .collect()
     }
+}
+
+pub fn chosen(steps: Vec<Step>, lost: Option<Lost>) -> Option<Step> {
+    let most = steps.iter().copied().max_by(|a, b| a.gain.total_cmp(&b.gain))?;
+    let aimed = |step: &&Step| lost.is_some_and(|lost| lost.won_by(step) > AIMED) && step.gain > most.gain * NEARLY;
+    Some(steps.iter().filter(aimed).max_by(|a, b| a.gain.total_cmp(&b.gain)).copied().unwrap_or(most))
 }

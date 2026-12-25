@@ -158,7 +158,7 @@ impl Setup {
             kerbs: of([0.95, 1.0, 1.01], safe.suspension) * (1.0 + 0.03 * height.min(0.0)),
             wear: of([1.04, 1.0, 0.955], safe.suspension) * (1.0 - 0.08 * pressure + 0.01 * pressure * pressure),
             surge: of([3.0, 1.0, 0.2], safe.energy),
-            recovery: of([0.872, 1.0, 1.056], safe.energy),
+            recovery: of([0.872, 1.0, 1.048], safe.energy),
             balance: 0.07 * balance,
             choke: CHOKE * squat * squat,
             grip: 1.0 - 0.005 * pressure - 0.001 * pressure * pressure,
@@ -190,9 +190,9 @@ pub struct Kit {
 
 impl Default for Kit {
     fn default() -> Kit {
-        let fast = Setup { aero: 0, gearbox: 2, suspension: 2, energy: 0, ..Setup::default() };
-        let agile = Setup { gearbox: 0, suspension: 0, ..Setup::default() };
-        let planted = Setup { aero: 2, suspension: 2, energy: 2, ..Setup::default() };
+        let fast = Setup { aero: 0, gearbox: 2, suspension: 2, energy: 0, height: -0.5, ..Setup::default() };
+        let agile = Setup { gearbox: 0, suspension: 0, wing: 1.0, height: -0.5, ..Setup::default() };
+        let planted = Setup { aero: 2, gearbox: 2, suspension: 2, energy: 2, wing: -0.5, ..Setup::default() };
         Kit { setups: [fast, agile, planted] }
     }
 }
@@ -244,6 +244,26 @@ pub struct Step {
     pub bends: f32,
     pub straights: f32,
     pub tyres: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lost {
+    Bends,
+    Straights,
+}
+
+impl Lost {
+    pub fn between(bends: f32, straights: f32) -> Option<Lost> {
+        let (more, less, lost) = if bends > straights { (bends, straights, Lost::Bends) } else { (straights, bends, Lost::Straights) };
+        (more > 0.05 && more > less + 0.05).then_some(lost)
+    }
+
+    pub fn won_by(self, step: &Step) -> f32 {
+        match self {
+            Lost::Bends => step.bends,
+            Lost::Straights => step.straights,
+        }
+    }
 }
 
 pub fn step(course: &Course, setup: &Setup, level: f32) -> Option<Step> {

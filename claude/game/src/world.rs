@@ -478,8 +478,18 @@ const STRONGEST: f32 = 1.6;
 pub struct Grove {
     tall: f32,
     kinds: [f32; 3],
+    #[serde(default = "mostly_pines")]
+    firs: [f32; 3],
     leaves: Vec<[f32; 3]>,
     pub palms: f32,
+}
+
+fn mostly_pines() -> [f32; 3] {
+    [0.15, 0.45, 0.40]
+}
+
+fn picked(shares: [f32; 3], pick: f32) -> f32 {
+    shares.iter().scan(0.0, |sum, share| { *sum += share; Some(*sum) }).position(|sum| pick < sum).unwrap_or(2) as f32
 }
 
 impl Grove {
@@ -492,9 +502,10 @@ impl Grove {
         let [x, _, z] = plant.pos;
         if BROAD.contains(&plant.kind) {
             let pick = value_noise(x * 0.02 + 70.0, z * 0.02) * 0.4 + random.next() * 0.8 - 0.1;
-            let last = self.kinds.iter().scan(0.0, |sum, share| { *sum += share; Some(*sum) }).position(|sum| pick < sum).unwrap_or(2);
-            plant.kind = 3.0 + last as f32;
+            plant.kind = 3.0 + picked(self.kinds, pick);
             plant.size *= self.tall;
+        } else if plant.kind < *BROAD.start() {
+            plant.kind = picked(self.firs, random.next());
         }
         let place = value_noise(x * 0.012 + 31.0, z * 0.012) * 0.6 + random.next() * 0.4;
         let colour = self.leaves[((place * self.leaves.len() as f32) as usize).min(self.leaves.len() - 1)];

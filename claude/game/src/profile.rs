@@ -6,8 +6,8 @@ use crate::hud::clock;
 use crate::rating::{artificial, Rating};
 use crate::report::{report, Measured, Report};
 use crate::rival::{Course, HARDEST};
-use crate::setup::{changes, step, Setup, Step};
-use crate::testing::{Bench, Day};
+use crate::setup::{Lost, changes, step, Setup, Step};
+use crate::testing::{chosen, Bench, Day};
 use crate::shop::Wallet;
 use crate::store::Store;
 use crate::style::Style;
@@ -209,6 +209,11 @@ impl Summary {
         std::iter::once(now.setup).chain(self.past.map(|past| past.setup)).chain(others).collect()
     }
 
+    pub fn lost(&self) -> Option<Lost> {
+        let (own, other) = self.report.own.zip(self.report.other)?;
+        Lost::between(own.bends - other.bends, own.straights - other.straights)
+    }
+
     pub fn learn(&mut self, bench: &Bench) {
         let Some(now) = self.now else { return };
         let of = |setup: &Setup| bench.told(&self.circuit, setup, &self.day);
@@ -217,7 +222,7 @@ impl Summary {
             bench.want(&self.circuit, &self.wishes(), &self.day);
         }
         let Some(told) = of(&now.setup).filter(|_| !self.testing) else { return };
-        (self.told, self.step) = (told.lap, bench.step(&self.circuit, &now.setup, &self.day));
+        (self.told, self.step) = (told.lap, chosen(bench.steps(&self.circuit, &now.setup, &self.day), self.lost()));
         if let Some(before) = self.past.and_then(|past| of(&past.setup)) {
             self.hoped = told.lap - before.lap;
             self.sides = [told.bends - before.bends, told.straights - before.straights, told.tyres - before.tyres];

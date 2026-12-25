@@ -7,13 +7,14 @@ use crate::report::{corners, Corner, Trace};
 use crate::rival::{Course, Ladder, Near, Pace, Rival, LAPPED};
 use crate::rules::Conduct;
 use crate::setup::{best, proven_at, Setup, Tune};
-use crate::sim::{collide, overlap, Car, Controls, FRONT_AXLE_Z, TICK};
+use crate::sim::{collide, overlap, Car, Controls, BRAKE_BALANCE, FRONT_AXLE_Z, TICK};
 use crate::track::{mix, smoothstep, Track};
 use crate::tyres::{Compound, Law, Tyres};
 use crate::weather::Weather;
 use std::sync::Arc;
 
 pub const SLOT: f32 = 8.0;
+const SAFE_BALANCE: f32 = 0.60;
 pub const FRONT_ROW: f32 = 12.0;
 const NEXT_DOOR: std::ops::Range<f32> = 1.0..15.0;
 const PASSING_BY: f32 = 5.0;
@@ -410,6 +411,10 @@ pub fn ranked_laps(ladder: &Arc<Ladder>) -> u32 {
     (longest as u32).clamp(SHORTEST_WITH_STOPS, FULL_RACE)
 }
 
+fn steadied(tune: Tune) -> Tune {
+    Tune { balance: SAFE_BALANCE - BRAKE_BALANCE, ..tune }
+}
+
 fn paces(ladder: &Arc<Ladder>, difficulty: f32, count: usize) -> Vec<Arc<Pace>> {
     (0..count).map(|k| Arc::new(ladder.pace(difficulty - k as f32 * SPREAD))).collect()
 }
@@ -610,7 +615,7 @@ impl Race {
         for (place, racer) in racers.iter_mut().enumerate() {
             racer.car.tyres = Tyres::new(Compound::Medium, law.clone());
             if Some(place) != player {
-                racer.car.fit(Setup { energy: (place + seed as usize) % 3, ..right }.tune());
+                racer.car.fit(steadied(Setup { energy: (place + seed as usize) % 3, ..right }.tune()));
                 let (compound, plan) = strategy(&law, laps, stop, seed.wrapping_mul(613).wrapping_add(place as u32 * 7919));
                 racer.car.tyres = Tyres::new(compound, law.clone());
                 racer.used = vec![compound];
@@ -989,7 +994,7 @@ impl Race {
         for k in (0..self.racers.len()).filter(|k| Some(*k) != self.player) {
             let usual = Setup { energy: (k + self.seed as usize) % 3, ..right };
             let tune = self.growth.styled(self.style(k)).on(self.style(k).on(usual).tune());
-            self.racers[k].car.fit(tune);
+            self.racers[k].car.fit(steadied(tune));
         }
         self.set_difficulty(self.difficulty);
     }
