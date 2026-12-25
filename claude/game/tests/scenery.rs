@@ -385,18 +385,7 @@ fn no_barrier_comes_through_the_signs_on_it() {
             let (x, z) = ((p.x / 6.0).floor() as i32, (p.z / 6.0).floor() as i32);
             let near = (-1..2).flat_map(|i| (-1..2).map(move |k| (x + i, z + k))).filter_map(|cell| walls.get(&cell)).flatten();
             for wall in near {
-                let (a, b) = (wall[1] - wall[0], wall[2] - wall[0]);
-                let across = inward.cross(b);
-                let det = a.dot(across);
-                if det.abs() < 1e-6 {
-                    continue;
-                }
-                let from = p - wall[0];
-                let u = from.dot(across) / det;
-                let turned = from.cross(a);
-                let v = inward.dot(turned) / det;
-                let far = b.dot(turned) / det;
-                if u > 0.0 && v > 0.0 && u + v < 1.0 && far > 0.0 && far < 0.6 {
+                if let Some(far) = reached(wall, p, inward).filter(|far| *far < 0.6) {
                     hidden += 1;
                     worst = format!("{far:.2} m in front of the sign at {:.0} m", located.s);
                     break;
@@ -404,6 +393,53 @@ fn no_barrier_comes_through_the_signs_on_it() {
             }
         }
         assert!(checked > 300 && hidden == 0, "{id}: {hidden} of {checked} signs hidden, a barrier {worst}");
+    };
+    let check = &check;
+    std::thread::scope(|scope| circuits.map(|id| scope.spawn(move || check(id))).map(|job| job.join())).into_iter().for_each(|done| done.unwrap());
+}
+
+fn reached(wall: &[glam::Vec3; 3], from: glam::Vec3, way: glam::Vec3) -> Option<f32> {
+    let (a, b) = (wall[1] - wall[0], wall[2] - wall[0]);
+    let across = way.cross(b);
+    let det = a.dot(across);
+    if det.abs() < 1e-6 {
+        return None;
+    }
+    let offset = from - wall[0];
+    let turned = offset.cross(a);
+    let (u, v, far) = (offset.dot(across) / det, way.dot(turned) / det, b.dot(turned) / det);
+    (u > -1e-3 && v > -1e-3 && u + v < 1.002 && far > 0.0).then_some(far)
+}
+
+#[test]
+fn the_wall_beside_the_pit_lane_has_no_holes() {
+    use apex::mesh::material as m;
+    let circuits = ["monza", "bahrain", "singapore", "spielberg", "jeddah", "silverstone"];
+    let check = |id: &str| {
+        let track = Track::named(id).unwrap();
+        let (props, ..) = apex::props::build(&track);
+        let lane = track.lane.unwrap();
+        let sign = if lane.side == 1 { 1.0 } else { -1.0 };
+        let mut holes = Vec::new();
+        for middle in [0.0, lane.end] {
+            let centre = track.at(lane.at(middle)).pos;
+            let walls: Vec<_> = props.iter().flat_map(|chunk| chunk.indices.chunks(3).map(move |t| [0, 1, 2].map(|k| &chunk.vertices[t[k] as usize]))).filter(|corner| [m::BELT, m::CONCRETE, m::GALVANISED].contains(&corner[0].material)).map(|corner| corner.map(|v| glam::Vec3::from(v.pos))).filter(|points| points[0].distance(centre) < 80.0).collect();
+            for k in -60..=60 {
+                let along = middle + k as f32 * 0.25;
+                if (lane.building.0 - 1.0..lane.building.1 + 1.0).contains(&along) {
+                    continue;
+                }
+                let sample = track.at(lane.at(along));
+                let d = lane.wall + 1.0;
+                let mut from = sample.pos + sample.right * sign * d;
+                from.y = track.verge(&sample, sign * d) + 0.6;
+                let way = sample.right * sign;
+                if ![0.0, 0.12].iter().any(|lift| walls.iter().any(|wall| reached(wall, from + glam::Vec3::Y * *lift, way).is_some_and(|far| far < 24.0))) {
+                    holes.push(along);
+                }
+            }
+        }
+        assert!(holes.is_empty(), "{id}: no wall at {holes:?} m along a lane of {} m", lane.end);
     };
     let check = &check;
     std::thread::scope(|scope| circuits.map(|id| scope.spawn(move || check(id))).map(|job| job.join())).into_iter().for_each(|done| done.unwrap());

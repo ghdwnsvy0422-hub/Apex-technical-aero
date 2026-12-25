@@ -145,17 +145,23 @@ impl Props<'_> {
         self.wall_point(a, side, extra).0.lerp(self.wall_point(b, side, extra).0, (s - a) / (b - a))
     }
 
+    fn outside_the_lane(&self, s: f32, step: f32, side: usize) -> Option<(f32, f32)> {
+        let Some(lane) = self.track.lane.filter(|lane| lane.side == side) else { return Some((s, step)) };
+        let along = lane.along(s);
+        if (0.0..lane.end).contains(&along) {
+            let inside = lane.end - along;
+            return (inside < step).then(|| (s + inside, step - inside));
+        }
+        Some((s, if along < 0.0 { step.min(-along) } else { step }))
+    }
+
     fn barriers(&mut self) {
         let step = self.panel_length();
         let count = (self.track.length / step).round() as usize;
         for side in 0..2 {
             let sign = if side == 0 { -1.0 } else { 1.0 };
             for i in 0..count {
-                let s = i as f32 * step;
-                let covered = |s: f32| self.track.lane.is_some_and(|lane| lane.side == side && (0.0..lane.end).contains(&lane.along(s)));
-                if covered(s) {
-                    continue;
-                }
+                let Some((s, step)) = self.outside_the_lane(i as f32 * step, step, side) else { continue };
                 let sample = self.track.at(s);
                 let pit = self.track.pit_share(&sample, side) > 0.5;
                 let straight = !(900.0..=self.track.length - 260.0).contains(&s);

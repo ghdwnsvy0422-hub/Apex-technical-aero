@@ -1364,7 +1364,7 @@ fn facade(s: ptr<function, Surface>, in: ObjectOut, n: vec3f) {
     high = vec2f(0.90, 0.80);
     recess = 0.30;
   }
-  if (bay < 0.2 && fwidth(bay) < 0.02 && pw.x < 0.01 && style < 1.5 && !shop) { low.x = max(low.x, 0.2); }
+  if (cell.x < 0.5 && style < 1.5 && !shop) { low.x = max(low.x, 0.2); }
   let opening = band(at.x, low.x, high.x, pw.x * 0.6) * band(at.y, low.y, high.y, pw.y * 0.6);
   let deep = at - slide * recess * detail;
   let seen = band(deep.x, low.x, high.x, pw.x * 0.6) * band(deep.y, low.y, high.y, pw.y * 0.6);
@@ -1560,7 +1560,7 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
         s.roughness = mix(s.roughness, 0.34, soaked * 0.8);
       }
       let pw = max(fwidth(radius), 0.0003);
-      let text = coat_strip(p, vec4f(900.0, 848.0, 2048.0, 128.0), 0.2493, 0.3522, spin, pw).r * wall * step(0.2493, radius);
+      let text = coat_strip(p, vec4f(900.0, 848.0, 2048.0, 128.0), 0.2493, 0.3522, spin, pw).r * wall * step(0.2493, radius) * mix(1.0, 0.45, step(0.5, spin));
       var compound = select(select(vec3f(0.72, 0.72, 0.70), vec3f(0.80, 0.52, 0.010), object.params.z < 1.5), vec3f(0.66, 0.018, 0.014), object.params.z < 0.5);
       if (object.params.z > 2.5) { compound = select(vec3f(0.020, 0.40, 0.055), vec3f(0.016, 0.13, 0.62), object.params.z > 3.5); }
       s.albedo = mix(s.albedo, compound, text * 0.92);
@@ -1696,8 +1696,8 @@ fn object_surface(in: ObjectOut, front: bool) -> Shaded {
         s.albedo = vec3f(0.0);
         s.metallic = 0.0;
         s.roughness = 1.0;
-        let steam = clamp(frame.weather.x * 1.1, 0.0, 0.72) * (0.75 + 0.5 * noise(uv * vec2f(7.0, 3.0) + frame.options.z * 0.9));
-        s.emission = mix(shown, sky_irradiance(vec3f(0.0, 1.0, 0.0)) / PI * 0.62, clamp(steam, 0.0, 0.9)) * vec3f(0.84, 0.87, 0.88);
+        let steam = clamp(frame.weather.x * 0.6, 0.0, 0.34) * (0.75 + 0.5 * noise(uv * vec2f(7.0, 3.0) + frame.options.z * 0.9));
+        s.emission = mix(shown, sky_irradiance(vec3f(0.0, 1.0, 0.0)) / PI * 0.34, steam) * vec3f(0.84, 0.87, 0.88);
       }
     }
     case 12u: {

@@ -14,6 +14,9 @@ SOURCE = OUT / "source"
 SIZE = (3392, 1008)
 SCENE = (3392, 746)
 OVER = 2
+FINE = 4
+NEAR = 9
+SPECK = 9
 PLATES = {"board": ((1870, 430, 2310, 690), (0, 747)), "front": ((2950, 470, 3390, 690), (448, 747))}
 RING = (900, 752, 2048, 80)
 TYRE = (900, 848, 2048, 128)
@@ -42,6 +45,54 @@ def smooth_open(points, steps=8):
     t = np.arange(steps)[:, None, None] / steps
     curve = 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t**2 + (3 * b - a - 3 * c + d) * t**3)
     return np.vstack([curve.transpose(1, 0, 2).reshape(-1, 2), p[-2]])
+
+
+def spread(values, radius):
+    reach = int(radius * 3) + 1
+    bell = np.exp(-0.5 * (np.arange(-reach, reach + 1) / radius) ** 2)
+    bell /= bell.sum()
+    for axis in (0, 1):
+        lengths = [(reach, reach) if k == axis else (0, 0) for k in (0, 1)]
+        wide = np.moveaxis(np.pad(values, lengths, mode="edge"), axis, 0)
+        values = np.moveaxis(sum(weight * wide[k : k + wide.shape[0] - 2 * reach] for k, weight in enumerate(bell)), 0, axis)
+    return values
+
+
+def swept(alpha):
+    left = set(zip(*(axis.tolist() for axis in np.nonzero(alpha > 0.1))))
+    while left:
+        group, open_ = [], [left.pop()]
+        while open_:
+            y, x = open_.pop()
+            group.append((y, x))
+            near = {(y + j, x + i) for j in (-1, 0, 1) for i in (-1, 0, 1)} & left
+            left -= near
+            open_.extend(near)
+        if len(group) < SPECK:
+            alpha[tuple(np.array(group).T)] = 0
+    return alpha
+
+
+def refined(pixels, rough):
+    light = pixels @ [0.299, 0.587, 0.114]
+    inside, outside = np.clip(rough * 5 - 4, 0, 1), np.clip(1 - rough * 5, 0, 1)
+    near = lambda weight: spread(light * weight, NEAR) / np.maximum(spread(weight, NEAR), 1e-4)
+    ink, ground = near(inside), near(outside)
+    gap = ink - ground
+    clear = np.clip((np.abs(gap) - 25) / 25, 0, 1) * (spread(inside, NEAR) > 1e-3) * (spread(outside, NEAR) > 1e-3)
+    found = np.clip((light - ground) / np.where(np.abs(gap) < 1, 1, gap), 0, 1)
+    shape = found * clear + rough * (1 - clear)
+    around = spread(np.clip(rough * 2, 0, 1), 2.0)
+    shape = shape * np.clip(around * 8, 0, 1)
+    height, width = shape.shape
+    big = Image.fromarray(shape.astype(np.float32)).resize((width * FINE, height * FINE), Image.BICUBIC)
+    big = np.asarray(big).astype(float)
+    edge = np.clip((spread(big, FINE * 0.55) - 0.5) * FINE * 0.9 + 0.5, 0, 1)
+    return swept(edge.reshape(height, FINE, width, FINE).mean((1, 3)))
+
+
+def moved(image, how):
+    return Image.merge("RGBA", [band.transform(SCENE, Image.AFFINE, how, Image.BICUBIC) for band in image.split()])
 
 
 class Painter:
@@ -124,16 +175,22 @@ class Painter:
                 "dark": lambda p: 255 - p.max(-1),
                 "red": lambda p: p[..., 0] - p[..., 1:].max(-1),
                 "blue": lambda p: p[..., 2] - p[..., 0],
+                "pink": lambda p: p[..., 0] - p[..., 1],
             }[kind](pixels)
             low, high = item.get("t", [None, None])
             low = np.percentile(value, 30) if low is None else low
             high = np.percentile(value, 98) if high is None else high
             level = (value - low) / max(high - low, 1)
             cut = item.get("cut", 0.5)
-            alpha = np.clip((level - cut) / 0.4 + 0.5, 0, 1)
+            alpha = refined(pixels, np.clip((level - cut) / 0.4 + 0.5, 0, 1))
             data = np.empty((*alpha.shape, 4))
             data[..., :3] = np.array(self.colour(item.get("lc", item["c"]) if left else item["c"])[:3]) * alpha[..., None]
             data[..., 3] = alpha * 255
+            if "rim" in item:
+                colour, width = item["rim"]
+                wide = Image.fromarray((alpha * 255).round().astype(np.uint8)).filter(ImageFilter.MaxFilter(width * 2 + 1))
+                around = np.asarray(wide).astype(float)[..., None] / 255 * (1 - alpha[..., None])
+                data += around * np.array([*self.colour(colour)[:3], 255.0])
         return data, (x0, y0)
 
     def lettering(self, item, left):
@@ -177,11 +234,11 @@ class Painter:
         if left and item.get("flip", 1):
             slope = item.get("slope", 0)
             cx = item.get("fx", x + layer.width / 2)
-            full = full.transform(SCENE, Image.AFFINE, (-1, 0, 2 * cx, -2 * slope, 1, 2 * slope * cx), Image.BICUBIC)
+            full = moved(full, (-1, 0, 2 * cx, -2 * slope, 1, 2 * slope * cx))
         if "shift" in item:
             full = ImageChops.offset(full, *item["shift"])
         if (self.sx, self.sy) != (1, 1):
-            full = full.transform(SCENE, Image.AFFINE, (1 / self.sx, 0, -self.tx / self.sx, 0, 1 / self.sy, -self.ty / self.sy), Image.BICUBIC)
+            full = moved(full, (1 / self.sx, 0, -self.tx / self.sx, 0, 1 / self.sy, -self.ty / self.sy))
         top = np.asarray(full).astype(float)
         base = np.asarray(canvas).astype(float)
         cover = top[..., 3:] / 255
