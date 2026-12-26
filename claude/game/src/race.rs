@@ -321,6 +321,7 @@ pub struct Race {
     pub bump: f32,
     pub law: Arc<Law>,
     pub toll: f32,
+    turning: f32,
     pub kind: Kind,
     pub corners: Vec<Corner>,
     pub bent: Vec<bool>,
@@ -468,12 +469,12 @@ fn suited(law: &Law, racer: &Racer, laps: u32, two: bool, length: f32, stop: f32
     Compound::ALL.into_iter().min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or_default()
 }
 
-fn onward(law: &Law, racer: &Racer, laps: u32, two: bool, length: f32, stop: f32, worn: f32) -> Vec<(u32, Compound)> {
+fn onward(law: &Law, racer: &Racer, laps: u32, two: bool, length: f32, stop: f32, worn: f32, missed: bool) -> Vec<(u32, Compound)> {
     let now = racer.lap(length);
     let left = laps.saturating_sub(now);
     let costs = Costs::new(law, left, racer.wears(), [1.0; 3]);
     let fitted = Costs::since(law, left, racer.wears(), [1.0; 3], worn);
-    let (on, soonest) = (racer.car.tyres.compound, (worn < SCRUBBED) as u32);
+    let (on, soonest) = (racer.car.tyres.compound, (missed || worn < SCRUBBED) as u32);
     let enough = |next: &[Compound]| !two || racer.used.iter().chain(next).any(|used| *used != racer.used[0]);
     let mut best = (if enough(&[]) { fitted.stint(on, left) } else { f32::MAX }, Vec::new());
     let mut consider = |cost: f32, plan: &[(u32, Compound)]| {
@@ -642,7 +643,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, order: Order::Keep, usher: None, guide: None, resting: false, led: false, moved: None }
+        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, turning: track.lane.as_ref().map_or(0.0, |lane| lane.at(-COMMITTED)), ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, order: Order::Keep, usher: None, guide: None, resting: false, led: false, moved: None }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -1105,9 +1106,10 @@ impl Race {
         if !self.stops || laps < SHORTEST_WITH_STOPS || !self.weather.is_dry() || racer.pitting || racer.service.is_some() || racer.lap(length) >= laps {
             return;
         }
+        let missed = racer.s > self.turning && self.turning > length * 0.5;
         let rest = 1.0 - (racer.distance / length).max(0.0).fract();
         let worn = racer.car.tyres.used.iter().sum::<f32>() / 4.0 + rest * racer.wears();
-        racer.plan = onward(&self.law, racer, laps, two, length, self.toll, worn);
+        racer.plan = onward(&self.law, racer, laps, two, length, self.toll, worn, missed);
     }
 
     pub fn next_stop(&self) -> Option<Stop> {
@@ -1125,7 +1127,7 @@ impl Race {
             racer.plan = plan.into_iter().skip(racer.stops as usize).map(|(lap, next)| (lap.max(now), next)).filter(|(lap, _)| racer.stops == 0 || *lap < laps).collect();
             let first = racer.used.first().copied();
             if racer.stops > 0 && two && racer.used.iter().chain(racer.plan.iter().map(|(_, next)| next)).all(|used| Some(*used) == first) {
-                racer.plan = onward(&self.law, racer, laps, two, length, self.toll, 0.0);
+                racer.plan = onward(&self.law, racer, laps, two, length, self.toll, 0.0, false);
             }
         }
     }
@@ -1489,7 +1491,7 @@ impl Race {
                 let (stops, due) = (racer.stops, racer.plan.first().copied().filter(|(at, _)| racer.lap(length) + EARLIER >= *at).map(|(_, next)| next));
                 racer.attend(lane, clear, due.or(weathered[k]), |racer| suited(&self.law, racer, self.laps, two, length, toll));
                 if racer.stops > stops && self.weather.is_dry() && (racer.rival.is_some() || self.led && Some(k) == self.player) && due != Some(racer.car.tyres.compound) {
-                    racer.plan = onward(&self.law, racer, self.laps, two, length, toll, 0.0);
+                    racer.plan = onward(&self.law, racer, self.laps, two, length, toll, 0.0, false);
                 }
                 leaving[k] = racer.is_leaving(lane);
             }

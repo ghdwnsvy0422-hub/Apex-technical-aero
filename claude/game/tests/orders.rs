@@ -155,3 +155,32 @@ fn an_order_for_the_pace_moves_the_next_stop_at_once() {
     println!("saving {saving:?} pushing {pushing:?}");
     assert!(pushing.1 < pushing.0 && saving.1 > saving.0, "saving {saving:?} pushing {pushing:?}");
 }
+
+#[test]
+fn an_order_after_the_pit_entry_never_promises_a_stop_on_this_lap() {
+    let (mut asked, mut soon) = (0, 0);
+    for laps in [12, 20, 30] {
+        let mut game = driven("spielberg", 1, laps, 3);
+        game.proceed();
+        let lane = game.track.lane.clone().unwrap();
+        let mut last = 1;
+        while !over(&game) {
+            game.advance(Controls::default(), 1.0 / 30.0);
+            let race = game.race.as_ref().unwrap();
+            let own = &race.racers[race.player.unwrap()];
+            let lap = own.lap(game.track.length);
+            if lap == last || own.pitting || own.s < lane.at(-60.0) || lap + 1 >= laps { continue; }
+            last = lap;
+            for by in [1, 1, -1, -1, -1, 1] {
+                game.shift(by);
+                if let Some(stop) = game.board().unwrap().stop {
+                    asked += 1;
+                    soon += (stop.lap == lap + 1) as usize;
+                    assert!(stop.lap > lap, "{stop:?} on lap {lap} of {laps}");
+                }
+            }
+        }
+    }
+    println!("{soon} of {asked}");
+    assert!(soon > 2, "{soon} of {asked}");
+}

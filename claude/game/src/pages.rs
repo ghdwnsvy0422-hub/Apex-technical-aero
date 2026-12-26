@@ -575,7 +575,10 @@ fn advised(menu: &Menu) -> (String, Vec<String>) {
         Some(step) => {
             (format!("엔지니어: {}", hint(&step, menu.settings.setup())[0]), vec![felt, format!("잘 맞으면 한 바퀴에 {} 빨라집니다.", about(step.gain))])
         }
-        None if own.race() - right.race() > 0.05 => ("엔지니어: 두 가지를 함께 바꿔 보세요".into(), vec![felt, "하나만 바꿔서는 더 빨라지지 않습니다.".into()]),
+        None if own.race() - right.race() > 0.05 => {
+            let both = apart(menu.settings.setup(), &advice.setup);
+            ("엔지니어: 함께 바꿔 보세요".into(), vec![felt, if both.is_empty() { "하나만 바꿔서는 더 빨라지지 않습니다.".into() } else { format!("하나씩으로는 안 됩니다. 같이 바꿀 것: {}.", both.join(", ")) }])
+        }
         None => ("엔지니어: 이 서킷에 잘 맞습니다".into(), vec![felt, "이대로 레이스에 나가도 좋습니다.".into()]),
     }
 }
@@ -644,6 +647,12 @@ fn swapped(before: &Setup, now: &Setup) -> String {
     };
     let trims = [("날개 각도", before.wing, now.wing), ("기어비", before.ratio, now.ratio), ("제동 균형", before.balance, now.balance), ("차 높이", before.height, now.height), ("타이어 압력", before.pressure, now.pressure)];
     parts.chain(trims.into_iter().filter(|(_, was, is)| was != is).map(|(name, was, is)| format!("{name} {} → {}", click(was), click(is)))).collect::<Vec<_>>().join(", ")
+}
+
+fn apart(own: &Setup, right: &Setup) -> Vec<&'static str> {
+    let parts = (0..PARTS.len()).filter(|part| own.get(*part) != right.get(*part)).map(|part| FITTED[part].trim_end_matches(['을', '를']));
+    let trims = [("날개 각도", own.wing, right.wing), ("기어비", own.ratio, right.ratio), ("제동 균형", own.balance, right.balance), ("차 높이", own.height, right.height), ("타이어 압력", own.pressure, right.pressure)];
+    parts.chain(trims.into_iter().filter(|(_, own, right)| (own - right).abs() > 0.01).map(|(name, ..)| name)).collect()
 }
 
 pub fn effect(summary: &Summary) -> Option<[String; 3]> {
@@ -1411,7 +1420,7 @@ impl View<'_> {
             })
             .collect();
         rows.push(("타이어 온도".into(), columns.map(|told| told.map(|told| format!("{:.0}°C", told.heat))), sheet.own.map(|own| comfort(own.heat) == Ordering::Equal)));
-        if (0.05..1.0).contains(&sheet.odds) {
+        if sheet.odds >= 0.05 && (sheet.odds < 1.0 || menu.may_turn()) {
             let better = sheet.wet[0].zip(sheet.wet[1]).filter(|(own, best)| (own - best).abs() > 0.005).map(|(own, best)| own < best);
             rows.push((format!("비 {:.0}%", sheet.odds * 100.0), sheet.wet.map(|told| told.map(|lap| clock(lap)[..7].to_string())), better));
         }
@@ -1459,9 +1468,12 @@ impl View<'_> {
             }
             y += 4.0;
         }
-        let Some(stops) = menu.stops() else { return };
         let mut at = inset;
         let line = top + h - 18.0;
+        if menu.may_turn() {
+            canvas.text("비가 오거나 그칩니다. 피트는 그때 정합니다.", grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);
+        }
+        let Some(stops) = menu.stops() else { return };
         canvas.text(if stops.len() > 1 { "피트 계획" } else { "교체 없이" }, grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);
         at += 92.0;
         for (tyre, laps) in stops {

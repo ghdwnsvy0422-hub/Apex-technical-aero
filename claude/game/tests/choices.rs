@@ -11,6 +11,7 @@ use apex::setup::{best, changes, improve, proven, Change, Lost, Setup};
 use apex::sim::Controls;
 use apex::testing::{chosen, Bench, Ground};
 use apex::track::Track;
+use apex::weather::Sky;
 
 fn driven(track: &str, setup: Setup, level: f32) -> Game {
     let mut game = Game::on(Track::named(track).unwrap(), None);
@@ -581,7 +582,8 @@ fn the_engineer_tells_how_the_car_feels_once_it_ran() {
         told(&mut menu);
         let before = counsel(&menu);
         assert!(before.0.contains("시험 주행"), "{before:?}");
-        while advised && menu.advice().unwrap().step.is_some() {
+        for _ in 0..if advised { 14 } else { 0 } {
+            if counsel(&menu).0.contains("잘 맞습니다") { break; }
             menu.point(Item::Advise);
             menu.press(Press::Accept);
             told(&mut menu);
@@ -627,15 +629,20 @@ fn a_season_does_not_know_what_was_tested_outside_it() {
 
 #[test]
 fn the_garage_and_the_result_page_urge_the_same_change() {
-    let mut turned = 0;
+    let mut turned = [0; 2];
     for circuit in ["monza", "budapest"] {
         let right = proven(circuit).unwrap();
         for own in [Setup { wing: right.wing + 1.0, ratio: right.ratio - 1.0, ..right }, Setup { aero: (right.aero + 1) % 3, balance: right.balance + 0.5, ..right }] {
             let own = own.sane();
             let bench = std::sync::Arc::new(Bench::default());
-            for lost in [Lost::Bends, Lost::Straights] {
-                let mut menu = Menu::new(Settings::default());
-                menu.settings.circuit = circuit.into();
+            for (lost, season) in [Lost::Bends, Lost::Straights].into_iter().flat_map(|lost| [(lost, false), (lost, true)]) {
+                let mut menu = Menu::new(Settings { circuit: if season { "suzuka" } else { circuit }.into(), ..Settings::default() });
+                if season {
+                    let mut round = Championship::new(0, 0, 6, 6, apex::championship::Terms { level: 60.0, share: 0 });
+                    round.circuits[0] = circuit.into();
+                    menu.follow(Some(&round));
+                    menu.show_season();
+                }
                 menu.settings.kit.setups[menu.settings.slot] = own;
                 menu.urge(None, Some((circuit.into(), lost)));
                 menu.hire(bench.clone());
@@ -647,10 +654,24 @@ fn the_garage_and_the_result_page_urge_the_same_change() {
                 menu.advance(0.0);
                 let steps = bench.steps(circuit, &own, &menu.day());
                 let aimed = chosen(steps.clone(), Some(lost)).map(|step| step.change);
-                assert_eq!(menu.advice().unwrap().step.map(|step| step.change), aimed, "{circuit} {lost:?}");
-                turned += (chosen(steps, None).map(|step| step.change) != aimed) as usize;
+                assert_eq!(menu.advice().unwrap().step.map(|step| step.change), aimed, "{circuit} {lost:?} {season}");
+                turned[season as usize] += (chosen(steps, None).map(|step| step.change) != aimed) as usize;
             }
         }
     }
-    assert!(turned > 0, "the loss never changed the advice");
+    assert!(turned[0] > 0 && turned[1] > 0, "the loss never changed the advice");
+}
+
+#[test]
+fn a_garage_before_a_race_with_changing_weather_plans_for_rain() {
+    let mut menu = Menu::new(Settings { circuit: "monza".into(), weather: Sky::Changing, laps: 12, ..Settings::default() });
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    menu.open(Page::Garage);
+    told(&mut menu);
+    assert_eq!((menu.odds(), menu.stops()), (1.0, None));
+    menu.point(Item::Trial);
+    menu.press(Press::Accept);
+    told(&mut menu);
+    let sheet = menu.sheet();
+    assert!(sheet.wet[0].unwrap() > sheet.own.unwrap().race() + 1.0, "{sheet:?}");
 }

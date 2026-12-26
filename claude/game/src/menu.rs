@@ -38,6 +38,7 @@ const FIELDS: (usize, usize) = (FIELD as usize - 10, FIELD as usize + 20);
 const TRIM: f32 = 0.25;
 const RECENT: usize = 6;
 const UNLIKELY: f32 = 0.05;
+const SETTLED: f32 = 0.05;
 const PREPARING: f32 = 55.0;
 const LOUDEST: u32 = 100;
 const OUTLINE_STEP: usize = 5;
@@ -772,6 +773,10 @@ impl Menu {
         self.mode != Mode::Free && self.pages.first().is_some_and(|(page, _)| *page == Page::Pause)
     }
 
+    pub fn is_halted(&self) -> bool {
+        self.pages.first().is_some_and(|(page, _)| *page == Page::Pause)
+    }
+
     pub fn is_paused(&self) -> bool {
         self.pages.first().is_some_and(|(page, _)| matches!(page, Page::Pause | Page::Result))
     }
@@ -944,13 +949,17 @@ impl Menu {
             _ if self.ranked().is_some() => chance(&self.circuit().id),
             _ if self.is_in_season() => chance(&self.circuit().id),
             Sky::Forecast => chance(&self.circuit().id),
-            Sky::Rain => 1.0,
-            Sky::Dry | Sky::Changing => 0.0,
+            Sky::Rain | Sky::Changing => 1.0,
+            Sky::Dry => 0.0,
         }
     }
 
+    pub fn may_turn(&self) -> bool {
+        self.settings.weather == Sky::Changing && self.ranked().is_none() && !self.is_in_season()
+    }
+
     fn wet(&self) -> Option<Day> {
-        (UNLIKELY..1.0).contains(&self.odds()).then(|| Day { water: Weather::sample(Sky::Rain).water(0.0), ..self.day() })
+        (self.odds() >= UNLIKELY && self.day().water == 0.0).then(|| Day { water: Weather::sample(Sky::Rain).water(0.0), ..self.day() })
     }
 
     fn notes(&self) -> String {
@@ -983,7 +992,8 @@ impl Menu {
 
     fn heed(&mut self) -> Option<Act> {
         let own = *self.settings.setup();
-        let Some(step) = self.advice.as_ref().and_then(|advice| advice.step) else {
+        let next = self.advice.as_ref().and_then(|advice| advice.step).map(|step| step.change.on(own)).or(self.together());
+        let Some(next) = next else {
             self.tell(if self.advice.is_none() || self.progress().is_some() { "엔지니어가 아직 계산하고 있습니다. 잠시 뒤에 다시 눌러 주세요." } else { "엔지니어도 이 세팅에서 더 고칠 한 가지를 찾지 못했습니다." }.into());
             return None;
         };
@@ -992,7 +1002,7 @@ impl Menu {
             self.tell("이번 그랑프리의 시험 주행을 모두 썼습니다. 이제 직접 골라야 합니다.".into());
             return None;
         }
-        *self.settings.setup_mut() = step.change.on(own);
+        *self.settings.setup_mut() = next;
         self.weigh_against(own);
         if racing {
             return None;
@@ -1002,6 +1012,12 @@ impl Menu {
             return None;
         }
         self.try_out()
+    }
+
+    pub fn together(&self) -> Option<Setup> {
+        let (own, right) = self.outlook?;
+        let advice = self.advice.as_ref().filter(|advice| advice.step.is_none() && self.progress().is_none())?;
+        (own.race() - right.race() > SETTLED && advice.setup != *self.settings.setup()).then_some(advice.setup)
     }
 
     fn try_out(&mut self) -> Option<Act> {
@@ -1026,7 +1042,7 @@ impl Menu {
     pub fn stops(&self) -> Option<Vec<(Compound, u32)>> {
         let start = Compound::EVERY[self.settings.tyre.min(TYRES - 1)];
         let day = self.day();
-        if start.is_grooved() || day.water > 0.0 || self.bench.is_none() {
+        if start.is_grooved() || day.water > 0.0 || self.may_turn() || self.bench.is_none() {
             return None;
         }
         let stops = crate::testing::stops(&self.circuit().id, &day, self.settings.setup(), start)?;
@@ -1131,7 +1147,7 @@ impl Menu {
         let (level, day) = (self.level(), self.day());
         let fitted = self.page() == Some(Page::Prepare);
         let own = *self.settings.setup();
-        let slower = self.slower.as_ref().filter(|(circuit, _)| !fitted && *circuit == self.settings.circuit).map(|(_, lost)| *lost);
+        let slower = self.slower.as_ref().filter(|(circuit, _)| !fitted && *circuit == self.circuit().id).map(|(_, lost)| *lost);
         let recent: Vec<Setup> = if fitted { Vec::new() } else { self.recent().collect() };
         let nudged: Vec<Setup> = if fitted { Vec::new() } else { [-TRIM, TRIM].into_iter().flat_map(|by| [Change::Wing(own.wing + by), Change::Ratio(own.ratio + by), Change::Balance(own.balance + by), Change::Height(own.height + by), Change::Pressure(own.pressure + by)]).map(|change| change.on(own)).filter(|setup| setup.sane() == *setup).collect() };
         let rainy: Vec<(Setup, Day)> = self.wet().filter(|_| !fitted).map_or(Vec::new(), |day| recent.iter().filter(|setup| **setup == own).chain(&recent).map(|setup| (*setup, day)).collect());

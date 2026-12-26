@@ -191,9 +191,9 @@ pub struct Kit {
 
 impl Default for Kit {
     fn default() -> Kit {
-        let fast = Setup { aero: 0, gearbox: 2, suspension: 2, energy: 0, height: -0.5, ..Setup::default() };
-        let agile = Setup { gearbox: 0, suspension: 0, wing: 1.0, height: -0.5, ..Setup::default() };
-        let planted = Setup { aero: 2, gearbox: 2, suspension: 2, energy: 2, wing: -0.5, ..Setup::default() };
+        let fast = Setup { aero: 0, gearbox: 2, suspension: 2, energy: 0, ratio: 0.25, balance: 0.5, height: -0.5, ..Setup::default() };
+        let agile = Setup { gearbox: 0, suspension: 0, wing: 1.0, balance: -0.5, height: -0.5, ..Setup::default() };
+        let planted = Setup { aero: 2, gearbox: 2, suspension: 2, energy: 2, wing: -0.5, balance: 1.0, ..Setup::default() };
         Kit { setups: [fast, agile, planted] }
     }
 }
@@ -289,7 +289,7 @@ pub struct Advice {
 
 fn trimmed(course: &Course, setup: Setup) -> (Setup, f32) {
     let mut found = (setup, f32::MAX);
-    for turn in [Change::Wing, Change::Height, Change::Ratio, Change::Wing, Change::Height, Change::Ratio] {
+    for turn in [Change::Wing, Change::Height, Change::Ratio, Change::Balance, Change::Wing, Change::Height, Change::Ratio, Change::Balance] {
         for trim in TRIMS {
             let tried = turn(trim).on(found.0);
             let lap = course.lap(&tried.tune());

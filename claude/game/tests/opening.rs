@@ -186,7 +186,7 @@ fn every_word_in_the_opening_is_english() {
         let mut opening = Opening::new(&game).unwrap();
         let caption = opening.caption().clone();
         assert!(latin(&caption.title) && latin(&caption.line), "{id} {caption:?}");
-        assert!(caption.line.contains("KM") && caption.line.contains("LAPS"), "{id} {caption:?}");
+        assert!(caption.line.contains("KM") && caption.line.contains(&format!("   {} LAPS", game.race.as_ref().unwrap().laps)), "{id} {caption:?}");
         for beat in opening.beats() {
             let mut one = Opening::new(&game).unwrap();
             one.advance(beat * opening.seconds() / 40.0 + 0.02);

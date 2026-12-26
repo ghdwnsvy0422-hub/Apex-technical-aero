@@ -191,6 +191,7 @@ struct App {
     cursor: Vec2,
     clicked: Option<Press>,
     waited: f32,
+    idled: f32,
     parked: Option<(usize, usize)>,
     changed: Instant,
     quality: String,
@@ -317,6 +318,7 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
         cursor: Vec2::ZERO,
         clicked: None,
         waited: 0.0,
+        idled: 0.0,
         parked: None,
         changed: Instant::now(),
         time,
@@ -601,11 +603,16 @@ impl App {
             self.press(press);
         }
         self.try_out();
+        if (self.menu.is_open() && !self.menu.is_halted()) || self.replay.is_some() && self.focused {
+            self.idled += dt.min(SLOWEST);
+        }
         if self.menu.is_open() {
             self.show_choice();
             self.work_ahead();
         } else if let Some(replay) = &mut self.replay {
-            replay.advance(&self.game.tape, dt);
+            if self.focused {
+                replay.advance(&self.game.tape, dt);
+            }
             if replay.is_over(&self.game.tape) {
                 self.end_replay();
             }
@@ -825,7 +832,7 @@ impl App {
                 skids: &game.skids,
                 guide: &guide,
                 dress: if own || staged { &game.dress } else { &plain },
-                time: game.time + self.opening.as_ref().map_or(0.0, |opening| opening.clock().min(opening.seconds())),
+                time: game.time + self.idled + self.opening.as_ref().map_or(0.0, |opening| opening.clock().min(opening.seconds())),
                 shutter: if staged { 0.0 } else if still.is_some() { 0.7 } else { shutter(self.menu.settings.blur, self.rate.shown.map_or(0.0, |rate| 1.0 / rate.max(1.0))) },
                 start_lights: still.as_ref().and_then(|still| still.air).map_or(game.race.as_ref().map_or(0.0, |race| race.lights()), |air| air.lights),
                 own: game.view == View::Cockpit && !staged && still.is_none(),
@@ -1686,7 +1693,7 @@ impl App {
     }
 
     fn rest(&mut self) {
-        if !self.menu.is_open() && self.renderer.is_some() && self.devices.prompt().is_none() {
+        if !self.menu.is_open() && self.replay.is_none() && self.renderer.is_some() && self.devices.prompt().is_none() {
             self.pause();
         }
     }

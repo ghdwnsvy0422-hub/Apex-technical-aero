@@ -109,6 +109,8 @@ pub struct Game {
     pub aids: Aids,
     after: Option<u32>,
     opening: Option<(u32, u32, bool)>,
+    fate: u32,
+    redraw: Option<u32>,
     rest: f32,
     counted: bool,
     fastest: Option<f32>,
@@ -184,6 +186,8 @@ impl Game {
             aids: Aids::default(),
             after: None,
             opening: None,
+            fate: 0,
+            redraw: None,
             rest: 0.0,
             counted: false,
             fastest: None,
@@ -250,7 +254,8 @@ impl Game {
         let teams = Season::load().map(|season| season.teams).unwrap_or_default();
         let styles: Vec<Style> = (0..count).map(|k| teams.get(self.seat_from(k, count - 1).0).map_or(Style::Even, |team| team.style)).collect();
         race.lean(&self.track, &styles);
-        self.weather = Weather::new(self.sky.over(&self.track.id, seed), race.ladder.lap(1.0) * laps as f32, seed);
+        self.fate = self.redraw.take().unwrap_or(seed);
+        self.weather = Weather::new(self.sky.over(&self.track.id, self.fate), race.ladder.lap(1.0) * laps as f32, self.fate);
         race.expect(self.weather.clone());
         (self.level, self.easiest) = (level, level);
         self.names = teams.iter().map(name_plates).collect();
@@ -375,7 +380,9 @@ impl Game {
 
     pub fn restart(&mut self) {
         if let (Some(race), Some((laps, seed, qualifying))) = (&self.race, self.opening) {
-            return self.begin(race.racers.len(), self.level, laps, seed.wrapping_add(1), qualifying);
+            let count = race.racers.len();
+            self.redraw = Some(self.fate);
+            return self.begin(count, self.level, laps, seed.wrapping_add(1), qualifying);
         }
         if let Some(race) = &self.race {
             let mut again = race.again(&self.track, self.level);

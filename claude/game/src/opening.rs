@@ -281,7 +281,7 @@ impl Opening {
         let Bars { intro, drop, slow, .. } = SONGS.bars;
         let sections = [intro * 4.0, (intro + drop) * 4.0, (intro + drop + slow) * 4.0];
         let circuit = circuit(id);
-        let line = format!("{}   {:.2} KM   {} LAPS", circuit.name.to_uppercase(), circuit.length / 1000.0, circuit.laps);
+        let line = format!("{}   {:.2} KM   {} LAPS", circuit.name.to_uppercase(), circuit.length / 1000.0, race.laps);
         let caption = Caption { title: reel.title.clone(), line };
         Some(Opening { tune, caption, reel, beat: 60.0 / tune.bpm().unwrap_or(song.bpm), cuts: cuts.collect(), sections, clock: 0.0, told: None, skipped: false })
     }

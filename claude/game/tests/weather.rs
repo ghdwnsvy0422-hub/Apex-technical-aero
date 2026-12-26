@@ -330,3 +330,16 @@ fn practice_shows_what_the_tyre_is_worth_without_wearing_it_out() {
     let times: Vec<f32> = std::thread::scope(|scope| (0..3).map(|tyre| scope.spawn(move || lap(tyre))).collect::<Vec<_>>().into_iter().map(|run| run.join().unwrap()).collect());
     assert!(times[0] + 0.25 < times[1] && times[1] + 0.1 < times[2] && times[2] < times[0] + 3.0, "soft, medium and hard in order: {times:?}");
 }
+
+#[test]
+fn a_restart_keeps_the_weather_of_the_day() {
+    let mut game = Game::on(Track::named("spa").unwrap(), None);
+    game.sky = Sky::Forecast;
+    for seed in 0..12 {
+        game.begin(4, 60.0, 10, seed, seed % 2 == 0);
+        let (before, order) = (game.weather.clone(), game.race.as_ref().unwrap().racers.len());
+        game.restart();
+        game.restart();
+        assert_eq!((game.weather.clone(), game.race.as_ref().unwrap().racers.len()), (before, order), "{seed}");
+    }
+}
