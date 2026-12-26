@@ -19,7 +19,7 @@ fn app_with(name: &str, settings: Settings, profile: Profile) -> App {
 }
 
 fn app_at(folder: std::path::PathBuf) -> App {
-    let launch = Launch { size: (1280, 720), start: None, view: View::Chase, grid: 1, hud: true, autopilot: false, trace: false, drop_device: None, pads: Some("/dev/null".into()), effects: Effects::without("").unwrap(), track: None, asked: Default::default(), menu: Some(Page::Main), fresh: false, proving: false, cast: Vec::new(), duel: None, growth: Default::default(), omen: None };
+    let launch = Launch { size: (1280, 720), start: None, view: View::Chase, behind: false, grid: 1, hud: true, autopilot: false, trace: false, drop_device: None, pads: Some("/dev/null".into()), effects: Effects::without("").unwrap(), track: None, asked: Default::default(), menu: Some(Page::Main), fresh: false, proving: false, cast: Vec::new(), duel: None, growth: Default::default(), omen: None };
     make(launch, Store::at(folder)).unwrap()
 }
 
@@ -321,6 +321,13 @@ fn only_enter_space_and_escape_end_a_replay() {
         app.strike(code);
         assert_eq!(app.replay.is_none(), ends, "{code:?}");
     }
+    app.replay = Some(Replay::default());
+    app.menu.shut();
+    for command in [Command::Press(Press::Right), Command::Press(Press::Left), Command::Pit] {
+        app.obey(command);
+        assert!(app.replay.is_some(), "{command:?} only leafs or halts");
+    }
+    assert!(app.replay.as_ref().unwrap().is_paused());
 }
 
 #[test]

@@ -6,8 +6,9 @@ use crate::pits::{Lane, SERVICE};
 use crate::podium::{self, PODIUM};
 use crate::race::Racer;
 use crate::render::CarView;
-use crate::sim::{Car, FRONT_AXLE_Z, REAR_AXLE_Z, TRACK_WIDTH, WHEEL_RADIUS};
+use crate::sim::{FRONT_AXLE_Z, REAR_AXLE_Z, TRACK_WIDTH, WHEEL_RADIUS};
 use crate::track::{mix, smoothstep, Track};
+use crate::tyres::Compound;
 use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -74,8 +75,62 @@ fn axle(k: usize) -> (f32, f32) {
     (side, if k < 2 { FRONT_AXLE_Z } else { REAR_AXLE_Z })
 }
 
-fn elapsed(racer: &Racer) -> Option<(f32, f32)> {
-    racer.service.map(|left| (racer.work - left, racer.work))
+#[derive(Clone, Copy, Debug)]
+pub struct Visit {
+    stall: usize,
+    s: f32,
+    d: f32,
+    body: Mat4,
+    service: Option<f32>,
+    work: f32,
+    crewed: f32,
+    gone: f32,
+    served: bool,
+    called: bool,
+    fitted: Compound,
+    coming: Option<Compound>,
+    shed: Option<Compound>,
+    next: Option<Compound>,
+}
+
+impl From<&Racer> for Visit {
+    fn from(racer: &Racer) -> Visit {
+        Visit {
+            stall: racer.stall,
+            s: racer.s,
+            d: racer.d,
+            body: racer.car.body_transform(),
+            service: racer.service,
+            work: racer.work,
+            crewed: racer.crewed,
+            gone: racer.gone,
+            served: racer.served,
+            called: racer.pitting || racer.call.is_some(),
+            fitted: racer.car.tyres.compound,
+            coming: racer.coming,
+            shed: racer.shed,
+            next: racer.call.or(racer.plan.first().map(|(_, compound)| *compound)),
+        }
+    }
+}
+
+impl Visit {
+    pub fn stall(&self) -> usize {
+        self.stall
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.service.is_some()
+    }
+
+    pub fn later(&self, body: Mat4, along: f32, seconds: f32) -> Visit {
+        let moving = if self.crewed > 0.0 { seconds } else { 0.0 };
+        Visit { body, s: self.s + along, service: self.service.map(|left| left - seconds), crewed: self.crewed + moving, gone: self.gone + if self.service.is_none() { moving } else { 0.0 }, ..*self }
+    }
+}
+
+fn elapsed(visit: &Visit) -> Option<(f32, f32)> {
+    visit.service.map(|left| (visit.work - left, visit.work))
 }
 
 fn lift(t: f32, total: f32) -> f32 {
@@ -98,8 +153,8 @@ fn new_wheel(t: f32) -> Vec3 {
     pulled(1.0 - smoothstep(ON - 0.26, ON, t), 1.0 - smoothstep(OFF - 0.20, ON - 0.16, t))
 }
 
-pub fn handle(view: &mut CarView, racer: &Racer) {
-    let Some((t, total)) = elapsed(racer) else { return };
+pub fn handle(view: &mut CarView, visit: &Visit) {
+    let Some((t, total)) = elapsed(visit) else { return };
     let rise = Mat4::from_translation(Vec3::Y * lift(t, total));
     view.body = rise * view.body;
     let across = view.body.x_axis.truncate();
@@ -111,18 +166,18 @@ pub fn handle(view: &mut CarView, racer: &Racer) {
         view.wheels[k] = Mat4::from_translation(shift) * rise * view.wheels[k];
     }
     if t >= OFF {
-        view.compound = racer.coming.unwrap_or(racer.car.tyres.compound).index() as f32;
-        view.worn = if racer.coming.is_some() { 0.0 } else { view.worn };
+        view.compound = visit.coming.unwrap_or(visit.fitted).index() as f32;
+        view.worn = if visit.coming.is_some() { 0.0 } else { view.worn };
     }
 }
 
-fn is_leaving(racer: &Racer) -> bool {
-    racer.service.is_none() && racer.gone > 0.0 && racer.gone < AFTER
+fn is_leaving(visit: &Visit) -> bool {
+    visit.service.is_none() && visit.gone > 0.0 && visit.gone < AFTER
 }
 
-pub fn is_wanted(racer: &Racer, lane: &Lane) -> bool {
-    let away = lane.along(racer.s) - lane.stall(racer.stall).0;
-    racer.service.is_some() || is_leaving(racer) || !racer.served && (lane.encloses(racer.s, racer.d) || (racer.pitting || racer.call.is_some()) && away > -READY && away < 0.0)
+pub fn is_wanted(visit: &Visit, lane: &Lane) -> bool {
+    let away = lane.along(visit.s) - lane.stall(visit.stall).0;
+    visit.service.is_some() || is_leaving(visit) || !visit.served && (lane.encloses(visit.s, visit.d) || visit.called && away > -READY && away < 0.0)
 }
 
 fn angle(of: Vec2) -> f32 {
@@ -289,31 +344,31 @@ fn hub(k: usize) -> (f32, f32, f32, f32) {
     (side, z, TRACK_WIDTH[k / 2] * 0.5, if k < 2 { 1.0 } else { -1.0 })
 }
 
-pub fn gang(works: &mut Works, track: &Track, lane: &Lane, racer: &Racer, team: usize, eye: Vec3) {
-    let (along, d) = lane.stall(racer.stall);
+pub fn gang(works: &mut Works, track: &Track, lane: &Lane, visit: &Visit, team: usize, eye: Vec3) {
+    let (along, d) = lane.stall(visit.stall);
     let stall = ground(track, lane.at(along), d);
     if stall.w_axis.truncate().distance(eye) > SEEN {
         return;
     }
-    let total = if racer.crewed > 0.0 { racer.work } else { SERVICE };
+    let total = if visit.crewed > 0.0 { visit.work } else { SERVICE };
     let end = total + SETTLED;
-    let left = is_leaving(racer);
-    let clock = if racer.service.is_some() {
-        racer.crewed.min(end)
+    let left = is_leaving(visit);
+    let clock = if visit.service.is_some() {
+        visit.crewed.min(end)
     } else if left {
-        (racer.crewed - racer.gone).min(end) + racer.gone
+        (visit.crewed - visit.gone).min(end) + visit.gone
     } else {
-        ((lane.along(racer.s) - along) / HURRY).min(0.0)
+        ((lane.along(visit.s) - along) / HURRY).min(0.0)
     };
-    let about = lane.along(racer.s) - along;
-    let settled = if racer.service.is_some() { 1.0 - smoothstep(TIGHT - 0.12, total, clock) } else if left || racer.served { 0.0 } else { smoothstep(-9.0, -0.4, about) };
-    let docked = if racer.service.is_some() { smoothstep(0.0, 0.46, clock) } else { 0.0 };
-    let place = shifted(&stall, &flat(&racer.car, &stall), settled, settled * docked, settled * docked);
+    let about = lane.along(visit.s) - along;
+    let settled = if visit.service.is_some() { 1.0 - smoothstep(TIGHT - 0.12, total, clock) } else if left || visit.served { 0.0 } else { smoothstep(-9.0, -0.4, about) };
+    let docked = if visit.service.is_some() { smoothstep(0.0, 0.46, clock) } else { 0.0 };
+    let place = shifted(&stall, &flat(&visit.body, &stall), settled, settled * docked, settled * docked);
     let garage = lane.sign();
     let rise = lift(clock, total);
-    let new = racer.coming.or(racer.call).or(racer.plan.first().map(|(_, compound)| *compound)).unwrap_or(racer.car.tyres.compound).index() as f32;
-    let old = if racer.crewed > 0.0 { racer.shed } else { None }.unwrap_or(racer.car.tyres.compound).index() as f32;
-    let mut gang = Gang { works, place, clock, team, stall: racer.stall };
+    let new = visit.coming.or(visit.next).unwrap_or(visit.fitted).index() as f32;
+    let old = if visit.crewed > 0.0 { visit.shed } else { None }.unwrap_or(visit.fitted).index() as f32;
+    let mut gang = Gang { works, place, clock, team, stall: visit.stall };
     let home = |z: f32| Vec2::new(garage * DOOR, z.clamp(-2.3, 2.3));
     let leave = |side: f32| end + if side == garage { 0.1 } else { 1.5 };
     let near = |side: f32| if side == garage { 0.25 } else { 0.95 };
@@ -475,7 +530,7 @@ pub fn gang(works: &mut Works, track: &Track, lane: &Lane, racer: &Racer, team: 
     let post = Vec2::new(garage * 2.9, -3.5);
     let mut body = Body::walking(&Path(vec![step(COMING[0], home(-2.3)), walk(COMING[1] - 1.0, (home(-2.3) + post) * 0.5, post), step(end + 2.6, post), walk(end + 4.4, (home(-2.3) + post) * 0.5, home(-2.3))]), clock, Vec2::new(-garage, 0.7));
     let stop = bump(COMING[1] - 1.0, COMING[1] - 0.5, end + 1.2, end + 2.0, clock);
-    let go = if left { smoothstep(0.0, 0.25, racer.gone) } else { 0.0 };
+    let go = if left { smoothstep(0.0, 0.25, visit.gone) } else { 0.0 };
     let hand = if garage > 0.0 { 1 } else { 0 };
     let across = if hand == 1 { 1.0 } else { -1.0 };
     let (halt, wave) = (body.at(0.50, 1.50, 0.12 * across), body.at(0.25, 1.25, 0.62 * across));
@@ -485,8 +540,7 @@ pub fn gang(works: &mut Works, track: &Track, lane: &Lane, racer: &Racer, team: 
     gang.add(body, 0.91);
 }
 
-fn flat(car: &Car, stall: &Mat4) -> Mat4 {
-    let body = car.body_transform();
+fn flat(body: &Mat4, stall: &Mat4) -> Mat4 {
     let back = body.z_axis.truncate().with_y(0.0).normalize();
     let right = Vec3::Y.cross(back);
     let spot = body.w_axis.truncate().with_y(stall.w_axis.y);

@@ -896,8 +896,10 @@ impl App {
         }
         if let Some((replay, told)) = self.replay.as_ref().filter(|_| still.is_some()).and_then(|replay| Some((replay, replay.words(&game.tape, |k| game.code(k))?))) {
             pages.recap(&mut self.canvas, game.seat(told.0), if replay.is_on_podium(&game.tape) { "시상대" } else { "다시보기" }, &told.1, &told.2, replay.since());
-            if replay.is_first() {
+            if replay.is_ceremony() {
                 pages.skippable(&mut self.canvas, replay.since());
+            } else {
+                pages.steered(&mut self.canvas, self.keyboard.keys.name(Action::Pit), replay.count(&game.tape), replay.is_paused());
             }
         } else if let Some((pair, words)) = self.pair.as_ref().filter(|_| self.renderer.is_some()) {
             pages.pair(&mut self.canvas, pair, game.team, words);
@@ -1577,8 +1579,23 @@ impl App {
         showing
     }
 
+    fn leaf(&mut self, press: Press) -> bool {
+        let Some(replay) = self.replay.as_mut().filter(|_| !self.menu.is_open()) else { return false };
+        match press {
+            Press::Left => replay.turn(&self.game.tape, -1),
+            Press::Right => replay.turn(&self.game.tape, 1),
+            _ => return false,
+        }
+        self.sound.ring(Chime::Change);
+        true
+    }
+
     fn strike(&mut self, code: KeyCode) -> bool {
-        matches!(menu_key(code), Some(Press::Accept | Press::Back)) && self.pass_over()
+        match menu_key(code) {
+            Some(Press::Accept | Press::Back) => self.pass_over(),
+            Some(press) => self.leaf(press),
+            None => false,
+        }
     }
 
     fn pause(&mut self) {
@@ -1660,6 +1677,15 @@ impl App {
             return;
         }
         let filmed = self.replay.is_some() || self.pair.is_some();
+        if let Command::Press(press @ (Press::Left | Press::Right)) = command {
+            if self.leaf(press) {
+                return;
+            }
+        }
+        if let Some(replay) = self.replay.as_mut().filter(|_| command == Command::Pit && !self.menu.is_open()) {
+            replay.pause();
+            return;
+        }
         if filmed && command != Command::Mute && !matches!(command, Command::Pause | Command::Press(Press::Accept | Press::Back)) {
             return;
         }

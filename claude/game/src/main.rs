@@ -688,6 +688,9 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             canvas.begin();
             let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() };
             pages.recap(&mut canvas, game.seat(told.0), if replay.is_on_podium(&game.tape) { "시상대" } else { "다시보기" }, &told.1, &told.2, replay.since());
+            if !replay.is_ceremony() {
+                pages.steered(&mut canvas, "P", replay.count(&game.tape), false);
+            }
             Overlay::new(renderer.device(), renderer.queue(), FORMAT)?.draw(&view, options.size, &mut canvas, false);
         }
         if !renderer.hud.captions.is_empty() {

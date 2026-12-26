@@ -230,6 +230,10 @@ impl Racer {
         (!laps.is_empty()).then(|| laps.iter().sum::<f32>() / laps.len() as f32)
     }
 
+    pub fn is_broken(&self) -> bool {
+        self.broken
+    }
+
     fn wears(&self) -> f32 {
         self.car.tune.wear * self.car.haste
     }

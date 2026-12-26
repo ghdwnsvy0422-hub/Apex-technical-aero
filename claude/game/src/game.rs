@@ -2,7 +2,7 @@ use crate::input::{Action, Keys};
 use crate::broadcast;
 use crate::assist::{guide, help_beside, slowing, trusted, Aids, FREE};
 use crate::cockpit;
-use crate::crew::{self, Works};
+use crate::crew::{self, Visit, Works};
 use crate::driver::{autopilot, LapTimer, Smoother};
 use crate::growth::Growth;
 use crate::hud::{Beside, Board, Briefing, PitCall, Row, Sign};
@@ -885,9 +885,7 @@ impl Game {
         let mut tape = std::mem::take(&mut self.tape);
         tape.note(race, &self.track, |k| {
             let racer = &race.racers[k];
-            let mut view = portrait(&racer.car, self.seat(k), racer.car.tyres.compound.index());
-            crew::handle(&mut view, racer);
-            view
+            portrait(&racer.car, self.seat(k), racer.car.tyres.compound.index())
         });
         self.tape = tape;
     }
@@ -906,7 +904,7 @@ impl Game {
     pub fn car_view(&self) -> CarView {
         let mut view = portrait(&self.shown, (self.team, self.driver), self.compound());
         if let Some(racer) = self.race.as_ref().and_then(|race| Some(&race.racers[race.player?])) {
-            crew::handle(&mut view, racer);
+            crew::handle(&mut view, &racer.into());
         }
         view
     }
@@ -934,10 +932,10 @@ impl Game {
         let mut works = Works::default();
         let (Some(race), Some(lane)) = (&self.race, &self.track.lane) else { return works };
         let place = |racer: &Racer| self.track.at(lane.at(lane.stall(racer.stall).0)).pos.distance(eye);
-        let mut busy: Vec<(usize, f32)> = race.racers.iter().enumerate().filter(|(_, racer)| crew::is_wanted(racer, lane)).map(|(k, racer)| (k, place(racer))).filter(|(_, away)| *away < crew::SEEN).collect();
+        let mut busy: Vec<(usize, f32)> = race.racers.iter().enumerate().filter(|(_, racer)| crew::is_wanted(&Visit::from(*racer), lane)).map(|(k, racer)| (k, place(racer))).filter(|(_, away)| *away < crew::SEEN).collect();
         busy.sort_by(|a, b| race.racers[b.0].service.is_some().cmp(&race.racers[a.0].service.is_some()).then(a.1.total_cmp(&b.1)));
         for (k, _) in busy.into_iter().take(crew::MOST) {
-            crew::gang(&mut works, &self.track, lane, &race.racers[k], self.seat(k).0, eye);
+            crew::gang(&mut works, &self.track, lane, &(&race.racers[k]).into(), self.seat(k).0, eye);
         }
         works
     }
@@ -954,7 +952,7 @@ impl Game {
         for (k, (racer, before)) in race.racers.iter().zip(&self.others).enumerate() {
             if Some(k) != race.player && !(racer.retired && race.neutral().is_none()) {
                 let mut view = portrait(&before.towards(&racer.car, share), self.seat(k), racer.car.tyres.compound.index());
-                crew::handle(&mut view, racer);
+                crew::handle(&mut view, &racer.into());
                 cars.push(view);
             }
         }

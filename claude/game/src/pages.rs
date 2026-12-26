@@ -2407,6 +2407,14 @@ impl View<'_> {
         }
     }
 
+    pub fn steered(&self, canvas: &mut Canvas, key: &str, count: Option<(usize, usize)>, paused: bool) {
+        let u = Grid::new(self.size).unit;
+        let (halt, close) = if self.pad { ("X", "A") } else { (key, "Enter") };
+        let at = count.map_or(String::new(), |(at, all)| format!("{at} / {all}     "));
+        let words = format!("{at}< > 장면     {halt} {}     {close} 닫기", if paused { "이어 보기" } else { "멈춤" });
+        canvas.text(&words, Vec2::new(self.size.x - 60.0 * u, self.size.y * (1.0 - REEL_BAR * 0.36)), Face::Text, 26.0 * u, 1.0, hex(WHITE, if paused { 0.95 } else { 0.62 }));
+    }
+
     pub fn awaiting(&self, canvas: &mut Canvas, menu: &Menu, seconds: f32, stage: &str) {
         let grid = Grid::new(self.size);
         let u = grid.unit;

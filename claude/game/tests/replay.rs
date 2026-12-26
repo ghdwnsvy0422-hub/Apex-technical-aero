@@ -2,7 +2,7 @@ use apex::assist::Aids;
 use apex::game::{standing, Game};
 use apex::podium;
 use apex::race::Phase;
-use apex::replay::{drone, Play, Replay, Tape};
+use apex::replay::{Angle, drone, Play, Replay, Tape};
 use apex::sim::Controls;
 use apex::track::Track;
 use apex::weather::{Sky, Weather};
@@ -51,7 +51,8 @@ fn the_replay_moves_smoothly_and_keeps_its_car_in_the_picture() {
         assert!(place.is_finite() && still.camera.eye.is_finite() && still.camera.fov.is_finite());
         let (_, look) = (still.camera.eye, (still.camera.target - still.camera.eye).normalize());
         let off = look.angle_between(place - still.camera.eye);
-        if !matches!(replay.play(&game.tape), Some(Play::Start)) {
+        let aboard = matches!(replay.angle(&game.tape), Some(Angle::Onboard(_) | Angle::Rear(_)));
+        if !matches!(replay.play(&game.tape), Some(Play::Start)) && !aboard {
             assert!(off < still.camera.fov, "{off} {} {:?}", still.camera.fov, replay.play(&game.tape));
         }
         if let Some((_, before, since)) = last.filter(|(_, _, since)| replay.since() > *since) {
@@ -245,7 +246,11 @@ fn a_replay_is_heard_and_flies_ahead_of_a_pass() {
         let own = still.cars[0].body.w_axis.truncate().distance(still.camera.eye);
         let pass = matches!(replay.play(&game.tape), Some(Play::Pass { .. }));
         close += (pass && own < 14.0) as usize;
-        let clear = still.cars.iter().map(|car| car.body.w_axis.truncate().distance(still.camera.eye)).fold(f32::MAX, f32::min);
+        let aboard = match replay.angle(&game.tape) {
+            Some(Angle::Onboard(k) | Angle::Rear(k)) => Some(game.seat(k)),
+            _ => None,
+        };
+        let clear = still.cars.iter().filter(|car| Some((car.team, car.driver)) != aboard).map(|car| car.body.w_axis.truncate().distance(still.camera.eye)).fold(f32::MAX, f32::min);
         assert!(clear > 1.2, "a car {clear} m from the lens");
         replay.advance(&game.tape, 0.02);
     }
@@ -327,4 +332,70 @@ fn the_finish_of_the_last_car_home_is_shown_beyond_the_line_and_with_its_final_p
     for (of, words) in said {
         assert_eq!(words, format!("{}위", order.iter().position(|k| *k == of).unwrap() + 1));
     }
+}
+
+#[test]
+fn the_replay_shows_the_stop_and_the_fastest_lap_and_changes_its_angle() {
+    let game = raced(12, 8);
+    let plays = game.tape.plays();
+    println!("{plays:?}");
+    let race = game.race.as_ref().unwrap();
+    let player = race.player.unwrap();
+    let count = |kind: fn(&Play) -> bool| plays.iter().filter(|play| kind(play)).count();
+    assert_eq!((count(|play| matches!(play, Play::Stop { .. })), count(|play| matches!(play, Play::Fastest { .. }))), (1, 1));
+    assert!(count(|play| matches!(play, Play::Crash { .. })) <= 2);
+    let quickest = race.racers.iter().filter_map(|racer| racer.best).fold(f32::MAX, f32::min);
+    assert!(plays.iter().any(|play| matches!(play, Play::Fastest { millis, .. } if (*millis as f32 / 1000.0 - quickest).abs() < 0.01)));
+    assert!(race.racers[player].stops == 0 || plays.iter().any(|play| matches!(play, Play::Stop { of, .. } if *of == player)));
+    let mut replay = Replay::of(&game);
+    let (mut angles, mut works, mut pulled, mut chased, mut met) = (Vec::new(), 0, false, 0, 0);
+    while !replay.is_on_podium(&game.tape) {
+        let still = replay.still(&game.tape, &game.track).unwrap();
+        let angle = replay.angle(&game.tape).unwrap();
+        let kind = std::mem::discriminant(&angle);
+        angles.extend((!angles.contains(&kind)).then_some(kind));
+        if let Some(Play::Stop { .. }) = replay.play(&game.tape) {
+            works = works.max(still.works.people.len());
+            let car = &still.cars[0];
+            pulled |= (0..4).any(|k| car.wheels[k].w_axis.truncate().distance(car.body.w_axis.truncate()) > 2.4);
+        }
+        if let (Some(Play::Pass { by, of, .. }), Angle::Onboard(_) | Angle::Rear(_)) = (replay.play(&game.tape), angle) {
+            if replay.since() > 2.5 && replay.since() < 3.6 {
+                let other = if angle == Angle::Onboard(by) { of } else { by };
+                let seat = game.seat(other);
+                let place = still.cars.iter().find(|car| (car.team, car.driver) == seat).unwrap().body.w_axis.truncate();
+                let look = (still.camera.target - still.camera.eye).normalize();
+                chased += 1;
+                met += (look.angle_between(place - still.camera.eye) < still.camera.fov) as usize;
+            }
+        }
+        replay.advance(&game.tape, 1.0 / 60.0);
+    }
+    assert!(angles.len() >= 4, "only {} kinds of picture", angles.len());
+    assert!(works >= 18 && pulled, "{works} people, a wheel off: {pulled}");
+    assert!(chased > 0 && met * 10 > chased * 8, "the other car is seen in {met} of {chased}");
+}
+
+#[test]
+fn the_replay_can_be_halted_and_leafed_through() {
+    let game = raced(6, 2);
+    let count = game.tape.plays().len();
+    let mut replay = Replay::of(&game);
+    replay.seek(&game.tape, 1.0);
+    replay.pause();
+    let since = replay.since();
+    replay.advance(&game.tape, 0.05);
+    assert_eq!(replay.since(), since);
+    assert!(replay.is_paused() && replay.still(&game.tape, &game.track).is_some());
+    assert!(replay.heard(&game.tape).is_some_and(|heard| heard.cars.is_empty()));
+    replay.pause();
+    replay.turn(&game.tape, 1);
+    assert_eq!((replay.count(&game.tape), replay.since()), (Some((2, count)), 0.0));
+    replay.seek(&game.tape, 2.5);
+    replay.turn(&game.tape, -1);
+    assert_eq!((replay.count(&game.tape), replay.since()), (Some((2, count)), 0.0), "the first press goes back to the start of the scene");
+    replay.turn(&game.tape, -1);
+    assert_eq!(replay.count(&game.tape), Some((1, count)));
+    (0..count + 5).for_each(|_| replay.turn(&game.tape, 1));
+    assert!(replay.is_on_podium(&game.tape), "leafing on stops at the last scene");
 }
