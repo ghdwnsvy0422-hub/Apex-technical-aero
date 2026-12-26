@@ -601,7 +601,7 @@ fn soaked(dry: Surface, world: vec3f, n: vec3f, paved: f32, line: f32, side: f32
   let brink = 0.70 - water * 0.24 - smoothstep(0.55, 1.05, side) * 0.07 + line * 0.05;
   let soft = 0.06 + min(pw * 0.8, 0.12);
   let pool = smoothstep(brink - soft * 0.5, brink + soft, level + (noise(world.xz * 5.0) - 0.5) * 0.05) * smoothstep(0.12, 0.40, water) * paved;
-  s.albedo *= mix(1.0, mix(0.66, 0.36, paved), film);
+  s.albedo *= mix(1.0, mix(0.62, 0.27, paved), film);
   s.albedo *= mix(1.0, 0.70, pool);
   s.metallic *= 1.0 - film * 0.9;
   s.roughness = mix(s.roughness, mix(0.62, 0.42, paved), film);
@@ -615,7 +615,7 @@ fn soaked(dry: Surface, world: vec3f, n: vec3f, paved: f32, line: f32, side: f32
   let graze = clamp(dot(n, normalize(frame.eye.xyz - world)), 0.0, 1.0);
   let ruffled = max(graze, mix(0.13, 0.045, pool));
   let kept = (0.04 + 0.96 * pow(clamp(1.0 - ruffled, 0.0, 1.0), 5.0)) / (0.04 + 0.96 * pow(clamp(1.0 - graze, 0.0, 1.0), 5.0));
-  s.coat = film * mix(0.10, mix(mix(0.24, 0.62, smoothstep(0.22, 0.05, graze)), 1.0, pool), paved) * kept;
+  s.coat = film * mix(0.10, mix(mix(0.34, 0.80, smoothstep(0.24, 0.05, graze)), 1.0, pool), paved) * kept;
   s.normal = normalize(mix(s.normal, n, film * 0.45 + pool * 0.4));
   return s;
 }

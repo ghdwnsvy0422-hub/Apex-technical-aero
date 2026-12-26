@@ -12,7 +12,7 @@ use crate::light::hours;
 use crate::rival::{Course as Road, Forecast, HARDEST};
 use crate::race::ranked_laps;
 use crate::setup::{advise, changes, choices, fit, Lost, outlook, proven_at, step, Advice, Change, Kit, Setup, Tune};
-use crate::testing::{chosen, Bench, Day};
+use crate::testing::{chosen, Bench, Day, Shift};
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
 use crate::track::Track;
@@ -644,6 +644,7 @@ pub struct Menu {
     heard: usize,
     since: Option<Setup>,
     trying: bool,
+    shift: Option<(Setup, Setup, Shift)>,
     growth: [u32; POWERS],
     bold: bool,
     versions: [usize; AREAS],
@@ -727,7 +728,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -811,7 +812,7 @@ impl Menu {
             _ => self.pages.push((page, 0)),
         }
         if matches!(page, Page::Garage | Page::Prepare) {
-            (self.since, self.trying, self.outlook) = (None, false, None);
+            (self.since, self.trying, self.outlook, self.shift) = (None, false, None, None);
             self.consult();
         }
     }
@@ -980,6 +981,10 @@ impl Menu {
 
     pub fn is_bold(&self) -> bool {
         self.bold
+    }
+
+    pub fn shift(&self) -> Option<&(Setup, Setup, Shift)> {
+        self.shift.as_ref().filter(|(own, ..)| own == self.settings.setup() && !self.trying)
     }
 
     pub fn is_trying(&self) -> bool {
@@ -1196,6 +1201,8 @@ impl Menu {
 
     fn report(&mut self, before: Option<Forecast>) {
         if std::mem::take(&mut self.trying) {
+            let own = *self.settings.setup();
+            self.shift = self.since.zip(self.bench.as_ref()).and_then(|(since, bench)| Some((own, since, bench.shift(&self.circuit().id, &own, &since, &self.day())?)));
             match before {
                 Some(_) => self.compare(before),
                 None => self.tell("첫 시험 주행 기록이 나왔습니다. 하나씩 바꿔 달리며 견주어 보세요.".into()),

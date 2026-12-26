@@ -230,3 +230,25 @@ fn a_low_car_pays_on_a_rough_road_and_in_the_rain() {
     println!("{rough} {smooth} {wet}");
     assert!(smooth > rough + 0.15 && smooth > wet + 0.10 && rough < -0.05, "{rough} {smooth} {wet}");
 }
+
+#[test]
+fn a_new_setup_is_told_against_the_one_before_corner_by_corner() {
+    let bench = Bench::default();
+    let day = Day::dry(60.0, 5);
+    let before = Setup::default();
+    let own = Setup { aero: 0, wing: -1.0, ..before };
+    bench.want("monza", &[own, before], &day);
+    while !bench.is_idle() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let duel = bench.shift("monza", &own, &before, &day).unwrap();
+    let laps = [own, before].map(|setup| bench.told("monza", &setup, &day).unwrap().lap);
+    assert!((duel.gaps.last().unwrap() - (laps[0] - laps[1])).abs() < 0.002, "{:?} {laps:?}", duel.gaps.last());
+    assert!(duel.gaps[0].abs() < 0.01);
+    let whole: f32 = duel.corners.iter().map(|(.., gap)| gap).sum();
+    assert!((whole - duel.gaps.last().unwrap()).abs() < 0.01, "{whole} {duel:?}");
+    let (won, lost) = (duel.most(true).unwrap(), duel.most(false).unwrap());
+    println!("{laps:?} {won:?} {lost:?}");
+    assert!(won.2 < 0.0 && lost.2 > 0.0 && won.0 != lost.0);
+    assert_eq!(bench.shift("monza", &own, &Setup { wing: 0.5, ..before }, &day), None);
+}

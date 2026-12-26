@@ -1,6 +1,7 @@
 use crate::growth::{Growth, POWERS};
 use crate::pits;
 use crate::race::{fading, scheme, Race, TANK};
+use crate::report::{corners, Corner};
 use crate::rival::{Course, Forecast, Ladder, Rival};
 use crate::setup::{best, changes, proven_at, Lost, Setup, Step, Tune};
 use crate::sim::{Car, TICK};
@@ -18,11 +19,41 @@ const DRIVERS: usize = 4;
 const REMEMBERED: usize = 64;
 const WORTH: f32 = 0.05;
 const AIMED: f32 = 0.03;
+const SEEN: f32 = 0.02;
 const NEARLY: f32 = 0.45;
 const USUAL_LAPS: u32 = 5;
 const MOST_LAPS: u32 = 80;
+const MARKS: usize = 128;
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Shift {
+    pub gaps: Vec<f32>,
+    pub corners: Vec<(usize, f32, f32)>,
+}
+
+impl Shift {
+    fn new(own: &[f32], before: &[f32], corners: &[Corner], length: f32) -> Shift {
+        let gaps: Vec<f32> = own.iter().zip(before).map(|(own, before)| own - before).collect();
+        let last = gaps.len() - 1;
+        let at = |s: f32| {
+            let place = s.rem_euclid(length) / length * last as f32;
+            let k = (place as usize).min(last - 1);
+            gaps[k] + (gaps[k + 1] - gaps[k]) * (place - k as f32)
+        };
+        let across = |corner: &Corner| at(corner.to) - at(corner.from) + if corner.to < corner.from { gaps[last] } else { 0.0 };
+        let middle = |corner: &Corner| (corner.from + (corner.to - corner.from).rem_euclid(length) * 0.5).rem_euclid(length) / length;
+        let corners = corners.iter().map(|corner| (corner.number, middle(corner), across(corner))).collect();
+        Shift { gaps, corners }
+    }
+
+    pub fn most(&self, won: bool) -> Option<(usize, f32, f32)> {
+        let side = if won { -1.0 } else { 1.0 };
+        self.corners.iter().copied().filter(|(.., gap)| gap * side > SEEN).max_by(|a, b| (a.2 * side).total_cmp(&(b.2 * side)))
+    }
+}
 
 pub struct Ground {
+    corners: Vec<Corner>,
     track: Track,
     kinds: Vec<Option<usize>>,
     law: Arc<Law>,
@@ -50,7 +81,7 @@ impl Ground {
         let stop = pits::loss(&track, &ladder);
         let law = Arc::new(Law::new(&ladder, USUAL_LAPS, stop));
         let fades = Arc::new((1..=MOST_LAPS).map(|laps| fading(&Law::new(&ladder, laps, stop), laps, stop)).collect());
-        Ground { kinds: course.kinds().to_vec(), track, law, fades }
+        Ground { corners: corners(&track), kinds: course.kinds().to_vec(), track, law, fades }
     }
 
     pub fn test(&self, setup: &Setup, day: &Day) -> Option<Forecast> {
@@ -66,6 +97,10 @@ impl Ground {
     }
 
     pub fn drive_tuned(&self, tune: Tune, level: f32, water: f32) -> Option<Forecast> {
+        self.traced(tune, level, water).map(|(told, _)| told)
+    }
+
+    fn traced(&self, tune: Tune, level: f32, water: f32) -> Option<(Forecast, Vec<f32>)> {
         let track = &self.track;
         let mut rival = Rival::new(Arc::new(Arc::new(Ladder::tuned(track, &tune)).pace(level)), SEED);
         let mut car = Car::on_grid(track, 0.0, track.at(0.0).line);
@@ -74,7 +109,8 @@ impl Ground {
         car.velocity = car.forward() * LAUNCH;
         let mut last = 0.0;
         let mut lap: Option<Forecast> = None;
-        let (mut best, mut clock, mut laps): (Option<Forecast>, f32, usize) = (None, 0.0, 0);
+        let (mut best, mut clock, mut laps): (Option<(Forecast, Vec<f32>)>, f32, usize) = (None, 0.0, 0);
+        let mut marks: Vec<f32> = Vec::new();
         while laps <= LAPS {
             car.controls = rival.alone(&car, track);
             car.step(track);
@@ -87,13 +123,18 @@ impl Ground {
             let speed = car.velocity.length();
             if last > track.length * 0.75 && s < track.length * 0.25 {
                 let over = s / speed.max(1.0);
-                if let Some(done) = lap.map(|lap| Forecast { lap: clock - over, heat: lap.heat / clock.max(1.0), ..lap }).filter(|done| best.is_none_or(|best| done.lap < best.lap)) {
-                    best = Some(done);
+                if let Some(done) = lap.map(|lap| Forecast { lap: clock - over, heat: lap.heat / clock.max(1.0), ..lap }).filter(|done| best.as_ref().is_none_or(|(best, _)| done.lap < best.lap)) {
+                    marks.push(done.lap);
+                    best = Some((done, std::mem::take(&mut marks)));
                 }
                 (lap, clock, laps) = (Some(Forecast { lap: 0.0, top: 0.0, bends: 0.0, straights: 0.0, used: 0.0, tyres: 0.0, corners: [0.0; 3], heat: 0.0 }), over, laps + 1);
                 car.boost = TANK * tune.surge;
+                marks.clear();
             }
             last = s;
+            while lap.is_some() && marks.len() < MARKS && marks.len() as f32 * track.length / MARKS as f32 <= s {
+                marks.push(clock - (s - marks.len() as f32 * track.length / MARKS as f32) / speed.max(1.0));
+            }
             if let Some(lap) = &mut lap {
                 lap.top = lap.top.max(speed);
                 lap.used += used;
@@ -141,7 +182,8 @@ impl Wish {
 struct Board {
     waiting: Vec<(Wish, Setup)>,
     driving: HashSet<Wish>,
-    done: HashMap<Wish, Option<Forecast>>,
+    done: HashMap<Wish, Option<(Forecast, Vec<f32>)>>,
+    corners: HashMap<String, (Vec<Corner>, f32)>,
     fades: HashMap<String, Arc<Vec<(f32, f32)>>>,
     closed: bool,
 }
@@ -202,11 +244,12 @@ fn work(shared: &Shared) {
             board.driving.insert(next.0.clone());
             next
         };
-        let found = std::panic::catch_unwind(|| ground(&wish.circuit).map(|ground| (ground.drive_tuned(grown(&setup, wish.growth), wish.level as f32, wish.water as f32 / 100.0), ground.fades.clone()))).ok().flatten();
+        let found = std::panic::catch_unwind(|| ground(&wish.circuit).map(|ground| (ground.traced(grown(&setup, wish.growth), wish.level as f32, wish.water as f32 / 100.0), ground))).ok().flatten();
         let mut board = locked(shared);
         board.driving.remove(&wish);
-        let told = found.and_then(|(told, fades)| {
-            board.fades.insert(wish.circuit.clone(), fades);
+        let told = found.and_then(|(told, ground)| {
+            board.fades.insert(wish.circuit.clone(), ground.fades.clone());
+            board.corners.entry(wish.circuit.clone()).or_insert_with(|| (ground.corners.clone(), ground.track.length));
             told
         });
         board.done.insert(wish, told);
@@ -283,8 +326,15 @@ impl Bench {
 
     pub fn told(&self, circuit: &str, setup: &Setup, day: &Day) -> Option<Forecast> {
         let board = locked(&self.0);
-        let told = board.done.get(&Wish::new(circuit, setup, day)).copied().flatten()?;
-        Some(worn(told, board.fades.get(circuit)?, day.laps))
+        let (told, _) = board.done.get(&Wish::new(circuit, setup, day))?.as_ref()?;
+        Some(worn(*told, board.fades.get(circuit)?, day.laps))
+    }
+
+    pub fn shift(&self, circuit: &str, own: &Setup, before: &Setup, day: &Day) -> Option<Shift> {
+        let board = locked(&self.0);
+        let road = |setup: &Setup| Some(&board.done.get(&Wish::new(circuit, setup, day))?.as_ref()?.1).filter(|road| road.len() == MARKS + 1);
+        let (corners, length) = board.corners.get(circuit)?;
+        Some(Shift::new(road(own)?, road(before)?, corners, *length))
     }
 
     pub fn has_tried(&self, circuit: &str, setup: &Setup, day: &Day) -> bool {

@@ -64,6 +64,7 @@ struct Options {
     line: bool,
     pace: Option<usize>,
     tested: bool,
+    advised: bool,
     costs: bool,
     wear: Vec<String>,
     soil: Option<Vec<f32>>,
@@ -118,6 +119,7 @@ fn defaults() -> Options {
         line: false,
         pace: None,
         tested: false,
+        advised: false,
         costs: false,
         wear: Vec::new(),
         soil: None,
@@ -222,7 +224,10 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--pit" => options.pit = value.parse().ok(),
             "--costs" => options.costs = value == "1",
             "--line" => options.line = true,
-            "--tested" => options.tested = true,
+            "--tested" => {
+                options.tested = true;
+                options.advised = value == "2";
+            }
             "--pace" => options.pace = value.parse().ok(),
             "--weather" if weather::Sky::named(value).is_none() => eprintln!("unknown weather {value}"),
             "--weather" => {}
@@ -332,11 +337,15 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
         let row = menu.item();
         menu.point(Item::Trial);
         menu.press(Press::Accept);
+        if options.advised {
+            wait(&mut menu);
+            menu.point(Item::Advise);
+            menu.press(Press::Accept);
+        }
         row.into_iter().for_each(|row| menu.point(row));
     }
-    while options.settle > 3 && menu.progress().is_some() {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        menu.advance(0.0);
+    if options.settle > 3 {
+        wait(&mut menu);
     }
     let overlay = Overlay::new(renderer.device(), renderer.queue(), FORMAT)?;
     let size = Vec2::new(options.size.0 as f32, options.size.1 as f32);
@@ -356,6 +365,13 @@ fn shown(options: &Options, track: &Track, renderer: &Renderer) -> Result<Option
         }
     }
     Ok(Some(Shown { menu, canvas: Canvas::new()?, overlay, season: Season::load()?, flow }))
+}
+
+fn wait(menu: &mut Menu) {
+    while menu.progress().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        menu.advance(0.0);
+    }
 }
 
 fn canvas_texture(renderer: &Renderer, (width, height): (u32, u32)) -> Texture {

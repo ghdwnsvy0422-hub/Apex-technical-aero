@@ -2,6 +2,7 @@ use crate::canvas::Area;
 use crate::hall::Look;
 use crate::menu::{Item, Menu, Page, Press};
 use crate::pages::{rim, slots};
+use crate::setup::Setup;
 use glam::Vec2;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -30,6 +31,8 @@ pub struct Flow {
     rim: Option<f32>,
     circuit: String,
     drawn: f32,
+    fought: Option<(Setup, Setup)>,
+    fight: f32,
     time: f32,
     share: f32,
     still: bool,
@@ -45,6 +48,8 @@ pub struct Flow {
 pub fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
+
+const FIGHT: f32 = 7.0;
 
 impl Flow {
     pub fn settled() -> Flow {
@@ -134,6 +139,9 @@ impl Flow {
             self.drawn = 0.0;
         }
         self.drawn += dt;
+        let fought = menu.shift().map(|(own, before, _)| (*own, *before));
+        self.fight = if fought == self.fought { self.fight + dt } else { 0.0 };
+        self.fought = fought;
         self.look = self.look.towards(Look::at(menu.item()), 1.0 - (-dt * LOOK_RATE).exp());
         self.share = 1.0 - (-dt * VALUE_RATE).exp();
         let goal = slots(size, menu).into_iter().find(|slot| Some(slot.item) == menu.item()).map(|slot| Vec2::new(slot.area.y, slot.area.h));
@@ -183,6 +191,10 @@ impl Flow {
         let value = values.entry(item).or_insert(0.0);
         *value += (goal - *value) * self.share;
         *value
+    }
+
+    pub fn fought(&self) -> f32 {
+        if self.still { 1.0 } else { (self.fight / FIGHT).min(1.0) }
     }
 
     pub fn traced(&self) -> f32 {

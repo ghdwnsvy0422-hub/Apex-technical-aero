@@ -675,3 +675,28 @@ fn a_garage_before_a_race_with_changing_weather_plans_for_rain() {
     let sheet = menu.sheet();
     assert!(sheet.wet[0].unwrap() > sheet.own.unwrap().race() + 1.0, "{sheet:?}");
 }
+
+#[test]
+fn a_second_test_drive_shows_where_the_change_won_and_a_new_change_hides_it() {
+    let mut menu = Menu::new(Settings { circuit: "monza".into(), ..Settings::default() });
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    menu.open(Page::Garage);
+    told(&mut menu);
+    menu.point(Item::Trial);
+    menu.press(Press::Accept);
+    told(&mut menu);
+    assert!(menu.shift().is_none());
+    let first = menu.sheet().own.unwrap().lap;
+    menu.point(Item::Wing);
+    menu.press(Press::Left);
+    told(&mut menu);
+    menu.point(Item::Trial);
+    menu.press(Press::Accept);
+    told(&mut menu);
+    let second = menu.sheet().own.unwrap().lap;
+    let gap = *menu.shift().unwrap().2.gaps.last().unwrap();
+    assert!((gap - (second - first)).abs() < 0.002, "{gap} {first} {second}");
+    menu.point(Item::Ratio);
+    menu.press(Press::Right);
+    assert!(menu.shift().is_none());
+}
