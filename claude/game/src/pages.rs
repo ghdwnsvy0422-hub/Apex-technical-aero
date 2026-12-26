@@ -1396,14 +1396,11 @@ impl View<'_> {
     fn garage(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
         let u = grid.unit;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
-        let (w, h) = (452.0, 416.0);
-        let x = grid.from_right(MARGIN + w * 2.0 + 20.0);
-        let inset = x + 28.0;
-        self.card(canvas, grid.area(x, 72.0, w, h));
+        let (whole, told, top, h) = (924.0, 368.0, 56.0, 236.0);
+        let x = grid.from_right(MARGIN + whole) + told + 12.0;
+        let w = whole - told - 12.0;
+        self.card(canvas, grid.area(x, top, w, h));
         let sheet = menu.sheet();
-        let (mine, theirs) = (x + w - 156.0, x + w - 28.0);
-        canvas.text("지금", grid.at(mine, 112.0), Face::Text, 22.0 * u, 1.0, soft);
-        canvas.text("최고 시험", grid.at(theirs, 112.0), Face::Text, 22.0 * u, 1.0, soft);
         let columns = [sheet.own, sheet.best];
         let mut rows: Vec<Line> = ROWS
             .iter()
@@ -1416,27 +1413,33 @@ impl View<'_> {
         rows.push(("타이어 온도".into(), columns.map(|told| told.map(|told| format!("{:.0}°C", told.heat))), sheet.own.map(|own| comfort(own.heat) == Ordering::Equal)));
         if (0.05..1.0).contains(&sheet.odds) {
             let better = sheet.wet[0].zip(sheet.wet[1]).filter(|(own, best)| (own - best).abs() > 0.005).map(|(own, best)| own < best);
-            rows.push((format!("비 올 때 ({:.0}%)", sheet.odds * 100.0), sheet.wet.map(|told| told.map(|lap| clock(lap)[..7].to_string())), better));
+            rows.push((format!("비 {:.0}%", sheet.odds * 100.0), sheet.wet.map(|told| told.map(|lap| clock(lap)[..7].to_string())), better));
         }
-        let step = if rows.len() > 8 { 29.0 } else { 32.0 };
         for (k, (name, [own, best], better)) in rows.into_iter().enumerate() {
-            let y = 146.0 + k as f32 * step;
-            canvas.text(&name, grid.at(inset, y - 1.0), Face::Text, 23.0 * u, 0.0, soft);
+            let (y, end) = (top + 32.0 + (k / 5) as f32 * 82.0, x + w - 20.0 - (4 - k % 5) as f32 * 96.0);
+            if k % 5 == 0 {
+                canvas.text("지금", grid.at(x + 20.0, y + 27.0), Face::Text, 18.0 * u, 0.0, soft);
+                canvas.text("최고", grid.at(x + 20.0, y + 51.0), Face::Text, 18.0 * u, 0.0, soft);
+            }
+            let size = canvas.fit(&name, Face::Text, 18.0 * u, 88.0 * u);
+            canvas.text(&name, grid.at(end, y), Face::Text, size, 1.0, soft);
             let colour = match better {
                 Some(true) => hex(GOOD, 1.0),
                 Some(false) => hex(BAD, 1.0),
                 None => white,
             };
-            canvas.text(own.as_deref().unwrap_or("?"), grid.at(mine, y), Face::Number, 28.0 * u, 1.0, if own.is_some() { colour } else { soft });
-            canvas.text(best.as_deref().unwrap_or("?"), grid.at(theirs, y), Face::Number, 28.0 * u, 1.0, soft);
+            canvas.text(own.as_deref().unwrap_or("?"), grid.at(end, y + 28.0), Face::Number, 26.0 * u, 1.0, if own.is_some() { colour } else { soft });
+            canvas.text(best.as_deref().unwrap_or("?"), grid.at(end, y + 52.0), Face::Number, 21.0 * u, 1.0, soft);
         }
-        self.feels(canvas, menu, grid, tint, [x, w, 418.0]);
-        let x = x + w + 20.0;
-        let inset = x + 28.0;
-        self.card(canvas, grid.area(x, 72.0, w, h));
+        for k in 0..FEELS.len() {
+            self.feel(canvas, menu, grid, tint, k, [x + 20.0 + k as f32 * 262.0, 242.0, top + h - 22.0, 20.0]);
+        }
+        let x = grid.from_right(MARGIN + whole);
+        let (w, inset) = (told, x + 24.0);
+        self.card(canvas, grid.area(x, top, w, h));
         let (title, lines) = counsel(menu);
-        let size = canvas.fit(&title, Face::Title, 32.0 * u, (w - 56.0) * u);
-        canvas.text(&title, grid.at(inset, 132.0), Face::Title, size, 0.0, white);
+        let size = canvas.fit(&title, Face::Title, 27.0 * u, (w - 48.0) * u);
+        canvas.text(&title, grid.at(inset, top + 40.0), Face::Title, size, 0.0, white);
         let road = match Tarmac::of(&menu.circuit().id).rough {
             rough if rough > 0.65 => "거친 노면",
             rough if rough > 0.35 => "보통 노면",
@@ -1447,40 +1450,38 @@ impl View<'_> {
             Some(count) => format!("{}, {road}, 긴 직선 {count}개", menu.circuit().place),
             None => format!("{}, {road}", menu.circuit().place),
         };
-        let size = canvas.fit(&place, Face::Text, 24.0 * u, (w - 56.0) * u);
-        canvas.text(&place, grid.at(inset, 184.0), Face::Text, size, 0.0, soft);
-        let mut y = 232.0;
+        canvas.text(&place, grid.at(MARGIN, 178.0), Face::Text, 24.0 * u, 0.0, soft);
+        let mut y = top + 74.0;
         for words in lines {
-            for line in folded(canvas, &words, 26.0 * u, (w - 56.0) * u) {
-                canvas.text(&line, grid.at(inset, y), Face::Text, 26.0 * u, 0.0, white);
-                y += 36.0;
+            for line in folded(canvas, &words, 21.0 * u, (w - 48.0) * u) {
+                canvas.text(&line, grid.at(inset, y), Face::Text, 21.0 * u, 0.0, white);
+                y += 26.0;
             }
-            y += 10.0;
+            y += 4.0;
         }
         let Some(stops) = menu.stops() else { return };
         let mut at = inset;
-        canvas.text(if stops.len() > 1 { "피트 계획" } else { "교체 없이" }, grid.at(at, 466.0), Face::Text, 23.0 * u, 0.0, soft);
-        at += 104.0;
+        let line = top + h - 18.0;
+        canvas.text(if stops.len() > 1 { "피트 계획" } else { "교체 없이" }, grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);
+        at += 92.0;
         for (tyre, laps) in stops {
-            canvas.disc(grid.at(at + 12.0, 458.0), 11.0 * u, 6.5 * u, hex(TYRES[tyre.index()].1, 1.0));
+            canvas.disc(grid.at(at + 11.0, line - 7.0), 10.0 * u, 6.0 * u, hex(TYRES[tyre.index()].1, 1.0));
             let words = format!("{laps}바퀴");
-            canvas.text(&words, grid.at(at + 30.0, 466.0), Face::Text, 23.0 * u, 0.0, white);
-            at += 30.0 + canvas.width(&words, Face::Text, 23.0 * u) / u + 18.0;
+            canvas.text(&words, grid.at(at + 27.0, line), Face::Text, 20.0 * u, 0.0, white);
+            at += 27.0 + canvas.width(&words, Face::Text, 20.0 * u) / u + 14.0;
         }
     }
 
-    fn feels(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour, [x, w, top]: [f32; 3]) {
+    fn feel(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour, k: usize, [x, w, y, size]: [f32; 4]) {
         let u = grid.unit;
-        let stats = menu.settings.setup().stats();
-        for (k, (name, stat, item)) in FEELS.into_iter().enumerate() {
-            let y = top + k as f32 * 42.0;
-            canvas.text(name, grid.at(x + 28.0, y), Face::Text, 24.0 * u, 0.0, hex(SOFT, 1.0));
-            let bar = grid.area(x + 180.0, y - 16.0, w - 208.0, 14.0);
-            canvas.fill(bar, hex(WHITE, 0.16));
-            let value = self.flow.glide(item, stats[stat].clamp(0.02, 1.0));
-            canvas.fill(Area { w: bar.w * value, ..bar }, tint);
-            canvas.fill(Area::new(bar.middle().x - 1.0, bar.y - 5.0 * u, 2.0, bar.h + 10.0 * u), hex(WHITE, 1.0));
-        }
+        let (name, stat, item) = FEELS[k];
+        let label = size * 6.0;
+        canvas.text(name, grid.at(x, y), Face::Text, size * u, 0.0, hex(SOFT, 1.0));
+        let bar = grid.area(x + label, y - size * 0.68, w - label, size * 0.58);
+        canvas.fill(bar, hex(WHITE, 0.16));
+        let value = self.flow.glide(item, menu.settings.setup().stats()[stat].clamp(0.02, 1.0));
+        canvas.fill(Area { w: bar.w * value, ..bar }, tint);
+        canvas.fill(Area::new(bar.middle().x - 1.0, bar.y - 5.0 * u, 2.0, bar.h + 10.0 * u), hex(WHITE, 1.0));
     }
 
     fn picks(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
@@ -1507,7 +1508,9 @@ impl View<'_> {
                 canvas.text(&right, grid.at(theirs, y), Face::Number, 30.0 * u, 1.0, soft);
             }
         }
-        self.feels(canvas, menu, grid, tint, [x, w, 334.0]);
+        for k in 0..FEELS.len() {
+            self.feel(canvas, menu, grid, tint, k, [inset, w - 56.0, 334.0 + k as f32 * 42.0, 24.0]);
+        }
         let x = x + w + 20.0;
         let inset = x + 28.0;
         self.card(canvas, grid.area(x, 72.0, w, h));
