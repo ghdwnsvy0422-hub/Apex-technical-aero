@@ -101,6 +101,8 @@ pub struct Binding {
     pub up: Option<Source>,
     #[serde(default)]
     pub down: Option<Source>,
+    #[serde(default)]
+    pub behind: Option<Source>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -149,7 +151,7 @@ pub struct Devices {
     menu: bool,
 }
 
-const STEPS: [&str; 13] = [
+const STEPS: [&str; 14] = [
     "휠을 왼쪽으로 90도 돌린 채 기다리세요",
     "휠을 가운데로 되돌리세요",
     "가속 페달을 끝까지 밟은 채 기다리세요",
@@ -163,6 +165,7 @@ const STEPS: [&str; 13] = [
     "메뉴를 열 버튼을 누르세요",
     "기어를 올릴 버튼을 누르세요",
     "기어를 내릴 버튼을 누르세요",
+    "누르고 있는 동안 뒤를 볼 버튼을 누르세요",
 ];
 const FIRST_BUTTON: usize = 6;
 
@@ -186,7 +189,7 @@ impl Binding {
     }
 
     fn uses(&self, key: &str) -> bool {
-        let buttons = [&self.view, &self.reset, &self.boost, &self.pit, &self.pause, &self.up, &self.down];
+        let buttons = [&self.view, &self.reset, &self.boost, &self.pit, &self.pause, &self.up, &self.down, &self.behind];
         self.drives(key) || buttons.into_iter().flatten().any(|source| source.device == key)
     }
 
@@ -340,6 +343,9 @@ impl Devices {
             } else if binding.boost.as_ref() == Some(&source) {
                 found.boost = Some(code);
                 return part.press().filter(|_| found.standard).map(Command::Press);
+            } else if binding.behind.as_ref() == Some(&source) {
+                found.behind = Some(code);
+                return part.press().filter(|_| found.standard).map(Command::Press);
             } else if matches!(part, Part::View | Part::Reset) {
                 return None;
             }
@@ -401,8 +407,8 @@ impl Devices {
         let Some(setup) = self.setup.take_if(|setup| setup.step >= STEPS.len()) else { return };
         let [left, throttle, brake] = <[Range; 3]>::try_from(setup.ranges).expect("three ranges");
         let mut buttons = setup.buttons.into_iter();
-        let [view, reset, boost, pit, pause, up, down] = std::array::from_fn(|_| buttons.next().flatten());
-        let binding = Binding { left, throttle, brake, view, reset, boost, pit, pause, up, down };
+        let [view, reset, boost, pit, pause, up, down, behind] = std::array::from_fn(|_| buttons.next().flatten());
+        let binding = Binding { left, throttle, brake, view, reset, boost, pit, pause, up, down, behind };
         self.fresh = true;
         self.binding = Some(binding);
     }

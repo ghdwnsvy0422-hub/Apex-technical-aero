@@ -104,7 +104,7 @@ fn words_about_a_controller_read_as_korean() {
 #[test]
 fn a_wheel_is_not_told_to_use_triggers_and_buttons_it_does_not_have() {
     let range = |code| Range { source: Source { device: "wheel".into(), code }, rest: 0.0, full: 1.0 };
-    let mut devices = Devices::new(Some(Binding { left: range(0), throttle: range(1), brake: range(2), view: None, reset: None, boost: None, pit: None, pause: None, up: None, down: None }));
+    let mut devices = Devices::new(Some(Binding { left: range(0), throttle: range(1), brake: range(2), view: None, reset: None, boost: None, pit: None, pause: None, up: None, down: None, behind: None }));
     devices.apply(Signal::Connected { device: 1, key: "wheel".into(), name: "Wheel".into(), standard: false });
     devices.apply(Signal::Axis { device: 1, code: 0, value: 0.0, part: Part::Other });
     let game = Game::on(Track::named("spielberg").unwrap(), None);

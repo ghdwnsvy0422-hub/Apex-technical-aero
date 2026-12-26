@@ -52,7 +52,7 @@ fn set_up(pedals: usize) -> Devices {
     sweep(&mut devices, pedals, 5, -1.0, 1.0);
     sweep(&mut devices, pedals, 6, 1.0, -0.8);
     sweep(&mut devices, pedals, 6, -0.8, 1.0);
-    for code in 40..47 {
+    for code in 40..48 {
         button(&mut devices, WHEEL, code, true, Part::Other);
         button(&mut devices, WHEEL, code, false, Part::Other);
     }
@@ -231,7 +231,7 @@ fn pedals_sharing_one_axis_are_told_apart() {
     sweep(&mut devices, WHEEL, 1, -1.0, 0.0);
     sweep(&mut devices, WHEEL, 1, 0.0, 1.0);
     sweep(&mut devices, WHEEL, 1, 1.0, 0.0);
-    (0..7).for_each(|_| devices.skip());
+    (0..8).for_each(|_| devices.skip());
     axis(&mut devices, WHEEL, 1, -1.0, Part::Other);
     let controls = devices.controls().expect("set up");
     assert_eq!((controls.throttle, controls.brake), (1.0, 0.0));
@@ -383,6 +383,10 @@ fn a_wheel_has_a_button_for_everything_a_race_needs() {
     assert!(devices.controls().unwrap().boost);
     button(&mut devices, WHEEL, 42, false, Part::Other);
     assert!(!devices.controls().unwrap().boost);
+    assert!(!devices.looks_behind() && button(&mut devices, WHEEL, 47, true, Part::Other).is_none());
+    assert!(devices.looks_behind(), "held down, the driver looks back");
+    button(&mut devices, WHEEL, 47, false, Part::Other);
+    assert!(!devices.looks_behind());
 }
 
 #[test]
@@ -398,11 +402,11 @@ fn the_wheel_can_be_made_quicker() {
 fn a_binding_saved_before_the_new_buttons_still_loads() {
     let old = set_up(WHEEL).binding().cloned().unwrap();
     let mut value = serde_json::to_value(&old).unwrap();
-    for name in ["boost", "pit", "pause", "up", "down"] {
+    for name in ["boost", "pit", "pause", "up", "down", "behind"] {
         value.as_object_mut().unwrap().remove(name);
     }
     let read: Binding = serde_json::from_value(value).unwrap();
-    assert_eq!(read, Binding { boost: None, pit: None, pause: None, up: None, down: None, ..old });
+    assert_eq!(read, Binding { boost: None, pit: None, pause: None, up: None, down: None, behind: None, ..old });
 }
 
 #[test]
@@ -419,12 +423,14 @@ fn a_separate_button_box_does_what_it_was_set_up_for() {
         for code in 40..45 {
             button(&mut devices, WHEEL, code, true, Part::Other);
         }
-        for code in [7, 8] {
+        for code in [7, 8, 9] {
             button(&mut devices, PEDALS, code, true, part);
         }
         assert!(devices.binding().is_some());
         assert_eq!(button(&mut devices, PEDALS, 7, true, part), Some(Command::ShiftUp));
         assert_eq!(button(&mut devices, PEDALS, 8, true, part), Some(Command::ShiftDown));
+        button(&mut devices, PEDALS, 9, true, part);
+        assert!(devices.looks_behind());
         assert!(devices.unknown().is_none());
         devices.apply(Signal::Disconnected { device: WHEEL });
         assert!(devices.controls().is_none(), "a box on its own can not drive the car");
@@ -439,7 +445,7 @@ fn a_gamepad_set_up_by_hand_still_works_in_the_menu() {
         sweep(&mut devices, PAD, code, 0.0, far);
         sweep(&mut devices, PAD, code, far, 0.0);
     }
-    for (code, part) in [(103, Part::View), (108, Part::Reset), (100, Part::Accept), (102, Part::Pit), (109, Part::Pause), (101, Part::Back), (104, Part::ShiftDown)] {
+    for (code, part) in [(103, Part::View), (108, Part::Reset), (100, Part::Accept), (102, Part::Pit), (109, Part::Pause), (101, Part::Back), (104, Part::ShiftDown), (110, Part::Behind)] {
         button(&mut devices, PAD, code, true, part);
         button(&mut devices, PAD, code, false, part);
     }

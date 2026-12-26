@@ -61,8 +61,8 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 const DAY: u64 = 86_400;
-const WHEEL_HELP: &str = "핸들과 페달로 운전   지정한 버튼으로 부스트, 피트, 기어, 시점   F2 버튼 다시 지정   Esc 메뉴";
-const PAD_HELP: &str = "트리거와 왼쪽 스틱 운전   A 부스트   X 피트   LB RB 기어   Y 시점   Back 되돌리기   Start 메뉴";
+const WHEEL_HELP: &str = "핸들과 페달로 운전   지정한 버튼으로 부스트, 피트, 기어, 시점, 뒤 보기   F2 버튼 다시 지정   Esc 메뉴";
+const PAD_HELP: &str = "트리거와 왼쪽 스틱 운전   A 부스트   X 피트   LB RB 기어   Y 시점   오른쪽 스틱 눌러 뒤 보기   Back 되돌리기   Start 메뉴";
 const UNKNOWN: &str = "새 조작 장치를 찾았습니다. F2를 눌러 설정하세요";
 const UNPLUGGED: &str = "조작 장치가 빠졌습니다. 키보드로 조작하세요";
 const CURTAIN_SECONDS: f32 = 0.55;
@@ -157,8 +157,8 @@ fn trace_file(circuit: &str) -> String {
 fn help(keys: &Keys) -> String {
     let name = |action| keys.name(action);
     let [ahead, back, left, right] = [Action::Throttle, Action::Brake, Action::Left, Action::Right].map(name);
-    let [boost, pit, down, up, view, reset] = [Action::Boost, Action::Pit, Action::GearDown, Action::GearUp, Action::View, Action::Reset].map(name);
-    format!("{ahead} {back} {left} {right} 운전   {boost} 부스트   {pit} 피트   {down} {up} 기어   {view} 시점   {reset} 되돌리기   T 시간대   M 서킷   N 새 레이스   - + 난이도   K 소리   Esc 메뉴")
+    let [boost, pit, down, up, view, behind, reset] = [Action::Boost, Action::Pit, Action::GearDown, Action::GearUp, Action::View, Action::Behind, Action::Reset].map(name);
+    format!("{ahead} {back} {left} {right} 운전   {boost} 부스트   {pit} 피트   {down} {up} 기어   {view} 시점   {behind} 뒤 보기   {reset} 되돌리기   T 시간대   M 서킷   N 새 레이스   - + 난이도   K 소리   Esc 메뉴")
 }
 
 fn share(chosen: &Settings, governor: &Governor) -> f32 {
