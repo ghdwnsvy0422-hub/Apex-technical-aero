@@ -36,6 +36,7 @@ const PUSHING: f32 = 38.0;
 const TURNS: [f32; 2] = [38.0, 58.0];
 const APPROACH: f32 = 45.0;
 const STRAIGHT: f32 = 0.0022;
+const SWEEPING: f32 = 0.0044;
 const FRESH_MOTOR: f32 = 0.84;
 const TIRED_MOTOR: f32 = 0.10;
 const WOUND_UP: (f32, f32, f32) = (0.022, 0.060, 0.24);
@@ -53,8 +54,8 @@ const STRAYING: f32 = 2.5;
 const ATTACKING_WIDE: f32 = 0.05;
 const RAID: (f32, f32) = (30.0, 260.0);
 const HEAVY: f32 = 9.0;
-const REACHING: f32 = 24.0;
-const DIVE: f32 = 7.0;
+const REACHING: f32 = 33.0;
+const DIVE: f32 = 10.0;
 const TOWED: f32 = 0.1;
 const DIVING: f32 = 1.045;
 const SPARE: f32 = 0.6;
@@ -63,7 +64,7 @@ const SOON_ENOUGH: f32 = 60.0;
 const KEEPING_ON: f32 = 3.0;
 const EASY_BRAKING: f32 = 9.0;
 const GRIPPY: f32 = 0.85;
-const WASH: (f32, f32) = (0.03, 0.08);
+const WASH: (f32, f32) = (0.012, 0.032);
 const SWELL: f32 = 15.0;
 const CREST: f32 = 1.6;
 const LEANT: f32 = 0.2;
@@ -93,7 +94,7 @@ const GENTLE: (f32, f32) = (3.0, 0.7);
 const OPEN: (f32, f32) = (0.0015, 0.0040);
 const PLOUGHING: f32 = 0.8;
 const PACKED: f32 = 24.0;
-const CROWDED: f32 = 0.018;
+const CROWDED: f32 = 0.0055;
 const PRESSING: f32 = 0.7;
 const SPOILT: f32 = 0.74;
 const RUN_WIDE: f32 = 4.2;
@@ -577,7 +578,7 @@ impl Rival {
             let room = self.turning_in.unwrap_or(f32::MAX).min(track.length - located.s);
             let window = track.length * (1.0 - SPARE) * car.tune.surge.max(car.boost / TANK).max(1.0).sqrt();
             let brisk = if self.turning_in.is_some() { PUSHING } else { BOOSTING };
-            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < STRAIGHT && speed > brisk && slip < SLIPPING.0 && controls.throttle > 0.95 && (room < window && !pressed || room < (car.boost * speed * LAST_CALL * if car.controls.boost { KEEPING_ON } else { 1.0 } + SOON_ENOUGH).min(window) || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
+            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < SWEEPING && speed > brisk && slip < SLIPPING.0 && controls.throttle > 0.95 && (room < window && !pressed || room < (car.boost * speed * LAST_CALL * if car.controls.boost { KEEPING_ON } else { 1.0 } + SOON_ENOUGH).min(window) || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
         }
         controls
     }
