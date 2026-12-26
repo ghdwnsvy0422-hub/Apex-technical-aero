@@ -1,6 +1,6 @@
 use apex::assets;
 use apex::game::Game;
-use apex::hud::{Board, Hud, Row, Status};
+use apex::hud::{Beside, Board, Hud, Row, Status};
 use apex::race::Flag;
 use apex::radio::Message;
 use apex::rules::Verdict;
@@ -37,6 +37,7 @@ fn nothing_on_the_hud_overlaps_or_leaves_the_screen() {
             for row in &mut board.rows {
                 (row.penalty, row.gap) = (10.0, 88.8);
             }
+            board.duel = Some(Beside { code: "HAM".into(), ahead: true, gaps: [-2.88, 2.88] });
             for verdict in [None, Some(Verdict::Warned(2)), Some(Verdict::CausedCollision(5))] {
                 board.verdict = verdict;
                 board.flag = verdict.map(|_| Flag::Yellow);

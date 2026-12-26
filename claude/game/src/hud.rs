@@ -79,6 +79,7 @@ const METAL: [f32; 4] = [0.045, 0.048, 0.054, 1.0];
 const EDGE: [f32; 4] = [0.13, 0.14, 0.15, 1.0];
 const GAIN_SECONDS: f32 = 2.2;
 const DARK: [f32; 4] = [0.003, 0.004, 0.006, 1.0];
+const FULL_GAP: f32 = 0.6;
 const TRACK: [f32; 4] = [0.05, 0.055, 0.065, 1.0];
 
 fn light([r, g, b]: [f32; 3]) -> f32 {
@@ -221,6 +222,14 @@ pub struct Board {
     pub go_key: &'static str,
     pub order_keys: [&'static str; 2],
     pub sign: Option<Sign>,
+    pub duel: Option<Beside>,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Beside {
+    pub code: String,
+    pub ahead: bool,
+    pub gaps: [f32; 2],
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -444,7 +453,10 @@ impl Hud {
                 self.haste(speed, board.go_key, if status.televised { 215.0 } else { 306.0 });
             }
             if !status.televised {
-                self.tyres(status.car, board.sign.as_ref());
+                let top = self.tyres(status.car, board.sign.as_ref());
+                if let Some(duel) = board.duel.as_ref().filter(|_| board.pit.service.is_none()) {
+                    self.duel(duel, top);
+                }
             }
         }
         let u = self.unit;
@@ -951,7 +963,26 @@ impl Hud {
         top + h + 10.0 * u
     }
 
-    fn tyres(&mut self, car: &Car, sign: Option<&Sign>) {
+    fn duel(&mut self, duel: &Beside, below: f32) {
+        let u = self.unit;
+        let (w, h) = (212.0 * u, 104.0 * u);
+        let (x, y) = (self.size.x - w - 36.0 * u, below - h - 8.0 * u);
+        self.rect(x, y, w, h, PANEL);
+        self.text(&format!("{} {}보다", if duel.ahead { "앞차" } else { "뒤차" }, duel.code), x + 14.0 * u, y + 25.0 * u, 0, 19.0 * u, 0.0, MUTED);
+        for (k, (word, gap)) in ["직선", "코너"].into_iter().zip(duel.gaps).enumerate() {
+            let base = y + (56.0 + k as f32 * 32.0) * u;
+            let colour = if gap.abs() < 0.05 { WHITE } else if gap < 0.0 { GREEN } else { SIGNAL };
+            self.text(word, x + 14.0 * u, base, 0, 22.0 * u, 0.0, WHITE);
+            let (middle, half) = (x + 98.0 * u, 34.0 * u);
+            self.rect(middle - half, base - 12.0 * u, half * 2.0, 8.0 * u, TRACK);
+            let long = (gap / FULL_GAP).clamp(-1.0, 1.0) * half;
+            self.rect(middle - long.max(0.0), base - 12.0 * u, long.abs(), 8.0 * u, colour);
+            self.rect(middle - u, base - 16.0 * u, 2.0 * u, 16.0 * u, WHITE);
+            self.text(&format!("{gap:+.2}"), x + w - 12.0 * u, base, 1, 24.0 * u, 1.0, colour);
+        }
+    }
+
+    fn tyres(&mut self, car: &Car, sign: Option<&Sign>) -> f32 {
         let u = self.unit;
         let (w, h) = (212.0 * u, 172.0 * u);
         let (x, y) = (self.size.x - w - 36.0 * u, self.size.y - h - 30.0 * u);
@@ -996,6 +1027,7 @@ impl Hud {
         }
         let above = if sign.is_some() { 84.0 } else { 0.0 };
         let broken = [("앞날개", car.damage.wing), ("서스펜션", car.damage.suspension)];
+        let count = broken.iter().filter(|(_, level)| *level > 0).count();
         for (k, (part, level)) in broken.into_iter().filter(|(_, level)| *level > 0).enumerate() {
             let top = y - (46.0 + above + k as f32 * 42.0) * u;
             let colour = if level > 1 { SIGNAL } else { AMBER };
@@ -1004,6 +1036,7 @@ impl Hud {
             self.text(part, x + 20.0 * u, top + 26.0 * u, 0, 24.0 * u, 0.0, WHITE);
             self.text(if level > 1 { "부서짐" } else { "휨" }, x + w - 14.0 * u, top + 26.0 * u, 0, 24.0 * u, 1.0, colour);
         }
+        y - (above + count as f32 * 42.0) * u
     }
 
     fn plate(&mut self, status: &Status) {

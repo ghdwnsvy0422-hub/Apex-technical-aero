@@ -145,8 +145,7 @@ pub struct Trace {
     top: f32,
     spent: [f32; 2],
     fastest: Option<Measured>,
-    last: Option<Measured>,
-    laps: u32,
+    past: Vec<Option<Measured>>,
     broken: bool,
     road: Vec<[f32; 2]>,
     line: Vec<[f32; 2]>,
@@ -194,8 +193,7 @@ impl Trace {
     pub fn lap(&mut self, quickest: bool) {
         let [straights, bends] = std::mem::take(&mut self.spent);
         let done = Measured { top: std::mem::take(&mut self.top), bends, straights };
-        self.laps += 1;
-        self.last = Some(done).filter(|_| !std::mem::take(&mut self.broken));
+        self.past.push(Some(done).filter(|_| !std::mem::take(&mut self.broken)));
         let mut road = std::mem::take(&mut self.road);
         if let Some(end) = road.last_mut() {
             end[1] = straights + bends;
@@ -211,11 +209,17 @@ impl Trace {
     }
 
     pub fn last(&self) -> Option<Measured> {
-        self.last
+        self.past.last().copied().flatten()
+    }
+
+    pub fn beside(&self, other: &Trace, most: usize) -> Option<[f32; 2]> {
+        let common: Vec<(Measured, Measured)> = self.past.iter().zip(&other.past).rev().filter_map(|(own, other)| Some(((*own)?, (*other)?))).take(most).collect();
+        let mean = |gap: fn(&(Measured, Measured)) -> f32| common.iter().map(gap).sum::<f32>() / common.len() as f32;
+        (!common.is_empty()).then(|| [mean(|(own, other)| own.straights - other.straights), mean(|(own, other)| own.bends - other.bends)])
     }
 
     pub fn laps(&self) -> u32 {
-        self.laps
+        self.past.len() as u32
     }
 
     pub fn line(&self) -> Option<Vec<[f32; 2]>> {

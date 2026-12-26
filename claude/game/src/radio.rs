@@ -17,7 +17,7 @@ const LOST: f32 = 3.0;
 const REJOINING: f32 = 5.0;
 const WARNING: f32 = 150.0;
 const TOLD_APART: f32 = 0.1;
-const UNLIKE: f32 = 3.0;
+pub const UNLIKE: f32 = 3.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Call {

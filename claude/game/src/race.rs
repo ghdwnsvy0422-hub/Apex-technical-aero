@@ -3,6 +3,7 @@ use crate::damage::Damage;
 use crate::growth::Growth;
 use crate::style::Style;
 use crate::pits::{self, Lane, REACH, SERVICE, STALLS, TOLERANCE};
+use crate::radio::UNLIKE;
 use crate::report::{corners, Corner, Trace};
 use crate::rival::{Course, Ladder, Near, Pace, Rival, LAPPED};
 use crate::rules::Conduct;
@@ -790,6 +791,16 @@ impl Race {
         let able: Vec<usize> = (0..self.racers.len()).filter(|k| Some(*k) != self.player && Some(*k) != nemesis).collect();
         let racer = able[(who * able.len() as f32) as usize % able.len()];
         self.break_down(racer, self.ladder.length * (1.05 + when * (self.laps as f32 - 2.3)));
+    }
+
+    pub fn duel(&self) -> Option<(usize, bool, [f32; 2])> {
+        let player = self.player.filter(|_| self.kind == Kind::Race && self.phase() == Phase::Green)?;
+        let order = self.order();
+        let place = order.iter().position(|k| *k == player)?;
+        let rival = *order.get(if place > 0 { place - 1 } else { 1 })?;
+        let (own, other) = (&self.racers[player], &self.racers[rival]);
+        let gaps = own.trace.beside(&other.trace, 3).filter(|gaps| !other.retired && own.finish.is_none() && gaps.iter().all(|gap| gap.abs() < UNLIKE))?;
+        Some((rival, place > 0, gaps))
     }
 
     pub fn neutral(&self) -> Option<f32> {

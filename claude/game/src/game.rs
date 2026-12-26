@@ -5,7 +5,7 @@ use crate::cockpit;
 use crate::crew::{self, Works};
 use crate::driver::{autopilot, LapTimer, Smoother};
 use crate::growth::Growth;
-use crate::hud::{Board, Briefing, PitCall, Row, Sign};
+use crate::hud::{Beside, Board, Briefing, PitCall, Row, Sign};
 use crate::mesh::{update_particles, Particle};
 use crate::profile::{Duel, Outcome};
 use crate::phantom::{Phantom, Reference};
@@ -719,7 +719,11 @@ impl Game {
             }
         });
         let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
-        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), briefing: self.briefing(race), handover: race.handover(), driven: self.is_driven(), order: race.takes_orders().then(|| race.order_given()), stop: race.next_stop().filter(|_| race.takes_orders()), speed: None, sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), grid: race.kind == Kind::Race && race.phase() == Phase::Grid, over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, go_key: self.go_key, order_keys: self.order_keys, sign: self.sign() })
+        let duel = race.duel().map(|(rival, ahead, gaps)| {
+            let (team, driver) = self.seat(rival);
+            Beside { code: self.names.get(team).map_or(String::new(), |seats| seats[driver].0.clone()), ahead, gaps }
+        });
+        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), briefing: self.briefing(race), handover: race.handover(), driven: self.is_driven(), order: race.takes_orders().then(|| race.order_given()), stop: race.next_stop().filter(|_| race.takes_orders() && !pit.inside), speed: None, sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), grid: race.kind == Kind::Race && race.phase() == Phase::Grid, over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, go_key: self.go_key, order_keys: self.order_keys, sign: self.sign(), duel })
     }
 
     pub fn name_keys(&mut self, keys: &Keys, pad: bool) {

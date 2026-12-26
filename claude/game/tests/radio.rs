@@ -249,11 +249,16 @@ fn a_leader_is_compared_with_the_same_lap_of_the_car_behind() {
     game.proceed();
     let player = game.race.as_ref().unwrap().player.unwrap();
     let mut radio = Radio::default();
-    let (mut told, mut led) = (0, 0);
+    let (mut told, mut led, mut plates) = (0, 0, 0);
     for _ in 0..20 * 60 * 30 {
         game.advance(Default::default(), 1.0 / 30.0);
         let race = game.race.as_ref().unwrap();
         if race.phase() == apex::race::Phase::Over { break; }
+        if let Some((rival, ahead, gaps)) = race.duel() {
+            plates += 1;
+            assert_eq!((rival, ahead), (1 - player, race.order()[1] == player));
+            assert!(gaps.iter().all(|gap| gap.abs() < 3.0), "{gaps:?}");
+        }
         if radio.listen(&game, 1.0 / 30.0) && radio.message().unwrap().text.contains("보다 ") {
             let race = game.race.as_ref().unwrap();
             told += 1;
@@ -264,5 +269,5 @@ fn a_leader_is_compared_with_the_same_lap_of_the_car_behind() {
         }
     }
     println!("{told} {led}");
-    assert!(led > 0, "{told} {led}");
+    assert!(led > 0 && plates > 100, "{told} {led} {plates}");
 }
