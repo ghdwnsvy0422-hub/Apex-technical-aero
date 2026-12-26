@@ -2,6 +2,7 @@ use super::scene::{within, Crowd, Cues, Ear, Scene, Seat, Source, State, Walls, 
 use crate::game::{Game, View};
 use crate::pits::SERVICE;
 use crate::race::{Phase, Race};
+use crate::replay::Heard;
 use crate::sim::Car;
 use crate::track::{mix, smoothstep, Track};
 use glam::Vec3;
@@ -125,6 +126,42 @@ impl Stage {
         self.notice(game, dt);
         scene.cues = self.cues;
         scene.crowd = self.crowd(camera.eye, ear.right);
+        scene
+    }
+
+    pub fn replay(&mut self, track: &Track, heard: &Heard, dt: f32) -> Scene {
+        if self.track != track.id {
+            self.track = track.id.clone();
+            self.stands = stands(track);
+        }
+        self.thrill = mix(self.thrill, heard.thrill, 1.0 - (-dt * 2.0).exp());
+        let ear = Ear { velocity: heard.velocity, right: heard.right };
+        let walls = Walls { away: [track.half_width * 2.0; 2], hard: if track.street { STREET } else { OPEN_AIR } };
+        let mut scene = Scene { seat: Seat::Trackside, ear, walls, rain: heard.air.wet.rain, water: heard.air.wet.water, ..Default::default() };
+        let mut near: Vec<&Source> = heard.cars.iter().filter(|car| car.place.length() < EARSHOT).collect();
+        near.sort_by(|a, b| a.place.length().total_cmp(&b.place.length()));
+        near.truncate(MOST_OTHERS);
+        self.kept = std::array::from_fn(|slot| self.kept[slot].filter(|kept| near.iter().any(|car| car.car == Some(*kept))));
+        for car in near.iter().filter_map(|car| car.car) {
+            if !self.kept.contains(&Some(car)) {
+                if let Some(free) = self.kept.iter_mut().find(|slot| slot.is_none()) {
+                    *free = Some(car);
+                }
+            }
+        }
+        for (slot, kept) in scene.sources.iter_mut().zip(self.kept) {
+            *slot = near.iter().find(|car| kept.is_some() && car.car == kept).map_or(Source::default(), |car| **car);
+        }
+        let lights = heard.air.lights;
+        if lights > self.before.lights {
+            self.cues.light += 1;
+        }
+        if lights < self.before.lights && self.before.lights >= ALL_LIGHTS {
+            self.cues.go += 1;
+        }
+        self.before = Before { lights, ..Default::default() };
+        scene.cues = self.cues;
+        scene.crowd = self.crowd(heard.eye, heard.right);
         scene
     }
 

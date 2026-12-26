@@ -19,7 +19,9 @@ pub use stage::Stage;
 pub use synth::Synth;
 
 use crate::game::Game;
+use crate::replay::Heard;
 use crate::sim::Car;
+use crate::track::Track;
 use chime::Bell;
 use music::Band;
 use scene::FIELDS;
@@ -227,6 +229,10 @@ impl Sound {
 
     pub fn hear(&mut self, game: &Game) {
         self.shared.show(&self.stage.watch(game));
+    }
+
+    pub fn replay(&mut self, track: &Track, heard: &Heard, dt: f32) {
+        self.shared.show(&self.stage.replay(track, heard, dt));
     }
 
     pub fn ring(&self, chime: Chime) {

@@ -593,7 +593,7 @@ impl App {
             self.hushed += dt;
         }
         self.introduce();
-        let page = self.menu.page().or(self.replay.as_ref().map(|_| Page::Result));
+        let page = self.menu.page().or(self.replay.as_ref().filter(|replay| replay.is_on_podium(&self.game.tape)).map(|_| Page::Result));
         self.sound.score(score(page, self.game.race.as_ref().map(|race| race.phase()), self.opening.as_ref().filter(|opening| !opening.is_skipped()).map(Opening::tune)));
         let mut push = Push::default();
         let held = self.clicked.or_else(|| self.keyboard.direction()).or_else(|| self.devices.direction());
@@ -612,6 +612,9 @@ impl App {
         } else if let Some(replay) = &mut self.replay {
             if self.focused {
                 replay.advance(&self.game.tape, dt);
+                if let Some(heard) = replay.heard(&self.game.tape) {
+                    self.sound.replay(&self.game.track, &heard, dt);
+                }
             }
             if replay.is_over(&self.game.tape) {
                 self.end_replay();

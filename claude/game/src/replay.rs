@@ -6,6 +6,7 @@ use crate::podium;
 use crate::race::{Kind, Phase, Race};
 use crate::render::{Camera, CarView, Glass};
 use crate::sim::WHEEL_RADIUS;
+use crate::sound::Source;
 use crate::spray::{aged, Wash, Wet, DAMP, JETS, LINGERING, MISTY, MIST_RATE};
 use crate::mesh::Particle;
 use crate::track::{smoothstep, Track};
@@ -26,6 +27,14 @@ const LONGEST_STEP: f32 = 0.05;
 const RAISED: Vec3 = Vec3::new(0.0, 0.5, 0.0);
 const NARROWEST: f32 = 2.6;
 const WIDEST: f32 = 12.0;
+const DRONE: usize = usize::MAX;
+const FLOWN: [f32; 2] = [1.8, 1.6];
+const AWAY: f32 = 3.2;
+const AHEAD: f32 = 10.0;
+const FLYING: f32 = 1.35;
+const OVER: f32 = 4.2;
+const TIGHT: f32 = 6.0;
+const EXCITED: f32 = 1.6;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Play {
@@ -50,6 +59,7 @@ struct Seen {
     cars: Vec<(CarView, Vec3)>,
     distance: Vec<f32>,
     busy: Vec<bool>,
+    engines: Vec<(f32, f32, usize)>,
     air: Air,
 }
 
@@ -125,7 +135,8 @@ impl Tape {
         let cars = (0..race.racers.len()).map(|k| (view(k), race.racers[k].car.velocity)).collect();
         let distance = race.racers.iter().map(|racer| racer.distance).collect();
         let away = |k: usize| race.racers[k].retired || track.lane.is_some_and(|lane| lane.encloses(race.racers[k].s, race.racers[k].d));
-        self.ring.push_back(Seen { clock, cars, distance, busy: (0..race.racers.len()).map(away).collect(), air: Air { wet: Wet { water: race.weather.water(race.green().max(0.0)), rain: race.weather.rain(race.green().max(0.0)), motion: Vec3::ZERO }, lights: race.lights() } });
+        let engines = race.racers.iter().map(|racer| (racer.car.rpm, racer.car.controls.throttle.max(racer.car.clutch), racer.car.gear)).collect();
+        self.ring.push_back(Seen { clock, cars, distance, engines, busy: (0..race.racers.len()).map(away).collect(), air: Air { wet: Wet { water: race.weather.water(race.green().max(0.0)), rain: race.weather.rain(race.green().max(0.0)), motion: Vec3::ZERO }, lights: race.lights() } });
         while self.ring.front().is_some_and(|first| first.clock < clock - KEPT) {
             self.ring.pop_front();
         }
@@ -191,6 +202,19 @@ fn carried(a: Vec3, leaving: Vec3, b: Vec3, coming: Vec3, t: f32) -> Vec3 {
     a * (2.0 * t3 - 3.0 * t2 + 1.0) + leaving * (t3 - 2.0 * t2 + t) + b * (3.0 * t2 - 2.0 * t3) + coming * (t3 - t2)
 }
 
+fn drone(track: &Track, cars: &[CarView], subject: usize) -> Vec3 {
+    let place = |k: usize| cars[k].body.w_axis.truncate();
+    let own = track.locate(place(subject).x, place(subject).z, None);
+    let at = |up: f32| {
+        let sample = track.at((own.s + AHEAD).rem_euclid(track.length));
+        let spot = sample.pos + sample.right * own.d * 0.55;
+        spot.with_y(track.ground(spot.x, spot.z, None).0 + up)
+    };
+    let low = at(FLYING);
+    let near = (0..cars.len()).map(|k| place(k).distance(low)).fold(f32::MAX, f32::min);
+    at(FLYING + (OVER - FLYING) * (1.0 - smoothstep(TIGHT * 0.6, TIGHT * 1.4, near)))
+}
+
 fn between(a: &(CarView, Vec3), b: &(CarView, Vec3), share: f32, seconds: f32) -> CarView {
     let ((_, turn, place), (_, next, there)) = (a.0.body.to_scale_rotation_translation(), b.0.body.to_scale_rotation_translation());
     let body = if place.distance(there) > 20.0 {
@@ -203,8 +227,18 @@ fn between(a: &(CarView, Vec3), b: &(CarView, Vec3), share: f32, seconds: f32) -
     CarView { body, wheels: a.0.wheels.map(|wheel| body * still * wheel * Mat4::from_rotation_x(-rolled)), ..a.0 }
 }
 
+pub struct Heard {
+    pub eye: Vec3,
+    pub right: Vec3,
+    pub velocity: Vec3,
+    pub cars: Vec<Source>,
+    pub air: Air,
+    pub thrill: f32,
+}
+
 #[derive(Default)]
 pub struct Replay {
+    seen: Option<(Vec3, Vec3, Vec3)>,
     at: usize,
     clock: f32,
     post: Option<(usize, usize, Vec3)>,
@@ -287,10 +321,39 @@ impl Replay {
         }
     }
 
+    fn flies(&self, clip: &Clip) -> bool {
+        let since = clip.seen[0].clock + self.clock - clip.moment;
+        match clip.play {
+            Play::Start => since > AWAY,
+            Play::Pass { .. } => since > -FLOWN[0] && since < FLOWN[1],
+            Play::Finish { .. } => false,
+        }
+    }
+
+    pub fn heard(&self, tape: &Tape) -> Option<Heard> {
+        let (eye, right, velocity) = self.seen?;
+        let Some(clip) = tape.clips.get(self.at) else {
+            return self.podium.as_ref().map(|_| Heard { eye, right, velocity: Vec3::ZERO, cars: Vec::new(), air: tape.clips.last().map_or(Air::default(), |clip| clip.seen[0].air), thrill: 1.0 });
+        };
+        let clock = clip.seen[0].clock + self.clock;
+        let at = clip.seen.iter().rposition(|seen| seen.clock <= clock).unwrap_or(0).min(clip.seen.len() - 2);
+        let (a, b) = (&clip.seen[at], &clip.seen[at + 1]);
+        let share = ((clock - a.clock) / (b.clock - a.clock)).clamp(0.0, 1.0);
+        let cars = (0..a.cars.len()).map(|k| {
+            let car = between(&a.cars[k], &b.cars[k], share, b.clock - a.clock);
+            let ((rpm, throttle, gear), (next, ..)) = (a.engines[k], b.engines[k]);
+            Source { car: Some(k), rpm: rpm + (next - rpm) * share, throttle, gear, limited: false, place: car.body.w_axis.truncate() - eye, velocity: a.cars[k].1, facing: -car.body.z_axis.truncate() }
+        });
+        let near = (clock - clip.moment).abs();
+        Some(Heard { eye, right, velocity, cars: cars.collect(), air: a.air, thrill: 0.35 + 0.65 * (1.0 - smoothstep(EXCITED, EXCITED * 2.0, near)) })
+    }
+
     pub fn still(&mut self, tape: &Tape, track: &Track) -> Option<Still> {
         if let Some((_, cars)) = self.podium.as_ref().filter(|_| self.is_on_podium(tape)) {
             let fresh = self.post.replace((self.at, podium::view(self.clock), Vec3::ZERO)).is_none_or(|(_, view, _)| view != podium::view(self.clock));
-            return Some(Still { fresh, ..podium::still(track, cars, self.clock) });
+            let still = podium::still(track, cars, self.clock);
+            self.seen = Some((still.camera.eye, (still.camera.target - still.camera.eye).cross(Vec3::Y).normalize_or(Vec3::X), Vec3::ZERO));
+            return Some(Still { fresh, ..still });
         }
         let clip = tape.clips.get(self.at)?;
         let clock = clip.seen[0].clock + self.clock;
@@ -311,17 +374,21 @@ impl Replay {
             Play::Finish { of, .. } => (of, spot(of), 3.4),
         };
         let s = track.locate(middle.x, middle.z, None).s;
-        let segment = broadcast::segment(track, s);
+        let flies = self.flies(clip);
+        let segment = if flies { DRONE } else { broadcast::segment(track, s) };
         let fresh = self.post.is_none_or(|(at, known, _)| (at, known) != (self.at, segment));
         if fresh {
-            self.post = Some((self.at, segment, broadcast::post(track, segment)));
+            self.post = Some((self.at, segment, if flies { middle } else { broadcast::post(track, segment) }));
         }
-        let eye = self.post.map_or(middle, |(_, _, eye)| eye);
+        let eye = if flies { drone(track, &cars, subject) } else { self.post.map_or(middle, |(_, _, eye)| eye) };
+        let pace = if flies { a.cars[subject].1 } else { Vec3::ZERO };
+        self.seen = Some((eye, (middle - eye).cross(Vec3::Y).normalize_or(Vec3::X), pace));
         let distance = eye.distance(middle).max(1.0);
         let camera = Camera { eye, target: middle, up: Vec3::Y, fov: (2.0 * (wide.clamp(NARROWEST, WIDEST) / distance).atan()).clamp(0.06, 1.05) };
         let particles = clip.washed(clock, eye, a.air.wet.water);
+        let focus = if flies { eye.distance(cars[subject].body.w_axis.truncate()) } else { distance };
         cars.swap(0, subject);
-        let glass = Glass { flare: 1.0, distance, blur: 4.0, drops: 0.6, ..Default::default() };
+        let glass = Glass { flare: 1.0, distance: focus, blur: if flies { 1.6 } else { 4.0 }, drops: 0.6, ..Default::default() };
         Some(Still { shot: Shot::Grid, camera, cars, look: Look::default(), glass, fresh, place: None, title: 0.0, since: self.clock, swing: 0.0, indoors: false, works: Works::default(), particles, air: Some(a.air) })
     }
 }

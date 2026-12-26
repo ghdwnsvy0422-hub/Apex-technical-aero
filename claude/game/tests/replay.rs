@@ -221,3 +221,32 @@ fn the_replay_shows_the_lights_and_the_weather_of_the_moment() {
     }
     assert!(lit == 5.0 && dry && soaked > 0.2, "lights {lit} dry {dry} water {soaked}");
 }
+
+#[test]
+fn a_replay_is_heard_and_flies_ahead_of_a_pass() {
+    use apex::sound::{Seat, Stage};
+    let game = raced(12, 3);
+    let mut replay = Replay::of(&game);
+    let mut stage = Stage::default();
+    let (mut close, mut loud, mut cheered) = (0, 0, 0.0_f32);
+    while let Some(still) = replay.still(&game.tape, &game.track) {
+        let scene = stage.replay(&game.track, &replay.heard(&game.tape).unwrap(), 0.02);
+        assert_eq!(scene.seat, Seat::Trackside);
+        if replay.is_on_podium(&game.tape) {
+            assert!(scene.sources.iter().all(|source| source.car.is_none()));
+            cheered = cheered.max(scene.crowd.thrill);
+            replay.advance(&game.tape, 0.05);
+            continue;
+        }
+        let names: Vec<usize> = scene.sources.iter().filter_map(|source| source.car).collect();
+        assert!(!names.is_empty() && (1..names.len()).all(|k| !names[..k].contains(&names[k])), "{names:?}");
+        loud += scene.sources.iter().any(|source| source.rpm > 8000.0) as usize;
+        let own = still.cars[0].body.w_axis.truncate().distance(still.camera.eye);
+        let pass = matches!(replay.play(&game.tape), Some(Play::Pass { .. }));
+        close += (pass && own < 14.0) as usize;
+        let clear = still.cars.iter().map(|car| car.body.w_axis.truncate().distance(still.camera.eye)).fold(f32::MAX, f32::min);
+        assert!(clear > 1.2, "a car {clear} m from the lens");
+        replay.advance(&game.tape, 0.02);
+    }
+    assert!(close > 60 && loud > 100 && cheered > 0.9, "{close} {loud} {cheered}");
+}
