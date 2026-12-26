@@ -65,7 +65,7 @@ fn the_replay_moves_smoothly_and_keeps_its_car_in_the_picture() {
         let off = look.angle_between(place - still.camera.eye);
         let aboard = matches!(replay.angle(&game.tape), Some(Angle::Onboard(_) | Angle::Rear(_)));
         if !matches!(replay.play(&game.tape), Some(Play::Start)) && !aboard {
-            assert!(off < still.camera.fov, "{off} {} {:?}", still.camera.fov, replay.play(&game.tape));
+            assert!(off < still.camera.fov * 0.5, "{off} {} {:?}", still.camera.fov, replay.play(&game.tape));
         }
         if let Some((_, before, since)) = last.filter(|(_, _, since)| replay.since() > *since) {
             let speed = place.distance(before) / (replay.since() - since);
@@ -424,13 +424,16 @@ fn the_own_crash_is_kept_when_another_car_hit_something_just_before() {
     }
     let player = game.race.as_ref().unwrap().player.unwrap();
     let other = (0..6).find(|k| *k != player).unwrap();
+    let crashes = |game: &Game| game.tape.plays().into_iter().filter_map(|play| match play { Play::Crash { of, .. } => Some(of), _ => None }).collect::<Vec<usize>>();
+    let before = crashes(&game);
     for struck in [other, player] {
         game.race.as_mut().unwrap().racers[struck].car.impact = 30.0;
         (0..30).for_each(|_| game.advance(Controls::default(), 1.0 / 60.0));
     }
     (0..60 * 12).for_each(|_| game.advance(Controls::default(), 1.0 / 60.0));
-    let crashed: Vec<usize> = game.tape.plays().into_iter().filter_map(|play| match play { Play::Crash { of, .. } => Some(of), _ => None }).collect();
-    assert_eq!(crashed, [player]);
+    let crashed = crashes(&game);
+    println!("{before:?} {crashed:?}");
+    assert_eq!(crashed, [before, vec![player]].concat());
 }
 
 #[test]

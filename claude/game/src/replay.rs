@@ -49,6 +49,7 @@ const ONBOARD_EYE: Vec3 = Vec3::new(0.0, 1.04, -0.02);
 const ONBOARD_LOOK: Vec3 = Vec3::new(0.0, 0.50, -4.0);
 const REAR_EYE: Vec3 = Vec3::new(0.0, 1.45, 1.6);
 const REAR_LOOK: Vec3 = Vec3::new(0.0, 0.55, 12.0);
+const IN_FRAME: f32 = 0.38;
 const ONBOARD_FIELD: f32 = 58.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -283,6 +284,16 @@ impl Tape {
         self.thin(|play| matches!(play, Play::Crash { .. }), MOST_HITS);
         self.clips.sort_by(|a, b| a.moment.total_cmp(&b.moment));
     }
+}
+
+fn framed(eye: Vec3, target: Vec3, subject: Vec3, most: f32) -> Vec3 {
+    let (look, there) = (target - eye, subject - eye);
+    let off = look.angle_between(there);
+    if !(off > most) || off > 3.1 {
+        return target;
+    }
+    let (from, to) = (look.normalize(), there.normalize());
+    eye + (from * most.sin() + to * (off - most).sin()) / off.sin() * look.length()
 }
 
 fn carried(a: Vec3, leaving: Vec3, b: Vec3, coming: Vec3, t: f32) -> Vec3 {
@@ -559,6 +570,7 @@ impl Replay {
         let distance = eye.distance(middle).max(1.0);
         let fov = if aboard.is_some() { ONBOARD_FIELD.to_radians() } else { (2.0 * (wide.clamp(NARROWEST, WIDEST) / distance).atan()).clamp(0.06, 1.05) };
         let up = aboard.map_or(Vec3::Y, |(k, ..)| cars[k].body.y_axis.truncate());
+        let target = if aboard.is_some() { target } else { framed(eye, target, spot(subject), fov * IN_FRAME) };
         let camera = Camera { eye, target, up, fov };
         let particles = clip.washed(clock, eye, a.air.wet.water);
         let focus = if flies { eye.distance(cars[subject].body.w_axis.truncate()) } else { distance };

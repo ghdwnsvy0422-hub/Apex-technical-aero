@@ -103,7 +103,7 @@ fn every_test_drive_tells_what_the_change_was_worth() {
 #[test]
 fn the_report_measures_where_the_time_went() {
     let slow = Setup { aero: 2, wing: 1.0, gearbox: 0, ..Setup::default() };
-    let game = driven_against("monza", slow, 60.0, 90.0);
+    let game = driven_against("monza", slow, 60.0, 80.0);
     let race = game.race.as_ref().unwrap();
     let report = report(race).unwrap();
     let (own, other) = (report.own.unwrap(), report.other.unwrap());
@@ -205,8 +205,8 @@ fn nothing_is_left_to_say_after_the_advice_is_taken() {
 
 #[test]
 fn the_result_tells_what_the_new_setup_did() {
-    let first = driven("monza", Setup { aero: 2, wing: 1.0, ..Setup::default() }, 60.0);
-    let second = driven("monza", Setup { aero: 0, ..Setup::default() }, 60.0);
+    let first = driven_against("monza", Setup { aero: 2, wing: 1.0, ..Setup::default() }, 60.0, 20.0);
+    let second = driven_against("monza", Setup { aero: 0, ..Setup::default() }, 60.0, 20.0);
     let mut profile = Profile::default();
     let past = Past::of(&first).unwrap();
     assert_eq!(profile.remember("monza", past), None);
