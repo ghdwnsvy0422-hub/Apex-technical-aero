@@ -914,6 +914,10 @@ impl Race {
         others.any(lapping).then_some(Flag::Blue)
     }
 
+    pub fn lined_up(&self, k: usize) -> usize {
+        self.racers.iter().filter(|racer| racer.slot() > self.racers[k].slot()).count() + 1
+    }
+
     pub fn is_done(&self) -> bool {
         self.player.is_some_and(|player| self.racers[player].finish.is_some())
     }

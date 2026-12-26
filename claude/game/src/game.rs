@@ -319,7 +319,7 @@ impl Game {
         }
         let player = race.player?;
         let place = race.order().iter().position(|k| *k == player)? + 1;
-        Some(Outcome { circuit: self.track.id.clone(), place, of: race.racers.len(), best: race.racers[player].best.filter(|_| !self.carried), laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured().filter(|_| !self.carried), carried: self.carried, late: self.late, foe: self.foe() })
+        Some(Outcome { circuit: self.track.id.clone(), place, from: race.lined_up(player), of: race.racers.len(), best: race.racers[player].best.filter(|_| !self.carried), laps: race.laps, level: self.easiest, beaten: race.beaten(), pace: race.measured().filter(|_| !self.carried), carried: self.carried, late: self.late, foe: self.foe() })
     }
 
     pub fn settle(&mut self) -> bool {
@@ -334,7 +334,7 @@ impl Game {
             race.racers[player].finish?;
             race.order().iter().position(|k| *k == player)
         });
-        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), of, best: self.timer.best.filter(|_| !self.carried), laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten), pace: None, carried: self.carried && place.is_some(), late: self.late, foe: self.foe() }
+        Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), from: 0, of, best: self.timer.best.filter(|_| !self.carried), laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten), pace: None, carried: self.carried && place.is_some(), late: self.late, foe: self.foe() }
     }
 
     pub fn fresh_best(&mut self) -> Option<f32> {

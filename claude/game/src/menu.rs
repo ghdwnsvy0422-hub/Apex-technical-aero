@@ -117,6 +117,7 @@ pub struct Settings {
     #[serde(skip)]
     pub unread: bool,
     pub level: f32,
+    pub follow: bool,
     pub circuit: String,
     pub team: usize,
     pub driver: usize,
@@ -165,6 +166,7 @@ impl Default for Settings {
         Settings {
             unread: false,
             level: 15.0,
+            follow: true,
             circuit: BUNDLED[0].0.into(),
             team: 0,
             driver: 0,
@@ -441,7 +443,7 @@ impl Page {
                 Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Height, Item::Pressure, Item::Trial, Item::Advise, Item::Back,
             ],
             Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
-            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Pillar, Item::Typed, Item::Pits, Item::Gears, Item::Pads, Item::Back],
+            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Pillar, Item::Typed, Item::Pits, Item::Gears, Item::Follow, Item::Pads, Item::Back],
             Page::Pads => &[Item::Force, Item::Dead, Item::Curve, Item::Flipped, Item::Wheel, Item::Back],
             Page::Records => &[Item::Back],
             Page::Result => &[Item::Again, Item::Garage, Item::Compare, Item::Replay, Item::Change, Item::Leave],
@@ -451,6 +453,7 @@ impl Page {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
+    Follow,
     Next,
     Develop,
     Area(usize),
@@ -592,7 +595,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Height | Pressure | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Dead | Curve | Flipped | Wheel | Rounds | Distance | Compare | Method | Area(_)
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Height | Pressure | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Dead | Curve | Flipped | Wheel | Rounds | Distance | Compare | Follow | Method | Area(_)
         )
     }
 
@@ -1598,6 +1601,7 @@ impl Menu {
             Item::Brake => chosen.aids.brake = !chosen.aids.brake,
             Item::Steer => chosen.aids.steer = !chosen.aids.steer,
             Item::Grip => chosen.aids.grip = !chosen.aids.grip,
+            Item::Follow => chosen.follow = !chosen.follow,
             Item::Line => chosen.aids.line = !chosen.aids.line,
             Item::Gears => chosen.aids.gears = !chosen.aids.gears,
             Item::Units => chosen.miles = !chosen.miles,

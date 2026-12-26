@@ -426,3 +426,29 @@ fn the_setups_of_two_races_can_be_watched_from_the_result_page_and_again() {
     app.key(KeyCode::Enter, false);
     assert!(app.pair.is_none() && app.menu.page() == Some(Page::Result) && app.menu.item() == Some(Item::Compare));
 }
+
+#[test]
+fn the_rivals_follow_the_driver_in_a_race_and_in_a_season_unless_told_not_to() {
+    use crate::championship::{Championship, Terms};
+    let mut app = app_with("followed", automatic(), Profile { greeted: true, ..Default::default() });
+    app.go_to(Mode::Race);
+    let level = app.menu.settings.level;
+    let last = |circuit: &str, level: f32| Outcome { circuit: circuit.into(), place: 8, from: 5, of: 8, best: None, level, laps: 5, beaten: None, pace: Some(level - 30.0), carried: false, late: false, foe: None };
+    let circuit = app.game.track.id.clone();
+    app.menu.settings.level = 50.0;
+    assert_eq!(app.follow(&last(&circuit, 50.0)), Some([50.0, 44.0]));
+    assert_eq!(app.menu.settings.level, 44.0);
+    assert_eq!(app.follow(&last(&circuit, 50.0)), None, "the level was changed by hand meanwhile");
+    app.menu.settings.follow = false;
+    assert_eq!(app.follow(&last(&circuit, 44.0)), None);
+    app.menu.settings.follow = true;
+    let season = Championship::new(0, 0, 8, 6, Terms { level: 60.0, ..Terms::default() });
+    let first = season.ahead()[0].clone();
+    app.profile.championship = Some(season);
+    app.menu.follow(app.profile.championship.as_ref());
+    app.menu.show_season();
+    app.go_to(Mode::Season);
+    assert_eq!(app.follow(&last(&first, 60.0)), Some([60.0, 54.0]));
+    assert_eq!(app.profile.championship.as_ref().unwrap().terms.level, 54.0);
+    assert!(app.menu.settings.level != 54.0, "a season has a level of its own, was {level}");
+}

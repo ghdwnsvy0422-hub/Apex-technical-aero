@@ -12,7 +12,7 @@ fn rich(credits: u32) -> Profile {
 }
 
 fn outcome(place: usize) -> Outcome {
-    Outcome { circuit: "monza".into(), place, of: 8, best: None, level: 60.0, laps: 5, beaten: None, pace: None, carried: false, late: false, foe: None }
+    Outcome { circuit: "monza".into(), place, from: 0, of: 8, best: None, level: 60.0, laps: 5, beaten: None, pace: None, carried: false, late: false, foe: None }
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn a_test_payment_fills_the_wallet_once_a_day() {
 
 #[test]
 fn a_good_result_never_costs_rating() {
-    let level = |pace| Outcome { circuit: "monza".into(), place: 1, of: 20, best: None, laps: 10, level: 45.0, beaten: None, pace: Some(pace), carried: false, late: false, foe: None };
+    let level = |pace| Outcome { circuit: "monza".into(), place: 1, from: 0, of: 20, best: None, laps: 10, level: 45.0, beaten: None, pace: Some(pace), carried: false, late: false, foe: None };
     for races in 0..4 {
         let mut profile = Profile::default();
         profile.rating.races = races;

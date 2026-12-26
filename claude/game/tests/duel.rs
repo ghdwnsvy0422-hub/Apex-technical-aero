@@ -3,7 +3,7 @@ use apex::profile::{Duel, Outcome, Profile};
 use apex::track::Track;
 
 fn raced(foe: usize, beaten: Option<bool>) -> Outcome {
-    Outcome { circuit: "monza".into(), place: 5, of: 20, best: None, level: 60.0, laps: 5, beaten, pace: None, carried: true, late: false, foe: Some(foe) }
+    Outcome { circuit: "monza".into(), place: 5, from: 0, of: 20, best: None, level: 60.0, laps: 5, beaten, pace: None, carried: true, late: false, foe: Some(foe) }
 }
 
 #[test]

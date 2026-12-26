@@ -5,6 +5,7 @@ use crate::game::Game;
 use crate::hud::clock;
 use crate::rating::{artificial, Rating};
 use crate::report::{report, Measured, Report};
+use crate::race::SPREAD;
 use crate::rival::{Course, HARDEST};
 use crate::setup::{Lost, changes, step, Setup, Step};
 use crate::testing::{chosen, Bench, Day};
@@ -23,6 +24,34 @@ const SHOWING_UP: u32 = 60;
 const PER_RIVAL: u32 = 12;
 const WINNING: u32 = 36;
 const NEMESIS: u32 = 30;
+const REACHED: u32 = 24;
+const CROWD: f32 = 0.6;
+const EDGE: f32 = 3.0;
+const EASIER: (f32, f32) = (2.0, 6.0);
+const HARDER: (f32, f32) = (1.0, 3.0);
+const TAKEN: f32 = 0.4;
+
+pub fn goal(from: usize) -> usize {
+    from.saturating_sub((from / 4).max(1)).max(1)
+}
+
+impl Outcome {
+    pub fn has_reached(&self) -> Option<bool> {
+        (self.from > 0 && self.of > 1).then(|| self.place <= goal(self.from))
+    }
+}
+
+pub fn followed(level: f32, outcome: &Outcome) -> f32 {
+    let Some(pace) = outcome.pace.filter(|_| !outcome.carried && outcome.of > 1) else { return level };
+    let share = (outcome.place - 1) as f32 / (outcome.of - 1) as f32;
+    let away = pace + SPREAD * (outcome.of - 1) as f32 * 0.5 - EDGE - level;
+    let next = match outcome.place {
+        1 if away > 0.0 => level + (away * TAKEN).clamp(HARDER.0, HARDER.1),
+        _ if share > CROWD => level - (-away * TAKEN).clamp(EASIER.0, EASIER.1),
+        _ => return level,
+    };
+    next.round().clamp(0.0, HARDEST)
+}
 const DUEL: u32 = 150;
 pub const DECIDING: u32 = 3;
 const USUAL_LAPS: f32 = 5.0;
@@ -115,6 +144,7 @@ pub struct Stake {
 pub struct Outcome {
     pub circuit: String,
     pub place: usize,
+    pub from: usize,
     pub of: usize,
     pub best: Option<f32>,
     pub level: f32,
@@ -151,6 +181,7 @@ pub struct Summary {
     pub gained: Option<f32>,
     pub credits: u32,
     pub grown: u32,
+    pub moved: Option<[f32; 2]>,
     pub beaten: Option<bool>,
     pub duel: Option<Duel>,
     pub record: bool,
@@ -201,7 +232,7 @@ impl Summary {
         let lap = |setup: &Setup| course.forecast(&game.tuned(setup), game.level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {
@@ -324,12 +355,12 @@ impl Profile {
     pub fn settle(&mut self) -> Option<f32> {
         let Stake { circuit, level, of } = self.staked.take()?;
         let of = of.clamp(1, STALLS);
-        self.count(&Outcome { circuit, place: of, of, best: None, level, laps: 0, beaten: None, pace: None, carried: false, late: false, foe: None }, true)
+        self.count(&Outcome { circuit, place: of, from: 0, of, best: None, level, laps: 0, beaten: None, pace: None, carried: false, late: false, foe: None }, true)
     }
 
     pub fn reward(outcome: &Outcome, ranked: bool) -> u32 {
         let beaten = outcome.of.saturating_sub(outcome.place) as u32;
-        let usual = SHOWING_UP + beaten * PER_RIVAL + if outcome.place == 1 { WINNING } else { 0 } + if outcome.beaten == Some(true) { NEMESIS } else { 0 };
+        let usual = SHOWING_UP + beaten * PER_RIVAL + if outcome.place == 1 { WINNING } else { 0 } + if outcome.beaten == Some(true) { NEMESIS } else { 0 } + if outcome.has_reached() == Some(true) { REACHED } else { 0 };
         if ranked {
             return usual;
         }

@@ -326,6 +326,6 @@ pub fn report(race: &Race) -> Option<Report> {
     };
     let length = race.ladder.length;
     let bends = race.corners.iter().map(|corner| (corner.number, (corner.from + (corner.to - corner.from).rem_euclid(length) * 0.5).rem_euclid(length) / length)).collect();
-    let from = race.racers.iter().filter(|racer| racer.slot() > own.slot()).count() + 1;
+    let from = race.lined_up(player);
     Some(Report { from, behind: against.filter(|_| place > 0).and_then(|ahead| behind(race, player, ahead)), place: place + 1, of: order.len(), best: own.best, against, worst, own: measured(player), other: against.and_then(measured), laps: line(own).zip(against.and_then(|k| line(&race.racers[k]))).map(|(own, other)| [own, other]), bends, turns: [own.turns.clone(), against.map_or(Vec::new(), |k| race.racers[k].turns.clone())] })
 }

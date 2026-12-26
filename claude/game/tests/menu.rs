@@ -59,7 +59,7 @@ fn raced() -> Profile {
     profile.duel = Some(apex::profile::Duel { foe: 17, won: 2, lost: 1 });
     for (id, _) in BUNDLED {
         for place in [21, 22] {
-            profile.finish(&Outcome { circuit: id.into(), place, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true), pace: None, carried: false, late: false, foe: None }, true);
+            profile.finish(&Outcome { circuit: id.into(), place, from: 0, of: 22, best: Some(119.888), level: 60.0, laps: 5, beaten: Some(true), pace: None, carried: false, late: false, foe: None }, true);
         }
     }
     profile.rating.value = 2088.0;
@@ -101,7 +101,7 @@ fn summary() -> Summary {
         style: apex::style::Style::Straights,
         gained: Some(-28.4),
         credits: 180,
-        grown: 9,
+        grown: 9, moved: Some([88.0, 82.0]),
         beaten: Some(false),
         duel: Some(apex::profile::Duel { foe: 9, won: 1, lost: 3 }),
         record: true,

@@ -15,7 +15,7 @@ use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press,
 use crate::race::Turn;
 use crate::opening::{Caption, Shot, Still, SKIP};
 use crate::pair::Pair;
-use crate::profile::{Duel, Past, Profile, Summary, DECIDING};
+use crate::profile::{goal, Duel, Past, Profile, Summary, DECIDING};
 use crate::tyres::Compound;
 use crate::track::smoothstep;
 use crate::shop::Kind;
@@ -318,6 +318,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Brake => "제동 보조",
         Item::Steer => "조향 보조",
         Item::Grip => "미끄럼 방지",
+        Item::Follow => "상대 실력 맞추기",
         Item::Line => "주행선 표시",
         Item::Gears => "변속",
         Item::Records => "기록",
@@ -432,6 +433,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Preset => "보조 기능을 한꺼번에 고릅니다.",
         Item::Brake => "코너 앞에서 대신 줄입니다. 잘 달리면 숫자가 오르고 점점 늦게 밟아 빨라집니다.",
         Item::Steer => "주행선을 따라가도록 핸들을 도와줍니다. 제동 보조도 켜면 피트까지 대신 들어갑니다.",
+        Item::Follow => "하위권이 이어지면 상대가 조금 느려지고, 우승하면 조금 빨라집니다. 시즌에도 쓰입니다.",
         Item::Grip => "바퀴가 헛돌거나 잠기지 않게 합니다. 키보드로 몰 때는 꺼도 늘 도와줍니다.",
         Item::Line => "빠른 길을 도로 위에 보여 주고, 밟을 때를 화면에 알려 줍니다.",
         Item::Gears => "수동이면 직접 기어를 바꿉니다. 게임패드는 LB와 RB입니다.",
@@ -1198,6 +1200,7 @@ impl View<'_> {
             Item::Brake => plain(SWITCH[0]),
             Item::Steer => plain(SWITCH[chosen.aids.steer as usize]),
             Item::Grip => plain(SWITCH[chosen.aids.grip as usize]),
+            Item::Follow => plain(SWITCH[chosen.follow as usize]),
             Item::Line => plain(SWITCH[chosen.aids.line as usize]),
             Item::Gears => plain(["수동", "자동"][chosen.aids.gears as usize]),
             Item::Preset => plain(PRESETS.iter().find(|(_, aids)| chosen.aids.is_like(&aids())).map_or("직접 고름", |(name, _)| name)),
@@ -2037,7 +2040,13 @@ impl View<'_> {
         let from = format!("출발 {}위", report.from);
         canvas.text(&from, grid.at(x + w - 32.0, 120.0), Face::Text, 23.0 * u, 1.0, soft);
         let (good, bad) = (hex(GOOD, 1.0), hex(BAD, 1.0));
+        let aim = goal(report.from);
+        let (aimed, colour) = if report.place <= aim { (format!("목표 {aim}위 달성"), good) } else { (format!("목표 {aim}위"), soft) };
+        canvas.text(&aimed, grid.at(x + w - 32.0, 156.0), Face::Title, 25.0 * u, 1.0, colour);
         let mut told: Vec<(&str, String, Colour)> = Vec::new();
+        if let Some([was, now]) = summary.moved {
+            told.push(("다음 상대 실력", format!("{was:.0} → {now:.0}"), white));
+        }
         if let Some(gained) = summary.gained {
             told.push(("등급 점수", format!("{:.0} ({gained:+.0})", self.profile.rating.value), if gained < 0.0 { bad } else { good }));
         }

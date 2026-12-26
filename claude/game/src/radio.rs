@@ -1,5 +1,6 @@
 use crate::game::Game;
 use crate::lesson::object;
+use crate::profile::goal;
 use crate::race::{Answer, Kind, Order, Phase, Race, Racer};
 use crate::report::Measured;
 use crate::tyres::Compound;
@@ -190,6 +191,12 @@ impl Radio {
                 Some(duel) => format!("라이벌은 {}, 지금 {}:{}. {}", game.code(k), duel.won, duel.lost, race.style(k).strength()),
                 None => format!("라이벌은 {}. {}", game.code(k), race.style(k).strength()),
             }, age: 0.0 }));
+            let aim = lined.filter(|_| !self.introduced).and_then(|race| Some(goal(race.lined_up(race.player?))));
+            let news = match (news, aim) {
+                (Some(news), Some(aim)) => Some(Message { text: format!("오늘 목표는 {aim}위입니다. {}", news.text), ..news }),
+                (None, Some(aim)) => Some(Message { text: format!("오늘 목표는 {aim}위입니다"), age: 0.0 }),
+                (news, None) => news,
+            };
             let rung = news.is_some();
             *self = Radio { introduced: lined.is_some(), current: news.or(self.current.take()), armed: std::array::from_fn(|call| call != Call::Racing as usize), ..Default::default() };
             return rung;

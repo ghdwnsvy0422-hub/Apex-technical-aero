@@ -24,7 +24,7 @@ use crate::opening::{Look, Opening, Still};
 use crate::pair::Pair;
 use crate::replay::Replay;
 use crate::menu::{noted, Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS, QUALITIES};
-use crate::profile::{Duel, Past, Profile, Summary};
+use crate::profile::{followed, Duel, Outcome, Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{CURVES, Devices, Hold, Signal};
 use crate::pages::{hit, scene, swapped, Standing, View as Pages};
@@ -1428,6 +1428,7 @@ impl App {
                     self.keep_profile();
                 }
             }
+            let moved = self.follow(&outcome);
             self.menu.settings.know(&noted(&self.game.track.id, self.menu.mode() == Mode::Season), self.game.raced_setup());
             self.kept = self.menu.settings.clone();
             self.keep();
@@ -1444,12 +1445,23 @@ impl App {
             self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked) + self.profile.prize, self.record, past);
             if let Some(summary) = &mut self.summary {
                 summary.duel = self.profile.duel.filter(|duel| outcome.beaten.is_some() && outcome.foe == Some(duel.foe));
-                summary.grown = grown;
+                (summary.grown, summary.moved) = (grown, moved);
                 self.bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&self.bench);
             }
             self.ended = Some(0.0);
         }
+    }
+
+    fn follow(&mut self, outcome: &Outcome) -> Option<[f32; 2]> {
+        let level = match (self.menu.mode(), &mut self.profile.championship) {
+            _ if !self.menu.settings.follow => return None,
+            (Mode::Race, _) if self.menu.settings.level == outcome.level => &mut self.menu.settings.level,
+            (Mode::Season, Some(season)) if season.is_at(&outcome.circuit) => &mut season.terms.level,
+            _ => return None,
+        };
+        let was = std::mem::replace(level, followed(*level, outcome));
+        (was != *level).then_some([was, *level])
     }
 
     fn urge(&mut self) {
