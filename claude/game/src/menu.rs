@@ -11,7 +11,7 @@ use crate::quest::Quest;
 use crate::light::hours;
 use crate::rival::{Course as Road, Forecast, HARDEST};
 use crate::race::ranked_laps;
-use crate::setup::{advise, changes, choices, fit, Lost, outlook, proven_at, step, Advice, Change, Kit, Setup, Tune};
+use crate::setup::{advise, changes, choices, fit, Lost, outlook, proven_at, tested, step, Advice, Change, Kit, Setup, Tune};
 use crate::testing::{chosen, Bench, Day, Shelter, Shift};
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
@@ -272,7 +272,7 @@ impl Settings {
         self.driven.retain(|id, _| circuits().iter().any(|circuit| circuit.id == id.trim_start_matches(SEASONAL)));
         self.driven.values_mut().flatten().for_each(|setup| *setup = setup.sane());
         let usual = Settings::default();
-        self.level = if self.level.is_finite() { ((self.level / STEP).round() * STEP).clamp(0.0, HARDEST) } else { usual.level };
+        self.level = if self.level.is_finite() { self.level.round().clamp(0.0, HARDEST) } else { usual.level };
         self.circuit = self.circuit().id.clone();
         self.team = if self.team < TEAMS { self.team } else { usual.team };
         self.driver = if self.driver < 2 { self.driver } else { usual.driver };
@@ -955,6 +955,10 @@ impl Menu {
         self.terms.filter(|_| self.is_in_season()).map_or(self.settings.level, |terms| terms.level)
     }
 
+    fn tested(&self) -> f32 {
+        tested(self.level(), self.settings.aids.auto)
+    }
+
     pub fn day(&self) -> Day {
         if let Some(day) = self.ranked() {
             return day;
@@ -963,7 +967,7 @@ impl Menu {
         let water = if settings.weather == Sky::Rain && !self.is_in_season() { Weather::sample(Sky::Rain).water(0.0) } else { 0.0 };
         let laps = self.terms.filter(|_| self.is_in_season()).map_or(settings.laps, |terms| terms.laps(self.circuit().laps));
         let growth = if self.is_in_season() { self.growth } else { [0; POWERS] };
-        Day { level: self.level(), laps, water, growth }
+        Day { level: self.tested(), laps, water, growth }
     }
 
     pub fn odds(&self) -> f32 {
@@ -1194,7 +1198,7 @@ impl Menu {
 
     fn weigh(&mut self) {
         let course = survey(&self.circuit().id);
-        let (level, day) = (self.level(), self.day());
+        let (level, day) = (self.tested(), self.day());
         let fitted = self.page() == Some(Page::Prepare);
         let own = *self.settings.setup();
         let slower = self.slower.as_ref().filter(|(circuit, _)| !fitted && *circuit == self.circuit().id).map(|(_, lost)| *lost);
@@ -1550,7 +1554,7 @@ impl Menu {
             Item::Team => chosen.team = turned(chosen.team, TEAMS, by),
             Item::Driver => chosen.driver = turned(chosen.driver, 2, by),
             Item::Tyre => chosen.tyre = turned(chosen.tyre, TYRES, by),
-            Item::Level => chosen.level = (chosen.level + by as f32 * STEP).clamp(0.0, HARDEST),
+            Item::Level => chosen.level = ((if by > 0 { (chosen.level / STEP).floor() } else { (chosen.level / STEP).ceil() } + by as f32) * STEP).clamp(0.0, HARDEST),
             Item::Cars => chosen.cars = stepped(chosen.cars, by, CARS),
             Item::Laps => chosen.laps = stepped(chosen.laps as usize, by, (1, longest as usize)) as u32,
             Item::Time => {

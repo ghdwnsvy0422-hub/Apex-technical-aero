@@ -2,9 +2,11 @@ use apex::assist::Aids;
 use apex::game::Game;
 use apex::hud::{Hud, Status};
 use apex::race::{Order, Phase};
+use apex::rival::{Ladder, Rival};
 use apex::setup::{proven, Setup};
 use apex::sim::Controls;
 use apex::track::Track;
+use std::sync::Arc;
 
 fn driven(name: &str, cars: usize, laps: u32, seed: u32) -> Game {
     let mut game = Game::on(Track::named(name).unwrap(), None);
@@ -328,6 +330,45 @@ fn rivals_answer_a_driver_who_steers_into_the_pits_without_help() {
     }
     println!("{answers} of 8 answered");
     assert!(answers >= 2);
+}
+
+fn verdicts(id: &str, seed: u32, aided: bool) -> usize {
+    use apex::radio::Radio;
+    let track = Track::named(id).unwrap();
+    let mut game = Game::on(track, None);
+    game.set_aids(Aids { gears: true, grip: true, steer: aided, pits: aided, ..Aids::none() });
+    game.begin(8, 60.0, 8, seed, false);
+    game.proceed();
+    let player = game.race.as_ref().unwrap().player.unwrap();
+    let ladder = Arc::new(Ladder::new(&game.track));
+    let mut driver = Rival::steady(Arc::new(ladder.pace(60.0)));
+    let (mut radio, mut told, mut later) = (Radio::default(), 0, Vec::new());
+    let lane = game.track.lane.unwrap();
+    while !over(&game) && game.race.as_ref().unwrap().clock < 900.0 {
+        let race = game.race.as_ref().unwrap();
+        let racer = &race.racers[player];
+        let wants = racer.stops == 0 && racer.distance > game.track.length * 1.8;
+        if racer.stops == 0 {
+            later = (0..8).filter(|k| *k != player && race.racers[*k].stops == 0).collect();
+        }
+        let along = lane.along(racer.s);
+        let near = racer.stops > 0 && lane.holds(racer.s, racer.d) || wants && (-250.0..lane.end).contains(&along);
+        let controls = if near { driver.visit(&racer.car, &game.track, &lane, racer.stall, racer.served, &[], 0) } else { driver.alone(&racer.car, &game.track) };
+        game.advance(controls, 1.0 / 60.0);
+        if radio.listen(&game, 1.0 / 60.0) {
+            let text = &radio.message().unwrap().text;
+            told += ["언더컷", "늦게 멈춘", "피트에서 자리를", "도 멈췄습니다"].iter().any(|word| text.contains(word)) as usize * later.iter().any(|k| text.contains(&game.code(*k))) as usize;
+        }
+    }
+    told
+}
+
+#[test]
+fn a_driver_who_stops_first_without_help_hears_how_it_turned_out_too() {
+    let jobs = [("silverstone", 1), ("silverstone", 2), ("barcelona", 1), ("barcelona", 2)];
+    let told: Vec<usize> = std::thread::scope(|scope| jobs.map(|(id, seed)| scope.spawn(move || verdicts(id, seed, false))).map(|run| run.join().unwrap()).into());
+    println!("{told:?}");
+    assert!(told.iter().sum::<usize>() >= 2, "{told:?}");
 }
 
 #[test]

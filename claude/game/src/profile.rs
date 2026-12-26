@@ -1,3 +1,4 @@
+use crate::assist::Aids;
 use crate::championship::Championship;
 use crate::course::BUNDLED;
 use crate::pits::STALLS;
@@ -7,7 +8,7 @@ use crate::rating::{artificial, Rating};
 use crate::report::{report, Measured, Report};
 use crate::race::SPREAD;
 use crate::rival::{Course, HARDEST};
-use crate::setup::{Lost, changes, step, Setup, Step};
+use crate::setup::{changes, step, tested, Lost, Setup, Step};
 use crate::testing::{chosen, Bench, Day};
 use crate::shop::Wallet;
 use crate::store::Store;
@@ -30,14 +31,20 @@ const EDGE: f32 = 3.0;
 const EASIER: (f32, f32) = (2.0, 6.0);
 const HARDER: (f32, f32) = (1.0, 3.0);
 const TAKEN: f32 = 0.4;
+const NARROW: [&str; 1] = ["monaco"];
 
-pub fn goal(from: usize) -> usize {
-    from.saturating_sub((from / 4).max(1)).max(1)
+pub fn goal(circuit: &str, from: usize) -> usize {
+    let better = if is_narrow(circuit) { from / 8 } else { (from / 4).max(1) };
+    from.saturating_sub(better).max(1)
+}
+
+fn is_narrow(circuit: &str) -> bool {
+    NARROW.contains(&circuit)
 }
 
 impl Outcome {
     pub fn has_reached(&self) -> Option<bool> {
-        (self.from > 0 && self.of > 1).then(|| self.place <= goal(self.from))
+        (self.from > 0 && self.of > 1).then(|| self.place <= goal(&self.circuit, self.from))
     }
 }
 
@@ -47,6 +54,7 @@ pub fn followed(level: f32, outcome: &Outcome) -> f32 {
     let away = pace + SPREAD * (outcome.of - 1) as f32 * 0.5 - EDGE - level;
     let next = match outcome.place {
         1 if away > 0.0 => level + (away * TAKEN).clamp(HARDER.0, HARDER.1),
+        _ if share > CROWD && is_narrow(&outcome.circuit) && away >= 0.0 => return level,
         _ if share > CROWD => level - (-away * TAKEN).clamp(EASIER.0, EASIER.1),
         _ => return level,
     };
@@ -57,6 +65,7 @@ pub const DECIDING: u32 = 3;
 const USUAL_LAPS: f32 = 5.0;
 const LONGEST: f32 = 4.0;
 const ALIKE: f32 = 0.5;
+const FELT: i32 = 2;
 const AS_WET: f32 = 0.06;
 
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
@@ -81,17 +90,40 @@ pub struct Past {
     pub water: f32,
     pub measured: Option<Measured>,
     pub tyre: Option<usize>,
+    pub aids: Option<Aids>,
 }
 
 impl Past {
     pub fn of(game: &Game) -> Option<Past> {
         let race = game.race.as_ref()?;
         let own = &race.racers[race.player?];
-        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest(), tyre: own.quickest_on().map(|compound| compound.index()) })
+        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest(), tyre: own.quickest_on().map(|compound| compound.index()), aids: Some(game.aids).filter(|_| !game.is_carried()) })
     }
 
-    fn is_like(&self, other: &Past) -> bool {
-        self.carried == other.carried && self.laps == other.laps && self.cars == other.cars && (self.level - other.level).abs() < ALIKE && (self.water - other.water).abs() < AS_WET
+    pub fn is_like(&self, other: &Past) -> bool {
+        self.unlike(other).is_none()
+    }
+
+    pub fn unlike(&self, other: &Past) -> Option<&'static str> {
+        [
+            (self.carried != other.carried, "운전한 사람이"),
+            (self.carried && (self.level - other.level).abs() >= ALIKE, "상대 실력이"),
+            (self.laps != other.laps, "바퀴 수가"),
+            (self.cars != other.cars, "차 대수가"),
+            ((self.water - other.water).abs() >= AS_WET, "날씨가"),
+        ]
+        .into_iter()
+        .find_map(|(changed, what)| changed.then_some(what))
+    }
+
+    pub fn helped(&self, before: &Past) -> Option<&'static str> {
+        let (own, old) = self.aids.zip(before.aids)?;
+        match own.trust as i32 - old.trust as i32 {
+            _ if !own.is_like(&old) => Some("운전 보조가 달랐습니다."),
+            more if own.brake && more >= FELT => Some("제동 보조도 더 늦게 밟았습니다."),
+            more if own.brake && more <= -FELT => Some("제동 보조는 더 일찍 밟았습니다."),
+            _ => None,
+        }
     }
 }
 
@@ -226,13 +258,14 @@ impl Summary {
             penalty: race.racers[order[k]].conduct.penalty,
         };
         let now = Past::of(game);
-        let day = Day { level: game.level, laps: race.laps, water: race.mean_water(), growth: game.growth.powers() };
+        let level = tested(game.level, game.is_carried());
+        let day = Day { level, laps: race.laps, water: race.mean_water(), growth: game.growth.powers() };
         let alike = past.zip(now).is_some_and(|(past, now)| now.is_like(&past));
         let course = Course::new(&game.track);
-        let lap = |setup: &Setup| course.forecast(&game.tuned(setup), game.level).lap;
+        let lap = |setup: &Setup| course.forecast(&game.tuned(setup), level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), game.level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {

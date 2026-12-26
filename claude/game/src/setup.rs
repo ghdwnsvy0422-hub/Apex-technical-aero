@@ -328,6 +328,14 @@ pub fn proven(circuit: &str) -> Option<Setup> {
     proven_at(circuit, HARD)
 }
 
+pub fn tested(level: f32, auto: bool) -> f32 {
+    match level > (GENTLE + HARD) * 0.5 {
+        _ if auto => level,
+        true => HARD,
+        false => GENTLE,
+    }
+}
+
 pub fn proven_at(circuit: &str, level: f32) -> Option<Setup> {
     static KNOWN: LazyLock<[BTreeMap<String, Setup>; 2]> =
         LazyLock::new(|| [include_str!("../data/setups_gentle.json"), include_str!("../data/setups.json")].map(|text| serde_json::from_str(text).unwrap_or_default()));

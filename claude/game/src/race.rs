@@ -269,6 +269,14 @@ impl Racer {
         self.turns.iter().min_by(|a, b| (a.time - best).abs().total_cmp(&(b.time - best).abs())).map(|turn| turn.compound)
     }
 
+    pub fn is_turning_in(&self) -> bool {
+        self.pitting || self.entered
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.is_turning_in() || self.served || self.service.is_some()
+    }
+
     fn is_coming_in(&self, lane: &Lane) -> bool {
         !self.served && (self.pitting && lane.along(self.s) >= -COMMITTED || lane.encloses(self.s, self.d))
     }

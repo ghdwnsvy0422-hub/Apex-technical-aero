@@ -78,7 +78,7 @@ fn the_engineer_introduces_the_rival_on_the_grid() {
     let race = game.race.as_ref().unwrap();
     let rival = race.nemesis().unwrap();
     let (code, style) = (game.code(rival), race.style(rival));
-    let aim = apex::profile::goal(race.lined_up(race.player.unwrap()));
+    let aim = apex::profile::goal("zandvoort", race.lined_up(race.player.unwrap()));
     let mut radio = Radio::default();
     let mut words = Vec::new();
     for _ in 0..60 * 12 {

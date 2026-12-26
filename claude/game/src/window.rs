@@ -1019,7 +1019,7 @@ impl App {
         }
         match act {
             Some(Act::Start(mode)) => self.go_to(mode),
-            Some(Act::Restart) if self.game.race.is_some() => self.game.restart(),
+            Some(Act::Restart) if self.game.race.is_some() => self.race_again(),
             Some(Act::Restart) => {
                 let view = self.game.view;
                 self.game = self.launch.game(self.game.track.clone(), &self.raced(), self.menu.mode());
@@ -1194,6 +1194,14 @@ impl App {
 
     fn is_racing(&self) -> bool {
         self.game.race.as_ref().is_some_and(|race| race.kind != Kind::Race || race.phase() != Phase::Over)
+    }
+
+    fn race_again(&mut self) {
+        let over = self.game.race.as_ref().is_some_and(|race| race.kind == Kind::Race && (race.is_done() || race.phase() == Phase::Over));
+        if self.menu.mode() == Mode::Race && over {
+            self.game.level = self.menu.settings.level;
+        }
+        self.game.restart();
     }
 
     fn raced(&self) -> Settings {
@@ -1838,7 +1846,7 @@ impl App {
             },
             Command::NewRace => {
                 self.wrap_up();
-                self.game.restart();
+                self.race_again();
                 self.forget();
             }
             Command::Easier => self.change_level(-LEVEL_STEP),

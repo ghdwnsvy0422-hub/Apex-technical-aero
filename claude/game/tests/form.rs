@@ -33,6 +33,25 @@ fn a_fast_driver_who_crashed_gets_only_a_little_relief() {
 }
 
 #[test]
+fn a_level_that_moved_by_single_points_is_kept_when_the_game_is_opened_again() {
+    use apex::menu::Settings;
+    for level in [13.0, 58.0, 63.0] {
+        assert_eq!(Settings { level, ..Settings::default() }.sane().level, level);
+    }
+}
+
+#[test]
+fn where_passing_is_rare_the_goal_is_to_hold_the_place_and_the_rivals_do_not_ease_for_it() {
+    assert_eq!([1, 2, 5, 8, 22].map(|from| goal("monaco", from)), [1, 2, 5, 7, 20]);
+    let there = |place, pace| Outcome { circuit: "monaco".into(), ..outcome(place, pace) };
+    assert_eq!(there(5, 40.0).has_reached(), Some(true));
+    assert_eq!(followed(40.0, &there(8, 45.0)), 40.0, "stuck behind slower cars");
+    let slow = followed(40.0, &there(8, 10.0));
+    assert!(slow < 40.0, "{slow}");
+    assert_eq!(slow, followed(40.0, &outcome(8, 10.0)), "really slow counts everywhere");
+}
+
+#[test]
 fn an_automatic_race_and_a_race_without_a_measured_lap_change_nothing() {
     assert_eq!(followed(40.0, &Outcome { pace: None, ..outcome(8, 0.0) }), 40.0);
     assert_eq!(followed(40.0, &Outcome { carried: true, ..outcome(8, 10.0) }), 40.0);
@@ -42,7 +61,7 @@ fn an_automatic_race_and_a_race_without_a_measured_lap_change_nothing() {
 
 #[test]
 fn the_goal_lies_a_little_ahead_of_the_place_on_the_grid_and_pays() {
-    assert_eq!([1, 2, 3, 5, 8, 22].map(goal), [1, 1, 2, 4, 6, 17]);
+    assert_eq!([1, 2, 3, 5, 8, 22].map(|from| goal("monza", from)), [1, 1, 2, 4, 6, 17]);
     let paid = |place| Profile::reward(&outcome(place, 40.0), true);
     let step = paid(6) - paid(7);
     assert!(paid(4) - paid(5) > step + 15, "reaching the goal is worth more than a place");

@@ -478,7 +478,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Credits => "레이스를 마쳐도 크레딧을 받습니다.",
         Item::Pack => "담긴 크레딧과 값을 모두 보여 줍니다.",
         Item::Order => "시험 결제라서 실제 돈은 나가지 않습니다. 하루에 한 번만 충전할 수 있습니다.",
-        Item::Again => "예선부터 새 레이스를 시작합니다.",
+        Item::Again => "같은 서킷에서 새 레이스를 시작합니다.",
     }
 }
 
@@ -712,6 +712,7 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
     if summary.testing {
         return Some([title, "이번 세팅으로 빈 트랙을 시험 주행하고 있습니다.".into(), String::new()]);
     }
+    let helped = summary.past.and_then(|past| now.helped(&past)).map_or(String::new(), |how| format!(" {how}"));
     if changed.is_some() {
         let won = (summary.hoped * -100.0).round() / 100.0;
         let whole = (summary.hoped + summary.sides[2]) * -(summary.day.laps as f32);
@@ -721,10 +722,12 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
             won => format!("{} 한 바퀴 {:.2}초 {}.", balance(summary.sides.map(|side| -side)).0, won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
         };
         let said = match kept(summary) {
-            Some(real) if real.abs() < 0.005 => format!("{said} 레이스에서는 지난번과 같았습니다."),
-            Some(real) => format!("{said} 레이스에서는 {:.2}초 {}.", real.abs(), if real > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
-            None if changed.is_some_and(|past| summary.alike && has_changed_tyres(summary, &past)) => format!("{said} 레이스 기록은 타이어가 달라 비교하지 않았습니다."),
-            None => said,
+            Some(real) if real.abs() < 0.005 => format!("{said} 레이스에서는 지난번과 같았습니다.{helped}"),
+            Some(real) => format!("{said} 레이스에서는 {:.2}초 {}.{helped}", real.abs(), if real > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
+            None => match changed.and_then(|past| now.unlike(&past).or(has_changed_tyres(summary, &past).then_some("타이어가"))) {
+                Some(what) => format!("{said} 레이스 기록은 {what} 달라 비교하지 않았습니다."),
+                None => said,
+            },
         };
         return Some([title, said, race]);
     }
@@ -735,7 +738,7 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
         0.0 => "지난 레이스와 같은 세팅, 같은 기록입니다.".to_string(),
         won => format!("지난 레이스와 같은 세팅으로 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
     };
-    Some([title, said + tyres, String::new()])
+    Some([title, said + tyres + &helped, String::new()])
 }
 
 pub fn lesson(summary: &Summary) -> Option<String> {
@@ -2040,7 +2043,7 @@ impl View<'_> {
         let from = format!("출발 {}위", report.from);
         canvas.text(&from, grid.at(x + w - 32.0, 120.0), Face::Text, 23.0 * u, 1.0, soft);
         let (good, bad) = (hex(GOOD, 1.0), hex(BAD, 1.0));
-        let aim = goal(report.from);
+        let aim = goal(&summary.circuit, report.from);
         let (aimed, colour) = if report.place <= aim { (format!("목표 {aim}위 달성"), good) } else { (format!("목표 {aim}위"), soft) };
         canvas.text(&aimed, grid.at(x + w - 32.0, 156.0), Face::Title, 25.0 * u, 1.0, colour);
         let mut told: Vec<(&str, String, Colour)> = Vec::new();

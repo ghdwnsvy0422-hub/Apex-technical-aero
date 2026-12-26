@@ -72,7 +72,59 @@ fn raced() -> Profile {
 }
 
 fn past(lap: f32, aero: usize) -> Past {
-    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, water: 0.0, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), tyre: None }
+    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, water: 0.0, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), tyre: None, aids: None }
+}
+
+#[test]
+fn races_are_compared_although_the_rivals_changed_and_the_page_says_what_else_did() {
+    use apex::assist::Aids;
+    let aids = |trust| Some(Aids { trust, ..Aids::default() });
+    let own = Past { carried: false, aids: aids(20), ..past(118.888, 0) };
+    let said = |before: Past| {
+        let mut summary = summary();
+        (summary.now, summary.past, summary.carried) = (Some(own), Some(before), false);
+        summary.alike = own.is_like(&before);
+        (summary.alike, apex::pages::effect(&summary).unwrap()[1].clone())
+    };
+    let before = Past { lap: 119.9, setup: Setup { aero: 2, ..own.setup }, measured: Some(Measured { top: 90.0, bends: 59.5, straights: 60.4 }), ..own };
+    let (alike, text) = said(Past { level: 54.0, ..before });
+    assert!(alike && text.contains("레이스에서는 1.02초 빨랐습니다") && !text.contains("보조"), "{text}");
+    let (alike, text) = said(Past { aids: aids(12), ..before });
+    assert!(alike && text.contains("레이스에서는") && text.contains("제동 보조도 더 늦게 밟았습니다"), "{text}");
+    let (_, text) = said(Past { aids: Some(Aids { grip: false, ..Aids::default() }), ..before });
+    assert!(text.contains("운전 보조가 달랐습니다"), "{text}");
+    for (other, reason) in [(Past { laps: 9, ..before }, "바퀴 수가"), (Past { cars: 9, ..before }, "차 대수가"), (Past { water: 0.8, ..before }, "날씨가"), (Past { carried: true, ..before }, "운전한 사람이")] {
+        let (alike, text) = said(other);
+        assert!(!alike && text.contains(&format!("레이스 기록은 {reason} 달라 비교하지 않았습니다")), "{text}");
+    }
+    assert!(!Past { carried: true, ..own }.is_like(&Past { carried: true, level: 90.0, ..own }), "the automatic driver is as quick as the level");
+}
+
+#[test]
+fn the_level_moves_to_the_next_step_from_a_level_in_between() {
+    let mut menu = Menu::new(Settings { level: 58.0, ..Settings::default() });
+    menu.open(Page::Race);
+    menu.point(Item::Level);
+    menu.press(Press::Right);
+    assert_eq!(menu.settings.level, 60.0);
+    menu.settings.level = 58.0;
+    menu.press(Press::Left);
+    assert_eq!(menu.settings.level, 55.0);
+    menu.press(Press::Left);
+    assert_eq!(menu.settings.level, 50.0);
+}
+
+#[test]
+fn tested_times_stay_when_the_rivals_follow_the_driver() {
+    let day = |level: f32, auto: bool| {
+        let mut settings = Settings { level, ..Settings::default() };
+        settings.aids.auto = auto;
+        Menu::new(settings).day().level
+    };
+    assert_eq!(day(60.0, false), day(54.0, false));
+    assert_eq!(day(15.0, false), day(9.0, false));
+    assert_ne!(day(60.0, false), day(9.0, false), "beginners are tested by a slower driver");
+    assert_eq!(day(54.0, true), 54.0, "the automatic driver is as quick as the level");
 }
 
 fn sample_turns(late: u32) -> Vec<Turn> {

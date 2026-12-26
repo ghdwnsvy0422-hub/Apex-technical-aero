@@ -118,14 +118,14 @@ impl Radio {
     fn judge(&mut self, race: &Race, player: usize, slowed: bool, dt: f32, name: impl Fn(usize) -> String) {
         let order = race.order();
         let own = &race.racers[player];
-        let away = |racer: &Racer| racer.pitting || racer.service.is_some();
+        let away = Racer::is_stopping;
         let ahead = |k: usize| own.distance > race.racers[k].distance;
         let gap = |k: usize| if ahead(k) { race.gap(player, k) } else { race.gap(k, player) };
         if self.bout.is_none() && race.weather.is_dry() && !slowed && race.green() > UNSETTLED {
             let place = order.iter().position(|k| *k == player).unwrap_or(0);
             let beside = [place.checked_sub(1), Some(place + 1)].into_iter().flatten().filter_map(|at| order.get(at).copied());
-            let found = beside.filter(|k| race.racers[*k].stops == own.stops && race.racers[*k].pitting != own.pitting && !race.racers[*k].served && !own.served && gap(*k) < WITHIN).min_by(|a, b| gap(*a).total_cmp(&gap(*b)));
-            self.bout = found.map(|with| Bout { with, ahead: ahead(with), first: own.pitting, stops: own.stops + 1, since: 0.0 });
+            let found = beside.filter(|k| race.racers[*k].stops == own.stops && race.racers[*k].is_turning_in() != own.is_turning_in() && !race.racers[*k].served && !own.served && gap(*k) < WITHIN).min_by(|a, b| gap(*a).total_cmp(&gap(*b)));
+            self.bout = found.map(|with| Bout { with, ahead: ahead(with), first: own.is_turning_in(), stops: own.stops + 1, since: 0.0 });
         }
         let Some(bout) = &mut self.bout else { return };
         let other = &race.racers[bout.with];
@@ -191,7 +191,7 @@ impl Radio {
                 Some(duel) => format!("라이벌은 {}, 지금 {}:{}. {}", game.code(k), duel.won, duel.lost, race.style(k).strength()),
                 None => format!("라이벌은 {}. {}", game.code(k), race.style(k).strength()),
             }, age: 0.0 }));
-            let aim = lined.filter(|_| !self.introduced).and_then(|race| Some(goal(race.lined_up(race.player?))));
+            let aim = lined.filter(|_| !self.introduced).and_then(|race| Some(goal(&game.track.id, race.lined_up(race.player?))));
             let news = match (news, aim) {
                 (Some(news), Some(aim)) => Some(Message { text: format!("오늘 목표는 {aim}위입니다. {}", news.text), ..news }),
                 (None, Some(aim)) => Some(Message { text: format!("오늘 목표는 {aim}위입니다"), age: 0.0 }),

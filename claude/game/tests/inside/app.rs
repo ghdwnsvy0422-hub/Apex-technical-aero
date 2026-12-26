@@ -452,3 +452,35 @@ fn the_rivals_follow_the_driver_in_a_race_and_in_a_season_unless_told_not_to() {
     assert_eq!(app.profile.championship.as_ref().unwrap().terms.level, 54.0);
     assert!(app.menu.settings.level != 54.0, "a season has a level of its own, was {level}");
 }
+
+#[test]
+fn a_race_started_again_from_the_result_page_uses_the_new_strength() {
+    let settings = Settings { level: 58.0, laps: 1, ..automatic() };
+    let mut app = app_with("again", settings, Profile { greeted: true, races: 5, ..Default::default() });
+    app.go_to(Mode::Race);
+    let mut levels = vec![app.game.level];
+    for key in [false, true] {
+        app.menu.shut();
+        app.race_out();
+        assert!(app.summary.is_some());
+        app.replay = None;
+        let circuit = app.game.track.id.clone();
+        let last = Outcome { circuit, place: 6, from: 5, of: 6, best: None, level: app.game.level, laps: 1, beaten: None, pace: Some(app.game.level - 30.0), carried: false, late: false, foe: None };
+        assert!(app.follow(&last).is_some());
+        app.menu.open(Page::Result);
+        if key {
+            app.menu.shut();
+            app.obey(Command::NewRace);
+        } else {
+            app.choose(Item::Again);
+        }
+        levels.push(app.game.level);
+        assert_eq!(app.game.level, app.menu.settings.level);
+    }
+    assert_eq!(levels, [58.0, 52.0, 46.0]);
+    app.menu.settings.level = 30.0;
+    app.menu.shut();
+    app.obey(Command::NewRace);
+    app.obey(Command::NewRace);
+    assert_eq!(app.game.level, 46.0, "a race that is not over keeps its rivals");
+}
