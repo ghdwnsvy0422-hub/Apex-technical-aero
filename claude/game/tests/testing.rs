@@ -132,7 +132,7 @@ fn the_grid_is_set_by_the_same_test_drive_the_engineer_tells_of() {
             scope.spawn(move || {
                 let setup = Setup { aero: if id == "monza" { 2 } else { 0 }, wing: if id == "monza" { 1.0 } else { -1.0 }, ..proven_at(id, level).unwrap() };
                 let bench = Bench::default();
-                let day = Day::dry(level, 5);
+                let day = Day::dry(apex::setup::tested(level, false), 5);
                 bench.want(id, &[setup, proven_at(id, level).unwrap()], &day);
                 while !bench.is_idle() {
                     std::thread::sleep(std::time::Duration::from_millis(20));

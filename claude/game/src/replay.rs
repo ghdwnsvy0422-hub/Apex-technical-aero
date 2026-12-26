@@ -39,6 +39,7 @@ const ONBOARD: usize = DRONE - 1;
 const REAR: usize = DRONE - 2;
 const BOX: usize = DRONE - 3;
 const BESIDE: f32 = -0.25;
+const ALONGSIDE: f32 = 8.0;
 const HARD: f32 = 7.0;
 const HIDING: f32 = 1.3;
 const RUNGS: usize = 7;
@@ -105,6 +106,10 @@ struct Clip {
 }
 
 impl Clip {
+    fn is_beside(&self, by: usize, of: usize, clock: f32) -> bool {
+        self.seen.iter().take_while(|seen| seen.clock <= clock).any(|seen| seen.distance[of] - seen.distance[by] < ALONGSIDE)
+    }
+
     fn leader(&self) -> usize {
         let first = &self.seen[0].distance;
         (0..first.len()).max_by(|a, b| first[*a].total_cmp(&first[*b])).unwrap_or(0)
@@ -470,7 +475,7 @@ impl Replay {
         Some(match clip.play {
             Play::Start if since > AWAY => Angle::Drone,
             Play::Pass { by, .. } if turn == 1 && since < FLOWN[1] => Angle::Onboard(by),
-            Play::Pass { of, .. } if turn == 2 && since < BESIDE => Angle::Rear(of),
+            Play::Pass { by, of, .. } if turn == 2 && since < BESIDE && !clip.is_beside(by, of, since + clip.moment) => Angle::Rear(of),
             Play::Pass { .. } if turn != 1 && since > -FLOWN[0] && since < FLOWN[1] => Angle::Drone,
             Play::Stop { of, .. } => Angle::Box(of),
             Play::Fastest { of, .. } => Angle::Onboard(of),
