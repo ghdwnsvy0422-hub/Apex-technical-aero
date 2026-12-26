@@ -1471,7 +1471,7 @@ impl View<'_> {
         let mut at = inset;
         let line = top + h - 18.0;
         if menu.may_turn() {
-            canvas.text("비가 오거나 그칩니다. 피트는 그때 정합니다.", grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);
+            canvas.text("피트는 비에 맞춰 정합니다.", grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);
         }
         let Some(stops) = menu.stops() else { return };
         canvas.text(if stops.len() > 1 { "피트 계획" } else { "교체 없이" }, grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);

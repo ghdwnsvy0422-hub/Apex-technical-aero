@@ -145,6 +145,8 @@ pub struct Trace {
     top: f32,
     spent: [f32; 2],
     fastest: Option<Measured>,
+    last: Option<Measured>,
+    broken: bool,
     road: Vec<[f32; 2]>,
     line: Vec<[f32; 2]>,
 }
@@ -152,6 +154,7 @@ pub struct Trace {
 impl Trace {
     pub fn record(&mut self, corners: &[Corner], length: f32, s: f32, car: &Car, bent: bool, counts: bool, behind: bool) {
         self.top = self.top.max(car.velocity.length());
+        self.broken |= !counts;
         self.spent[bent as usize] += TICK;
         let reached = ((s.rem_euclid(length) / length * POINTS as f32) as usize + 1).min(POINTS);
         if reached > self.road.len() {
@@ -190,6 +193,7 @@ impl Trace {
     pub fn lap(&mut self, quickest: bool) {
         let [straights, bends] = std::mem::take(&mut self.spent);
         let done = Measured { top: std::mem::take(&mut self.top), bends, straights };
+        self.last = Some(done).filter(|_| !std::mem::take(&mut self.broken));
         let mut road = std::mem::take(&mut self.road);
         if let Some(end) = road.last_mut() {
             end[1] = straights + bends;
@@ -202,6 +206,10 @@ impl Trace {
 
     pub fn fastest(&self) -> Option<Measured> {
         self.fastest
+    }
+
+    pub fn last(&self) -> Option<Measured> {
+        self.last
     }
 
     pub fn line(&self) -> Option<Vec<[f32; 2]>> {

@@ -210,3 +210,33 @@ fn the_engineer_leaves_the_fight_alone_during_a_pit_stop_and_sums_it_up_afterwar
     let words = heard(&mut radio, &game, 15.0);
     assert!(words.len() == 1 && words[0].contains("P4") && words[0].contains("복귀"), "{words:?}");
 }
+
+#[test]
+fn the_engineer_tells_where_the_setup_wins_and_loses_against_the_next_car() {
+    use apex::radio::compared;
+    use apex::report::Measured;
+    let lap = |straights: f32, bends: f32| Measured { top: 80.0, straights, bends };
+    let said = |a: Measured, b: Measured| compared(&a, &b).unwrap();
+    assert_eq!(said(lap(30.0, 50.0), lap(30.2, 49.7)), "직선은 0.2초 빠르고, 코너는 0.3초 느립니다");
+    assert_eq!(said(lap(30.0, 50.0), lap(29.8, 49.6)), "직선 0.2초, 코너 0.4초 모두 느립니다");
+    assert_eq!(said(lap(30.0, 50.0), lap(30.5, 50.03)), "직선이 0.5초 빠르고, 코너는 비슷합니다");
+    assert_eq!(compared(&lap(30.0, 50.0), &lap(30.05, 50.03)), None);
+    assert_eq!(compared(&lap(30.0, 50.0), &lap(30.0, 70.0)), None);
+    let mut game = Game::on(Track::named("monza").unwrap(), None);
+    game.set_setup(apex::setup::Setup { aero: 2, wing: 1.0, ..Default::default() });
+    game.set_aids(apex::assist::Aids { auto: true, ..Default::default() });
+    game.begin(6, 60.0, 8, 3, false);
+    game.proceed();
+    let (mut radio, mut words) = (Radio::default(), Vec::new());
+    for _ in 0..20 * 60 * 30 {
+        game.advance(Default::default(), 1.0 / 30.0);
+        if radio.listen(&game, 1.0 / 30.0) {
+            words.push(radio.message().unwrap().text.clone());
+        }
+        if game.race.as_ref().unwrap().phase() == apex::race::Phase::Over { break; }
+    }
+    let told: Vec<&String> = words.iter().filter(|words| words.contains("보다")).collect();
+    println!("{words:#?}");
+    assert!(!told.is_empty() && told.len() <= 4, "{words:?}");
+    assert!(told.iter().all(|words| !words.contains("직선은 0") || words.contains("느리고")), "{told:?}");
+}

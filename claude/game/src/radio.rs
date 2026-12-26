@@ -1,6 +1,7 @@
 use crate::game::Game;
 use crate::lesson::object;
 use crate::race::{Kind, Order, Phase, Racer};
+use crate::report::Measured;
 use crate::tyres::Compound;
 
 const SHOWN: f32 = 6.0;
@@ -15,6 +16,8 @@ const STILL: f32 = 2.0;
 const LOST: f32 = 3.0;
 const REJOINING: f32 = 5.0;
 const WARNING: f32 = 150.0;
+const TOLD_APART: f32 = 0.1;
+const UNLIKE: f32 = 3.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Call {
@@ -32,6 +35,7 @@ pub enum Call {
     OneCompound,
     Attack,
     Defend,
+    Compared,
     Gained,
     Lost,
     Rejoined,
@@ -59,12 +63,34 @@ pub struct Radio {
     settled: f32,
     rejoined: Option<f32>,
     drained: Option<u32>,
+    compared: u32,
     urgent: bool,
     introduced: bool,
 }
 
 fn gap(ahead: &Racer, behind: &Racer) -> f32 {
     (ahead.distance - behind.distance) / behind.car.velocity.length().max(HURRY)
+}
+
+fn faster(seconds: f32) -> Option<bool> {
+    (seconds.abs() >= TOLD_APART).then_some(seconds < 0.0)
+}
+
+pub fn compared(own: &Measured, other: &Measured) -> Option<String> {
+    let (straights, bends) = (own.straights - other.straights, own.bends - other.bends);
+    if straights.abs().max(bends.abs()) > UNLIKE {
+        return None;
+    }
+    let size = |seconds: f32| format!("{:.1}초", seconds.abs());
+    let joined = |quick: bool| if quick { "빠르고" } else { "느리고" };
+    let ended = |quick: bool| if quick { "빠릅니다" } else { "느립니다" };
+    Some(match (faster(straights), faster(bends)) {
+        (Some(a), Some(b)) if a == b => format!("직선 {}, 코너 {} 모두 {}", size(straights), size(bends), ended(a)),
+        (Some(a), Some(b)) => format!("직선은 {} {}, 코너는 {} {}", size(straights), joined(a), size(bends), ended(b)),
+        (Some(a), None) => format!("직선이 {} {}, 코너는 비슷합니다", size(straights), joined(a)),
+        (None, Some(b)) => format!("코너가 {} {}, 직선은 비슷합니다", size(bends), joined(b)),
+        (None, None) => return None,
+    })
 }
 
 impl Radio {
@@ -122,7 +148,7 @@ impl Radio {
         let working = own.service.is_none() && !own.pitting && !inside;
         self.rejoined = if inside { Some(0.0) } else { self.rejoined.map(|seconds| seconds + dt) };
         if self.rejoined.is_some_and(|seconds| seconds < REJOINING) {
-            [Call::Attack, Call::Defend, Call::Gained, Call::Lost].into_iter().for_each(|call| self.forget(call));
+            [Call::Attack, Call::Defend, Call::Compared, Call::Gained, Call::Lost].into_iter().for_each(|call| self.forget(call));
             self.settled = 0.0;
         } else if self.rejoined.take().is_some() {
             self.place = Some(place);
@@ -180,6 +206,14 @@ impl Radio {
                     _ => self.call(call, false, String::new),
                 }
             }
+        }
+        if lap != self.compared {
+            self.compared = lap;
+            let (at, side) = if place > 0 { (place - 1, "앞차") } else { (1, "뒤차") };
+            let other = order.get(at).and_then(|k| race.racers[*k].trace.last());
+            let said = own.trace.last().zip(other).filter(|_| lap > 2 && lap % 2 == 1 && fighting).and_then(|(own, other)| compared(&own, &other));
+            self.armed[Call::Compared as usize] = true;
+            self.call(Call::Compared, said.is_some(), || format!("{side} {}보다 {}", name(at), said.clone().unwrap_or_default()));
         }
         self.settled = if self.place == Some(place) { 0.0 } else { self.settled + dt };
         if self.place.is_none() {
