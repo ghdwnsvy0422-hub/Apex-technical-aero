@@ -715,7 +715,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             }
             menu.advance(0.0);
             if menu.page() == Some(Page::Garage) {
-                (0..150).take_while(|_| menu.stops().is_none()).for_each(|_| std::thread::sleep(std::time::Duration::from_millis(20)));
+                (0..150).take_while(|_| menu.stops().is_none() && menu.shelter().is_none()).for_each(|_| std::thread::sleep(std::time::Duration::from_millis(20)));
             }
             let mut summary = Summary::of(&game, Some(12.0), 108, false, sampled(&game));
             if let Some(summary) = summary.as_mut().filter(|_| menu.page() == Some(Page::Result)) {

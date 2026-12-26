@@ -12,7 +12,7 @@ use crate::light::hours;
 use crate::rival::{Course as Road, Forecast, HARDEST};
 use crate::race::ranked_laps;
 use crate::setup::{advise, changes, choices, fit, Lost, outlook, proven_at, step, Advice, Change, Kit, Setup, Tune};
-use crate::testing::{chosen, Bench, Day, Shift};
+use crate::testing::{chosen, Bench, Day, Shelter, Shift};
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
 use crate::track::Track;
@@ -1078,6 +1078,11 @@ impl Menu {
         self.tell("빈 트랙에서 시험 주행하고 있습니다.".into());
         self.consult();
         self.tests_left().map(|_| Act::Trial)
+    }
+
+    pub fn shelter(&self) -> Option<Shelter> {
+        self.bench.as_ref().filter(|_| self.may_turn())?;
+        crate::testing::shelter(&self.circuit().id, &self.day())
     }
 
     pub fn stops(&self) -> Option<Vec<(Compound, u32)>> {

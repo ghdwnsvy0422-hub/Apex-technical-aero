@@ -677,6 +677,14 @@ fn a_garage_before_a_race_with_changing_weather_plans_for_rain() {
     menu.open(Page::Garage);
     told(&mut menu);
     assert_eq!((menu.odds(), menu.stops()), (1.0, None));
+    let since = std::time::Instant::now();
+    while menu.shelter().is_none() && since.elapsed().as_secs() < 90 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let plan = menu.shelter().unwrap();
+    println!("{plan:?} {:?}", apex::pages::sheltered(&plan));
+    assert!((0.6..0.75).contains(&plan.turns.dry) && 2 <= plan.turns.from && plan.turns.from < plan.turns.to && plan.turns.to < 7, "{plan:?}");
+    assert!((10.0..40.0).contains(&plan.stop) && plan.soaked > 2.0, "{plan:?}");
     menu.point(Item::Trial);
     menu.press(Press::Accept);
     told(&mut menu);

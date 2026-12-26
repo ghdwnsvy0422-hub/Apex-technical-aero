@@ -601,9 +601,11 @@ fn ruled(track: &Track, ladder: &Ladder, laps: u32) -> (Arc<Law>, f32) {
 }
 
 impl Race {
-    pub fn rules(track: &Track, level: f32, laps: u32) -> (Arc<Law>, f32) {
+    pub fn rules(track: &Track, level: f32, laps: u32) -> (Arc<Law>, f32, Arc<Ladder>) {
         let course = Course::new(track);
-        ruled(track, &course.ladder(&proven_at(&track.id, level).unwrap_or_else(|| best(&course).0).tune()), laps)
+        let ladder = Arc::new(course.ladder(&proven_at(&track.id, level).unwrap_or_else(|| best(&course).0).tune()));
+        let (law, stop) = ruled(track, &ladder, laps);
+        (law, stop, ladder)
     }
 
     pub fn new(track: &Track, count: usize, player: Option<usize>, difficulty: f32, laps: u32, seed: u32) -> Race {

@@ -245,7 +245,7 @@ fn a_setup_changed_on_the_way_is_driven_like_one_chosen_from_the_start() {
 #[test]
 fn a_car_that_wears_its_tyres_faster_is_planned_to_change_them_earlier() {
     let track = Track::named("spielberg").unwrap();
-    let (law, stop) = apex::race::Race::rules(&track, 60.0, 12);
+    let (law, stop, _) = apex::race::Race::rules(&track, 60.0, 12);
     let first = |wear: f32| apex::race::scheme(&law, 12, stop, wear, Compound::Soft)[0].0;
     assert!(first(1.3) < first(0.8), "{} {}", first(1.3), first(0.8));
     let planned = |setup: apex::setup::Setup| {

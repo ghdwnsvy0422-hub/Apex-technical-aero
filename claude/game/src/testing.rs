@@ -9,6 +9,7 @@ use crate::setup::{best, changes, proven_at, Lost, Setup, Step, Tune};
 use crate::sim::{Car, TICK};
 use crate::track::Track;
 use crate::tyres::{Compound, Law, Tyres};
+use crate::weather::{Sky, Turns, Weather};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::thread;
@@ -218,10 +219,28 @@ fn locked(shared: &Shared) -> MutexGuard<'_, Board> {
     shared.0.lock().unwrap_or_else(|broken| broken.into_inner())
 }
 
-type Rules = (Arc<Law>, f32);
+type Rules = (Arc<Law>, f32, Arc<Ladder>);
 type Asked = (String, u32, bool);
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Shelter {
+    pub turns: Turns,
+    pub stop: f32,
+    pub soaked: f32,
+}
+
+pub fn shelter(circuit: &str, day: &Day) -> Option<Shelter> {
+    let (_, stop, ladder) = rules(circuit, day)?;
+    let water = Weather::sample(Sky::Rain).water(0.0);
+    let lap = |compound: Compound| ladder.lap(compound.hold(water));
+    Some(Shelter { turns: Turns::over(day.laps, ladder.lap(1.0)), stop, soaked: lap(Compound::Hard) - lap(Compound::fitting(water)) })
+}
+
 pub fn stops(circuit: &str, day: &Day, setup: &Setup, start: Compound) -> Option<Vec<(u32, Compound)>> {
+    rules(circuit, day).map(|(law, stop, _)| scheme(&law, day.laps, stop, grown(setup, day.growth).wear, start))
+}
+
+fn rules(circuit: &str, day: &Day) -> Option<Rules> {
     static KNOWN: LazyLock<Mutex<HashMap<Asked, Option<Rules>>>> = LazyLock::new(Default::default);
     let known = || KNOWN.lock().unwrap_or_else(|broken| broken.into_inner());
     let asked = (circuit.to_string(), day.laps, proven_at(circuit, day.level) == proven_at(circuit, 0.0));
@@ -235,7 +254,7 @@ pub fn stops(circuit: &str, day: &Day, setup: &Setup, start: Compound) -> Option
         });
         return None;
     };
-    rules.map(|(law, stop)| scheme(&law, day.laps, stop, grown(setup, day.growth).wear, start))
+    rules
 }
 
 fn ground(circuit: &str) -> Option<Arc<Ground>> {

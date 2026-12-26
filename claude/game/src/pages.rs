@@ -4,6 +4,7 @@ use crate::canvas::{hex, Area, Canvas, Colour, Face};
 use crate::flow::{ease, Flow};
 use crate::game::{parade, Game};
 use crate::weather::chance;
+use crate::testing::Shelter;
 use crate::growth::{Project, PRICES};
 use crate::guess::{rough, symptom, Guess, Symptom};
 use crate::hall::{self, Look};
@@ -680,6 +681,12 @@ fn apart(own: &Setup, right: &Setup) -> Vec<&'static str> {
     let parts = (0..PARTS.len()).filter(|part| own.get(*part) != right.get(*part)).map(|part| FITTED[part].trim_end_matches(['을', '를']));
     let trims = [("날개 각도", own.wing, right.wing), ("기어비", own.ratio, right.ratio), ("제동 균형", own.balance, right.balance), ("차 높이", own.height, right.height), ("타이어 압력", own.pressure, right.pressure)];
     parts.chain(trims.into_iter().filter(|(_, own, right)| (own - right).abs() > 0.01).map(|(name, ..)| name)).collect()
+}
+
+pub fn sheltered(told: &Shelter) -> [String; 2] {
+    let turns = told.turns;
+    let when = if turns.from == turns.to { format!("{}바퀴째", turns.from) } else { format!("{}~{}바퀴째", turns.from, turns.to) };
+    [format!("마른 출발 {:.0}%, 비는 보통 {when}부터", turns.dry * 100.0), format!("피트 {:.0}초, 빗길 슬릭 바퀴당 {:.0}초", told.stop, told.soaked)]
 }
 
 fn is_on_other_tyres(summary: &Summary, past: &Past) -> bool {
@@ -1528,7 +1535,13 @@ impl View<'_> {
         let mut at = inset;
         let line = top + h - 18.0;
         if menu.may_turn() {
-            canvas.text("피트는 비에 맞춰 정합니다.", grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);
+            if let Some(told) = menu.shelter() {
+                for (k, words) in sheltered(&told).iter().enumerate() {
+                    let size = canvas.fit(words, Face::Text, 20.0 * u, (w - 48.0) * u);
+                    canvas.text(words, grid.at(at, line - 26.0 * (1 - k) as f32), Face::Text, size, 0.0, if k == 0 { white } else { soft });
+                }
+            }
+            return;
         }
         let Some(stops) = menu.stops() else { return };
         let rainy = sheet.odds >= 0.05;

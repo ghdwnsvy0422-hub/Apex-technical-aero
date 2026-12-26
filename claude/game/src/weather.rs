@@ -40,6 +40,25 @@ impl Sky {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Turns {
+    pub dry: f32,
+    pub from: u32,
+    pub to: u32,
+}
+
+impl Turns {
+    pub fn over(laps: u32, lap: f32) -> Turns {
+        const DRAWN: u32 = 400;
+        let seconds = lap * laps as f32;
+        let skies = (0..DRAWN).map(|seed| Weather::new(Sky::Changing, seconds, seed.wrapping_mul(7919))).filter(|sky| sky.water(0.0) == 0.0);
+        let mut begins: Vec<u32> = skies.filter_map(|sky| sky.starts(0.0)).map(|start| (start / lap) as u32 + 1).collect();
+        begins.sort_unstable();
+        let at = |share: f32| begins.get((begins.len() as f32 * share) as usize).copied().unwrap_or(1);
+        Turns { dry: begins.len() as f32 / DRAWN as f32, from: at(0.1), to: at(0.9) }
+    }
+}
+
 pub fn chance(circuit: &str) -> f32 {
     static KNOWN: std::sync::LazyLock<std::collections::HashMap<String, f32>> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../data/rain.json")).expect("data/rain.json"));
     KNOWN.get(circuit).copied().unwrap_or(0.0)
