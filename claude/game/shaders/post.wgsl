@@ -155,7 +155,7 @@ const ASIDE = vec4f(0.0, 0.0, 0.0, -1.0);
     }
     if (behind > 0.02 && passed.y < 0.0) { passed = vec2f(before, along); }
     before = along;
-    reach *= 1.32;
+    reach *= 1.42;
   }
   if (found < 0.0 && passed.y > 0.0) {
     before = passed.x;
