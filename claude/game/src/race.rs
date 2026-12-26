@@ -374,7 +374,7 @@ pub struct Race {
     hold: f32,
     ended: Option<f32>,
     seed: u32,
-    pub answered: Option<Answer>,
+    pub answered: Vec<Answer>,
     stops: bool,
     fate: Option<(usize, f32)>,
     slowed: Option<f32>,
@@ -687,7 +687,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, turning: track.lane.as_ref().map_or(0.0, |lane| lane.at(-COMMITTED)), ladder, hold, ended: None, seed, answered: None, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, order: Order::Keep, usher: None, guide: None, resting: false, led: false, moved: None }
+        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, turning: track.lane.as_ref().map_or(0.0, |lane| lane.at(-COMMITTED)), ladder, hold, ended: None, seed, answered: Vec::new(), stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, order: Order::Keep, usher: None, guide: None, resting: false, led: false, moved: None }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -1362,7 +1362,7 @@ impl Race {
                 continue;
             }
             self.racers[by].plan[0].0 = lap;
-            self.answered = Some(Answer { by, to, lap });
+            self.answered.push(Answer { by, to, lap });
         }
     }
 

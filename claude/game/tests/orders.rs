@@ -249,7 +249,7 @@ fn a_rival_close_by_answers_a_stop_and_the_engineer_tells() {
                 let mut game = driven(id, 8, 12, seed);
                 game.proceed();
                 let mut radio = Radio::default();
-                let mut last = None;
+                let mut known = 0;
                 while !over(&game) {
                     game.advance(Controls::default(), 1.0 / 30.0);
                     let rung = radio.listen(&game, 1.0 / 30.0);
@@ -258,13 +258,11 @@ fn a_rival_close_by_answers_a_stop_and_the_engineer_tells() {
                     if rung && radio.message().is_some_and(|message| message.text.contains("피트로 들어갑니다") || message.text.contains("우리를 보고")) {
                         heard.2.push(radio.message().unwrap().text.clone());
                     }
-                    if race.answered != last {
-                        last = race.answered;
-                        let answer = last.unwrap();
+                    for answer in &race.answered[std::mem::replace(&mut known, race.answered.len())..] {
                         heard.0 += 1;
                         assert!(Some(answer.by) != race.player && race.racers[answer.by].plan[0].0 == answer.lap && answer.lap < 12);
                     }
-                    heard.1 += (race.answered.is_some_and(|answer| race.racers[answer.by].pitting && race.racers[answer.by].lap(game.track.length) == answer.lap)) as usize;
+                    heard.1 += (race.answered.last().is_some_and(|answer| race.racers[answer.by].pitting && race.racers[answer.by].lap(game.track.length) == answer.lap)) as usize;
                 }
             });
         }
@@ -272,6 +270,33 @@ fn a_rival_close_by_answers_a_stop_and_the_engineer_tells() {
     let (answers, came, words) = heard.into_inner().unwrap();
     println!("{answers} answers, {words:?}");
     assert!(answers > 5 && came > 0 && !words.is_empty());
+}
+
+#[test]
+fn the_engineer_names_every_rival_who_answered_the_stop() {
+    use apex::race::Answer;
+    use apex::radio::Radio;
+    let mut game = driven("budapest", 6, 12, 1);
+    game.proceed();
+    let mut radio = Radio::default();
+    while game.race.as_ref().unwrap().green() < 20.0 {
+        game.advance(Controls::default(), 1.0 / 30.0);
+        radio.listen(&game, 1.0 / 30.0);
+    }
+    let race = game.race.as_mut().unwrap();
+    let player = race.player.unwrap();
+    let others: Vec<usize> = race.order().into_iter().filter(|k| *k != player).take(3).collect();
+    let lap = race.racers[others[0]].lap(game.track.length);
+    race.answered.extend([(others[0], player), (others[1], player), (others[2], others[0])].map(|(by, to)| Answer { by, to, lap }));
+    let mut words = Vec::new();
+    for _ in 0..600 {
+        if radio.listen(&game, 1.0 / 30.0) {
+            words.push(radio.message().unwrap().text.clone());
+        }
+    }
+    let told: Vec<&String> = words.iter().filter(|text| text.contains("우리를 보고")).collect();
+    assert_eq!(told.len(), 1, "{words:?}");
+    assert!([others[0], others[1]].iter().all(|k| told[0].contains(&game.code(*k))) && !told[0].contains(&game.code(others[2])), "{told:?}");
 }
 
 #[test]
@@ -299,7 +324,7 @@ fn rivals_answer_a_driver_who_steers_into_the_pits_without_help() {
         (own.car, own.s, own.d, own.distance) = (Car::on_grid(&track, s, d), s, d, behind);
         race.step(&track, Controls::default());
         assert!(!race.racers[player].pitting, "nobody helps this driver");
-        answers += race.answered.is_some_and(|answer| answer.to == player) as usize;
+        answers += race.answered.iter().any(|answer| answer.to == player) as usize;
     }
     println!("{answers} of 8 answered");
     assert!(answers >= 2);

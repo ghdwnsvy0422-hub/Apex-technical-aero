@@ -82,7 +82,7 @@ pub struct Radio {
     due: bool,
     versus: Option<usize>,
     boxed: Option<usize>,
-    answered: Option<Answer>,
+    answered: usize,
     urgent: bool,
     introduced: bool,
     bout: Option<Bout>,
@@ -279,14 +279,18 @@ impl Radio {
             self.armed[Call::Trusted as usize] = true;
             self.call(Call::Trusted, true, || if stage > before { "코너를 잘 돌고 있습니다. 제동 보조를 조금 늦추겠습니다" } else { "코너를 자주 벗어납니다. 제동 보조를 조금 앞당기겠습니다" }.into());
         }
-        if race.answered != self.answered {
-            self.answered = race.answered;
-            let told = race.answered.filter(|answer| answer.to == player);
+        let told: Vec<&Answer> = race.answered.iter().skip(std::mem::replace(&mut self.answered, race.answered.len())).filter(|answer| answer.to == player).collect();
+        if !told.is_empty() {
             self.armed[Call::Answered as usize] = true;
-            self.call(Call::Answered, told.is_some(), || {
-                let Some(answer) = told else { return String::new() };
-                let soon = answer.lap <= race.racers[answer.by].lap(game.track.length);
-                format!("{}, 우리를 보고 {} 들어옵니다. 나가서 전력으로 달리세요", game.code(answer.by), if soon { "바로" } else { "다음 바퀴에" })
+            self.call(Call::Answered, true, || {
+                let names = told.iter().map(|answer| game.code(answer.by)).collect::<Vec<_>>().join(", ");
+                let soon = |answer: &&Answer| answer.lap <= race.racers[answer.by].lap(game.track.length);
+                let when = match (told.iter().any(soon), told.iter().all(soon)) {
+                    (_, true) => "바로",
+                    (true, false) => "곧",
+                    _ => "다음 바퀴에",
+                };
+                format!("{names}, 우리를 보고 {when} 들어옵니다. 나가서 전력으로 달리세요")
             });
         }
         let boxed = [ahead, behind].into_iter().flatten().filter(|(_, seconds)| *seconds < WITHIN).map(|(at, _)| order[at]).find(|k| race.racers[*k].pitting && race.racers[*k].service.is_none() && !race.racers[*k].served);
