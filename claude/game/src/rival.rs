@@ -36,7 +36,7 @@ const PUSHING: f32 = 38.0;
 const TURNS: [f32; 2] = [38.0, 58.0];
 const APPROACH: f32 = 45.0;
 const STRAIGHT: f32 = 0.0022;
-const SWEEPING: f32 = 0.0044;
+const SWEEPING: f32 = 0.0033;
 const FRESH_MOTOR: f32 = 0.84;
 const TIRED_MOTOR: f32 = 0.10;
 const WOUND_UP: (f32, f32, f32) = (0.022, 0.060, 0.24);
@@ -64,7 +64,7 @@ const SOON_ENOUGH: f32 = 60.0;
 const KEEPING_ON: f32 = 3.0;
 const EASY_BRAKING: f32 = 9.0;
 const GRIPPY: f32 = 0.85;
-const WASH: (f32, f32) = (0.012, 0.032);
+const WASH: (f32, f32) = (0.018, 0.048);
 const SWELL: f32 = 15.0;
 const CREST: f32 = 1.6;
 const LEANT: f32 = 0.2;
@@ -94,7 +94,7 @@ const GENTLE: (f32, f32) = (3.0, 0.7);
 const OPEN: (f32, f32) = (0.0015, 0.0040);
 const PLOUGHING: f32 = 0.8;
 const PACKED: f32 = 24.0;
-const CROWDED: f32 = 0.0055;
+const CROWDED: f32 = 0.018;
 const PRESSING: f32 = 0.7;
 const SPOILT: f32 = 0.74;
 const RUN_WIDE: f32 = 4.2;
@@ -608,12 +608,13 @@ impl Rival {
         let held = beside < f32::MAX;
         let path = |s: f32| if held { located.d } else { lane.path(lane.along(s), track.at(s).line, track.half_width, Some(stall)) + shift };
         let mut controls = steer_towards(car, track, &located, (along > -20.0) as u8 as f32, path);
+        let strayed = |other: &Near| (other.d - entry(other.s)).abs() > track.half_width * 2.0;
         let queue = near
             .iter()
             .enumerate()
             .filter(|(k, _)| *k != me)
             .map(|(_, other)| (lane.along(other.s) - along, other))
-            .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && (other.joining || other.pitting && along + *gap < lane.walled.0 || (other.d - located.d).abs() < 2.3 || (other.d + other.drift - located.d).abs() < 2.3))
+            .filter(|(gap, other)| *gap > 0.0 && *gap < 60.0 && (other.joining || other.pitting && along + *gap < lane.walled.0 && !strayed(other) || (other.d - located.d).abs() < 2.3 || (other.d + other.drift - located.d).abs() < 2.3))
             .map(|(gap, other)| (other.speed.powi(2) + 2.0 * EASY_BRAKING * (gap - LENGTH - 1.5).max(0.0)).sqrt())
             .fold(f32::MAX, f32::min);
         let pace = self.pace.with(located.s + speed * 0.12, car.pace()) * 0.97;

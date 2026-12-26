@@ -488,3 +488,31 @@ fn every_team_stops_in_front_of_its_own_garage() {
         }
     }
 }
+
+#[test]
+fn nobody_queues_behind_a_car_that_slid_off_on_the_other_side() {
+    let track = Track::named("aurora_speedway").unwrap();
+    let lane = track.lane.clone().unwrap();
+    let mut race = Race::new(&track, 2, None, 60.0, 5, 3);
+    let order = race.order();
+    let (stray, own) = (order[0], order[1]);
+    for k in 0..2 {
+        race.racers[k].plan = vec![(1, apex::tyres::Compound::Hard)];
+    }
+    while !race.racers[own].pitting || lane.along(race.racers[own].s) < -120.0 {
+        race.step(&track, Controls::default());
+        assert!(race.clock < 200.0, "nobody came in");
+    }
+    let away = -lane.stall(0).1.signum() * (track.half_width + 20.0);
+    let s = lane.at(42.0);
+    let mut slowest = f32::MAX;
+    while lane.along(race.racers[own].s) < lane.walled.0 {
+        let distance = race.racers[own].distance + 100.0;
+        let racer = &mut race.racers[stray];
+        (racer.car, racer.s, racer.d, racer.distance, racer.pitting) = (Car::on_grid(&track, s, away), s, away, distance, true);
+        race.step(&track, Controls::default());
+        slowest = slowest.min(race.racers[own].car.velocity.length());
+        assert!(slowest > 5.0, "stopped {} m before the lane", lane.walled.0 - lane.along(race.racers[own].s));
+    }
+    println!("{slowest}");
+}

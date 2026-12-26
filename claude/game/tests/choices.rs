@@ -14,11 +14,20 @@ use apex::track::Track;
 use apex::weather::Sky;
 
 fn driven(track: &str, setup: Setup, level: f32) -> Game {
+    driven_against(track, setup, level, level)
+}
+
+fn driven_against(track: &str, setup: Setup, level: f32, other: f32) -> Game {
     let mut game = Game::on(Track::named(track).unwrap(), None);
     game.level = level;
     game.set_setup(setup);
     game.set_aids(Aids { auto: true, ..Aids::default() });
     game.line_up(2, level, 5, 5);
+    if other != level {
+        let race = game.race.as_mut().unwrap();
+        let rival = 1 - race.player.unwrap();
+        race.racers[rival].rival.as_mut().unwrap().aim_for(other);
+    }
     for _ in 0..30 * 900 {
         game.advance(Controls::default(), 1.0 / 30.0);
         if game.race.as_ref().unwrap().phase() == Phase::Over {
@@ -94,7 +103,7 @@ fn every_test_drive_tells_what_the_change_was_worth() {
 #[test]
 fn the_report_measures_where_the_time_went() {
     let slow = Setup { aero: 2, wing: 1.0, gearbox: 0, ..Setup::default() };
-    let game = driven("monza", slow, 60.0);
+    let game = driven_against("monza", slow, 60.0, 90.0);
     let race = game.race.as_ref().unwrap();
     let report = report(race).unwrap();
     let (own, other) = (report.own.unwrap(), report.other.unwrap());
