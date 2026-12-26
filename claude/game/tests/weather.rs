@@ -402,3 +402,33 @@ fn the_stop_for_the_rain_is_foreseen_and_named_with_its_lap() {
         assert!(stop.lap.abs_diff(lap) <= 1, "foreseen in lap {} and made in lap {lap}", stop.lap);
     }
 }
+
+#[test]
+fn nobody_puts_on_rain_tyres_long_before_the_rain() {
+    let track = Track::named("spielberg").unwrap();
+    let seconds = Race::new(&track, 6, None, 70.0, 12, 1).ladder.lap(1.0) * 12.0;
+    let skies = (1..200).map(|seed| (seed, Weather::new(Sky::Changing, seconds, seed))).filter(|(_, sky)| sky.water(0.0) == 0.0 && sky.water(seconds * 0.7) > 0.4 && sky.starts(0.0).is_some_and(|start| start > 230.0)).take(4);
+    let early = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for (seed, sky) in skies {
+            let (track, early) = (&track, &early);
+            scope.spawn(move || {
+                let mut race = Race::new(track, 6, None, 70.0, 12, seed);
+                race.expect(sky);
+                let rain = race.weather.starts(0.0).unwrap();
+                let mut stops = vec![None; 6];
+                while race.phase() != Phase::Over && race.clock < 2400.0 {
+                    race.step(track, Controls::default());
+                    for k in (0..6).filter(|k| race.racers[*k].car.tyres.compound.is_grooved()) {
+                        stops[k].get_or_insert(race.green() - rain);
+                    }
+                }
+                early.lock().unwrap().push((seed, stops));
+            });
+        }
+    });
+    let early = early.into_inner().unwrap();
+    println!("{early:?}");
+    assert_eq!(early.len(), 4);
+    assert!(early.iter().flat_map(|(_, stops)| stops).flatten().all(|since| *since > -90.0), "{early:?}");
+}

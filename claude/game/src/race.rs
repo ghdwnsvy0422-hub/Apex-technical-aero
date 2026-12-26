@@ -83,6 +83,7 @@ const USUAL_LEVEL: f32 = 50.0;
 const MATCH: f32 = 600.0;
 const TIRED: f32 = 0.85;
 const OUTLOOK: f32 = 240.0;
+const WORTH_WAITING: f32 = 1.0;
 const SAFE_GRIP: f32 = 0.68;
 const DANGER: f32 = 260.0;
 const THINKING: f32 = 1.0;
@@ -963,7 +964,7 @@ impl Race {
         let ahead: Vec<f32> = (1..=left).map(|j| self.weather.water(now + (j as f32 * lap).min(OUTLOOK))).collect();
         let used = racer.car.tyres.used.iter().sum::<f32>() / 4.0 + later as f32 * racer.wears();
         let current = racer.car.tyres.compound;
-        let cost = |compound: Compound, worn: f32| {
+        let cost = |compound: Compound, worn: f32, from: usize, to: usize| {
             let mut worn = worn;
             let mut lap = |water: &f32| {
                 let grip = compound.hold(*water) * self.law.grip(compound, worn);
@@ -971,14 +972,23 @@ impl Race {
                 worn += compound.chewed(*water);
                 taken
             };
-            ahead.iter().map(&mut lap).sum::<f32>()
+            ahead[from..to].iter().map(&mut lap).sum::<f32>()
         };
-        let tired = used > TIRED;
+        let tired = racer.car.tyres.worn(used) > TIRED;
         let slick = if current.is_grooved() || tired { self.dry(k) } else { current };
-        let fresh = |compound: Compound| cost(compound, if compound == current && !tired { used } else { 0.0 });
+        let all = ahead.len();
+        let fresh = |compound: Compound| cost(compound, if compound == current && !tired { used } else { 0.0 }, 0, all);
         let best = [slick, Compound::Intermediate, Compound::Wet].into_iter().min_by(|a, b| fresh(*a).total_cmp(&fresh(*b)))?;
         let nerve = 0.75 + (self.seed.wrapping_mul(31).wrapping_add(k as u32 * 97) % 64) as f32 / 64.0 * 0.6;
-        ((best != current || tired) && cost(current, used) - fresh(best) > self.toll * nerve).then_some(best)
+        let gain = cost(current, used, 0, all) - fresh(best);
+        if best == current && !tired || gain <= self.toll * nerve {
+            return None;
+        }
+        let waiting = (1..all.min((OUTLOOK / lap) as usize + 1)).any(|wait| {
+            let then = [slick, Compound::Intermediate, Compound::Wet].into_iter().map(|compound| cost(compound, 0.0, wait, all)).fold(f32::MAX, f32::min);
+            cost(current, used, 0, wait) + then < fresh(best) - WORTH_WAITING
+        });
+        (tired || !waiting).then_some(best)
     }
 
     fn dry(&self, k: usize) -> Compound {

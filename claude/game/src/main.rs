@@ -516,6 +516,13 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     if let Some(cars) = options.cars.filter(|cars| *cars > 1) {
         game.team = options.teams.first().copied().unwrap_or(0);
         game.line_up(cars.min(22), options.level.unwrap_or(60.0), options.laps, 1);
+        if let (Some(sky), Some(race)) = (options.asked.weather, &game.race) {
+            let seconds = race.ladder.lap(1.0) * options.laps as f32;
+            let drawn = |seed: u32| Weather::new(sky.over(&track.id, seed), seconds, seed);
+            let turning = |weather: &Weather| weather.water(0.0) == 0.0 && weather.water(seconds * 0.6) > 0.3;
+            let found = (1..200).map(drawn).find(|weather| sky != weather::Sky::Changing || turning(weather));
+            game.endure(found.unwrap_or_else(|| drawn(1)));
+        }
         if let Some(since) = options.qualifying {
             game.begin(cars.min(22), options.level.unwrap_or(60.0), options.laps, 1, true);
             if since >= 0.0 {

@@ -201,7 +201,10 @@ impl Tyres {
     }
 
     pub fn wear(&self) -> f32 {
-        let used = self.used.iter().sum::<f32>() / 4.0;
+        self.worn(self.used.iter().sum::<f32>() / 4.0)
+    }
+
+    pub fn worn(&self, used: f32) -> f32 {
         match &self.law {
             Some(law) => {
                 let k = self.compound.index();
