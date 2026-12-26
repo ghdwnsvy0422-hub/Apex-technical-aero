@@ -81,7 +81,7 @@ fn sample_turns(late: u32) -> Vec<Turn> {
             let stops = (k >= 20 + late) as u32;
             let since = if stops == 1 { k - 20 - late } else { k };
             let compound = if stops == 1 { Compound::Hard } else { Compound::Soft };
-            Turn { time: 118.0 + since as f32 * 0.07 + if k == 20 + late { 22.0 } else { 0.0 }, life: 1.0 - since as f32 / 32.0, heat: 88.8 + since as f32 * 0.4, compound, stops }
+            Turn { time: 118.0 + since as f32 * 0.07 + if k == 20 + late { 22.0 } else { 0.0 }, life: 1.0 - since as f32 / 32.0, heat: 88.8 + since as f32 * 0.4, compound, stops, lost: 0.0 }
         })
         .collect()
 }
@@ -95,7 +95,7 @@ fn summary() -> Summary {
     let line = |k: usize| Line { code: "HUL".into(), team: k % 11, colour: [0.9, 0.2, 0.1], time: match k { 19 => "리타이어".into(), 20 => "+1바퀴".into(), _ => format!("+{}:28.888", k % 10) }, player: k == 21, nemesis: k == 3, best: Some(118.888), quickest: k == 5, stops: 2, tyres: vec![Compound::Soft, Compound::Medium, Compound::Hard], penalty: 15.0 };
     Summary {
         circuit: "monaco".into(),
-        report: Report { turns: [sample_turns(1), sample_turns(0)], bends: (1..=20).map(|k| (k, k as f32 / 21.0)).collect(), laps: Some(sample_laps()), from: 18, behind: Some(Behind { ahead: 0, gap: 88.88, pace: 48.88, pits: 28.88, rest: 11.12 }), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
+        report: Report { turns: [sample_turns(1), sample_turns(0)], bends: (1..=20).map(|k| (k, k as f32 / 21.0)).collect(), laps: Some(sample_laps()), from: 18, behind: Some(Behind { ahead: 0, gap: 88.88, start: 11.12, traffic: 8.88, pits: 28.88, tyres: 10.0, pace: 30.0, clear: 40 }), place: 22, of: 22, best: Some(118.888), against: Some(0), worst: Some(Loss { number: 8, place: [0.30, 0.36], seconds: 0.88, tip: Tip::BrakeEarlier, slower: 2.0 }), own: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), other: Some(Measured { top: 92.0, bends: 58.0, straights: 58.88 }) },
         rows: (0..22).map(line).collect(),
         ahead: Some("HUL".into()),
         style: apex::style::Style::Straights,
@@ -780,7 +780,9 @@ fn a_ranked_match_can_be_left_but_not_restarted() {
     choose(&mut menu, Item::Ready);
     menu.pause();
     assert!(!menu.items().contains(&Item::Restart) && !menu.items().contains(&Item::Change));
-    assert_eq!(choose(&mut menu, Item::Leave), Some(Act::Leave));
+    assert_eq!(choose(&mut menu, Item::Leave), None, "leaving costs the last place, so it is asked first");
+    assert!(menu.said().unwrap().contains("한 번 더") && menu.page() == Some(Page::Pause));
+    assert_eq!(menu.press(Press::Accept), Some(Act::Leave));
     let mut menu = matched();
     choose(&mut menu, Item::Ready);
     menu.open(Page::Result);
@@ -1204,4 +1206,16 @@ fn a_finished_race_can_be_watched_again() {
     assert_eq!(menu.press(Press::Accept), Some(Act::Replay));
     menu.shut();
     assert!(!menu.is_open());
+}
+
+#[test]
+fn a_season_race_is_neither_left_nor_restarted_by_a_single_press() {
+    for (item, act) in [(Item::Leave, Act::Leave), (Item::Restart, Act::Restart)] {
+        let mut menu = Menu::driving(Settings::default(), Mode::Season);
+        menu.pause();
+        assert_eq!(choose(&mut menu, item), None);
+        menu.press(Press::Down);
+        assert_eq!(choose(&mut menu, item), None, "another key in between starts over");
+        assert_eq!(menu.press(Press::Accept), Some(act));
+    }
 }

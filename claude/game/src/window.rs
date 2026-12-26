@@ -683,7 +683,8 @@ impl App {
         }
         self.shake(push);
         self.game.dress = self.menu.trying(&self.profile.wallet.dress());
-        if self.menu.settings.scale == 0 && self.renderer.is_some() && self.focused {
+        let hasty = self.haste.shown(&self.game).is_some_and(|speed| speed.seeking || speed.pace > 1) || self.game.is_hurrying();
+        if self.menu.settings.scale == 0 && self.renderer.is_some() && self.focused && !hasty && self.bench.is_idle() {
             self.governor.watch(dt);
         }
         self.rate.count();
@@ -1435,6 +1436,7 @@ impl App {
 
     fn show_result(&mut self) {
         let ended = self.ended.take().is_some();
+        self.game.tape.close();
         self.urge();
         self.replay = Replay::ceremony(&self.game).filter(|_| ended && !self.menu.is_open());
         if self.replay.is_none() {
@@ -1651,7 +1653,11 @@ impl App {
             }
             return;
         }
-        if self.pass_over() {
+        let filmed = self.replay.is_some() || self.pair.is_some();
+        if filmed && command != Command::Mute && !matches!(command, Command::Pause | Command::Press(Press::Accept | Press::Back)) {
+            return;
+        }
+        if !(filmed && command == Command::Mute) && self.pass_over() {
             return;
         }
         let ranked = self.menu.mode() == Mode::Ranked;
@@ -1882,7 +1888,7 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.clicked = None,
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 let woken = self.returned.is_some_and(|since| since.elapsed().as_secs_f32() < WAKING);
-                if !self.menu.is_open() && woken || self.pass_over() {
+                if woken || self.pass_over() {
                     return;
                 }
                 if let Some(held) = self.flow.hurry() {

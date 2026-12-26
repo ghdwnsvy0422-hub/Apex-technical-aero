@@ -591,6 +591,8 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         while game.race.as_ref().is_some_and(|race| race.phase() != Phase::Over) {
             game.advance(held, frame);
         }
+        (0..150).for_each(|_| game.advance(held, frame));
+        game.tape.close();
         println!("{:?}", game.tape.plays());
         replay = Replay::of(&game);
         while seconds < 0.0 && !replay.is_on_podium(&game.tape) && !replay.is_over(&game.tape) {

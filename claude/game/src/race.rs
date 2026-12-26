@@ -159,6 +159,7 @@ pub struct Turn {
     pub heat: f32,
     pub compound: Compound,
     pub stops: u32,
+    pub lost: f32,
 }
 
 pub struct Racer {
@@ -240,7 +241,7 @@ impl Racer {
     }
 
     fn tread(&self) -> Turn {
-        Turn { time: 0.0, life: self.car.tyres.life(), heat: 0.0, compound: self.car.tyres.compound, stops: self.stops }
+        Turn { time: 0.0, life: self.car.tyres.life(), heat: 0.0, compound: self.car.tyres.compound, stops: self.stops, lost: self.car.tyres.lost() }
     }
 
     fn attend(&mut self, lane: &Lane, clear: bool, planned: Option<Compound>, advised: impl Fn(&Racer) -> Compound) {
@@ -1135,7 +1136,7 @@ impl Race {
             let start = racer.used.first().copied().unwrap_or(racer.car.tyres.compound);
             let plan = scheme(&self.law, laps, self.toll, racer.wears(), start);
             let now = racer.lap(length) + (racer.s > self.turning && self.turning > length * 0.5 && racer.distance > 0.0) as u32;
-            racer.plan = plan.into_iter().skip(racer.stops as usize).map(|(lap, next)| (lap.max(now), next)).filter(|(lap, _)| racer.stops == 0 || *lap < laps).collect();
+            racer.plan = plan.into_iter().skip(racer.stops as usize).map(|(lap, next)| (lap.max(now), next)).filter(|(lap, _)| *lap < laps).collect();
             let first = racer.used.first().copied();
             if racer.stops > 0 && two && racer.used.iter().chain(racer.plan.iter().map(|(_, next)| next)).all(|used| Some(*used) == first) {
                 racer.plan = onward(&self.law, racer, laps, two, length, self.toll, 0.0, false);
@@ -1542,8 +1543,9 @@ impl Race {
             let reached = (racer.distance / length).floor();
             let crossing = reached > laps && reached > racer.crossed;
             racer.crossed = racer.crossed.max(reached);
-            let free = (racer.ghost <= 0.0 || qualifying) && !slowed && !racer.pitting;
-            racer.trace.record(&self.corners, length, place.s, &racer.car, self.bent[(place.s.rem_euclid(length) / self.step) as usize % self.bent.len()], free && !grid && racer.service.is_none() && racer.finish.is_none(), behind[k]);
+            let free = racer.ghost <= 0.0 || qualifying;
+            let counts = free && !slowed && !racer.pitting && !grid && racer.service.is_none() && racer.finish.is_none();
+            racer.trace.record(&self.corners, length, place.s, &racer.car, self.bent[(place.s.rem_euclid(length) / self.step) as usize % self.bent.len()], counts, behind[k]);
             let now = self.clock - (racer.distance.rem_euclid(length) / racer.car.velocity.length().max(1.0)).min(TICK);
             if qualifying {
                 if let Some(began) = racer.began {
@@ -1566,7 +1568,7 @@ impl Race {
                 racer.warmed = [0.0; 2];
                 let done = racer.began.filter(|_| racer.finish.is_none() && racer.clean).map(|began| now - began);
                 let quickest = done.is_some_and(|lap| racer.best.is_none_or(|best| lap < best));
-                racer.trace.lap(quickest);
+                racer.trace.lap(quickest, !qualifying && laps < 1.0);
                 racer.best = if quickest { done } else { racer.best };
                 racer.laps.extend(done);
                 (racer.began, racer.clean) = (Some(now), true);

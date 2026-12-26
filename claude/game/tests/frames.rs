@@ -14,9 +14,20 @@ fn a_slow_machine_draws_fewer_pixels_until_it_keeps_up() {
         frames += 1;
     }
     assert!((0.6..0.9).contains(&governor.share), "{}", governor.share);
-    let settled = governor.share;
-    assert_eq!(run(&mut governor, 1.0 / 60.0, 2000), 0);
-    assert_eq!(governor.share, settled);
+    let mut swaps = 0;
+    for _ in 0..60 * 60 * 10 {
+        swaps += governor.watch(0.004 + 0.024 * governor.share * governor.share) as usize;
+    }
+    assert!((0.6..0.9).contains(&governor.share) && swaps < 14, "{} {swaps}", governor.share);
+}
+
+#[test]
+fn the_picture_sharpens_again_once_the_machine_has_time_to_spare() {
+    let mut governor = Governor::default();
+    run(&mut governor, 0.1, 5000);
+    assert_eq!(governor.share, LEAST);
+    run(&mut governor, 1.0 / 60.0, 60 * 60);
+    assert_eq!(governor.share, 1.0);
 }
 
 #[test]

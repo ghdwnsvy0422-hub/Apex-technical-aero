@@ -42,8 +42,12 @@ fn the_report_splits_the_time_to_the_car_ahead_it_is_compared_with() {
     let time = |k: usize| race.racers[k].finish.unwrap() + race.racers[k].conduct.penalty;
     assert_eq!((behind.ahead, told.against), (race.order()[told.place - 2], Some(behind.ahead)));
     assert!((behind.gap - (time(player) - time(behind.ahead))).abs() < 1e-3);
-    assert!((behind.pace + behind.pits + behind.rest - behind.gap).abs() < 1e-3);
-    assert!(behind.pace > 0.0 && behind.pace <= behind.gap.max(0.0) + behind.pits.abs() + 1e-3, "{behind:?}");
+    println!("{behind:?}");
+    assert!((behind.start + behind.traffic + behind.pits + behind.tyres + behind.pace - behind.gap).abs() < 1e-3);
+    let turns = |k: usize| &race.racers[k].turns;
+    let early = race.racers[player].finish.unwrap() - turns(player).iter().map(|turn| turn.time).sum::<f32>();
+    assert!((0.0..15.0).contains(&early), "the laps add up to the race but for the way to the line: {early}");
+    assert!(behind.clear > 2 && behind.start.abs() < 12.0, "{behind:?}");
 }
 
 #[test]
@@ -60,4 +64,20 @@ fn the_advice_after_a_race_aims_at_where_time_was_lost() {
     assert_eq!(chosen(vec![straight, bend], None), Some(straight));
     assert_eq!(chosen(Vec::new(), lost), None);
     assert_eq!(Lost::between(-0.2, 0.01), None);
+}
+
+#[test]
+fn a_faster_car_that_lost_its_time_at_the_start_is_not_told_that_its_setup_was_slow() {
+    use apex::report::{Behind, Spent};
+    let lap = |time: f32| Spent { time, ..Spent::default() };
+    let own = [lap(74.0), lap(70.0), lap(70.0), lap(70.0)];
+    let first = [lap(72.0), lap(70.3), lap(70.3), lap(70.3)];
+    let told = Behind::split(1, 1.6, 0.0, &own, &first);
+    assert!(told.pace < 0.0 && (told.pace + 0.9).abs() < 1e-3 && (told.start - 2.5).abs() < 1e-3, "{told:?}");
+    let own = [lap(72.0), Spent { broken: true, ..lap(92.0) }, Spent { held: 60.0, ..lap(71.0) }, Spent { tyres: 0.8, ..lap(71.0) }];
+    let first = [lap(72.0), lap(70.0), lap(70.0), Spent { tyres: 0.3, ..lap(70.0) }];
+    let told = Behind::split(1, 29.0, 5.0, &own, &first);
+    let near = |value: f32, wanted: f32| (value - wanted).abs() < 1e-3;
+    assert!(near(told.pits, 27.0) && near(told.traffic, 1.0) && near(told.tyres, 0.5) && near(told.pace, 0.5) && near(told.start, 0.0), "{told:?}");
+    assert_eq!(told.clear, 1);
 }

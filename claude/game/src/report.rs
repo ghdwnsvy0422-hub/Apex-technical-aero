@@ -8,6 +8,7 @@ const JOINED: f32 = 45.0;
 const LEAST_TURN: f32 = 0.28;
 const APART: f32 = 8.0;
 const SLOWER: f32 = 1.5;
+const STUCK: f32 = 0.5;
 const HELD: f32 = 0.6;
 const POINTS: usize = 256;
 const WHOLE: f32 = 0.97;
@@ -57,6 +58,7 @@ impl Tip {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Loss {
+    pub number: usize,
     pub place: [f32; 2],
     pub seconds: f32,
     pub tip: Tip,
@@ -91,9 +93,41 @@ pub struct Report {
 pub struct Behind {
     pub ahead: usize,
     pub gap: f32,
-    pub pace: f32,
+    pub start: f32,
+    pub traffic: f32,
     pub pits: f32,
-    pub rest: f32,
+    pub tyres: f32,
+    pub pace: f32,
+    pub clear: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub struct Spent {
+    pub time: f32,
+    pub tyres: f32,
+    pub broken: bool,
+    pub held: f32,
+}
+
+impl Behind {
+    pub fn split(ahead: usize, gap: f32, penalties: f32, own: &[Spent], first: &[Spent]) -> Behind {
+        let mut told = Behind { ahead, gap, start: 0.0, traffic: 0.0, pits: penalties, tyres: 0.0, pace: 0.0, clear: 0 };
+        for (own, first) in own.iter().zip(first).skip(1) {
+            let lost = own.time - first.time;
+            if own.broken || first.broken {
+                told.pits += lost;
+            } else if own.held > own.time * STUCK && lost > 0.0 {
+                told.traffic += lost;
+            } else {
+                let tyres = own.tyres - first.tyres;
+                told.tyres += tyres;
+                told.pace += lost - tyres;
+                told.clear += 1;
+            }
+        }
+        told.start = gap - told.pits - told.traffic - told.tyres - told.pace;
+        told
+    }
 }
 
 fn behind(race: &Race, player: usize, ahead: usize) -> Option<Behind> {
@@ -102,9 +136,8 @@ fn behind(race: &Race, player: usize, ahead: usize) -> Option<Behind> {
         return None;
     }
     let gap = own.finish? + own.conduct.penalty - first.finish? - first.conduct.penalty;
-    let pits = (own.stops as f32 - first.stops as f32) * race.toll + own.conduct.penalty - first.conduct.penalty;
-    let pace = ((own.clear_lap()? - first.clear_lap()?) * race.laps as f32).clamp(0.0, (gap - pits).max(0.0));
-    Some(Behind { ahead, gap, pace, pits, rest: gap - pits - pace })
+    let spent = |racer: &crate::race::Racer| racer.turns.iter().enumerate().map(|(k, turn)| Spent { time: turn.time, tyres: turn.lost, broken: racer.trace.is_broken(k), held: racer.trace.held(k) }).collect::<Vec<_>>();
+    Some(Behind::split(ahead, gap, own.conduct.penalty - first.conduct.penalty, &spent(own), &spent(first)))
 }
 
 pub fn corners(track: &Track) -> Vec<Corner> {
@@ -146,6 +179,8 @@ pub struct Trace {
     spent: [f32; 2],
     fastest: Option<Measured>,
     past: Vec<Option<Measured>>,
+    stuck: Vec<f32>,
+    held: f32,
     broken: bool,
     road: Vec<[f32; 2]>,
     line: Vec<[f32; 2]>,
@@ -155,6 +190,7 @@ impl Trace {
     pub fn record(&mut self, corners: &[Corner], length: f32, s: f32, car: &Car, bent: bool, counts: bool, behind: bool) {
         self.top = self.top.max(car.velocity.length());
         self.broken |= !counts;
+        self.held += if behind { TICK } else { 0.0 };
         self.spent[bent as usize] += TICK;
         let reached = ((s.rem_euclid(length) / length * POINTS as f32) as usize + 1).min(POINTS);
         if reached > self.road.len() {
@@ -190,10 +226,11 @@ impl Trace {
         }
     }
 
-    pub fn lap(&mut self, quickest: bool) {
+    pub fn lap(&mut self, quickest: bool, standing: bool) {
         let [straights, bends] = std::mem::take(&mut self.spent);
         let done = Measured { top: std::mem::take(&mut self.top), bends, straights };
-        self.past.push(Some(done).filter(|_| !std::mem::take(&mut self.broken)));
+        self.stuck.push(std::mem::take(&mut self.held));
+        self.past.push(Some(done).filter(|_| !std::mem::take(&mut self.broken) && !standing));
         let mut road = std::mem::take(&mut self.road);
         if let Some(end) = road.last_mut() {
             end[1] = straights + bends;
@@ -216,6 +253,14 @@ impl Trace {
         let common: Vec<(Measured, Measured)> = self.past.iter().zip(&other.past).rev().filter_map(|(own, other)| Some(((*own)?, (*other)?))).take(most).collect();
         let mean = |gap: fn(&(Measured, Measured)) -> f32| common.iter().map(gap).sum::<f32>() / common.len() as f32;
         (!common.is_empty()).then(|| [mean(|(own, other)| own.straights - other.straights), mean(|(own, other)| own.bends - other.bends)])
+    }
+
+    pub fn is_broken(&self, lap: usize) -> bool {
+        self.past.get(lap + 1).is_none_or(Option::is_none)
+    }
+
+    pub fn held(&self, lap: usize) -> f32 {
+        self.stuck.get(lap + 1).copied().unwrap_or(0.0)
     }
 
     pub fn laps(&self) -> u32 {
@@ -263,7 +308,7 @@ pub fn report(race: &Race) -> Option<Report> {
             .filter_map(|(k, corner)| Some((corner, own.trace.passage(k)?, other.trace.passage(k)?)))
             .max_by(|a, b| (a.1.time - a.2.time).total_cmp(&(b.1.time - b.2.time)))
             .filter(|(_, own, other)| own.time > other.time + 0.02)
-            .map(|(corner, own, other)| Loss { place: [corner.from, corner.to].map(|s| s / race.ladder.length), seconds: own.time - other.time, tip: tip(&own, &other), slower: other.slowest - own.slowest })
+            .map(|(corner, own, other)| Loss { number: corner.number, place: [corner.from, corner.to].map(|s| s / race.ladder.length), seconds: own.time - other.time, tip: tip(&own, &other), slower: other.slowest - own.slowest })
     });
     let measured = |k: usize| race.racers[k].trace.fastest();
     let line = |racer: &crate::race::Racer| {

@@ -150,9 +150,15 @@ impl Tape {
             self.ring.pop_front();
         }
         self.look(race, track);
-        let due: Vec<(f32, f32, Play)> = self.waiting.iter().copied().filter(|(moment, _, play)| clock >= moment + play.span()[1] || race.phase() == Phase::Over).collect();
+        let due: Vec<(f32, f32, Play)> = self.waiting.iter().copied().filter(|(moment, _, play)| clock >= moment + play.span()[1]).collect();
         self.waiting.retain(|wait| !due.contains(wait));
         for (moment, score, play) in due {
+            self.cut(moment, score, play);
+        }
+    }
+
+    pub fn close(&mut self) {
+        for (moment, score, play) in std::mem::take(&mut self.waiting) {
             self.cut(moment, score, play);
         }
     }
@@ -254,11 +260,12 @@ pub struct Replay {
     post: Option<(usize, usize, Vec3)>,
     podium: Option<([usize; 3], [CarView; 3])>,
     honour: bool,
+    places: Vec<usize>,
 }
 
 impl Replay {
     pub fn of(game: &Game) -> Replay {
-        Replay { podium: game.race.as_ref().and_then(|race| Replay::winners(game, race)), ..Default::default() }
+        Replay { podium: game.race.as_ref().and_then(|race| Replay::winners(game, race)), places: game.race.as_ref().filter(|race| race.phase() == Phase::Over).map_or(Vec::new(), Race::order), ..Default::default() }
     }
 
     pub fn ceremony(game: &Game) -> Option<Replay> {
@@ -304,7 +311,7 @@ impl Replay {
         Some(match self.play(tape)? {
             Play::Start => (tape.clips[self.at].leader(), "스타트".into(), "신호등이 꺼지는 순간".into()),
             Play::Pass { by, of, place, lap } => (by, format!("{}, {} 추월", name(by), name(of)), format!("{lap}번째 바퀴, {place}위로")),
-            Play::Finish { of, place } => (of, format!("{} 결승선 통과", name(of)), format!("{place}위")),
+            Play::Finish { of, place } => (of, format!("{} 결승선 통과", name(of)), format!("{}위", self.places.iter().position(|k| *k == of).map_or(place, |at| at + 1))),
         })
     }
 

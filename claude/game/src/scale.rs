@@ -6,6 +6,9 @@ const TARGET: f32 = 1.0 / 45.0;
 const WINDOW: u32 = 90;
 const MOSTLY: f32 = 0.6;
 const HITCH: f32 = 0.25;
+const EASY: f32 = 1.0 / 55.0;
+const PATIENCE: u32 = 8;
+const LONGEST: u32 = 128;
 
 pub const BLURS: [f32; 3] = [0.0, 0.18, 0.5];
 const USUAL_FRAME: f32 = 1.0 / 60.0;
@@ -18,11 +21,15 @@ pub struct Governor {
     pub share: f32,
     frames: u32,
     slow: u32,
+    tired: u32,
+    rested: u32,
+    patience: u32,
+    risen: bool,
 }
 
 impl Default for Governor {
     fn default() -> Governor {
-        Governor { share: 1.0, frames: 0, slow: 0 }
+        Governor { share: 1.0, frames: 0, slow: 0, tired: 0, rested: 0, patience: PATIENCE, risen: false }
     }
 }
 
@@ -33,15 +40,23 @@ impl Governor {
         }
         self.frames += 1;
         self.slow += (seconds > TARGET) as u32;
+        self.tired += (seconds > EASY) as u32;
         if self.frames < WINDOW {
             return false;
         }
         let heavy = self.slow as f32 > self.frames as f32 * MOSTLY;
-        (self.frames, self.slow) = (0, 0);
-        if !heavy || self.share <= LEAST {
+        let easy = (self.tired as f32) < self.frames as f32 * (1.0 - MOSTLY) * 0.5;
+        (self.frames, self.slow, self.tired) = (0, 0, 0);
+        self.rested = if easy { self.rested + 1 } else { 0 };
+        if heavy && self.share > LEAST {
+            self.patience = if self.risen { (self.patience * 2).min(LONGEST) } else { self.patience };
+            (self.share, self.rested, self.risen) = ((self.share - STEP).max(LEAST), 0, false);
+            return true;
+        }
+        if self.rested < self.patience || self.share >= 1.0 {
             return false;
         }
-        self.share = (self.share - STEP).max(LEAST);
+        (self.share, self.rested, self.risen) = ((self.share + STEP).min(1.0), 0, true);
         true
     }
 }

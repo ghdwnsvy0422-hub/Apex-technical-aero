@@ -191,7 +191,7 @@ impl Lesson {
             };
         }
         match race.clock - race.hold() {
-            since if since < OPENING => Some("왼쪽 위가 순위표입니다. 노란 줄은 나와 실력이 가장 비슷한 라이벌입니다.".into()),
+            since if since < OPENING => Some("왼쪽 위가 순위표입니다. 노란 세모가 붙은 차가 나와 실력이 가장 비슷한 라이벌입니다.".into()),
             since if since < CHASING => Some(format!("앞차 바로 뒤에 붙으면 곧은 길에서 빨라집니다. {} 부스트를 더해 앞지르세요.", with(boost))),
             _ if lap == race.laps => Some("마지막 바퀴입니다.".into()),
             _ => None,

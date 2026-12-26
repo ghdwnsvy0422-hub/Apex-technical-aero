@@ -22,6 +22,7 @@ fn raced_out(cars: usize, laps: u32, skip: bool) -> Game {
             game.proceed();
         }
     }
+    game.tape.close();
     game
 }
 
@@ -295,4 +296,35 @@ fn a_car_that_was_taken_away_is_neither_seen_nor_heard_in_a_replay() {
         replay.advance(&game.tape, 0.05);
     }
     assert!(!seen.is_empty());
+}
+
+#[test]
+fn the_finish_of_the_last_car_home_is_shown_beyond_the_line_and_with_its_final_place() {
+    let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    game.set_setup(apex::setup::Setup { aero: 0, wing: -1.0, ..Default::default() });
+    game.begin(3, 70.0, 4, 5, false);
+    let over = |game: &Game| game.race.as_ref().unwrap().phase() == Phase::Over;
+    while !over(&game) {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    let player = game.race.as_ref().unwrap().player.unwrap();
+    assert_eq!(game.race.as_ref().unwrap().order()[2], player, "the player comes home last here");
+    (0..150).for_each(|_| game.advance(Controls::default(), 1.0 / 60.0));
+    let winner = game.race.as_ref().unwrap().order()[0];
+    game.race.as_mut().unwrap().racers[winner].conduct.penalty += 500.0;
+    let order = game.race.as_ref().unwrap().order();
+    let mut replay = Replay::of(&game);
+    let (mut longest, mut said) = (0.0f32, Vec::new());
+    while !replay.is_over(&game.tape) && !replay.is_on_podium(&game.tape) {
+        if let Some(Play::Finish { of, .. }) = replay.play(&game.tape) {
+            longest = if of == player { longest.max(replay.since()) } else { longest };
+            said.push((of, replay.words(&game.tape, |k| k.to_string()).unwrap().2));
+        }
+        replay.advance(&game.tape, 1.0 / 60.0);
+    }
+    assert!(longest > 5.5, "{longest}");
+    for (of, words) in said {
+        assert_eq!(words, format!("{}위", order.iter().position(|k| *k == of).unwrap() + 1));
+    }
 }

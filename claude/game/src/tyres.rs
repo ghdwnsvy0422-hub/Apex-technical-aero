@@ -188,6 +188,10 @@ impl Tyres {
         self.grip[index]
     }
 
+    pub fn lost(&self) -> f32 {
+        self.law.as_ref().map_or(0.0, |law| law.loss(self.compound, self.used.iter().sum::<f32>() / 4.0))
+    }
+
     pub fn overall(&self) -> f32 {
         (0..2).map(|axle| (self.grip[axle * 2] + self.grip[axle * 2 + 1]) * 0.5).fold(1.0, f32::min)
     }

@@ -213,3 +213,27 @@ fn automatic_driving_switched_on_after_the_pit_entry_never_promises_a_stop_on_th
     }
     assert_eq!(late, 3);
 }
+
+#[test]
+fn automatic_driving_switched_on_in_the_last_lap_promises_no_stop() {
+    let mut game = driven("spielberg", 1, 8, 3);
+    game.proceed();
+    let entry = game.track.lane.clone().unwrap().at(-80.0);
+    let mut seen = 0;
+    while !over(&game) {
+        game.advance(Controls::default(), 1.0 / 30.0);
+        let race = game.race.as_mut().unwrap();
+        let player = race.player.unwrap();
+        if race.racers[player].lap(game.track.length) < 8 {
+            race.racers[player].plan.clear();
+            continue;
+        }
+        if race.racers[player].stops == 0 && race.racers[player].s > entry && seen == 0 {
+            seen += 1;
+            game.set_aids(Aids { auto: false, ..Aids::default() });
+            game.set_aids(Aids { auto: true, ..Aids::default() });
+            assert_eq!(game.board().unwrap().stop, None);
+        }
+    }
+    assert_eq!(seen, 1);
+}

@@ -451,6 +451,10 @@ impl Game {
         Wet { water: self.water(), rain: self.rain(), motion: if self.view == View::Trackside { Vec3::ZERO } else { self.shown.velocity } }
     }
 
+    pub fn is_hurrying(&self) -> bool {
+        self.hurry && self.race.as_ref().is_some_and(|race| race.phase() != Phase::Over)
+    }
+
     pub fn is_carried(&self) -> bool {
         self.carried
     }

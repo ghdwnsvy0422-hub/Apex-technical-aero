@@ -20,7 +20,7 @@ use crate::track::smoothstep;
 use crate::shop::Kind;
 use crate::rating::{artificial, PLACEMENTS};
 use crate::render::{Camera, CarView};
-use crate::report::{Loss, Tip};
+use crate::report::{Behind, Loss, Tip};
 use crate::rival::Forecast;
 use crate::setup::{Change, Lost, Setup, Step};
 use crate::tarmac::Tarmac;
@@ -92,6 +92,8 @@ const MARGIN: f32 = 72.0;
 const FULL_TABLE: f32 = 1800.0;
 const VERSUS: f32 = 796.0;
 const CLOSE_UP: f32 = 0.05;
+const LOSSES: usize = 4;
+const BESIDE: &str = "이전 세팅의 차와 지금 세팅의 차가 가장 크게 갈린 코너를 함께 달립니다.";
 const NEAR: usize = 12;
 const SLOW_LAP: f32 = 1.06;
 const PLAIN: f32 = 0.05;
@@ -427,7 +429,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Grip => "바퀴가 헛돌거나 잠기지 않게 합니다. 키보드로 몰 때는 꺼도 늘 도와줍니다.",
         Item::Line => "빠른 길을 도로 위에 보여 주고, 밟을 때를 화면에 알려 줍니다.",
         Item::Gears => "수동이면 직접 기어를 바꿉니다. 게임패드는 LB와 RB입니다.",
-        Item::Scale => "작을수록 빠르고 흐립니다. 자동은 60 FPS에 맞춥니다.",
+        Item::Scale => "작을수록 빠르고 흐립니다. 자동은 느려질 때 낮추고 여유가 생기면 되돌립니다.",
         Item::Replay => "출발, 추월, 결승 장면을 중계 카메라로 봅니다.",
         Item::Method => "안전하게는 한 경기 뒤에 약속만큼, 과감하게는 두 경기 뒤에 절반도 두 배도 될 수 있습니다.",
         Item::Compare => "순위, 두 차의 가장 빠른 바퀴, 바퀴마다 닳은 타이어를 봅니다.",
@@ -637,6 +639,21 @@ fn folded(canvas: &mut Canvas, words: &str, size: f32, room: f32) -> Vec<String>
         }
     }
     lines
+}
+
+pub fn lost_to(summary: &Summary, behind: &Behind) -> Vec<(&'static str, f32)> {
+    let setup = summary.step.filter(|_| !summary.testing).map_or(0.0, |step| step.gain * behind.clear as f32).clamp(0.0, behind.pace.max(0.0));
+    let mut rows = vec![("출발과 첫 바퀴", behind.start), ("앞차에 막힘", behind.traffic), ("피트와 벌점", behind.pits), ("타이어", behind.tyres), ("세팅", setup), (if summary.carried { "차 속도" } else { "운전" }, behind.pace - setup)];
+    rows.retain(|(_, lost)| lost.abs() >= 0.05);
+    let mut rest = behind.gap - rows.iter().map(|(_, lost)| lost).sum::<f32>();
+    while rows.len() > LOSSES || rows.len() == LOSSES && rest.abs() >= 0.05 {
+        let least = (0..rows.len()).min_by(|a, b| rows[*a].1.abs().total_cmp(&rows[*b].1.abs())).unwrap_or(0);
+        rest += rows.remove(least).1;
+    }
+    if rest.abs() >= 0.05 {
+        rows.push(("그 밖", rest));
+    }
+    rows
 }
 
 pub fn swapped(before: &Setup, now: &Setup) -> String {
@@ -881,7 +898,8 @@ impl View<'_> {
         canvas.rest();
         self.burst(canvas, tint);
         let asked = menu.asking().map(|action| format!("'{}'에 쓸 키를 누르세요. Esc를 누르면 그만둡니다.", action_name(action)));
-        let advice = menu.said().or(asked.as_deref()).unwrap_or(advice(focus, menu.mode(), page));
+        let playing = page == Page::Garage && menu.is_weighed() && self.flow.fought() < 1.0;
+        let advice = menu.said().filter(|_| !playing).or(asked.as_deref()).unwrap_or(if focus == Item::Trial && menu.is_comparable() { BESIDE } else { advice(focus, menu.mode(), page) });
         let mut lines = folded(canvas, advice, 24.0 * u, 690.0 * u);
         let mut size = 24.0 * u;
         let taken = slots.last().map_or(0.0, |slot| slot.area.y + slot.area.h);
@@ -1986,16 +2004,16 @@ impl View<'_> {
         }
         y += tall + 14.0;
         if let Some(behind) = &report.behind {
-            let own = summary.step.filter(|_| !summary.testing).map_or(0.0, |step| step.gain * summary.day.laps as f32).clamp(0.0, behind.pace);
-            let rows = [("세팅", own), (if summary.carried { "차 속도" } else { "운전" }, behind.pace - own), ("피트와 벌점", behind.pits), ("막힘과 실수", behind.rest)];
+            let rows = lost_to(summary, behind);
             self.card(canvas, grid.area(x, y, w, 226.0));
             canvas.text(&format!("{}보다 {:.1}초 뒤", summary.ahead.as_deref().unwrap_or("앞차"), behind.gap), grid.at(inset, y + 48.0), Face::Title, 29.0 * u, 0.0, white);
-            let most = rows.iter().map(|(_, lost)| *lost).fold(0.1, f32::max);
+            let most = rows.iter().map(|(_, lost)| lost.abs()).fold(0.1, f32::max);
+            let worst = rows.iter().map(|(_, lost)| *lost).fold(0.05, f32::max);
             for (k, (name, lost)) in rows.into_iter().enumerate() {
                 let line = y + 90.0 + k as f32 * 37.0;
-                let main = lost == most;
+                let main = lost == worst;
                 canvas.text(name, grid.at(inset, line), Face::Text, 23.0 * u, 0.0, if main { white } else { soft });
-                canvas.fill(grid.area(inset + 138.0, line - 14.0, (w - 292.0) * (lost / most).clamp(0.0, 1.0), 12.0), if main { bad } else { hex(WHITE, 0.4) });
+                canvas.fill(grid.area(inset + 138.0, line - 14.0, (w - 292.0) * (lost.abs() / most), 12.0), if lost < 0.0 { good } else if main { bad } else { hex(WHITE, 0.4) });
                 let words = if lost.abs() < 0.05 { "0.0초".to_string() } else { format!("{:+.1}초", lost) };
                 canvas.text(&words, grid.at(x + w - 32.0, line), Face::Title, 25.0 * u, 1.0, if lost < -0.05 { good } else if main { bad } else { white });
             }
@@ -2010,7 +2028,7 @@ impl View<'_> {
                 if map >= 70.0 {
                     self.lost(canvas, crate::menu::circuit(&summary.circuit), grid.area(inset, y + 180.0, w - 64.0, map), u, loss.place);
                 }
-                ["가장 손해 본 코너".to_string(), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), lesson(summary).unwrap_or_default()]
+                [format!("가장 손해 본 코너: {}번", loss.number), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), lesson(summary).unwrap_or_default()]
             }
             None if report.best.is_none() => ["코너 비교".to_string(), "끝까지 달린 바퀴가 없어".to_string(), "비교할 기록이 없습니다.".to_string()],
             None => ["손해 본 코너가 없습니다".to_string(), format!("{ahead}보다 느린 곳이 없었습니다."), if summary.carried { "세팅이 잘 맞았습니다." } else { "이대로 달리세요." }.to_string()],

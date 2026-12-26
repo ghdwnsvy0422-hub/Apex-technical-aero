@@ -290,3 +290,40 @@ fn a_lap_with_a_neutral_part_is_not_compared_with_a_free_one() {
     println!("{left_out} left out, {kept} kept");
     assert!(left_out > 2 && kept > 2);
 }
+
+#[test]
+fn the_edge_of_the_road_still_counts_in_a_neutral_race() {
+    let track = Track::named("bahrain").unwrap();
+    let mut race = broken_down(&track, 4, Some(0), 5, 3, 1.3);
+    while race.clock < 300.0 && race.neutral().is_none_or(|left| left > 25.0) {
+        race.step(&track, Controls::default());
+    }
+    let straight = (0..).map(|k| track.length * 0.3 + k as f32 * 10.0).find(|s| (0..12).all(|k| track.at(s + k as f32 * 10.0).curvature.abs() < 0.0005)).unwrap();
+    race.racers[0].put(&track, straight, track.half_width + 4.0);
+    race.racers[0].car.roll(30.0);
+    race.racers[0].ghost = 0.0;
+    let before = race.racers[0].conduct.warnings;
+    (0..(2.5 / TICK) as usize).for_each(|_| race.step(&track, Controls { throttle: 0.4, ..Controls::default() }));
+    assert!(race.neutral().is_some(), "the race is still neutral");
+    let told = race.racers[0].conduct.warnings - before;
+    assert!(told > 0, "nobody was warned for leaving the road");
+}
+
+#[test]
+fn the_lap_from_the_grid_is_left_out_when_two_cars_are_compared() {
+    let track = Track::named("bahrain").unwrap();
+    let mut game = Game::on(track, None);
+    game.set_aids(apex::assist::Aids { auto: true, ..Default::default() });
+    game.begin(4, 60.0, 7, 3, false);
+    let mut shown = Vec::new();
+    while game.race.as_ref().unwrap().phase() != Phase::Over {
+        game.advance(Controls::default(), 1.0 / 30.0);
+        let race = game.race.as_ref().unwrap();
+        for racer in &race.racers {
+            let lap = racer.lap(game.track.length);
+            assert!(lap > 2 || racer.trace.last().is_none(), "lap {lap} is compared with a standing start");
+        }
+        shown.extend(race.duel().map(|_| race.racers[race.player.unwrap()].lap(game.track.length)));
+    }
+    assert!(shown.first().is_some_and(|lap| *lap > 2), "{:?}", shown.first());
+}

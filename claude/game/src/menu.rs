@@ -625,6 +625,8 @@ pub struct Menu {
     mode: Mode,
     pages: Vec<(Page, usize)>,
     aside: Vec<(Page, usize)>,
+    sure: Option<Item>,
+    weighed: bool,
     advice: Option<Advice>,
     urged: Option<Change>,
     slower: Option<(String, Lost)>,
@@ -730,7 +732,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), sure: None, weighed: false, advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -1275,6 +1277,7 @@ impl Menu {
             0.0 => format!("{from}한 바퀴 기록은 그대로입니다.{faster}"),
             lap => format!("{from}한 바퀴가 {:.2}초 {}.{faster}", lap.abs(), words(lap)),
         });
+        self.weighed = driven && self.shift.is_some();
     }
 
     pub fn pause(&mut self) {
@@ -1297,8 +1300,12 @@ impl Menu {
         self.tell(format!("연습 기록에 맞춰 상대 실력을 {:.0}으로 맞췄습니다.", self.settings.level));
     }
 
+    pub fn is_weighed(&self) -> bool {
+        self.weighed
+    }
+
     pub fn tell(&mut self, words: String) {
-        self.said = Some(words);
+        (self.said, self.weighed) = (Some(words), false);
     }
 
     pub fn said(&self) -> Option<&str> {
@@ -1333,15 +1340,30 @@ impl Menu {
     pub fn press(&mut self, press: Press) -> Option<Act> {
         let item = self.item()?;
         (self.asking, self.said) = (None, None);
+        let sure = self.sure.take();
         match press {
             Press::Up => self.travel(-1),
             Press::Down => self.travel(1),
             Press::Left => self.change(item, -1),
             Press::Right => self.change(item, 1),
+            Press::Accept if self.is_costly(item) && sure != Some(item) => self.warn(item),
             Press::Accept => return self.accept(item),
             Press::Back => return self.back(),
         }
         None
+    }
+
+    fn is_costly(&self, item: Item) -> bool {
+        self.page() == Some(Page::Pause) && matches!(self.mode, Mode::Season | Mode::Ranked) && matches!(item, Item::Leave | Item::Restart)
+    }
+
+    fn warn(&mut self, item: Item) {
+        self.sure = Some(item);
+        self.tell(match (self.mode, item) {
+            (Mode::Ranked, _) => "한 번 더 누르면 꼴찌로 기록하고 나갑니다.",
+            (_, Item::Restart) => "한 번 더 누르면 처음부터 다시 시작합니다. 남은 횟수가 하나 줄어듭니다.",
+            _ => "한 번 더 누르면 나갑니다. 다시 시작한 것으로 셉니다.",
+        }.into());
     }
 
     fn travel(&mut self, by: i32) {
