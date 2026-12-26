@@ -449,6 +449,10 @@ impl Devices {
         result
     }
 
+    pub fn has_look_back(&self) -> bool {
+        self.binding.as_ref().is_some_and(|binding| binding.behind.is_some())
+    }
+
     pub fn looks_behind(&self) -> bool {
         self.connected.values().any(|c| c.behind.is_some())
     }

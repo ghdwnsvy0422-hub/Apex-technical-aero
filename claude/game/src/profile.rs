@@ -7,6 +7,7 @@ use crate::hud::clock;
 use crate::rating::{artificial, Rating};
 use crate::report::{report, Measured, Report};
 use crate::race::SPREAD;
+use crate::radio::Verdict;
 use crate::rival::{Course, HARDEST};
 use crate::setup::{changes, step, tested, Lost, Setup, Step};
 use crate::testing::{chosen, Bench, Day};
@@ -214,6 +215,7 @@ pub struct Summary {
     pub credits: u32,
     pub grown: u32,
     pub moved: Option<[f32; 2]>,
+    pub stopped: Option<Verdict>,
     pub beaten: Option<bool>,
     pub duel: Option<Duel>,
     pub record: bool,
@@ -265,7 +267,7 @@ impl Summary {
         let lap = |setup: &Setup| course.forecast(&game.tuned(setup), level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, stopped: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {

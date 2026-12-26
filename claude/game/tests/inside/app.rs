@@ -484,3 +484,55 @@ fn a_race_started_again_from_the_result_page_uses_the_new_strength() {
     app.obey(Command::NewRace);
     assert_eq!(app.game.level, 46.0, "a race that is not over keeps its rivals");
 }
+
+#[test]
+fn giving_up_in_last_place_makes_the_rivals_a_little_easier_and_says_so() {
+    let settings = Settings { level: 58.0, laps: 5, aids: Aids::default(), ..automatic() };
+    let mut app = app_with("gave_up", settings, Profile { greeted: true, races: 5, ..Default::default() });
+    app.go_to(Mode::Race);
+    app.menu.shut();
+    app.go_on();
+    app.pause();
+    app.choose(Item::Leave);
+    assert_eq!(app.menu.settings.level, 58.0, "before the first lap nothing is known");
+    let leave = |app: &mut App, last: bool| {
+        app.go_to(Mode::Race);
+        app.menu.shut();
+        app.go_on();
+        let player = app.game.race.as_ref().unwrap().player.unwrap();
+        (0..60 * 8).for_each(|_| app.tick());
+        let race = app.game.race.as_mut().unwrap();
+        let slow = race.ladder.lap(0.7);
+        race.racers.iter_mut().for_each(|racer| racer.best = Some(slow * 0.8));
+        let racer = &mut race.racers[player];
+        racer.best = Some(slow);
+        racer.distance = if last { -500.0 } else { 90_000.0 };
+        app.pause();
+        app.choose(Item::Leave);
+    };
+    leave(&mut app, false);
+    assert_eq!(app.menu.settings.level, 58.0, "leaving from the front changes nothing");
+    leave(&mut app, true);
+    let level = app.menu.settings.level;
+    assert!((52.0..58.0).contains(&level), "{level}");
+    let said = app.menu.said().unwrap();
+    assert!(said.contains("58") && said.contains(&format!("{level:.0}")), "{said}");
+    app.menu.settings.follow = false;
+    leave(&mut app, true);
+    assert_eq!(app.menu.settings.level, level);
+}
+
+#[test]
+fn the_result_page_tells_when_the_braking_aid_grew() {
+    let mut app = app_with("grew", Settings { laps: 1, ..automatic() }, Profile { greeted: true, races: 5, ..Default::default() });
+    for (trust, words) in [(24, Some("제동 보조 1/5단계에서 2/5단계")), (25, None), (13, Some("2/5단계에서 1/5단계"))] {
+        app.go_to(Mode::Race);
+        app.menu.shut();
+        app.game.aids.trust = trust;
+        app.menu.tell(String::new());
+        app.race_out();
+        println!("{trust}: {:?}", app.menu.said());
+        assert_eq!(app.menu.said().filter(|said| !said.is_empty()).map(|said| words.is_some_and(|words| said.contains(words))), words.map(|_| true));
+        app.replay = None;
+    }
+}

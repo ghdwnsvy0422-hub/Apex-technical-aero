@@ -360,6 +360,7 @@ fn verdicts(id: &str, seed: u32, aided: bool) -> usize {
             told += ["언더컷", "늦게 멈춘", "피트에서 자리를", "도 멈췄습니다"].iter().any(|word| text.contains(word)) as usize * later.iter().any(|k| text.contains(&game.code(*k))) as usize;
         }
     }
+    assert!(told == 0 || radio.verdict.is_some(), "the result page keeps the last verdict");
     told
 }
 

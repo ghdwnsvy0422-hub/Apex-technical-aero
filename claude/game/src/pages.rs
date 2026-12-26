@@ -719,6 +719,7 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
         let race = if whole.abs() < 0.05 { String::new() } else { format!("{}바퀴에 {:.1}초 {}", summary.day.laps, whole.abs(), if whole > 0.0 { "이득" } else { "손해" }) };
         let said = match won {
             0.0 => "빈 트랙에서는 기록이 같습니다.".into(),
+            won if !helped.is_empty() => format!("빈 트랙에서는 한 바퀴 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
             won => format!("{} 한 바퀴 {:.2}초 {}.", balance(summary.sides.map(|side| -side)).0, won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
         };
         let said = match kept(summary) {
@@ -1560,6 +1561,9 @@ impl View<'_> {
         canvas.text(name, grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);
         at += if rainy { 66.0 } else { 92.0 };
         if rainy {
+            if let Some(told) = menu.shelter().filter(|_| y <= line - 26.0) {
+                canvas.text(&sheltered(&told)[1], grid.at(inset, line - 28.0), Face::Text, 20.0 * u, 0.0, white);
+            }
             let ring = |canvas: &mut Canvas, at: f32, tyre: Compound| canvas.disc(grid.at(at, line - 7.0), 10.0 * u, 6.0 * u, hex(TYRES[tyre.index()].1, 1.0));
             for (tyre, laps) in stops {
                 ring(canvas, at + 11.0, tyre);
@@ -1652,16 +1656,16 @@ impl View<'_> {
         };
         let sky = match menu.odds() {
             odds if odds < 0.05 => "비는 오지 않을 듯합니다.".to_string(),
-            odds => format!("비 올 확률 {:.0}%. 젖은 노면에서는 낮은 차가 불리합니다.", odds * 100.0),
+            odds => format!("비 올 확률 {:.0}%. 젖은 노면에서는 낮은 차가 불리합니다.{}", odds * 100.0, menu.shelter().map_or(String::new(), |told| format!(" {}.", sheltered(&told)[1]))),
         };
         let place = format!("{}, {straights}", menu.circuit().place);
         let size = canvas.fit(&place, Face::Text, 24.0 * u, (w - 56.0) * u);
         canvas.text(&place, grid.at(inset, 184.0), Face::Text, size, 0.0, soft);
         let mut y = 232.0;
-        for words in [reason, sky] {
-            for line in folded(canvas, &words, 26.0 * u, (w - 56.0) * u) {
-                canvas.text(&line, grid.at(inset, y), Face::Text, 26.0 * u, 0.0, white);
-                y += 36.0;
+        for (words, size, step) in [(reason, 26.0, 36.0), (sky, 22.0, 30.0)] {
+            for line in folded(canvas, &words, size * u, (w - 56.0) * u) {
+                canvas.text(&line, grid.at(inset, y), Face::Text, size * u, 0.0, white);
+                y += step;
             }
             y += 10.0;
         }
@@ -2063,6 +2067,9 @@ impl View<'_> {
         }
         if summary.grown > 0 {
             told.push(("받은 개발 점수", format!("+{}", summary.grown), good));
+        }
+        if let Some(stopped) = summary.stopped.as_ref().filter(|_| told.len() < 4) {
+            told.push(("피트 대결", format!("{}보다 {:.1}초 {}", stopped.code, stopped.apart, if stopped.ahead { "앞" } else { "뒤" }), if stopped.ahead { good } else { bad }));
         }
         told.push(("받은 크레딧", format!("+{}", grouped((summary.credits as f32 * self.flow.grow()).round() as u32)), white));
         let mut y = 322.0;

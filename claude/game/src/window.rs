@@ -33,7 +33,7 @@ use crate::forge::Forge;
 use crate::testing::{lost, Bench};
 use crate::update::{self, Word};
 use crate::render::{Glass, Kit, Quality, Renderer, Scene};
-use crate::assist::Aids;
+use crate::assist::{Aids, STAGES};
 use crate::rival::{Ladder, HARDEST};
 use crate::race::{ranked_laps, Kind, Phase};
 use crate::setup::Setup;
@@ -61,7 +61,10 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 const DAY: u64 = 86_400;
-const WHEEL_HELP: &str = "핸들과 페달로 운전   지정한 버튼으로 부스트, 피트, 기어, 시점, 뒤 보기   F2 버튼 다시 지정   Esc 메뉴";
+const WHEEL_HELP: [&str; 2] = [
+    "핸들과 페달로 운전   지정한 버튼으로 부스트, 피트, 기어, 시점   F2를 누르면 뒤 보기 버튼도 지정   Esc 메뉴",
+    "핸들과 페달로 운전   지정한 버튼으로 부스트, 피트, 기어, 시점, 뒤 보기   F2 버튼 다시 지정   Esc 메뉴",
+];
 const PAD_HELP: &str = "트리거와 왼쪽 스틱 운전   A 부스트   X 피트   LB RB 기어   Y 시점   오른쪽 스틱 눌러 뒤 보기   Back 되돌리기   Start 메뉴";
 const UNKNOWN: &str = "새 조작 장치를 찾았습니다. F2를 눌러 설정하세요";
 const UNPLUGGED: &str = "조작 장치가 빠졌습니다. 키보드로 조작하세요";
@@ -230,6 +233,7 @@ struct App {
     governor: Governor,
     radio: Radio,
     haste: Haste,
+    stood: u32,
     feel: Feel,
     force: Force,
     ended: Option<f32>,
@@ -317,6 +321,7 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
         governor: Governor::default(),
         radio: Radio::default(),
         haste: Haste::default(),
+        stood: 1,
         feel: Feel::default(),
         force: Force::default(),
         ended: None,
@@ -818,7 +823,7 @@ impl App {
                 let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
                 let help = match self.devices.hold() {
                     Hold::Pad => PAD_HELP.to_string(),
-                    Hold::Wheel => WHEEL_HELP.to_string(),
+                    Hold::Wheel => WHEEL_HELP[self.devices.has_look_back() as usize].to_string(),
                     Hold::Keys => help(&self.keyboard.keys),
                 };
                 let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && self.lesson.is_none()).then_some(if game.is_driven() { DRIVEN } else { help.as_str() }));
@@ -1006,6 +1011,12 @@ impl App {
         }
         if act == Some(Act::Leave) {
             self.withdraw();
+        }
+        let eased = if act == Some(Act::Leave) && self.menu.mode() == Mode::Race { self.game.given_up().and_then(|outcome| self.follow(&outcome)) } else { None };
+        if let Some([was, now]) = eased {
+            self.menu.tell(format!("상대 실력을 낮췄습니다 ({was:.0} → {now:.0}). 레이스 화면에서 바꿀 수 있습니다."));
+            self.kept = self.menu.settings.clone();
+            self.keep();
         }
         if act == Some(Act::Leave) {
             self.keep_view();
@@ -1211,6 +1222,7 @@ impl App {
     fn forget(&mut self) {
         (self.summary, self.ended, self.record) = (None, None, false);
         (self.opening, self.replay) = (None, None);
+        self.stood = self.menu.settings.aids.stage();
         self.haste.rest();
     }
 
@@ -1427,6 +1439,11 @@ impl App {
             let past = Past::of(&self.game).and_then(|now| self.profile.remember(&outcome.circuit, now));
             let gained = self.profile.finish(&outcome, ranked);
             self.keep_profile();
+            let stage = self.game.aids.stage();
+            if self.game.aids.brake && stage != self.stood {
+                let how = if stage > self.stood { "이제 더 늦게 밟습니다" } else { "조금 더 일찍 밟습니다" };
+                self.menu.tell(format!("제동 보조 {}/{STAGES}단계에서 {stage}/{STAGES}단계로 바뀌었습니다. {how}.", self.stood));
+            }
             if let (Mode::School(_) | Mode::Race, Some(level)) = (self.menu.mode(), outcome.pace) {
                 let first = self.menu.mode() != Mode::Race || self.profile.races == 1;
                 if first && self.profile.taught(level) {
@@ -1454,6 +1471,7 @@ impl App {
             if let Some(summary) = &mut self.summary {
                 summary.duel = self.profile.duel.filter(|duel| outcome.beaten.is_some() && outcome.foe == Some(duel.foe));
                 (summary.grown, summary.moved) = (grown, moved);
+                summary.stopped = self.radio.verdict.clone();
                 self.bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&self.bench);
             }

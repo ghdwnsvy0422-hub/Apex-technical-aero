@@ -337,6 +337,13 @@ impl Game {
         Outcome { circuit: self.track.id.clone(), place: place.map_or(of, |at| at + 1), from: 0, of, best: self.timer.best.filter(|_| !self.carried), laps: self.race.as_ref().map_or(0, |race| race.laps), level: self.level, beaten: self.race.as_ref().filter(|_| place.is_some()).and_then(Race::beaten), pace: None, carried: self.carried && place.is_some(), late: self.late, foe: self.foe() }
     }
 
+    pub fn given_up(&self) -> Option<Outcome> {
+        let race = self.race.as_ref().filter(|race| race.kind == Kind::Race && race.phase() == Phase::Green)?;
+        let player = race.player.filter(|player| race.racers[*player].finish.is_none() && race.order().last() == Some(player))?;
+        let pace = race.measured().filter(|_| !self.carried && race.racers[player].rival.is_none())?;
+        Some(Outcome { pace: Some(pace), level: self.easiest, ..self.abandoned(race.racers.len()) })
+    }
+
     pub fn fresh_best(&mut self) -> Option<f32> {
         let best = self.timer.best.filter(|_| self.chauffeur.is_none()).filter(|best| self.fastest.is_none_or(|before| *best < before))?;
         self.fastest = Some(best);

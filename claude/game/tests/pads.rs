@@ -406,7 +406,11 @@ fn a_binding_saved_before_the_new_buttons_still_loads() {
         value.as_object_mut().unwrap().remove(name);
     }
     let read: Binding = serde_json::from_value(value).unwrap();
-    assert_eq!(read, Binding { boost: None, pit: None, pause: None, up: None, down: None, behind: None, ..old });
+    assert_eq!(read, Binding { boost: None, pit: None, pause: None, up: None, down: None, behind: None, ..old.clone() });
+    let mut devices = Devices::new(Some(read));
+    connect(&mut devices, WHEEL, "wheel", false);
+    assert!(!devices.has_look_back(), "the help line must not promise a button nobody chose");
+    assert!(Devices::new(Some(old)).has_look_back());
 }
 
 #[test]

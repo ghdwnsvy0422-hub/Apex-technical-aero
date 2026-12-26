@@ -1089,7 +1089,7 @@ impl Menu {
     }
 
     pub fn shelter(&self) -> Option<Shelter> {
-        self.bench.as_ref().filter(|_| self.may_turn())?;
+        self.bench.as_ref().filter(|_| self.may_turn() || self.wet().is_some())?;
         crate::testing::shelter(&self.circuit().id, &self.day())
     }
 

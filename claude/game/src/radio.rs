@@ -66,8 +66,16 @@ struct Bout {
     since: f32,
 }
 
+#[derive(Clone, PartialEq, Debug)]
+pub struct Verdict {
+    pub code: String,
+    pub ahead: bool,
+    pub apart: f32,
+}
+
 #[derive(Default)]
 pub struct Radio {
+    pub verdict: Option<Verdict>,
     waiting: Vec<(Call, String)>,
     current: Option<Message>,
     quiet: f32,
@@ -137,9 +145,12 @@ impl Radio {
         }
         let (with, was, first) = (bout.with, bout.ahead, bout.first);
         self.bout = None;
+        let (code, apart) = (name(with), gap(with));
+        if !void {
+            self.verdict = Some(Verdict { code: code.clone(), ahead: ahead(with), apart });
+        }
         self.armed[Call::Settled as usize] = true;
         self.call(Call::Settled, !void, || {
-            let (code, apart) = (name(with), gap(with));
             match (was, ahead(with)) {
                 (false, true) if first => format!("언더컷 성공. {code}보다 {apart:.1}초 앞입니다"),
                 (false, true) => format!("늦게 멈춘 선택이 통했습니다. {code}보다 {apart:.1}초 앞입니다"),
@@ -198,7 +209,7 @@ impl Radio {
                 (news, None) => news,
             };
             let rung = news.is_some();
-            *self = Radio { introduced: lined.is_some(), current: news.or(self.current.take()), armed: std::array::from_fn(|call| call != Call::Racing as usize), ..Default::default() };
+            *self = Radio { verdict: self.verdict.take().filter(|_| done.is_some()), introduced: lined.is_some(), current: news.or(self.current.take()), armed: std::array::from_fn(|call| call != Call::Racing as usize), ..Default::default() };
             return rung;
         };
         let own = &race.racers[player];

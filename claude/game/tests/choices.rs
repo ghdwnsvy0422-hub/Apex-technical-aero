@@ -702,6 +702,24 @@ fn a_garage_before_a_race_with_changing_weather_plans_for_rain() {
 }
 
 #[test]
+fn a_ranked_race_with_a_risk_of_rain_shows_what_rain_would_cost() {
+    let plan = |circuit: &str| {
+        let mut menu = Menu::new(Settings { weather: Sky::Dry, ..Settings::default() });
+        menu.hire(std::sync::Arc::new(Bench::default()));
+        menu.reveal(circuit, 60.0);
+        let since = std::time::Instant::now();
+        while menu.stops().is_none() && since.elapsed().as_secs() < 90 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(menu.stops().is_some(), "{circuit}");
+        menu.shelter()
+    };
+    let spa = plan("spa").unwrap();
+    assert!((10.0..40.0).contains(&spa.stop) && spa.soaked > 2.0, "{spa:?}");
+    assert_eq!(plan("jeddah"), None);
+}
+
+#[test]
 fn a_test_drive_is_compared_with_the_tested_setup_that_is_most_like_it() {
     let mut menu = Menu::new(Settings { circuit: "monza".into(), ..Settings::default() });
     menu.hire(std::sync::Arc::new(Bench::default()));
