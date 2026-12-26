@@ -172,6 +172,7 @@ pub struct Turn {
     pub compound: Compound,
     pub stops: u32,
     pub lost: f32,
+    pub unfit: f32,
     pub cause: Cause,
 }
 
@@ -218,6 +219,7 @@ pub struct Racer {
     pub turns: Vec<Turn>,
     worn: Option<(Turn, f32)>,
     warmed: [f32; 2],
+    unfit: f32,
     pub trace: Trace,
     pub clean: bool,
     crossed: f32,
@@ -286,7 +288,7 @@ impl Racer {
     }
 
     fn tread(&self) -> Turn {
-        Turn { time: 0.0, life: self.car.tyres.life(), heat: 0.0, compound: self.car.tyres.compound, stops: self.stops, lost: self.car.tyres.lost(), cause: Cause::Driven }
+        Turn { time: 0.0, life: self.car.tyres.life(), heat: 0.0, compound: self.car.tyres.compound, stops: self.stops, lost: self.car.tyres.lost(), unfit: 0.0, cause: Cause::Driven }
     }
 
     fn attend(&mut self, lane: &Lane, clear: bool, planned: Option<Compound>, advised: impl Fn(&Racer) -> Compound) {
@@ -661,6 +663,7 @@ impl Race {
                     turns: Vec::new(),
                     worn: None,
                     warmed: [0.0; 2],
+                    unfit: 0.0,
                     trace: Trace::default(),
                     clean: true,
                     crossed: f32::NEG_INFINITY,
@@ -1500,6 +1503,12 @@ impl Race {
         let allowed: Vec<Option<f32>> = self.racers.iter().map(|racer| self.allowed(racer.s)).collect();
         let slowing = self.slowed.is_some();
         let water = self.weather.water(self.green());
+        let unfit: [f32; 5] = if self.weather.is_dry() {
+            [0.0; 5]
+        } else {
+            let best = self.ladder.lap(Compound::fitting(water).hold(water));
+            Compound::EVERY.map(|compound| 1.0 - best / self.ladder.lap(compound.hold(water)))
+        };
         if racing && !self.weather.is_dry() && (self.clock / THINKING) as u32 != ((self.clock - TICK) / THINKING) as u32 {
             for k in (0..self.racers.len()).filter(|k| self.racers[*k].rival.is_some() || self.led && Some(*k) == self.player).collect::<Vec<_>>() {
                 let now = self.racers[k].lap(length);
@@ -1691,15 +1700,17 @@ impl Race {
                 }
             }
             let heat = racer.car.tyres.heat.iter().sum::<f32>() / 4.0;
+            racer.unfit += unfit[racer.car.tyres.compound.index()] * TICK;
             racer.warmed = [racer.warmed[0] + heat * TICK, racer.warmed[1] + TICK];
             if crossing {
                 if let Some(began) = racer.began.filter(|_| racer.finish.is_none() && !qualifying) {
                     let worn = racer.worn.filter(|(_, at)| *at > length * 0.5).map_or(racer.tread(), |(worn, _)| worn);
-                    racer.turns.push(Turn { time: now - began, heat: racer.warmed[0] / racer.warmed[1], cause: racer.cause, ..worn });
+                    racer.turns.push(Turn { time: now - began, heat: racer.warmed[0] / racer.warmed[1], unfit: racer.unfit, cause: racer.cause, ..worn });
                 }
                 racer.cause = Cause::Driven;
                 racer.worn = None;
                 racer.warmed = [0.0; 2];
+                racer.unfit = 0.0;
                 let done = racer.began.filter(|_| racer.finish.is_none() && racer.clean).map(|began| now - began);
                 let quickest = done.is_some_and(|lap| racer.best.is_none_or(|best| lap < best));
                 racer.trace.lap(quickest, !qualifying && laps < 1.0);

@@ -43,7 +43,7 @@ fn the_report_splits_the_time_to_the_car_ahead_it_is_compared_with() {
     assert_eq!((behind.ahead, told.against), (race.order()[told.place - 2], Some(behind.ahead)));
     assert!((behind.gap - (time(player) - time(behind.ahead))).abs() < 1e-3);
     println!("{behind:?}");
-    assert!((behind.start + behind.traffic + behind.pits + behind.mishap + behind.neutral + behind.tyres + behind.pace - behind.gap).abs() < 1e-3);
+    assert!((behind.start + behind.traffic + behind.pits + behind.mishap + behind.neutral + behind.tyres + behind.choice + behind.pace - behind.gap).abs() < 1e-3);
     let turns = |k: usize| &race.racers[k].turns;
     let early = race.racers[player].finish.unwrap() - turns(player).iter().map(|turn| turn.time).sum::<f32>();
     assert!((0.0..15.0).contains(&early), "the laps add up to the race but for the way to the line: {early}");
@@ -85,4 +85,34 @@ fn a_faster_car_that_lost_its_time_at_the_start_is_not_told_that_its_setup_was_s
     let first = [lap(72.0), lap(70.0), Spent { cause: Cause::Neutral, ..lap(94.0) }, lap(70.0)];
     let told = Behind::split(1, 16.0, 0.0, &own, &first);
     assert!(near(told.mishap, 15.0) && near(told.neutral, 1.0) && near(told.pits, 0.0) && near(told.pace, 0.0) && near(told.start, 0.0), "{told:?}");
+}
+
+#[test]
+fn a_race_lost_on_the_wrong_kind_of_tyre_says_so() {
+    use apex::report::{Behind, Spent};
+    let lap = |time: f32, choice: f32| Spent { time, choice, ..Spent::default() };
+    let told = Behind::split(1, 9.0, 0.0, &[lap(80.0, 4.0), lap(80.0, 4.5), lap(80.0, 4.5)], &[lap(75.5, 0.0), lap(75.0, 0.5), lap(76.0, 0.5)]);
+    assert!((told.choice - 8.0).abs() < 1e-3 && (told.pace - 1.0).abs() < 1e-3 && told.start.abs() < 1e-3, "{told:?}");
+}
+
+#[test]
+fn the_time_a_wrong_tyre_costs_is_counted_lap_by_lap() {
+    use apex::race::Race;
+    use apex::tyres::Compound;
+    use apex::weather::Weather;
+    let track = Track::named("spielberg").unwrap();
+    let mut race = Race::new(&track, 2, None, 60.0, 3, 5);
+    race.expect(Weather::steady(0.4, 0.4));
+    race.fit(0, Compound::Medium);
+    while race.racers.iter().any(|racer| racer.turns.is_empty()) && race.clock < 300.0 {
+        race.step(&track, Controls::default());
+    }
+    let [wrong, right] = [0, 1].map(|k| race.racers[k].turns[0]);
+    assert!(wrong.unfit > 1.0 && wrong.unfit < wrong.time * 0.3, "{wrong:?}");
+    assert!(right.unfit < 0.1, "{right:?}");
+    let mut dry = Race::new(&track, 1, None, 60.0, 3, 5);
+    while dry.racers[0].turns.is_empty() && dry.clock < 300.0 {
+        dry.step(&track, Controls::default());
+    }
+    assert_eq!(dry.racers[0].turns[0].unfit, 0.0);
 }

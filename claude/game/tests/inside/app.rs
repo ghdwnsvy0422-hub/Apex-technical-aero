@@ -535,7 +535,7 @@ fn starting_over_in_last_place_after_a_lap_eases_the_rivals_at_once_and_says_so(
         let race = app.game.race.as_mut().unwrap();
         let racer = &mut race.racers[race.player.unwrap()];
         racer.distance = -500.0;
-        racer.turns = vec![crate::race::Turn { time: 100.0, life: 0.8, heat: 90.0, compound: crate::tyres::Compound::Medium, stops: 0, lost: 0.0, cause: Default::default() }; turns];
+        racer.turns = vec![crate::race::Turn { time: 100.0, life: 0.8, heat: 90.0, compound: crate::tyres::Compound::Medium, stops: 0, unfit: 0.0, lost: 0.0, cause: Default::default() }; turns];
         app.notice = None;
         if key {
             app.obey(Command::NewRace);
