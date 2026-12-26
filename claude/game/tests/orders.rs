@@ -134,3 +134,24 @@ fn the_same_level_again_leaves_the_own_plan_alone() {
     game.set_level(60.0);
     assert_eq!(lap(&game), before);
 }
+
+#[test]
+fn an_order_for_the_pace_moves_the_next_stop_at_once() {
+    let planned = |name: &str, laps: u32, by: i32| {
+        let mut game = driven(name, 1, laps, 3);
+        while game.race.as_ref().unwrap().racers[0].lap(game.track.length) < 2 {
+            game.advance(Controls::default(), 1.0 / 30.0);
+        }
+        let next = |game: &Game| game.board().unwrap().stop.unwrap();
+        let usual = next(&game);
+        game.shift(by);
+        let ordered = next(&game);
+        assert_eq!(ordered.was, Some(usual.lap));
+        game.shift(-by);
+        assert_eq!(next(&game), usual);
+        (usual.lap, ordered.lap)
+    };
+    let (saving, pushing) = (planned("suzuka", 12, -1), planned("silverstone", 10, 1));
+    println!("saving {saving:?} pushing {pushing:?}");
+    assert!(pushing.1 < pushing.0 && saving.1 > saving.0, "saving {saving:?} pushing {pushing:?}");
+}

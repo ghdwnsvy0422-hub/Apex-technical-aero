@@ -11,8 +11,8 @@ use crate::quest::Quest;
 use crate::light::hours;
 use crate::rival::{Course as Road, Forecast, HARDEST};
 use crate::race::ranked_laps;
-use crate::setup::{advise, changes, choices, fit, outlook, proven_at, step, Advice, Change, Kit, Setup, Tune};
-use crate::testing::{Bench, Day};
+use crate::setup::{advise, changes, choices, fit, Lost, outlook, proven_at, step, Advice, Change, Kit, Setup, Tune};
+use crate::testing::{chosen, Bench, Day};
 use crate::shop::{catalogue, Dress, Goods, Kind, Pack};
 use crate::store::Store;
 use crate::track::Track;
@@ -624,6 +624,7 @@ pub struct Menu {
     pages: Vec<(Page, usize)>,
     advice: Option<Advice>,
     urged: Option<Change>,
+    slower: Option<(String, Lost)>,
     outlook: Option<(Forecast, Forecast)>,
     matched: Option<Match>,
     kind: usize,
@@ -725,7 +726,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, urged: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -976,8 +977,8 @@ impl Menu {
         self.trying
     }
 
-    pub fn urge(&mut self, change: Option<Change>) {
-        self.urged = change;
+    pub fn urge(&mut self, change: Option<Change>, slower: Option<(String, Lost)>) {
+        (self.urged, self.slower) = (change, slower);
     }
 
     fn heed(&mut self) -> Option<Act> {
@@ -1130,6 +1131,7 @@ impl Menu {
         let (level, day) = (self.level(), self.day());
         let fitted = self.page() == Some(Page::Prepare);
         let own = *self.settings.setup();
+        let slower = self.slower.as_ref().filter(|(circuit, _)| !fitted && *circuit == self.settings.circuit).map(|(_, lost)| *lost);
         let recent: Vec<Setup> = if fitted { Vec::new() } else { self.recent().collect() };
         let nudged: Vec<Setup> = if fitted { Vec::new() } else { [-TRIM, TRIM].into_iter().flat_map(|by| [Change::Wing(own.wing + by), Change::Ratio(own.ratio + by), Change::Balance(own.balance + by), Change::Height(own.height + by), Change::Pressure(own.pressure + by)]).map(|change| change.on(own)).filter(|setup| setup.sane() == *setup).collect() };
         let rainy: Vec<(Setup, Day)> = self.wet().filter(|_| !fitted).map_or(Vec::new(), |day| recent.iter().filter(|setup| **setup == own).chain(&recent).map(|setup| (*setup, day)).collect());
@@ -1143,12 +1145,18 @@ impl Menu {
             let lap = |setup: &Setup| bench.told(circuit, setup, &day).map(|told| told.race());
             let best = Some(advice.setup).filter(|_| !fitted).into_iter().chain([own]).chain(others.iter().map(|other| other.1)).filter_map(|setup| Some((setup, lap(&setup)?))).min_by(|a, b| a.1.total_cmp(&b.1));
             let done = others.iter().all(|(_, setup)| bench.has_tried(circuit, setup, &day));
+            let mut around = nearby;
             if let Some((setup, _)) = best.filter(|_| done) {
                 advice.pick = others.iter().find(|other| other.1 == setup).map_or(advice.pick, |other| other.0);
                 advice.setup = setup;
+                if fitted && setup == own {
+                    around = changes(&own).into_iter().map(|change| change.on(own)).collect();
+                    self.wishes.extend(around.iter().map(|setup| (*setup, day)));
+                    bench.want_each(circuit, self.wishes.iter().copied());
+                }
             }
             if let (Some(mine), Some(right)) = (bench.told(circuit, &own, &day), bench.told(circuit, &advice.setup, &day)) {
-                advice.step = if (!fitted || own == advice.setup) && nearby.iter().all(|setup| bench.has_tried(circuit, setup, &day)) { bench.step(circuit, &own, &day) } else { None };
+                advice.step = if (!fitted || own == advice.setup) && around.iter().all(|setup| bench.has_tried(circuit, setup, &day)) { chosen(bench.steps(circuit, &own, &day), slower) } else { None };
                 self.outlook = Some((mine, right));
                 let since = self.since.filter(|since| bench.told(circuit, since, &day).is_some() || !bench.has_tried(circuit, since, &day));
                 let before = since.and_then(|since| bench.told(circuit, &since, &day));

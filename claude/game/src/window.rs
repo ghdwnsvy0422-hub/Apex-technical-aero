@@ -571,7 +571,7 @@ impl App {
         self.hear_news();
         if let Some(summary) = self.summary.as_mut().filter(|summary| summary.testing) {
             summary.learn(&self.bench);
-            self.menu.urge(summary.step.filter(|_| !summary.testing).map(|step| step.change));
+            self.urge();
         }
         self.loaded()?;
         let dt = self.last.elapsed().as_secs_f32();
@@ -827,10 +827,10 @@ impl App {
                 dress: if own || staged { &game.dress } else { &plain },
                 time: game.time + self.opening.as_ref().map_or(0.0, |opening| opening.clock().min(opening.seconds())),
                 shutter: if staged { 0.0 } else if still.is_some() { 0.7 } else { shutter(self.menu.settings.blur, self.rate.shown.map_or(0.0, |rate| 1.0 / rate.max(1.0))) },
-                start_lights: game.race.as_ref().map_or(0.0, |race| race.lights()),
+                start_lights: still.as_ref().and_then(|still| still.air).map_or(game.race.as_ref().map_or(0.0, |race| race.lights()), |air| air.lights),
                 own: game.view == View::Cockpit && !staged && still.is_none(),
                 mirrors: matches!(game.view, View::Cockpit | View::Overhead) && !staged && still.is_none(),
-                wet: if staged && self.menu.page().is_some_and(crate::menu::Page::is_indoors) { Default::default() } else { game.wet() },
+                wet: if staged && self.menu.page().is_some_and(crate::menu::Page::is_indoors) { Default::default() } else { still.as_ref().and_then(|still| still.air).map_or(game.wet(), |air| air.wet) },
                 refresh_reflections: true,
                 glass: if let Some(still) = &still { still.glass } else if staged { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
                 look: match (&still, &self.opening) {
@@ -999,7 +999,9 @@ impl App {
             Some(Act::Match) => self.find_match(),
             Some(Act::Found) => {
                 self.profile.championship = Some(self.menu.found());
+                let before = self.menu.settings.clone();
                 self.menu.settings.forget_the_season();
+                self.settle(&before);
                 self.keep_profile();
                 self.menu.follow(self.profile.championship.as_ref());
                 self.menu.show_season();
@@ -1384,9 +1386,15 @@ impl App {
         }
     }
 
+    fn urge(&mut self) {
+        let told = self.summary.as_ref().filter(|summary| !summary.testing);
+        let change = told.and_then(|summary| summary.step).map(|step| step.change);
+        self.menu.urge(change, told.and_then(|summary| Some((summary.circuit.clone(), summary.lost()?))));
+    }
+
     fn show_result(&mut self) {
         let ended = self.ended.take().is_some();
-        self.menu.urge(self.summary.as_ref().filter(|summary| !summary.testing).and_then(|summary| summary.step).map(|step| step.change));
+        self.urge();
         self.replay = Replay::ceremony(&self.game).filter(|_| ended && !self.menu.is_open());
         if self.replay.is_none() {
             self.menu.open(Page::Result);

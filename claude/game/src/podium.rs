@@ -223,5 +223,5 @@ pub fn still(track: &Track, first: &[CarView; 3], clock: f32) -> Still {
     let least = track.ground(eye.x, eye.z, None).0 + 0.5;
     let eye = eye.with_y(eye.y.max(least));
     let glass = Glass { flare: 1.0, distance: eye.distance(target), blur: 5.0, ..Default::default() };
-    Still { shot: Shot::Grid, camera: Camera { eye, target, up: Vec3::Y, fov: f32::to_radians(wide) }, cars: cars.collect(), look: Look::default(), glass, fresh: false, place: None, title: 0.0, since: clock, swing: 0.0, indoors: false, works, particles: showers(at, clock) }
+    Still { shot: Shot::Grid, camera: Camera { eye, target, up: Vec3::Y, fov: f32::to_radians(wide) }, cars: cars.collect(), look: Look::default(), glass, fresh: false, place: None, title: 0.0, since: clock, swing: 0.0, indoors: false, works, particles: showers(at, clock), air: None }
 }

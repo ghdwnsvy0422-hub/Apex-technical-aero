@@ -7,6 +7,7 @@ use crate::race::{slot, Kind, Phase};
 use crate::render::{Camera, CarView, Glass};
 use crate::sim::{Car, WHEEL_RADIUS};
 use crate::sound::Tune;
+use crate::spray::Wet;
 use crate::track::{mix, smoothstep, Track};
 use glam::{Mat4, Quat, Vec3};
 use serde::Deserialize;
@@ -152,6 +153,13 @@ pub struct Still {
     pub indoors: bool,
     pub works: Works,
     pub particles: Vec<Particle>,
+    pub air: Option<Air>,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Air {
+    pub wet: Wet,
+    pub lights: f32,
 }
 
 struct Cut {
@@ -374,6 +382,7 @@ impl Opening {
             indoors: view.indoors,
             works: Works::default(),
             particles: Vec::new(),
+            air: None,
         }
     }
 

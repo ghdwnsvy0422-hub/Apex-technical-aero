@@ -7,9 +7,9 @@ use apex::profile::{Past, Profile, Summary};
 use apex::race::Phase;
 use apex::report::report;
 use apex::rival::Course;
-use apex::setup::{best, changes, improve, proven, Change, Setup};
+use apex::setup::{best, changes, improve, proven, Change, Lost, Setup};
 use apex::sim::Controls;
-use apex::testing::{Bench, Ground};
+use apex::testing::{chosen, Bench, Ground};
 use apex::track::Track;
 
 fn driven(track: &str, setup: Setup, level: f32) -> Game {
@@ -623,4 +623,34 @@ fn a_season_does_not_know_what_was_tested_outside_it() {
     assert_eq!(read.driven.len(), 2, "both notebooks are kept on disk");
     menu.settings.forget_the_season();
     assert_eq!((menu.driven().len(), menu.settings.driven.len()), (0, 1));
+}
+
+#[test]
+fn the_garage_and_the_result_page_urge_the_same_change() {
+    let mut turned = 0;
+    for circuit in ["monza", "budapest"] {
+        let right = proven(circuit).unwrap();
+        for own in [Setup { wing: right.wing + 1.0, ratio: right.ratio - 1.0, ..right }, Setup { aero: (right.aero + 1) % 3, balance: right.balance + 0.5, ..right }] {
+            let own = own.sane();
+            let bench = std::sync::Arc::new(Bench::default());
+            for lost in [Lost::Bends, Lost::Straights] {
+                let mut menu = Menu::new(Settings::default());
+                menu.settings.circuit = circuit.into();
+                menu.settings.kit.setups[menu.settings.slot] = own;
+                menu.urge(None, Some((circuit.into(), lost)));
+                menu.hire(bench.clone());
+                menu.open(Page::Garage);
+                while menu.progress().is_some() {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    menu.advance(0.0);
+                }
+                menu.advance(0.0);
+                let steps = bench.steps(circuit, &own, &menu.day());
+                let aimed = chosen(steps.clone(), Some(lost)).map(|step| step.change);
+                assert_eq!(menu.advice().unwrap().step.map(|step| step.change), aimed, "{circuit} {lost:?}");
+                turned += (chosen(steps, None).map(|step| step.change) != aimed) as usize;
+            }
+        }
+    }
+    assert!(turned > 0, "the loss never changed the advice");
 }

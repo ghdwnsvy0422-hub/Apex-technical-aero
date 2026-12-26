@@ -1239,7 +1239,7 @@ impl View<'_> {
         let size = canvas.fit(&circuit.name, Face::Title, 34.0 * u, (w - 72.0) * u);
         canvas.text(&circuit.name, grid.at(inset, 418.0), Face::Title, size, 0.0, hex(WHITE, 1.0));
         canvas.text(circuit.place, grid.at(inset, 454.0), Face::Text, 23.0 * u, 0.0, hex(SOFT, 1.0));
-        let facts = [(format!("{:.2}", circuit.length / 1000.0), "km"), (circuit.laps.to_string(), "바퀴")];
+        let facts = [(format!("{:.2}", circuit.length / 1000.0), "km"), (circuit.laps.to_string(), "바퀴까지")];
         let mut pen = grid.at(inset, 516.0);
         for (value, meaning) in facts {
             pen.x += canvas.text(&value, pen, Face::Number, 46.0 * u, 0.0, hex(WHITE, 1.0)) + 9.0 * u;

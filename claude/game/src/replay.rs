@@ -1,11 +1,13 @@
 use crate::broadcast;
 use crate::crew::Works;
 use crate::game::{standing, Game};
-use crate::opening::{Look, Shot, Still};
+use crate::opening::{Air, Look, Shot, Still};
 use crate::podium;
 use crate::race::{Kind, Phase, Race};
 use crate::render::{Camera, CarView, Glass};
 use crate::sim::WHEEL_RADIUS;
+use crate::spray::{aged, Wash, Wet, DAMP, JETS, LINGERING, MISTY, MIST_RATE};
+use crate::mesh::Particle;
 use crate::track::{smoothstep, Track};
 use glam::{Mat4, Vec3};
 use std::collections::VecDeque;
@@ -48,6 +50,7 @@ struct Seen {
     cars: Vec<(CarView, Vec3)>,
     distance: Vec<f32>,
     busy: Vec<bool>,
+    air: Air,
 }
 
 struct Clip {
@@ -62,6 +65,36 @@ impl Clip {
         let first = &self.seen[0].distance;
         (0..first.len()).max_by(|a, b| first[*a].total_cmp(&first[*b])).unwrap_or(0)
     }
+
+    fn washed(&self, clock: f32, eye: Vec3, water: f32) -> Vec<Particle> {
+        let mut puffs = Vec::new();
+        if water < DAMP {
+            return puffs;
+        }
+        let latest = (clock * MIST_RATE) as usize;
+        for born in (latest.saturating_sub((LINGERING * MIST_RATE) as usize)..=latest).rev() {
+            let when = born as f32 / MIST_RATE;
+            let before = (self.seen[0].clock - when).max(0.0);
+            let at = self.seen.iter().rposition(|seen| seen.clock <= when).unwrap_or(0).min(self.seen.len() - 2);
+            let (a, b) = (&self.seen[at], &self.seen[at + 1]);
+            let seconds = b.clock - a.clock;
+            for k in 0..a.cars.len() {
+                let car = between(&a.cars[k], &b.cars[k], ((when - a.clock) / seconds).clamp(0.0, 1.0), seconds);
+                for wheel in 2..4 {
+                    let wash = Wash { contact: car.wheels[wheel].w_axis.truncate() - Vec3::Y * WHEEL_RADIUS - a.cars[k].1 * before, forward: -car.body.z_axis.truncate(), velocity: a.cars[k].1 };
+                    for part in 0..wash.parts(wash.contact.distance(eye)) {
+                        if puffs.len() >= MISTY {
+                            return puffs;
+                        }
+                        let salt = (born * 64 + k * 8 + wheel * 4 + part) as f32;
+                        let dice = std::array::from_fn(|n| ((salt * 12.989 + n as f32 * 3.7).sin() * 43_758.547).rem_euclid(1.0));
+                        puffs.extend(aged(wash.puff(water, part % JETS != 0, 0.0, dice), clock - when));
+                    }
+                }
+            }
+        }
+        puffs
+    }
 }
 
 #[derive(Default)]
@@ -75,7 +108,8 @@ pub struct Tape {
 
 impl Tape {
     pub fn is_due(&self, race: &Race) -> bool {
-        race.kind == Kind::Race && self.ring.back().is_none_or(|last| race.clock >= last.clock + PACE) && race.clock > race.hold() - Play::Start.span()[0] - 0.5
+        let unseen = race.racers.iter().zip(&self.finished).any(|(racer, seen)| racer.finish.is_some() && !racer.retired && !seen);
+        race.kind == Kind::Race && self.ring.back().is_none_or(|last| race.clock >= last.clock + PACE || unseen && race.clock > last.clock) && race.clock > race.hold() - Play::Start.span()[0] - 0.5
     }
 
     pub fn plays(&self) -> Vec<Play> {
@@ -91,7 +125,7 @@ impl Tape {
         let cars = (0..race.racers.len()).map(|k| (view(k), race.racers[k].car.velocity)).collect();
         let distance = race.racers.iter().map(|racer| racer.distance).collect();
         let away = |k: usize| race.racers[k].retired || track.lane.is_some_and(|lane| lane.encloses(race.racers[k].s, race.racers[k].d));
-        self.ring.push_back(Seen { clock, cars, distance, busy: (0..race.racers.len()).map(away).collect() });
+        self.ring.push_back(Seen { clock, cars, distance, busy: (0..race.racers.len()).map(away).collect(), air: Air { wet: Wet { water: race.weather.water(race.green().max(0.0)), rain: race.weather.rain(race.green().max(0.0)), motion: Vec3::ZERO }, lights: race.lights() } });
         while self.ring.front().is_some_and(|first| first.clock < clock - KEPT) {
             self.ring.pop_front();
         }
@@ -285,8 +319,9 @@ impl Replay {
         let eye = self.post.map_or(middle, |(_, _, eye)| eye);
         let distance = eye.distance(middle).max(1.0);
         let camera = Camera { eye, target: middle, up: Vec3::Y, fov: (2.0 * (wide.clamp(NARROWEST, WIDEST) / distance).atan()).clamp(0.06, 1.05) };
+        let particles = clip.washed(clock, eye, a.air.wet.water);
         cars.swap(0, subject);
         let glass = Glass { flare: 1.0, distance, blur: 4.0, drops: 0.6, ..Default::default() };
-        Some(Still { shot: Shot::Grid, camera, cars, look: Look::default(), glass, fresh, place: None, title: 0.0, since: self.clock, swing: 0.0, indoors: false, works: Works::default(), particles: Vec::new() })
+        Some(Still { shot: Shot::Grid, camera, cars, look: Look::default(), glass, fresh, place: None, title: 0.0, since: self.clock, swing: 0.0, indoors: false, works: Works::default(), particles, air: Some(a.air) })
     }
 }

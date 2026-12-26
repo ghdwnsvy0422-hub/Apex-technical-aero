@@ -7,9 +7,9 @@ use crate::assets::{Glyph, GLYPH_SIZES};
 use crate::driver::LapTimer;
 use crate::pads::Prompt;
 use crate::haste::Speed;
-use crate::race::{Flag, Order, Sector};
+use crate::race::{Flag, Order, Stop, Sector};
 use crate::rules::{Verdict, WARNINGS};
-use crate::sim::{Car, MAX_RPM};
+use crate::sim::{Car, BRAKE_BALANCE, MAX_RPM};
 use crate::track::Track;
 use crate::tyres::Compound;
 use bytemuck::{Pod, Zeroable};
@@ -204,6 +204,7 @@ pub struct Board {
     pub handover: Option<f32>,
     pub driven: bool,
     pub order: Option<Order>,
+    pub stop: Option<Stop>,
     pub speed: Option<Speed>,
     pub sector: Option<Sector>,
     pub lap: u32,
@@ -437,7 +438,7 @@ impl Hud {
             let below = self.flag(board.flag, board.allowed, below);
             self.verdict(board, below);
             if let Some(order) = board.order.filter(|_| board.pit.service.is_none() && board.briefing.is_none()) {
-                self.order(order, board.order_keys, if status.televised { 215.0 } else { 306.0 });
+                self.order(order, board.order_keys, if status.televised { 215.0 } else { 306.0 }, board.stop, board.speed.is_some());
             }
             if let Some(speed) = board.speed.filter(|_| board.pit.service.is_none() && board.briefing.is_none()) {
                 self.haste(speed, board.go_key, if status.televised { 215.0 } else { 306.0 });
@@ -506,7 +507,7 @@ impl Hud {
             self.rect(x, 262.0, 248.0 * value.clamp(0.0, 1.0), 34.0, colour);
             self.text(["THR", "BRK"][k], x, 334.0, 1, 30.0, 0.0, MUTED);
         }
-        self.text(&format!("BB {:.1}", 57.0 + car.tune.balance * 100.0), 808.0, 334.0, 1, 34.0, 1.0, AMBER);
+        self.text(&format!("BB {:.1}", (BRAKE_BALANCE + car.tune.balance) * 100.0), 808.0, 334.0, 1, 34.0, 1.0, AMBER);
         self.rect(0.0, 343.0, w, 3.0, line);
         for (k, (label, value, colour)) in [("LAST", &read.last, WHITE), ("BEST", &read.best, PURPLE)].into_iter().enumerate() {
             let x = k as f32 * w * 0.5;
@@ -847,7 +848,7 @@ impl Hud {
         }
     }
 
-    fn order(&mut self, order: Order, keys: [&'static str; 2], beside: f32) {
+    fn order(&mut self, order: Order, keys: [&'static str; 2], beside: f32, stop: Option<Stop>, raised: bool) {
         let u = self.unit;
         let (w, h) = (372.0 * u, 40.0 * u);
         let x = 262.0 * u;
@@ -863,6 +864,18 @@ impl Hud {
         for (key, at) in [(format!("{} -", keys[0]), 250.0), (format!("{} +", keys[1]), 306.0)] {
             self.slant(x + at * u, y + 7.0 * u, 50.0 * u, 26.0 * u, TRACK);
             self.text(&key, x + (at + 24.0) * u, y + 27.0 * u, 1, 20.0 * u, 0.5, WHITE);
+        }
+        if let Some(stop) = stop {
+            let y = y - if raised { 88.0 } else { 42.0 } * u;
+            self.slant(x, y, w, 36.0 * u, PANEL);
+            self.text("다음 피트", x + 20.0 * u, y + 25.0 * u, 0, 18.0 * u, 0.0, MUTED);
+            self.text(&format!("{}바퀴째", stop.lap), x + 162.0 * u, y + 26.0 * u, 1, 25.0 * u, 0.5, if stop.was.is_some() { AMBER } else { WHITE });
+            if let Some(was) = stop.was {
+                self.text(&format!("원래 {was}"), x + 262.0 * u, y + 25.0 * u, 1, 18.0 * u, 0.5, MUTED);
+            }
+            let middle = Vec2::new(x + 340.0 * u, y + 18.0 * u);
+            self.arc(middle, 11.5 * u, 2.4 * u, 0.0, TAU, rubber(stop.compound));
+            self.text(stop.compound.letter(), middle.x, middle.y + 6.2 * u, 1, 18.0 * u, 0.5, WHITE);
         }
     }
 

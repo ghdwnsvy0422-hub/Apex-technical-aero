@@ -18,7 +18,7 @@ use crate::skids::{Mark, Skids};
 use crate::style::Style;
 use crate::teams::Season;
 use crate::shop::Dress;
-use crate::spray::{Spray, Wet};
+use crate::spray::{Spray, Wet, BREEZE};
 use crate::weather::{Sky, Weather};
 use crate::render::{Glass, Camera, CarView};
 use crate::sim::{Car, Controls, TICK};
@@ -707,7 +707,7 @@ impl Game {
             }
         });
         let lap = ((first.distance / self.track.length).max(0.0) as u32 + 1).min(race.laps);
-        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), briefing: self.briefing(race), handover: race.handover(), driven: self.is_driven(), order: race.takes_orders().then(|| race.order_given()), speed: None, sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), grid: race.kind == Kind::Race && race.phase() == Phase::Grid, over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, go_key: self.go_key, order_keys: self.order_keys, sign: self.sign() })
+        Some(Board { rows, qualifying: race.kind == Kind::Qualifying, waiting: race.waiting(), briefing: self.briefing(race), handover: race.handover(), driven: self.is_driven(), order: race.takes_orders().then(|| race.order_given()), stop: race.next_stop().filter(|_| race.takes_orders()), speed: None, sector: race.player.and_then(|k| race.sector(k)).filter(|sector| sector.since < SECTOR_SECONDS), verdict: race.player.and_then(|k| race.racers[k].conduct.last).map(|(verdict, _)| verdict), pit, lap, laps: race.laps, lights: race.lights(), grid: race.kind == Kind::Race && race.phase() == Phase::Grid, over: race.phase() == Phase::Over, done: race.kind == Kind::Race && race.is_done(), free: self.free, flag: race.flag(&self.track), allowed: race.player.and_then(|k| race.allowed(race.racers[k].s)), level: self.level, pit_key: self.pit_key, go_key: self.go_key, order_keys: self.order_keys, sign: self.sign() })
     }
 
     pub fn name_keys(&mut self, keys: &Keys, pad: bool) {
@@ -848,7 +848,7 @@ impl Game {
         let (water, eye) = (self.water(), self.camera().eye);
         let own = self.race.is_none().then_some(&self.car);
         self.spray.mist(self.race.iter().flat_map(|race| race.racers.iter().map(|racer| &racer.car)).chain(own), eye, water, &mut self.particles, dt);
-        update_particles(&mut self.particles, Vec3::new(1.4, 0.0, 0.6), dt);
+        update_particles(&mut self.particles, BREEZE, dt);
         let speed = self.car.velocity.length();
         let drawn = 0.35 * crate::track::smoothstep(5.0, 12.0, speed);
         let along = self.car.forward().lerp(self.car.velocity / speed.max(1.0), drawn).normalize();

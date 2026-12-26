@@ -5,6 +5,7 @@ use apex::race::Phase;
 use apex::replay::{Play, Replay, Tape};
 use apex::sim::Controls;
 use apex::track::Track;
+use apex::weather::{Sky, Weather};
 use glam::Vec3;
 
 fn raced(cars: usize, laps: u32) -> Game {
@@ -182,4 +183,41 @@ fn skipping_after_the_flag_keeps_the_finish_in_the_replay() {
     let own = |plays: &[Play]| plays.iter().any(|play| matches!(play, Play::Finish { of: 11, .. }));
     assert!(own(&watched));
     assert!(own(&skipped), "{skipped:?}");
+}
+
+#[test]
+fn the_replay_shows_the_lights_and_the_weather_of_the_moment() {
+    let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    game.begin(4, 70.0, 3, 5, false);
+    let mut weather = Weather::new(Sky::Changing, 240.0, 1);
+    for seed in 1..200 {
+        weather = Weather::new(Sky::Changing, 240.0, seed);
+        if weather.water(5.0) < 0.01 && weather.water(210.0) > 0.3 {
+            break;
+        }
+    }
+    game.endure(weather);
+    while game.race.as_ref().unwrap().phase() != Phase::Over {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    let mut replay = Replay::default();
+    let (mut lit, mut dry, mut soaked) = (0.0f32, true, 0.0f32);
+    while let Some(still) = replay.still(&game.tape, &game.track) {
+        let air = still.air.unwrap();
+        match replay.play(&game.tape) {
+            Some(Play::Start) => {
+                lit = lit.max(air.lights);
+                dry &= air.wet.water < 0.02;
+                assert!(replay.since() < 3.0 || air.lights == 0.0);
+            }
+            Some(Play::Finish { .. }) => {
+                soaked = soaked.max(air.wet.water);
+                assert!(still.particles.len() > 20, "{} puffs of spray", still.particles.len());
+            }
+            _ => {}
+        }
+        replay.advance(&game.tape, 1.0 / 30.0);
+    }
+    assert!(lit == 5.0 && dry && soaked > 0.2, "lights {lit} dry {dry} water {soaked}");
 }
