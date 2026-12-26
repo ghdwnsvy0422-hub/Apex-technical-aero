@@ -373,7 +373,7 @@ impl Replay {
     }
 
     pub fn turn(&mut self, tape: &Tape, by: i32) {
-        let last = tape.clips.len() - self.podium.is_none() as usize;
+        let last = tape.clips.len().saturating_sub(self.podium.is_none() as usize);
         if self.honour || by > 0 && self.at >= last {
             return;
         }
