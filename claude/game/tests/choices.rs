@@ -223,6 +223,8 @@ fn the_result_tells_what_the_new_setup_did() {
     let lap = |game: &Game| ground.drive(&game.setup, 60.0, 0.0).unwrap().lap;
     let won = lap(&first) - lap(&second);
     assert!(won > 0.5 && said.contains(&format!("한 바퀴 {won:.2}초 빨라졌습니다")), "{said}");
+    let raced = apex::pages::kept(&summary).expect("both races have a measured lap");
+    assert!(raced > 0.0 && said.contains(&format!("레이스에서는 {raced:.2}초 빨랐습니다")), "{raced} {said}");
     let alike = Summary::of(&second, None, 0, false, Some(Past { lap: now.lap + 0.5, ..now })).unwrap();
     assert_eq!(effect(&alike).unwrap()[1], "지난 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
     let harder = Summary::of(&second, None, 0, false, Some(Past { level: 90.0, ..past })).unwrap();

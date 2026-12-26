@@ -365,3 +365,40 @@ fn a_new_race_after_the_finish_draws_new_weather_but_a_season_round_keeps_its_ow
         assert_eq!(game.weather == first, formed);
     }
 }
+
+#[test]
+fn the_stop_for_the_rain_is_foreseen_and_named_with_its_lap() {
+    use apex::assist::Aids;
+    let mut told = Vec::new();
+    for seed in 0..40 {
+        let seconds = 12.0 * 75.0;
+        let sky = Weather::new(Sky::Changing, seconds, seed);
+        if sky.water(0.0) > 0.0 || sky.water(seconds * 0.7) < 0.5 || told.len() == 3 {
+            continue;
+        }
+        let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+        game.set_aids(Aids { auto: true, ..Aids::default() });
+        game.line_up(6, 60.0, 12, 4);
+        game.endure(sky);
+        game.proceed();
+        let mut first = None;
+        loop {
+            game.advance(Controls::default(), 1.0 / 30.0);
+            let race = game.race.as_ref().unwrap();
+            let own = &race.racers[race.player.unwrap()];
+            if first.is_none() && race.green() > 5.0 {
+                first = Some(race.next_stop().expect("a stop is foreseen"));
+            }
+            if own.service.is_some() || own.finish.is_some() || race.clock > seconds {
+                told.push((first.unwrap(), own.lap(game.track.length), own.coming));
+                break;
+            }
+        }
+    }
+    println!("{told:?}");
+    assert_eq!(told.len(), 3);
+    for (stop, lap, compound) in told {
+        assert!(stop.compound.is_grooved() && compound.is_some_and(|compound| compound.is_grooved()));
+        assert!(stop.lap.abs_diff(lap) <= 1, "foreseen in lap {} and made in lap {lap}", stop.lap);
+    }
+}

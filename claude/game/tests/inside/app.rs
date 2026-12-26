@@ -338,3 +338,18 @@ fn a_season_round_keeps_its_weather_until_it_is_driven() {
     round.score(&next, &[0, 1, 2, 3, 4], 5);
     assert_eq!(round.omen(43), 43);
 }
+
+#[test]
+fn a_machine_that_stays_slow_gets_a_lighter_picture_on_the_next_circuit() {
+    let mut app = app_with("spare", automatic(), Profile { greeted: true, ..Default::default() });
+    app.menu.settings.quality = "high".into();
+    app.quality = "high".into();
+    app.menu.open(Page::Result);
+    app.spare();
+    assert_eq!((app.lower, app.menu.said()), (None, None), "a quick machine is left alone");
+    (0..90 * 40).for_each(|_| { app.governor.watch(1.0 / 25.0); });
+    app.spare();
+    assert_eq!(app.lower, Some("medium"));
+    assert!(app.menu.said().unwrap().contains("보통"));
+    assert_eq!(app.menu.settings.quality, "high", "nothing is loaded again behind the result page");
+}

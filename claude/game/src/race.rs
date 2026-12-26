@@ -898,10 +898,12 @@ impl Race {
         let seated = self.player;
         for (k, racer) in self.racers.iter_mut().enumerate() {
             racer.car.water = water;
+            if !self.weather.is_dry() {
+                racer.plan.clear();
+            }
             if start.is_grooved() && Some(k) != seated {
                 racer.car.tyres = Tyres::new(start, self.law.clone());
                 racer.used = vec![start];
-                racer.plan.clear();
             }
         }
     }
@@ -920,15 +922,27 @@ impl Race {
         }
     }
 
-    fn shelter(&self, k: usize) -> Option<Compound> {
+    fn foreseen(&self, k: usize) -> Option<Stop> {
+        let lap = self.racers[k].lap(self.ladder.length);
+        (0..self.laps.saturating_sub(lap)).find_map(|later| self.shelter(k, later).map(|compound| Stop { lap: lap + later, compound, was: None }))
+    }
+
+    pub fn wasted(&self, k: usize) -> f32 {
+        let (water, now) = (self.weather.water(self.green().max(0.0)), self.racers[k].car.tyres.compound);
+        let lap = |compound: Compound| self.ladder.lap(compound.hold(water));
+        (lap(now) - lap(self.advised(k))).max(0.0)
+    }
+
+    fn shelter(&self, k: usize, later: u32) -> Option<Compound> {
         let racer = &self.racers[k];
-        let left = self.laps.saturating_sub(racer.lap(self.ladder.length));
+        let left = self.laps.saturating_sub(racer.lap(self.ladder.length) + later);
         if self.weather.is_dry() || left == 0 || racer.finish.is_some() || racer.pitting || racer.broken {
             return None;
         }
-        let (now, lap) = (self.green().max(0.0), self.ladder.lap(1.0));
+        let lap = self.ladder.lap(1.0);
+        let now = self.green().max(0.0) + later as f32 * lap;
         let ahead: Vec<f32> = (1..=left).map(|j| self.weather.water(now + (j as f32 * lap).min(OUTLOOK))).collect();
-        let used = racer.car.tyres.used.iter().sum::<f32>() / 4.0;
+        let used = racer.car.tyres.used.iter().sum::<f32>() / 4.0 + later as f32 * racer.wears();
         let current = racer.car.tyres.compound;
         let cost = |compound: Compound, worn: f32| {
             let mut worn = worn;
@@ -1141,7 +1155,9 @@ impl Race {
 
     pub fn next_stop(&self) -> Option<Stop> {
         let was = self.moved.filter(|(_, since)| self.clock < since + RECALLED).map(|(was, _)| was);
-        self.racers[self.player?].plan.first().map(|(lap, compound)| Stop { lap: *lap, compound: *compound, was })
+        let player = self.player?;
+        let planned = self.racers[player].plan.first().map(|(lap, compound)| Stop { lap: *lap, compound: *compound, was });
+        planned.or_else(|| self.foreseen(player).filter(|_| self.kind == Kind::Race && self.stops))
     }
 
     fn plan_stops(&mut self, player: usize) {
@@ -1420,7 +1436,7 @@ impl Race {
         if racing && !self.weather.is_dry() && (self.clock / THINKING) as u32 != ((self.clock - TICK) / THINKING) as u32 {
             for k in (0..self.racers.len()).filter(|k| self.racers[*k].rival.is_some() || self.led && Some(*k) == self.player).collect::<Vec<_>>() {
                 let now = self.racers[k].lap(length);
-                if let Some(wanted) = self.shelter(k) {
+                if let Some(wanted) = self.shelter(k, 0) {
                     self.racers[k].plan = vec![(now, wanted)];
                 } else if !self.racers[k].pitting && self.racers[k].plan.first().is_some_and(|(lap, _)| *lap <= now) {
                     self.racers[k].plan.clear();

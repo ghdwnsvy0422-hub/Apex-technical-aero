@@ -23,7 +23,7 @@ use crate::light::{Effects, Time};
 use crate::opening::{Look, Opening, Still};
 use crate::pair::Pair;
 use crate::replay::Replay;
-use crate::menu::{noted, Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
+use crate::menu::{noted, Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS, QUALITIES};
 use crate::profile::{Duel, Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{CURVES, Devices, Hold, Signal};
@@ -224,6 +224,8 @@ struct App {
     due: bool,
     showed: bool,
     turned: bool,
+    spared: bool,
+    lower: Option<&'static str>,
     governor: Governor,
     radio: Radio,
     haste: Haste,
@@ -308,6 +310,8 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
         due: false,
         showed: false,
         turned: false,
+        spared: false,
+        lower: None,
         governor: Governor::default(),
         radio: Radio::default(),
         haste: Haste::default(),
@@ -494,6 +498,11 @@ impl App {
     }
 
     fn load_with(&mut self, kit: Option<Kit>) {
+        if let Some(quality) = self.lower.take().filter(|_| self.quality == self.menu.settings.quality) {
+            (self.menu.settings.quality, self.kept.quality) = (quality.into(), quality.into());
+            self.spared = false;
+            self.keep();
+        }
         let Some(screen) = &self.screen else { return };
         self.again = false;
         self.dawn = None;
@@ -1442,6 +1451,19 @@ impl App {
         self.menu.urge(change, told.and_then(|summary| Some((summary.circuit.clone(), summary.lost()?))));
     }
 
+    fn spare(&mut self) {
+        let chosen = &self.menu.settings;
+        if chosen.scale != 0 || !self.governor.is_strained() || self.launch.asked.quality.is_some() || std::mem::replace(&mut self.spared, true) {
+            return;
+        }
+        let lower = QUALITIES.iter().position(|quality| *quality == self.quality).and_then(|at| at.checked_sub(1)).map(|at| QUALITIES[at]);
+        self.lower = lower;
+        self.menu.tell(match lower {
+            Some(quality) => format!("이 컴퓨터에는 화질이 무거워서, 다음 서킷부터 \"{}\"으로 낮춥니다. 설정에서 되돌릴 수 있습니다.", crate::pages::quality_name(quality)),
+            None => "가장 낮은 화질에서도 화면이 느립니다. 레이스에서 차 수를 줄이면 부드러워집니다.".into(),
+        });
+    }
+
     fn show_result(&mut self) {
         let ended = self.ended.take().is_some();
         self.game.tape.close();
@@ -1449,6 +1471,7 @@ impl App {
         self.replay = Replay::ceremony(&self.game).filter(|_| ended && !self.menu.is_open());
         if self.replay.is_none() {
             self.menu.open(Page::Result);
+            self.spare();
             self.show_cursor();
         }
     }
@@ -1560,6 +1583,8 @@ impl App {
         self.menu.open(Page::Result);
         if asked {
             self.menu.point(Item::Replay);
+        } else {
+            self.spare();
         }
         self.show_cursor();
     }

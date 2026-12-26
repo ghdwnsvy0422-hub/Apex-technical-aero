@@ -98,3 +98,14 @@ fn the_farthest_shadows_rest_between_drawings_but_never_leave_the_view() {
     assert!(distant.settle(Vec3::Z * 900.0, sun, &mut Mat4::IDENTITY.clone()));
     assert!(distant.settle(Vec3::Z * 900.0, Vec3::X, &mut Mat4::IDENTITY.clone()));
 }
+
+#[test]
+fn a_machine_that_is_slow_at_the_coarsest_picture_is_told_apart() {
+    let mut governor = Governor::default();
+    run(&mut governor, 1.0 / 30.0, 90 * 4);
+    assert!(!governor.is_strained(), "there is still something to give");
+    run(&mut governor, 1.0 / 30.0, 90 * 10);
+    assert!(governor.is_strained());
+    run(&mut governor, 1.0 / 60.0, 90 * 12);
+    assert!(!governor.is_strained());
+}

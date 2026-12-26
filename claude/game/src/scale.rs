@@ -9,6 +9,7 @@ const HITCH: f32 = 0.25;
 const EASY: f32 = 1.0 / 55.0;
 const PATIENCE: u32 = 8;
 const LONGEST: u32 = 128;
+const STRAINED: u32 = 6;
 
 pub const BLURS: [f32; 3] = [0.0, 0.18, 0.5];
 const USUAL_FRAME: f32 = 1.0 / 60.0;
@@ -25,15 +26,20 @@ pub struct Governor {
     rested: u32,
     patience: u32,
     risen: bool,
+    strained: u32,
 }
 
 impl Default for Governor {
     fn default() -> Governor {
-        Governor { share: 1.0, frames: 0, slow: 0, tired: 0, rested: 0, patience: PATIENCE, risen: false }
+        Governor { share: 1.0, frames: 0, slow: 0, tired: 0, rested: 0, patience: PATIENCE, risen: false, strained: 0 }
     }
 }
 
 impl Governor {
+    pub fn is_strained(&self) -> bool {
+        self.strained >= STRAINED
+    }
+
     pub fn watch(&mut self, seconds: f32) -> bool {
         if seconds > HITCH {
             return false;
@@ -47,6 +53,7 @@ impl Governor {
         let heavy = self.slow as f32 > self.frames as f32 * MOSTLY;
         let easy = (self.tired as f32) < self.frames as f32 * (1.0 - MOSTLY) * 0.5;
         (self.frames, self.slow, self.tired) = (0, 0, 0);
+        self.strained = if heavy && self.share <= LEAST { self.strained + 1 } else { self.strained.saturating_sub(1) };
         self.rested = if easy { self.rested + 1 } else { 0 };
         if heavy && self.share > LEAST {
             self.patience = if self.risen { (self.patience * 2).min(LONGEST) } else { self.patience };

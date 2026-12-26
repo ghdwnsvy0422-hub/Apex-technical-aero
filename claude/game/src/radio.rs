@@ -176,12 +176,17 @@ impl Radio {
         let (sky, now) = (&race.weather, race.green().max(0.0));
         let fitted = own.call.unwrap_or(own.car.tyres.compound);
         let wrong = !sky.is_dry() && Compound::fitting(sky.water(now + race.ladder.lap(1.0) * 0.5)).is_grooved() != fitted.is_grooved();
-        self.call(Call::WrongTyres, wrong && working && left > 0, || match race.advised(player) {
-            Compound::Intermediate => "노면이 젖었습니다. 인터미디어트로 바꾸세요",
-            Compound::Wet => "노면에 물이 많습니다. 웨트로 바꾸세요",
-            _ => "노면이 말랐습니다. 마른 노면 타이어로 바꾸세요",
-        }.into());
-        let minutes = |seconds: f32| if seconds < 60.0 { "1분 안에".to_string() } else { format!("{:.0}분쯤 뒤에", seconds / 60.0) };
+        let wasted = race.wasted(player);
+        self.call(Call::WrongTyres, wrong && working && left > 0, || {
+            let told = match race.advised(player) {
+                Compound::Intermediate => "노면이 젖었습니다. 인터미디어트로 바꾸세요",
+                Compound::Wet => "노면에 물이 많습니다. 웨트로 바꾸세요",
+                _ => "노면이 말랐습니다. 마른 노면 타이어로 바꾸세요",
+            };
+            if wasted < 1.0 { told.into() } else { format!("{told}. 늦으면 한 바퀴에 {wasted:.0}초씩 잃습니다") }
+        });
+        let round = race.ladder.lap(1.0);
+        let minutes = |seconds: f32| if seconds < round { "한 바퀴 안에".to_string() } else { format!("{:.0}바퀴쯤 뒤에", seconds / round) };
         let (coming, ending) = (sky.starts(now).filter(|_| sky.rain(now) <= 0.05), sky.stops(now).filter(|_| sky.rain(now) > 0.05));
         self.call(Call::RainAhead, coming.is_some_and(|seconds| seconds < WARNING), || format!("{} 비가 옵니다", minutes(coming.unwrap_or(0.0))));
         self.call(Call::RainEnding, ending.is_some_and(|seconds| seconds < WARNING), || format!("{} 비가 그칩니다", minutes(ending.unwrap_or(0.0))));

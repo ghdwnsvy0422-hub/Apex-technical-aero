@@ -682,6 +682,11 @@ fn apart(own: &Setup, right: &Setup) -> Vec<&'static str> {
     parts.chain(trims.into_iter().filter(|(_, own, right)| (own - right).abs() > 0.01).map(|(name, ..)| name)).collect()
 }
 
+pub fn kept(summary: &Summary) -> Option<f32> {
+    let (own, old) = (summary.report.own.as_ref()?, summary.past.filter(|_| summary.alike)?.measured?);
+    Some(old.bends + old.straights - own.bends - own.straights)
+}
+
 pub fn effect(summary: &Summary) -> Option<[String; 3]> {
     let now = summary.now?;
     let changed = summary.past.filter(|past| past.setup != now.setup);
@@ -696,6 +701,11 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
         let said = match won {
             0.0 => "빈 트랙에서는 기록이 같습니다.".into(),
             won => format!("{} 한 바퀴 {:.2}초 {}.", balance(summary.sides.map(|side| -side)).0, won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
+        };
+        let said = match kept(summary) {
+            Some(real) if real.abs() < 0.005 => format!("{said} 레이스에서는 지난번과 같았습니다."),
+            Some(real) => format!("{said} 레이스에서는 {:.2}초 {}.", real.abs(), if real > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
+            None => said,
         };
         return Some([title, said, race]);
     }
@@ -802,6 +812,10 @@ fn grouped(value: u32) -> String {
         shown.push(digit);
     }
     shown
+}
+
+pub fn quality_name(quality: &str) -> &'static str {
+    named(&QUALITIES, quality)
 }
 
 fn named<'a>(list: &[(&str, &'a str)], name: &str) -> &'a str {
