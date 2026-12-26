@@ -286,7 +286,7 @@ fn a_saved_setup_out_of_range_is_put_right() {
     let mut profile = Profile::default();
     let mut setup = apex::setup::Setup::default();
     (setup.aero, setup.wing) = (3, 9.0);
-    profile.remember("monza", Past { setup, lap: 80.0, level: 60.0, carried: false, laps: 5, cars: 8, water: 0.0, measured: None });
+    profile.remember("monza", Past { setup, lap: 80.0, level: 60.0, carried: false, laps: 5, cars: 8, water: 0.0, measured: None, tyre: None });
     profile.save(&store).unwrap();
     let read = Profile::load(&store).circuits["monza"].last.unwrap().setup;
     assert_eq!((read.aero, read.wing), (2, 1.0));
