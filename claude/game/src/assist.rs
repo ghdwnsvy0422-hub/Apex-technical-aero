@@ -1,4 +1,4 @@
-use crate::driver::{steer_aside, steer_back, steer_for, steer_towards};
+use crate::driver::{bend_for, steer_aside, steer_back, steer_for, steer_towards};
 use crate::rival::{Ladder, TOP_SPEED};
 use crate::sim::{useful_steer, Car, Controls, Device};
 use crate::skids::{Mark, Print};
@@ -21,6 +21,8 @@ const SETTLED: (f32, f32) = (6.0, 14.0);
 const TYPED_TURN: f32 = 0.6;
 const TYPED_PULL: f32 = 8.0;
 const CALMING: f32 = 0.35;
+const THUMBED: f32 = 1.0;
+const GENTLE: (f32, f32, f32) = (0.6, 20.0, 60.0);
 const CATCHING: (f32, f32) = (0.07, 4.0);
 const SLIPPING: (f32, f32) = (0.05, 0.16);
 const EARLY: f32 = 1.2;
@@ -99,7 +101,8 @@ pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Cont
 pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Controls, limit: Option<f32>, free: (f32, f32)) -> Controls {
     let mut given = wanted;
     let typed = aids.keys && wanted.device == Device::Keys;
-    if !aids.brake && !aids.steer && !typed {
+    let thumbed = aids.keys && wanted.device == Device::Stick;
+    if !aids.brake && !aids.steer && !typed && !thumbed {
         return given;
     }
     let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
@@ -117,6 +120,18 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
         let tail = (car.wheels[2].slip_angle + car.wheels[3].slip_angle) * 0.5;
         let eased = (eased - (tail - tail.clamp(-CATCHING.0, CATCHING.0)) * CATCHING.1).clamp(-1.0, 1.0);
         given.steer = mix(wanted.steer, eased, smoothstep(SETTLED.0, SETTLED.1, speed) * smoothstep(0.35, 0.7, facing));
+    }
+    if thumbed && speed > SETTLED.0 {
+        let (left, right) = useful_steer(car);
+        let gentle = mix(GENTLE.0, 1.0, wanted.steer.abs().powi(3));
+        let own = wanted.steer * mix(1.0, gentle, smoothstep(GENTLE.1, GENTLE.2, speed));
+        let expected = bend_for(own, speed) * speed;
+        let turning = -car.spin.y - expected;
+        let tail = (car.wheels[2].slip_angle + car.wheels[3].slip_angle) * 0.5;
+        let calm = (own - turning * THUMBED).clamp(left.min(0.0), right.max(0.0));
+        let calm = (calm - (tail - tail.clamp(-CATCHING.0, CATCHING.0)) * CATCHING.1).clamp(-1.0, 1.0);
+        given.steer = mix(wanted.steer, calm, smoothstep(SETTLED.0, SETTLED.1, speed));
+        given.brake *= 1.0 - 0.8 * smoothstep(SLIPPING.0, SLIPPING.1, car.wheels[2].slip_angle.abs().max(car.wheels[3].slip_angle.abs()));
     }
     if aids.steer && speed > 3.0 {
         let guidance = mix(1.0, GUIDANCE, wanted.steer.abs().min(1.0));

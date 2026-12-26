@@ -1,7 +1,7 @@
 use apex::assist::{help, Aids};
-use apex::driver::{LapTimer, Smoother};
+use apex::driver::{steer_for, LapTimer, Smoother};
 use apex::rival::Ladder;
-use apex::sim::{Car, Controls, TICK};
+use apex::sim::{Car, Controls, Device, TICK};
 use apex::track::Track;
 use std::collections::VecDeque;
 
@@ -12,23 +12,24 @@ struct Run {
     outside: f32,
     hardest: f32,
     weave: f32,
+    spun: bool,
 }
 
 fn typist(name: &str, aids: Aids, sight: Option<f32>) -> Run {
-    slow_typist(name, aids, sight, LATE)
+    human(name, aids, sight, LATE, None)
 }
 
-fn slow_typist(name: &str, aids: Aids, sight: Option<f32>, late: usize) -> Run {
+fn human(name: &str, aids: Aids, sight: Option<f32>, late: usize, thumb: Option<[f32; 2]>) -> Run {
     let track = Track::named(name).unwrap();
     let ladder = Ladder::new(&track);
     let start = track.length - 200.0;
     let mut car = Car::on_grid(&track, start, 0.0);
     car.aided = aids.grip;
     let (mut timer, mut smoother) = (LapTimer::new(start), Smoother::default());
-    let mut run = Run { lap: None, outside: 0.0, hardest: 0.0, weave: 0.0 };
+    let mut run = Run { lap: None, outside: 0.0, hardest: 0.0, weave: 0.0, spun: false };
     let mut late = VecDeque::from(vec![[0.0f32; 3]; late]);
     let (mut straight, mut swing) = (0.0f32, 0.0f32);
-    for _ in 0..(240.0 / TICK) as usize {
+    for tick in 0..(240.0 / TICK) as usize {
         let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
         let speed = car.velocity.length();
         let ahead = track.at(place.s + 8.0 + speed * 0.45);
@@ -44,7 +45,13 @@ fn slow_typist(name: &str, aids: Aids, sight: Option<f32>, late: usize) -> Run {
         late.push_back([side, (speed < safe) as u8 as f32, (speed > safe + 3.0) as u8 as f32]);
         let [side, throttle, brake] = late.pop_front().unwrap();
         let key = if side.abs() < 0.03 { 0.0 } else { side.signum() };
-        let wanted = smoother.advance(Controls { throttle, brake, steer: key, ..Default::default() }, TICK);
+        let shake = (tick as f32 * TICK * 5.3).sin() * 0.5 + (tick as f32 * TICK * 8.9 + 1.0).sin() * 0.5;
+        let (steer, device) = match thumb {
+            Some([gain, jerk]) => ((steer_for(2.0 * side / (8.0 + speed * 0.45), speed) * gain + shake * jerk).clamp(-1.0, 1.0), Device::Stick),
+            None => (key, Device::Keys),
+        };
+        run.spun |= car.forward().dot(track.at(place.s).tangent) < 0.2;
+        let wanted = smoother.advance(Controls { throttle, brake, steer, device, ..Default::default() }, TICK);
         car.controls = help(&car, &track, &ladder, &aids, wanted, None);
         car.step(&track);
         run.hardest = run.hardest.max(car.impact);
@@ -129,14 +136,14 @@ fn a_held_key_moves_the_car_across_and_letting_go_straightens_it() {
 }
 
 #[test]
-fn the_keyboard_aid_leaves_pads_and_wheels_alone() {
+fn the_steering_correction_leaves_wheels_alone_and_can_be_switched_off() {
     let track = Track::named("monza").unwrap();
     let ladder = Ladder::new(&track);
     let mut car = Car::on_grid(&track, 300.0, 1.0);
     car.velocity = car.forward() * 60.0;
-    for device in [apex::sim::Device::Stick, apex::sim::Device::Wheel] {
+    for (device, keys) in [(Device::Stick, false), (Device::Wheel, true), (Device::Wheel, false)] {
         let wanted = Controls { steer: 0.4, throttle: 1.0, device, ..Default::default() };
-        assert_eq!(help(&car, &track, &ladder, &Aids::default(), wanted, None).steer, 0.4);
+        assert_eq!(help(&car, &track, &ladder, &Aids { keys, ..Aids::default() }, wanted, None).steer, 0.4);
     }
 }
 
@@ -146,10 +153,47 @@ fn the_keyboard_aid_catches_a_tail_that_steps_out_however_late_the_hands_are() {
         for name in ["monza", "spielberg"] {
             for late in [45, 48, 51, 54] {
                 scope.spawn(move || {
-                    let run = slow_typist(name, Aids { keys: true, brake: false, ..Aids::default() }, None, late);
+                    let run = human(name, Aids { keys: true, brake: false, ..Aids::default() }, None, late, None);
                     assert!(run.lap.is_some() && run.hardest < 3.0, "{name} {late} {:?} hardest {:.1}", run.lap, run.hardest);
                 });
             }
         }
     });
+}
+
+#[test]
+fn a_pad_in_slow_and_shaky_hands_stays_on_the_road_as_the_game_is_set_up() {
+    std::thread::scope(|scope| {
+        for name in ["monza", "spielberg", "spa", "suzuka"] {
+            for thumb in [[0.6, 0.08], [0.8, 0.2], [1.0, 0.08]] {
+                scope.spawn(move || {
+                    let run = human(name, Aids::default(), None, LATE, Some(thumb));
+                    println!("{name} {thumb:?} {:?} outside {:.1} hardest {:.1} weave {:.3}", run.lap, run.outside, run.hardest, run.weave);
+                    assert!(run.lap.is_some() && !run.spun && run.hardest < 3.0 && run.outside < 4.0, "{name} {thumb:?} {:?} outside {:.1} hardest {:.1}", run.lap, run.outside, run.hardest);
+                });
+            }
+        }
+    });
+}
+
+#[test]
+fn a_full_stick_still_turns_as_hard_as_the_tyres_allow() {
+    let track = Track::named("bahrain").unwrap();
+    let ladder = Ladder::new(&track);
+    for speed in [20.0, 45.0, 75.0] {
+        let turned = [true, false].map(|keys| {
+            let mut car = Car::on_grid(&track, 200.0, 0.0);
+            car.aided = true;
+            car.velocity = car.forward() * speed;
+            let before = car.velocity.normalize();
+            for _ in 0..(0.7 / TICK) as usize {
+                let wanted = Controls { throttle: 0.3, steer: 1.0, device: Device::Stick, ..Default::default() };
+                car.controls = help(&car, &track, &ladder, &Aids { keys, brake: false, ..Aids::default() }, wanted, None);
+                car.step(&track);
+            }
+            car.velocity.normalize().angle_between(before).to_degrees()
+        });
+        println!("{speed} m/s: {turned:?} degrees in 0.7 s");
+        assert!(turned[0] > turned[1] * 0.9, "{turned:?}");
+    }
 }

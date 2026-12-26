@@ -45,6 +45,10 @@ pub fn steer_for(bend: f32, speed: f32) -> f32 {
     (WHEELBASE * bend).atan() * (1.0 + speed * speed * UNDERSTEER) / steer_lock(speed)
 }
 
+pub fn bend_for(steer: f32, speed: f32) -> f32 {
+    (steer * steer_lock(speed) / (1.0 + speed * speed * UNDERSTEER)).tan() / WHEELBASE
+}
+
 pub fn steer_along(car: &Car, track: &Track, place: &Located, shift: f32) -> Controls {
     steer_towards(car, track, place, 0.0, |s| {
         let line = track.at(s).line;
