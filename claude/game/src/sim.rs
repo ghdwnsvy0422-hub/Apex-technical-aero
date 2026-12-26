@@ -234,7 +234,7 @@ pub fn lateral_grip(slip: f32) -> f32 {
 }
 
 static PEAK_RATIO: LazyLock<f32> = LazyLock::new(|| peak(longitudinal_grip));
-static PEAK_ANGLE: LazyLock<f32> = LazyLock::new(|| peak(lateral_grip));
+pub static PEAK_ANGLE: LazyLock<f32> = LazyLock::new(|| peak(lateral_grip));
 
 fn peak(grip: fn(f32) -> f32) -> f32 {
     (1..1000).map(|k| k as f32 * 0.001).max_by(|a, b| grip(*a).total_cmp(&grip(*b))).unwrap()

@@ -1,6 +1,6 @@
 use crate::game::Game;
 use crate::lesson::object;
-use crate::race::{Kind, Order, Phase, Racer};
+use crate::race::{Answer, Kind, Order, Phase, Racer};
 use crate::report::Measured;
 use crate::tyres::Compound;
 
@@ -27,6 +27,8 @@ pub enum Call {
     Damaged,
     WrongTyres,
     WornTyres,
+    Answered,
+    Boxed,
     Wasting,
     FlatBattery,
     RainAhead,
@@ -43,6 +45,7 @@ pub enum Call {
     Flag,
 }
 
+const WITHIN: f32 = 3.0;
 const CALLS: usize = Call::Flag as usize + 1;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -66,6 +69,8 @@ pub struct Radio {
     compared: u32,
     due: bool,
     versus: Option<usize>,
+    boxed: Option<usize>,
+    answered: Option<Answer>,
     urgent: bool,
     introduced: bool,
 }
@@ -208,6 +213,22 @@ impl Radio {
                     _ => self.call(call, false, String::new),
                 }
             }
+        }
+        if race.answered != self.answered {
+            self.answered = race.answered;
+            let told = race.answered.filter(|answer| answer.to == player);
+            self.armed[Call::Answered as usize] = true;
+            self.call(Call::Answered, told.is_some(), || format!("{}, 우리를 보고 바로 들어옵니다. 나가서 전력으로 달리세요", game.code(told.map_or(0, |answer| answer.by))));
+        }
+        let boxed = [ahead, behind].into_iter().flatten().filter(|(_, seconds)| *seconds < WITHIN).map(|(at, _)| order[at]).find(|k| race.racers[*k].pitting && race.racers[*k].service.is_none() && !race.racers[*k].served);
+        if boxed != self.boxed {
+            self.boxed = boxed;
+            self.armed[Call::Boxed as usize] = true;
+            let near = working && race.weather.is_dry() && !slowed && left > 0;
+            self.call(Call::Boxed, near && boxed.is_some(), || {
+                let k = boxed.unwrap_or(0);
+                format!("{} {} 피트로 들어갑니다. {}", if race.racers[k].distance > own.distance { "앞차" } else { "뒤차" }, game.code(k), if own.stops > race.racers[k].stops { "그 사이 달아나세요" } else { "새 타이어라 빨라집니다. 우리 피트를 정하세요" })
+            });
         }
         if lap != self.compared {
             self.compared = lap;

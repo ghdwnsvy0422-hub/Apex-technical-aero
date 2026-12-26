@@ -128,6 +128,9 @@ const LIMPING_ON: f32 = 0.15;
 const PARKED: f32 = 1.4;
 const BEFORE_WALL: f32 = 1.5;
 const FEWEST: usize = 4;
+const REACHED: f32 = 3.0;
+const HASTENED: u32 = 3;
+const ANSWERING: f32 = 0.6;
 const EARLIER: u32 = 2;
 const FORM: f32 = 7.0;
 
@@ -150,6 +153,13 @@ pub enum Phase {
     Grid,
     Green,
     Over,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Answer {
+    pub by: usize,
+    pub to: usize,
+    pub lap: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -337,6 +347,7 @@ pub struct Race {
     hold: f32,
     ended: Option<f32>,
     seed: u32,
+    pub answered: Option<Answer>,
     stops: bool,
     fate: Option<(usize, f32)>,
     slowed: Option<f32>,
@@ -645,7 +656,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, turning: track.lane.as_ref().map_or(0.0, |lane| lane.at(-COMMITTED)), ladder, hold, ended: None, seed, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, order: Order::Keep, usher: None, guide: None, resting: false, led: false, moved: None }
+        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, turning: track.lane.as_ref().map_or(0.0, |lane| lane.at(-COMMITTED)), ladder, hold, ended: None, seed, answered: None, stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, order: Order::Keep, usher: None, guide: None, resting: false, led: false, moved: None }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -1277,6 +1288,24 @@ impl Race {
         now - from - (to - from) * share.min(1.0)
     }
 
+    fn answer(&mut self, to: usize) {
+        let (length, order) = (self.ladder.length, self.order());
+        let Some(place) = order.iter().position(|k| *k == to) else { return };
+        for at in [place.checked_sub(1), Some(place + 1)].into_iter().flatten().filter(|at| *at < order.len()) {
+            let by = order[at];
+            let racer = &self.racers[by];
+            let apart = if at < place { self.gap(by, to) } else { self.gap(to, by) };
+            let lap = racer.lap(length) + (racer.s > self.turning && self.turning > length * 0.5) as u32;
+            let near = racer.plan.first().is_some_and(|(planned, _)| *planned > lap && *planned - lap <= HASTENED);
+            let dice = self.seed.wrapping_mul(747_796_405).wrapping_add(by as u32 * 40_503 + lap * 9_973).wrapping_mul(2_654_435_769) >> 24;
+            if racer.rival.is_none() || Some(by) == self.player || racer.pitting || racer.retired || racer.broken || racer.lapped > 0 || apart > REACHED || !near || lap >= self.laps || dice as f32 / 256.0 > ANSWERING {
+                continue;
+            }
+            self.racers[by].plan[0].0 = lap;
+            self.answered = Some(Answer { by, to, lap });
+        }
+    }
+
     pub fn gap(&self, leader: usize, racer: usize) -> f32 {
         (self.since(self.racers[racer].distance) - self.since(self.racers[leader].distance)).max(0.0)
     }
@@ -1400,6 +1429,7 @@ impl Race {
         let boxed = track.lane.as_ref().map_or_else(|| vec![false; self.racers.len()], |lane| self.boxed_in(lane));
         let letting_in = self.let_in(track, &near, &boxed);
         let sees: Vec<bool> = (0..self.racers.len()).map(|j| self.racers[j].rival.is_some() || Some(j) == self.player && self.usher.is_some()).collect();
+        let inside: Vec<bool> = self.racers.iter().map(|racer| racer.pitting).collect();
         let mut usher = self.usher.take();
         let mut guide = self.guide.take().filter(|_| {
             let own = &self.racers[self.player.unwrap_or(0)];
@@ -1513,6 +1543,10 @@ impl Race {
             racer.car.manual = manual;
         }
         (self.usher, self.guide) = (usher, guide);
+        if self.kind == Kind::Race && self.weather.is_dry() && !slowing {
+            let entering: Vec<usize> = (0..self.racers.len()).filter(|k| self.racers[*k].pitting && !inside[*k]).collect();
+            entering.into_iter().for_each(|k| self.answer(k));
+        }
         for k in 1..self.racers.len() {
             let (before, rest) = self.racers.split_at_mut(k);
             let solid = rest[0].ghost <= 0.0;

@@ -237,3 +237,39 @@ fn automatic_driving_switched_on_in_the_last_lap_promises_no_stop() {
     }
     assert_eq!(seen, 1);
 }
+
+#[test]
+fn a_rival_close_by_answers_a_stop_and_the_engineer_tells() {
+    use apex::radio::Radio;
+    let heard = std::sync::Mutex::new((0, 0, Vec::new()));
+    std::thread::scope(|scope| {
+        for (id, seed) in [("budapest", 1), ("budapest", 2), ("budapest", 3), ("bahrain", 1), ("bahrain", 2), ("bahrain", 3)] {
+            let heard = &heard;
+            scope.spawn(move || {
+                let mut game = driven(id, 8, 12, seed);
+                game.proceed();
+                let mut radio = Radio::default();
+                let mut last = None;
+                while !over(&game) {
+                    game.advance(Controls::default(), 1.0 / 30.0);
+                    let rung = radio.listen(&game, 1.0 / 30.0);
+                    let race = game.race.as_ref().unwrap();
+                    let mut heard = heard.lock().unwrap();
+                    if rung && radio.message().is_some_and(|message| message.text.contains("피트로 들어갑니다") || message.text.contains("우리를 보고")) {
+                        heard.2.push(radio.message().unwrap().text.clone());
+                    }
+                    if race.answered != last {
+                        last = race.answered;
+                        let answer = last.unwrap();
+                        heard.0 += 1;
+                        assert!(Some(answer.by) != race.player && race.racers[answer.by].plan[0].0 == answer.lap && answer.lap < 12);
+                    }
+                    heard.1 += (race.answered.is_some_and(|answer| race.racers[answer.by].pitting && race.racers[answer.by].lap(game.track.length) == answer.lap)) as usize;
+                }
+            });
+        }
+    });
+    let (answers, came, words) = heard.into_inner().unwrap();
+    println!("{answers} answers, {words:?}");
+    assert!(answers > 5 && came > 0 && !words.is_empty());
+}
