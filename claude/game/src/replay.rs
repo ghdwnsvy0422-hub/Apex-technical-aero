@@ -40,6 +40,9 @@ const REAR: usize = DRONE - 2;
 const BOX: usize = DRONE - 3;
 const BESIDE: f32 = -0.25;
 const HARD: f32 = 7.0;
+const HIDING: f32 = 1.3;
+const RUNGS: usize = 7;
+const RUNG: f32 = 2.0;
 const MOST_HITS: usize = 2;
 const EARLY: f32 = 1.5;
 const ONBOARD_EYE: Vec3 = Vec3::new(0.0, 1.04, -0.02);
@@ -287,6 +290,18 @@ fn carried(a: Vec3, leaving: Vec3, b: Vec3, coming: Vec3, t: f32) -> Vec3 {
     a * (2.0 * t3 - 3.0 * t2 + 1.0) + leaving * (t3 - 2.0 * t2 + t) + b * (3.0 * t2 - 2.0 * t3) + coming * (t3 - t2)
 }
 
+pub fn risen(eye: Vec3, subject: Vec3, others: &[Vec3]) -> Vec3 {
+    let clear = |eye: Vec3| {
+        let way = subject - eye;
+        others.iter().all(|other| {
+            let there = *other - eye;
+            let along = there.dot(way) / way.length_squared().max(1e-3);
+            !(0.0..1.0).contains(&along) || (there - way * along).length() > HIDING
+        })
+    };
+    (0..=RUNGS).map(|k| eye + Vec3::Y * k as f32 * RUNG).find(|eye| clear(*eye)).unwrap_or(eye)
+}
+
 pub fn drone(track: &Track, cars: &[CarView], subject: usize, hint: usize) -> Vec3 {
     let place = |k: usize| cars[k].body.w_axis.truncate();
     let own = track.locate(place(subject).x, place(subject).z, Some(hint));
@@ -515,7 +530,15 @@ impl Replay {
         if fresh {
             let stall = visits.iter().find(|(k, _)| *k == subject).map_or(0, |(_, visit)| visit.stall());
             self.post = Some((self.at, segment, match (angle, &track.lane) {
-                (Angle::Post, _) => broadcast::post(track, segment),
+                (Angle::Post, _) => {
+                    let eye = broadcast::post(track, segment);
+                    let then = clip.seen.iter().find(|seen| seen.clock >= clip.moment.max(clock)).filter(|_| matches!(clip.play, Play::Crash { .. }));
+                    then.map_or(eye, |seen| {
+                        let places: Vec<Vec3> = seen.cars.iter().map(|car| car.0.body.w_axis.truncate() + RAISED).collect();
+                        let others: Vec<Vec3> = (0..places.len()).filter(|k| *k != subject && !seen.gone[*k]).map(|k| places[k]).collect();
+                        risen(eye, places[subject], &others)
+                    })
+                }
                 (Angle::Box(_), Some(lane)) => broadcast::pit_post(track, lane, 0, stall),
                 _ => middle,
             }));

@@ -286,6 +286,7 @@ fn a_car_that_was_taken_away_is_neither_seen_nor_heard_in_a_replay() {
         game.advance(Controls::default(), 1.0 / 60.0);
     }
     assert!(game.race.as_ref().unwrap().racers[lost].retired);
+    game.tape.close();
     let mut replay = Replay::of(&game);
     let mut seen = Vec::new();
     while !replay.is_over(&game.tape) && !replay.is_on_podium(&game.tape) {
@@ -418,4 +419,21 @@ fn the_own_crash_is_kept_when_another_car_hit_something_just_before() {
     (0..60 * 12).for_each(|_| game.advance(Controls::default(), 1.0 / 60.0));
     let crashed: Vec<usize> = game.tape.plays().into_iter().filter_map(|play| match play { Play::Crash { of, .. } => Some(of), _ => None }).collect();
     assert_eq!(crashed, [player]);
+}
+
+#[test]
+fn the_camera_rises_until_the_crashed_car_is_not_behind_another() {
+    let (eye, car) = (Vec3::new(0.0, 3.0, 0.0), Vec3::new(0.0, 0.5, -30.0));
+    let hides = |eye: Vec3, other: Vec3| {
+        let (way, there) = (car - eye, other - eye);
+        let along = there.dot(way) / way.length_squared();
+        (0.0..1.0).contains(&along) && (there - way * along).length() < 1.0
+    };
+    let beside = Vec3::new(4.0, 0.5, -30.0);
+    assert_eq!(apex::replay::risen(eye, car, &[beside]), eye);
+    let before = Vec3::new(0.3, 0.5, -27.0);
+    assert!(hides(eye, before));
+    let up = apex::replay::risen(eye, car, &[beside, before]);
+    assert!(up.y > eye.y && up.y < 20.0 && !hides(up, before), "{up}");
+    assert_eq!((up.x, up.z), (eye.x, eye.z));
 }
