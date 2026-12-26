@@ -1,4 +1,4 @@
-use crate::assist::Aids;
+use crate::assist::STAGES;
 use crate::championship::Championship;
 use crate::canvas::{hex, Area, Canvas, Colour, Face};
 use crate::flow::{ease, Flow};
@@ -428,7 +428,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Effects => "타이어, 바람, 충돌, 신호 소리입니다.",
         Item::Crowd => "관중석의 함성입니다.",
         Item::Preset => "보조 기능을 한꺼번에 고릅니다.",
-        Item::Brake => "늦게 밟거나 안 밟으면 코너 앞에서 대신 줄입니다.",
+        Item::Brake => "코너 앞에서 대신 줄입니다. 잘 달리면 숫자가 오르고 점점 늦게 밟아 빨라집니다.",
         Item::Steer => "주행선을 따라가도록 핸들을 도와줍니다. 제동 보조도 켜면 피트까지 대신 들어갑니다.",
         Item::Grip => "바퀴가 헛돌거나 잠기지 않게 합니다. 키보드로 몰 때는 꺼도 늘 도와줍니다.",
         Item::Line => "빠른 길을 도로 위에 보여 주고, 밟을 때를 화면에 알려 줍니다.",
@@ -1171,12 +1171,13 @@ impl View<'_> {
             Item::Opening => plain(SWITCH[chosen.opening as usize]),
             Item::Mute => plain(SWITCH[!chosen.muted as usize]),
             Item::Qualifying => plain(SWITCH[chosen.qualifying as usize]),
-            Item::Brake => plain(SWITCH[chosen.aids.brake as usize]),
+            Item::Brake if chosen.aids.brake => plain(&format!("켬 {}/{STAGES}", chosen.aids.stage())),
+            Item::Brake => plain(SWITCH[0]),
             Item::Steer => plain(SWITCH[chosen.aids.steer as usize]),
             Item::Grip => plain(SWITCH[chosen.aids.grip as usize]),
             Item::Line => plain(SWITCH[chosen.aids.line as usize]),
             Item::Gears => plain(["수동", "자동"][chosen.aids.gears as usize]),
-            Item::Preset => plain(PRESETS.iter().find(|(_, aids)| Aids { auto: chosen.aids.auto, ..aids() } == chosen.aids).map_or("직접 고름", |(name, _)| name)),
+            Item::Preset => plain(PRESETS.iter().find(|(_, aids)| chosen.aids.is_like(&aids())).map_or("직접 고름", |(name, _)| name)),
             Item::Slot => plain(&format!("{}번", chosen.slot + 1)),
             Item::Kind => plain(KINDS[Kind::ALL.iter().position(|kind| *kind == menu.kind()).unwrap_or(0)]),
             Item::Goods => plain(menu.goods().map_or("", |goods| &goods.name)),

@@ -7,7 +7,13 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 const UNDER: f32 = 0.98;
-const AIDED: f32 = 12.0;
+pub const TRUSTED: (u32, u32) = (12, 60);
+pub const STAGES: u32 = (TRUSTED.1 - TRUSTED.0) / STAGE + 1;
+const STAGE: u32 = 12;
+const GAINED: u32 = 4;
+const DOUBTED: u32 = 8;
+const STRAYED: (f32, f32) = (0.8, 3.0);
+const KEEPING_UP: f32 = 1.08;
 const SPARE: (f32, f32) = (0.924, 1.06);
 const MARKED: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
@@ -50,26 +56,44 @@ pub struct Aids {
     pub keys: bool,
     pub pits: bool,
     pub auto: bool,
+    pub trust: u32,
 }
 
 impl Default for Aids {
     fn default() -> Aids {
-        Aids { brake: true, steer: false, grip: true, line: true, gears: true, keys: true, pits: true, auto: false }
+        Aids { brake: true, steer: false, grip: true, line: true, gears: true, keys: true, pits: true, auto: false, trust: TRUSTED.0 }
     }
 }
 
 impl Aids {
+    pub fn stage(&self) -> u32 {
+        (self.trust.clamp(TRUSTED.0, TRUSTED.1) - TRUSTED.0) / STAGE + 1
+    }
+
+    pub fn is_like(&self, other: &Aids) -> bool {
+        Aids { auto: self.auto, trust: self.trust, ..*other } == *self
+    }
+
+    pub fn learn(&mut self, strayed: f32, lap: f32, own: f32) {
+        self.trust = match strayed {
+            astray if astray > STRAYED.1 => self.trust.saturating_sub(DOUBTED),
+            astray if astray < STRAYED.0 && lap < own * KEEPING_UP => self.trust + GAINED,
+            _ => self.trust,
+        }
+        .clamp(TRUSTED.0, TRUSTED.1);
+    }
+
     pub fn all() -> Aids {
-        Aids { brake: true, steer: true, grip: true, line: true, gears: true, keys: true, pits: true, auto: false }
+        Aids { brake: true, steer: true, grip: true, line: true, gears: true, keys: true, pits: true, auto: false, trust: TRUSTED.0 }
     }
 
     pub fn none() -> Aids {
-        Aids { brake: false, steer: false, grip: false, line: false, gears: false, keys: false, pits: false, auto: false }
+        Aids { brake: false, steer: false, grip: false, line: false, gears: false, keys: false, pits: false, auto: false, trust: TRUSTED.0 }
     }
 }
 
 pub fn trusted(car: &Car, ladder: &Ladder, aids: &Aids) -> f32 {
-    let share = if aids.brake { ladder.grip(AIDED) * mix(SPARE.0, SPARE.1, smoothstep(15.0, 60.0, car.velocity.length())) } else { crate::rival::LIMIT * MARKED };
+    let share = if aids.brake { ladder.grip(aids.trust.clamp(TRUSTED.0, TRUSTED.1) as f32) * mix(SPARE.0, SPARE.1, smoothstep(15.0, 60.0, car.velocity.length())) } else { crate::rival::LIMIT * MARKED };
     car.pace() * share
 }
 

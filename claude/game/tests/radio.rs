@@ -271,3 +271,16 @@ fn a_leader_is_compared_with_the_same_lap_of_the_car_behind() {
     println!("{told} {led}");
     assert!(led > 0 && plates > 100, "{told} {led} {plates}");
 }
+
+#[test]
+fn the_engineer_says_when_the_braking_aid_changes() {
+    let (mut game, _) = racing();
+    let mut radio = Radio::default();
+    heard(&mut radio, &game, 30.0);
+    game.aids.trust = 24;
+    let told = heard(&mut radio, &game, 30.0);
+    assert_eq!(told.iter().filter(|text| text.contains("늦추겠습니다")).count(), 1, "{told:?}");
+    game.aids.trust = 20;
+    let told = heard(&mut radio, &game, 30.0);
+    assert_eq!(told.iter().filter(|text| text.contains("앞당기겠습니다")).count(), 1, "{told:?}");
+}

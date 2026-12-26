@@ -353,3 +353,14 @@ fn a_machine_that_stays_slow_gets_a_lighter_picture_on_the_next_circuit() {
     assert!(app.menu.said().unwrap().contains("보통"));
     assert_eq!(app.menu.settings.quality, "high", "nothing is loaded again behind the result page");
 }
+
+#[test]
+fn what_the_braking_aid_learned_is_kept_for_the_next_race() {
+    let mut app = app_with("trust", Settings::default(), Profile { greeted: true, ..Default::default() });
+    app.game.aids.trust = 28;
+    app.count(FRAME);
+    assert_eq!((app.menu.settings.aids.trust, app.kept.aids.trust), (28, 28));
+    assert_eq!(Settings::load(&app.store).aids.trust, 28);
+    app.tune();
+    assert_eq!(app.game.aids.trust, 28);
+}

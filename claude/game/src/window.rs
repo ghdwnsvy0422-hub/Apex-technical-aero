@@ -1388,6 +1388,10 @@ impl App {
                 self.keep_profile();
             }
         }
+        if self.lesson.is_none() && self.game.aids.trust != self.menu.settings.aids.trust {
+            (self.menu.settings.aids.trust, self.kept.aids.trust) = (self.game.aids.trust, self.game.aids.trust);
+            self.keep();
+        }
         if let Some(best) = self.game.fresh_best() {
             self.record |= self.profile.lap(&self.game.track.id, best);
             self.keep_profile();

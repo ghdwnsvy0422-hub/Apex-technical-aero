@@ -223,7 +223,7 @@ impl Settings {
         }
         let mut read: Settings = serde_json::from_value(all).map(Settings::sane).unwrap_or_default();
         let auto = read.aids.auto;
-        if kept.get("eased").is_none() && read.aids == (Aids { brake: false, line: false, auto, ..Aids::default() }) {
+        if kept.get("eased").is_none() && read.aids == (Aids { brake: false, line: false, auto, trust: read.aids.trust, ..Aids::default() }) {
             read.aids = Aids { auto, ..Aids::default() };
         }
         read
@@ -1580,12 +1580,12 @@ impl Menu {
             Item::Pressure => trim(&mut chosen.kit.setups[chosen.slot].pressure),
             Item::Preset => {
                 let all = PRESETS.map(|(_, aids)| aids());
-                let auto = chosen.aids.auto;
-                chosen.aids = match all.iter().position(|aids| Aids { auto, ..*aids } == chosen.aids) {
+                let (auto, trust) = (chosen.aids.auto, chosen.aids.trust);
+                chosen.aids = match all.iter().position(|aids| chosen.aids.is_like(aids)) {
                     Some(at) => all[turned(at, all.len(), by)],
                     None => all[if by > 0 { 0 } else { all.len() - 1 }],
                 };
-                chosen.aids.auto = auto;
+                (chosen.aids.auto, chosen.aids.trust) = (auto, trust);
             }
             Item::Brake => chosen.aids.brake = !chosen.aids.brake,
             Item::Steer => chosen.aids.steer = !chosen.aids.steer,

@@ -8,7 +8,7 @@ use apex::track::Track;
 use apex::tyres::Compound;
 use std::sync::Arc;
 
-const EXPERT: Aids = Aids { brake: false, steer: false, grip: true, line: false, gears: true, keys: false, pits: false, auto: false };
+const EXPERT: Aids = Aids { brake: false, steer: false, grip: true, line: false, gears: true, keys: false, pits: false, auto: false, trust: 12 };
 
 fn own(game: &Game) -> &Racer {
     let race = game.race.as_ref().unwrap();

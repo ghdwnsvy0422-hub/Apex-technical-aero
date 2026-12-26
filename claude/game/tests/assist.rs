@@ -426,3 +426,43 @@ fn the_steering_aid_lets_the_driver_choose_a_side_of_the_road() {
         }
     }
 }
+
+#[test]
+fn the_braking_aid_brakes_later_for_a_driver_who_keeps_to_the_road() {
+    let mut game = apex::game::Game::on(Track::named("spielberg").unwrap(), None);
+    game.set_aids(Aids::all());
+    let (mut seen, mut laps) = (vec![game.aids.trust], Vec::new());
+    for _ in 0..60 * 600 {
+        let lap = game.timer.lap;
+        game.advance(Controls { throttle: 1.0, device: Device::Keys, ..Default::default() }, 1.0 / 60.0);
+        if game.timer.lap != lap {
+            seen.push(game.aids.trust);
+            laps.push(game.timer.last);
+        }
+        if game.timer.lap == 6 {
+            break;
+        }
+    }
+    println!("{seen:?} {laps:?}");
+    assert_eq!(seen[1], seen[0], "the way to the line teaches nothing");
+    assert!(seen.windows(2).all(|pair| pair[1] >= pair[0]) && seen.last().unwrap() >= &(seen[0] + 12), "{seen:?}");
+    assert!(laps.last().unwrap().unwrap() < laps[1].unwrap() - 0.8, "{laps:?}");
+}
+
+#[test]
+fn the_braking_aid_comes_earlier_again_for_a_driver_who_leaves_the_road() {
+    let mut aids = Aids { trust: 40, ..Aids::default() };
+    aids.learn(10.0, 80.0, 80.0);
+    assert_eq!(aids.trust, 32);
+    aids.learn(1.5, 80.0, 80.0);
+    assert_eq!(aids.trust, 32, "a wheel over the edge now and then changes nothing");
+    aids.learn(0.0, 100.0, 80.0);
+    assert_eq!(aids.trust, 32, "a slow lap proves nothing");
+    aids.learn(0.0, 80.0, 80.0);
+    assert_eq!(aids.trust, 36);
+    (0..20).for_each(|_| aids.learn(0.0, 80.0, 80.0));
+    assert_eq!((aids.trust, aids.stage()), (60, apex::assist::STAGES));
+    (0..20).for_each(|_| aids.learn(10.0, 80.0, 80.0));
+    assert_eq!((aids.trust, aids.stage()), (12, 1));
+    assert!(Aids { trust: 40, auto: true, ..Aids::all() }.is_like(&Aids::all()) && !Aids::all().is_like(&Aids::none()));
+}

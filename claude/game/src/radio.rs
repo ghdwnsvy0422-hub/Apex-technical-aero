@@ -41,6 +41,7 @@ pub enum Call {
     Gained,
     Lost,
     Rejoined,
+    Trusted,
     Fastest,
     Flag,
 }
@@ -73,6 +74,7 @@ pub struct Radio {
     answered: Option<Answer>,
     urgent: bool,
     introduced: bool,
+    stage: Option<u32>,
 }
 
 fn gap(ahead: &Racer, behind: &Racer) -> f32 {
@@ -218,6 +220,11 @@ impl Radio {
                     _ => self.call(call, false, String::new),
                 }
             }
+        }
+        let stage = game.aids.stage();
+        if let Some(before) = self.stage.replace(stage).filter(|before| *before != stage) {
+            self.armed[Call::Trusted as usize] = true;
+            self.call(Call::Trusted, true, || if stage > before { "코너를 잘 돌고 있습니다. 제동 보조를 조금 늦추겠습니다" } else { "코너를 자주 벗어납니다. 제동 보조를 조금 앞당기겠습니다" }.into());
         }
         if race.answered != self.answered {
             self.answered = race.answered;

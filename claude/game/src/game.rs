@@ -44,6 +44,7 @@ const SECTOR_SECONDS: f32 = 3.5;
 const HURRIED: usize = 480;
 const HOLDING: f32 = 0.6;
 const STANDING: f32 = 0.8;
+const LOST: f32 = 10.0;
 const HELPED: (f32, f32) = (0.12, 0.35);
 const LONGEST_FRAME: f32 = 0.1;
 const CLOSE_UP: f32 = 2.5;
@@ -108,6 +109,7 @@ pub struct Game {
     pub setup: Setup,
     fitted: Setup,
     pub aids: Aids,
+    strayed: f32,
     after: Option<u32>,
     opening: Option<(u32, u32, bool)>,
     fate: u32,
@@ -185,6 +187,7 @@ impl Game {
             setup: Setup::default(),
             fitted: Setup::default(),
             aids: Aids::default(),
+            strayed: 0.0,
             after: None,
             opening: None,
             fate: 0,
@@ -550,6 +553,16 @@ impl Game {
         self.car.manual &= !auto;
     }
 
+    fn learn(&mut self) {
+        let strayed = std::mem::take(&mut self.strayed);
+        let steady = self.race.as_ref().is_none_or(|race| race.neutral().is_none() && !race.is_guided());
+        let (Some(ladder), Some(lap)) = (&self.ladder, self.timer.last) else { return };
+        if self.aids.brake && self.timer.lap > 1 && steady && !self.autopilot && !self.is_driven() && self.water() == 0.0 {
+            let own = ladder.lap(ladder.grip(self.aids.trust as f32));
+            self.aids.learn(strayed, lap, own);
+        }
+    }
+
     pub fn is_driven(&self) -> bool {
         self.chauffeur.is_some()
     }
@@ -793,6 +806,7 @@ impl Game {
             self.helped -= TICK;
             if self.car.needs_rescue() {
                 self.reset();
+                self.strayed += LOST;
             }
             before = Some(self.car.clone());
             let controls = if self.autopilot {
@@ -841,6 +855,7 @@ impl Game {
                 let (lap, goal) = (self.timer.lap, self.timer.goal());
                 self.timer.advance(located.s, self.track.length, TICK);
                 if self.timer.lap != lap {
+                    self.learn();
                     let better = self.timer.goal() != goal;
                     self.phantom.finish(better && self.chauffeur.is_none());
                     self.fresh |= better;
@@ -852,6 +867,7 @@ impl Game {
                     self.phantom.note(portrait(&self.car, (self.team, self.driver), self.tyre));
                 }
                 if self.track.is_outside(&located) {
+                    self.strayed += TICK;
                     self.timer.valid = false;
                 }
             }
