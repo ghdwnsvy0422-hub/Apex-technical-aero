@@ -54,6 +54,7 @@ pub struct Championship {
     tried: u32,
     tested: u32,
     luck: u32,
+    omen: u32,
     underway: Vec<usize>,
     paid: bool,
 }
@@ -73,7 +74,7 @@ impl Championship {
         let real = BUNDLED.len() - INVENTED;
         let length = (length as usize).clamp(2, real);
         let circuits = (0..length).map(|k| BUNDLED[INVENTED + (k * (real - 1) + (length - 1) / 2) / (length - 1)].0.to_string()).collect();
-        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), growth: Growth::default(), field: 0, tried: 0, tested: 0, luck: (team * 2 + driver) as u32 + 7, underway: Vec::new(), paid: false }
+        Championship { team, driver, cars, terms, circuits, rounds: Vec::new(), growth: Growth::default(), field: 0, tried: 0, tested: 0, luck: (team * 2 + driver) as u32 + 7, omen: 0, underway: Vec::new(), paid: false }
     }
 
     pub fn is_sound(&self, teams: usize) -> bool {
@@ -109,6 +110,13 @@ impl Championship {
         Some(field).filter(|field| field.len() == self.cars && field.contains(&self.own()))
     }
 
+    pub fn omen(&mut self, fresh: u32) -> u32 {
+        if self.omen == 0 {
+            self.omen = fresh.max(1);
+        }
+        self.omen
+    }
+
     pub fn done(&self) -> usize {
         self.rounds.len()
     }
@@ -135,6 +143,7 @@ impl Championship {
             self.field += FIELD;
             self.rounds.push(Round { order: order.to_vec(), finished });
             (self.tried, self.tested) = (0, 0);
+            self.omen = 0;
             self.underway.clear();
         }
         counts

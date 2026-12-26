@@ -122,6 +122,12 @@ impl Setup {
         }
     }
 
+    pub fn unlike(&self, other: &Setup) -> usize {
+        let parts = (0..PARTS).filter(|part| self.get(*part) != other.get(*part)).count();
+        let trims = [(self.wing, other.wing), (self.ratio, other.ratio), (self.balance, other.balance), (self.height, other.height), (self.pressure, other.pressure)];
+        parts + trims.into_iter().filter(|(own, other)| (own - other).abs() > 0.01).count()
+    }
+
     pub fn sane(&self) -> Setup {
         let trim = |value: f32| if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
         Setup {

@@ -184,3 +184,32 @@ fn an_order_after_the_pit_entry_never_promises_a_stop_on_this_lap() {
     println!("{soon} of {asked}");
     assert!(soon > 2, "{soon} of {asked}");
 }
+
+#[test]
+fn automatic_driving_switched_on_after_the_pit_entry_never_promises_a_stop_on_this_lap() {
+    let mut late = 0;
+    for laps in [6, 8, 12] {
+        let mut game = driven("spielberg", 1, laps, 3);
+        game.proceed();
+        let lane = game.track.lane.clone().unwrap();
+        let planned = game.board().unwrap().stop.unwrap().lap;
+        let mut own = true;
+        while !over(&game) {
+            game.advance(Controls { throttle: 0.3, ..Default::default() }, 1.0 / 30.0);
+            let race = game.race.as_ref().unwrap();
+            let racer = &race.racers[race.player.unwrap()];
+            if racer.lap(game.track.length) != planned || racer.s < lane.at(-260.0) { continue; }
+            if own {
+                own = false;
+                game.set_aids(Aids { auto: false, ..Aids::default() });
+            } else if racer.s > lane.at(-80.0) {
+                game.set_aids(Aids { auto: true, ..Aids::default() });
+                let stop = game.board().unwrap().stop;
+                late += 1;
+                assert!(stop.is_none_or(|stop| stop.lap > planned), "{stop:?} on lap {planned} of {laps}");
+                break;
+            }
+        }
+    }
+    assert_eq!(late, 3);
+}

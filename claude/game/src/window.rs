@@ -56,7 +56,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 const DAY: u64 = 86_400;
@@ -83,6 +83,7 @@ const LONGEST_HUSH: f32 = 12.0;
 const RESULT_SECONDS: f32 = 6.0;
 const STEADY_FRAMES: u32 = 60;
 const MOST_FAILURES: u32 = 3;
+const WAKING: f32 = 0.3;
 const FETCHING: &str = "새 버전을 받는 중";
 
 pub struct Launch {
@@ -104,6 +105,7 @@ pub struct Launch {
     pub cast: Vec<usize>,
     pub duel: Option<Duel>,
     pub growth: [Growth; 2],
+    pub omen: Option<u32>,
 }
 
 impl Launch {
@@ -134,6 +136,9 @@ impl Launch {
             _ => Sky::Forecast,
         };
         let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
+        if let Some(omen) = self.omen.filter(|_| game.formed) {
+            game.foretell(omen);
+        }
         if !mode.is_alone() && self.start.is_none() {
             game.begin(chosen.cars, chosen.level, chosen.laps, seed, chosen.qualifying);
         } else if mode == Mode::Free && self.start.is_none() {
@@ -192,6 +197,7 @@ struct App {
     clicked: Option<Press>,
     waited: f32,
     idled: f32,
+    returned: Option<Instant>,
     parked: Option<(usize, usize)>,
     changed: Instant,
     quality: String,
@@ -319,6 +325,7 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
         clicked: None,
         waited: 0.0,
         idled: 0.0,
+        returned: None,
         parked: None,
         changed: Instant::now(),
         time,
@@ -1235,6 +1242,8 @@ impl App {
                 self.launch.cast = self.profile.championship.as_ref().and_then(Championship::field).unwrap_or_default();
                 self.launch.duel = self.profile.duel;
                 self.launch.growth = self.profile.championship.as_ref().map_or_else(Default::default, |season| [season.growth, season.rivals()]);
+                let fresh = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_secs() as u32);
+                self.launch.omen = self.profile.championship.as_mut().filter(|_| mode == Mode::Season).map(|season| season.omen(fresh));
                 self.game = self.launch.game(track, &agreed, mode);
                 self.recall();
                 if mode == Mode::Ranked {
@@ -1486,6 +1495,10 @@ impl App {
             opening.skip();
         }
         showing
+    }
+
+    fn strike(&mut self, code: KeyCode) -> bool {
+        matches!(menu_key(code), Some(Press::Accept | Press::Back)) && self.pass_over()
     }
 
     fn pause(&mut self) {
@@ -1741,6 +1754,7 @@ impl ApplicationHandler for App {
                 self.sound.focus(focused);
                 self.keyboard.release_all();
                 self.clicked = None;
+                self.returned = focused.then(Instant::now);
                 if !focused {
                     self.rest();
                 }
@@ -1783,7 +1797,7 @@ impl ApplicationHandler for App {
                 } else if let Some(command) = command {
                     self.obey(command);
                 } else {
-                    self.pass_over();
+                    self.strike(code);
                 }
                 self.leave(events);
             }
@@ -1795,7 +1809,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.clicked = None,
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                if self.pass_over() {
+                let woken = self.returned.is_some_and(|since| since.elapsed().as_secs_f32() < WAKING);
+                if !self.menu.is_open() && woken || self.pass_over() {
                     return;
                 }
                 if let Some(held) = self.flow.hurry() {

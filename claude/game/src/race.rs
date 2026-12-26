@@ -1123,7 +1123,7 @@ impl Race {
         if self.kind == Kind::Race && self.stops && self.weather.is_dry() {
             let start = racer.used.first().copied().unwrap_or(racer.car.tyres.compound);
             let plan = scheme(&self.law, laps, self.toll, racer.wears(), start);
-            let now = racer.lap(length);
+            let now = racer.lap(length) + (racer.s > self.turning && self.turning > length * 0.5 && racer.distance > 0.0) as u32;
             racer.plan = plan.into_iter().skip(racer.stops as usize).map(|(lap, next)| (lap.max(now), next)).filter(|(lap, _)| racer.stops == 0 || *lap < laps).collect();
             let first = racer.used.first().copied();
             if racer.stops > 0 && two && racer.used.iter().chain(racer.plan.iter().map(|(_, next)| next)).all(|used| Some(*used) == first) {
@@ -1522,6 +1522,7 @@ impl Race {
             .enumerate()
             .map(|(k, own)| near.iter().enumerate().any(|(j, other)| j != k && !self.racers[j].retired && !self.racers[j].pitting && (CAR * 0.5..CAR + own.speed * TRAILING).contains(&(other.s - own.s).rem_euclid(length))))
             .collect();
+        let slowed = self.slowed.is_some();
         for (k, racer) in self.racers.iter_mut().enumerate().filter(|(_, racer)| !racer.retired) {
             let place = track.locate(racer.car.position.x, racer.car.position.z, Some(racer.car.track_index()));
             let moved = (place.s - racer.s + length * 1.5).rem_euclid(length) - length * 0.5;
@@ -1530,7 +1531,7 @@ impl Race {
             let reached = (racer.distance / length).floor();
             let crossing = reached > laps && reached > racer.crossed;
             racer.crossed = racer.crossed.max(reached);
-            let free = racer.ghost <= 0.0 || qualifying;
+            let free = (racer.ghost <= 0.0 || qualifying) && !slowed && !racer.pitting;
             racer.trace.record(&self.corners, length, place.s, &racer.car, self.bent[(place.s.rem_euclid(length) / self.step) as usize % self.bent.len()], free && !grid && racer.service.is_none() && racer.finish.is_none(), behind[k]);
             let now = self.clock - (racer.distance.rem_euclid(length) / racer.car.velocity.length().max(1.0)).min(TICK);
             if qualifying {

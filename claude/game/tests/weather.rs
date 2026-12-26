@@ -343,3 +343,25 @@ fn a_restart_keeps_the_weather_of_the_day() {
         assert_eq!((game.weather.clone(), game.race.as_ref().unwrap().racers.len()), (before, order), "{seed}");
     }
 }
+
+#[test]
+fn a_new_race_after_the_finish_draws_new_weather_but_a_season_round_keeps_its_own() {
+    use apex::assist::Aids;
+    use apex::game::Game;
+    use apex::race::Phase;
+    for formed in [false, true] {
+        let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+        game.sky = Sky::Changing;
+        game.formed = formed;
+        game.set_aids(Aids { auto: true, ..Aids::default() });
+        game.foretell(77);
+        game.begin(2, 40.0, 1, 5, false);
+        let first = game.weather.clone();
+        game.proceed();
+        while game.race.as_ref().unwrap().phase() != Phase::Over && !game.race.as_ref().unwrap().is_done() {
+            game.advance(Default::default(), 1.0 / 30.0);
+        }
+        game.restart();
+        assert_eq!(game.weather == first, formed);
+    }
+}

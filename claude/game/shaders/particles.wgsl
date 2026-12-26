@@ -108,7 +108,7 @@ struct PuffOut {
   let depth = textureLoad(scene_depth, vec2i(in.clip.xy), 0);
   let behind = 0.1 / max(depth, 1e-5) - 0.1 / max(in.clip.z, 1e-5);
   density *= clamp(behind / select(0.5, 1.1, kind == 6u), 0.0, 1.0);
-  if (kind == 6u) { density *= mix(0.0, 1.0, smoothstep(1.2, 10.0, distance(in.world, frame.eye.xyz))); }
+  if (kind == 6u) { density *= 0.72 * smoothstep(1.2, 10.0, distance(in.world, frame.eye.xyz)); }
   if (density < 0.003) { discard; }
   let tinted = paint[OWN * HEADER + 15u];
   let albedo = select(select(vec3f(0.36, 0.30, 0.22), mix(vec3f(0.66), tinted.rgb, tinted.w), in.look.w < 0.5), vec3f(0.80, 0.82, 0.84), kind == 6u);

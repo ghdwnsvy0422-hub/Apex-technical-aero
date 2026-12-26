@@ -2,11 +2,11 @@ use apex::assist::Aids;
 use apex::game::{standing, Game};
 use apex::podium;
 use apex::race::Phase;
-use apex::replay::{Play, Replay, Tape};
+use apex::replay::{drone, Play, Replay, Tape};
 use apex::sim::Controls;
 use apex::track::Track;
 use apex::weather::{Sky, Weather};
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 
 fn raced(cars: usize, laps: u32) -> Game {
     raced_out(cars, laps, false)
@@ -249,4 +249,50 @@ fn a_replay_is_heard_and_flies_ahead_of_a_pass() {
         replay.advance(&game.tape, 0.02);
     }
     assert!(close > 60 && loud > 100 && cheered > 0.9, "{close} {loud} {cheered}");
+}
+
+#[test]
+fn the_flying_camera_stays_on_its_own_road_where_the_circuit_crosses_itself() {
+    let track = Track::named("suzuka").unwrap();
+    let game = Game::on(Track::named("suzuka").unwrap(), None);
+    let mut last: Option<Vec3> = None;
+    for k in 0..track.length as usize {
+        let sample = track.at(k as f32);
+        let mut car = game.views()[0];
+        car.body = Mat4::from_translation(sample.pos);
+        let eye = drone(&track, &[car], 0, (k as f32 / track.step) as usize % track.samples.len());
+        if let Some(before) = last {
+            assert!(eye.distance(before) < 3.0, "{} m at {k}", eye.distance(before));
+        }
+        last = Some(eye);
+    }
+}
+
+#[test]
+fn a_car_that_was_taken_away_is_neither_seen_nor_heard_in_a_replay() {
+    let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    game.begin(6, 40.0, 4, 5, false);
+    let lost = (game.race.as_ref().unwrap().player.unwrap() + 1) % 6;
+    let length = game.track.length;
+    game.race.as_mut().unwrap().break_down(lost, length * 1.2);
+    while game.race.as_ref().unwrap().phase() != Phase::Over {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    assert!(game.race.as_ref().unwrap().racers[lost].retired);
+    let mut replay = Replay::of(&game);
+    let mut seen = Vec::new();
+    while !replay.is_over(&game.tape) && !replay.is_on_podium(&game.tape) {
+        let still = replay.still(&game.tape, &game.track).unwrap();
+        match replay.play(&game.tape) {
+            Some(Play::Finish { .. }) => {
+                seen.push(5);
+                assert_eq!((still.cars.len(), replay.heard(&game.tape).unwrap().cars.len()), (5, 5));
+            }
+            Some(Play::Start) => assert_eq!(still.cars.len(), 6),
+            _ => {}
+        }
+        replay.advance(&game.tape, 0.05);
+    }
+    assert!(!seen.is_empty());
 }

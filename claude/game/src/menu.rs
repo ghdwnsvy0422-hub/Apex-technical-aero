@@ -984,7 +984,7 @@ impl Menu {
     }
 
     pub fn shift(&self) -> Option<&(Setup, Setup, Shift)> {
-        self.shift.as_ref().filter(|(own, ..)| own == self.settings.setup() && !self.trying)
+        self.shift.as_ref().filter(|_| !self.trying)
     }
 
     pub fn is_trying(&self) -> bool {
@@ -1025,6 +1025,10 @@ impl Menu {
         (own.race() - right.race() > SETTLED && advice.setup != *self.settings.setup()).then_some(advice.setup)
     }
 
+    fn nearest(&self, setup: &Setup) -> Option<Setup> {
+        self.driven().iter().rev().min_by_key(|driven| driven.unlike(setup)).copied()
+    }
+
     fn try_out(&mut self) -> Option<Act> {
         let setup = *self.settings.setup();
         if self.driven().contains(&setup) {
@@ -1035,7 +1039,7 @@ impl Menu {
             self.tell("이번 그랑프리의 시험 주행을 모두 썼습니다. 남은 것은 짐작으로 골라야 합니다.".into());
             return None;
         }
-        self.since = self.driven().last().copied();
+        self.since = self.nearest(&setup);
         let notes = self.notes();
         self.settings.know(&notes, setup);
         self.trying = true;
@@ -1244,7 +1248,12 @@ impl Menu {
         };
         let race = ((after.race() - before.race()) * 100.0).round() / 100.0;
         let faster = if (race - lap).abs() < 0.015 { faster } else { format!("{faster} 타이어까지 보면 레이스 평균은 {}", if race == 0.0 { "그대로입니다.".into() } else { format!("{:.2}초 {}.", race.abs(), words(race)) }) };
-        let from = if driven { "지난 시험보다 " } else { "" };
+        let previous = self.driven().iter().rev().nth(1).copied();
+        let from = match (driven, previous == self.since) {
+            (true, true) => "지난 시험보다 ",
+            (true, false) => "가장 비슷한 시험보다 ",
+            _ => "",
+        };
         self.tell(match lap {
             0.0 => format!("{from}한 바퀴 기록은 그대로입니다.{faster}"),
             lap => format!("{from}한 바퀴가 {:.2}초 {}.{faster}", lap.abs(), words(lap)),

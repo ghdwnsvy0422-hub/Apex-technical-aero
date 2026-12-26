@@ -121,6 +121,16 @@ fn interleaved(p: vec2f) -> f32 {
 
 const ASIDE = vec4f(0.0, 0.0, 0.0, -1.0);
 
+fn pixel_of(place: vec2f) -> vec2u {
+  return vec2u(floor(place));
+}
+
+fn woven(pixel: vec2u, time: f32) -> f32 {
+  let a = pixel.x ^ pixel.y;
+  let order = ((a & 1u) << 3u) | ((pixel.y & 1u) << 2u) | (a & 2u) | ((pixel.y >> 1u) & 1u);
+  return f32((order + u32(max(time, 0.0)) * 5u) % 16u);
+}
+
 @fragment fn puddle_fragment(in: Screen) -> @location(0) vec4f {
   let size = vec2i(textureDimensions(scene_depth));
   let pixel = vec2i(in.uv * vec2f(size));
@@ -131,8 +141,9 @@ const ASIDE = vec4f(0.0, 0.0, 0.0, -1.0);
   let p = world_at(in.uv, depth);
   let eye = world_at(in.uv, 1.0);
   let v = normalize(p - eye);
-  let phase = interleaved(in.clip.xy + post.extra.w * 5.588238);
-  let sway = (fract(phase * vec2f(7.13, 13.7) + post.extra.w * vec2f(0.125, 0.625)) - 0.5) * 0.045;
+  let turn = woven(pixel_of(in.clip.xy), post.extra.w);
+  let phase = (turn + 0.5) / 16.0;
+  let sway = (fract((turn + 0.5) * vec2f(0.7548777, 0.5698403)) - 0.5) * 0.045;
   let mirror = reflect(v, n);
   let swayed = reflect(v, normalize(n + vec3f(sway.x, 0.0, sway.y)));
   let r = normalize(vec3f(swayed.x, max(swayed.y, max(mirror.y * 0.4, 0.004)), swayed.z));
@@ -140,7 +151,7 @@ const ASIDE = vec4f(0.0, 0.0, 0.0, -1.0);
   var reach = 0.10;
   var found = -1.0;
   var passed = vec2f(-1.0);
-  let count = 22;
+  let count = 28;
   for (var i = 0; i < count; i++) {
     let along = (reach + phase * 0.35 * reach) * (1.0 + 0.004 * distance(p, eye));
     let at = post.view_proj * vec4f(p + r * along, 1.0);
@@ -155,7 +166,7 @@ const ASIDE = vec4f(0.0, 0.0, 0.0, -1.0);
     }
     if (behind > 0.02 && passed.y < 0.0) { passed = vec2f(before, along); }
     before = along;
-    reach *= 1.42;
+    reach *= 1.32;
   }
   if (found < 0.0 && passed.y > 0.0) {
     before = passed.x;
@@ -164,7 +175,7 @@ const ASIDE = vec4f(0.0, 0.0, 0.0, -1.0);
   if (found < 0.0) { return vec4f(0.0); }
   var low = before;
   var high = found;
-  for (var i = 0; i < 4; i++) {
+  for (var i = 0; i < 7; i++) {
     let middle = (low + high) * 0.5;
     let at = post.view_proj * vec4f(p + r * middle, 1.0);
     let other = textureLoad(scene_depth, vec2i((at.xy / at.w * vec2f(0.5, -0.5) + 0.5) * vec2f(size)), 0);
@@ -176,7 +187,8 @@ const ASIDE = vec4f(0.0, 0.0, 0.0, -1.0);
   if (edge < 0.06 * phase) { return vec4f(0.0); }
   let moved = textureLoad(first, vec2i(uv * vec2f(size)), 0).xy;
   let seen = textureSampleLevel(earlier, smooth_sampler, uv - moved, 0.0).rgb;
-  return vec4f(min(seen, vec3f(BRIGHTEST)), 1.0);
+  let bright = luminance(seen) * post.look.y;
+  return vec4f(seen * min(1.0, 1.4 / max(bright, 1e-4)), 1.0);
 }
 
 @fragment fn pour_fragment(in: Screen) -> @location(0) vec4f {

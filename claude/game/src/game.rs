@@ -378,10 +378,15 @@ impl Game {
         guide(&self.track, ladder, place.s, self.shown.velocity.length(), trusted(&self.car, ladder, &self.aids), |s| self.allowed(s))
     }
 
+    pub fn foretell(&mut self, omen: u32) {
+        self.redraw = Some(omen);
+    }
+
     pub fn restart(&mut self) {
         if let (Some(race), Some((laps, seed, qualifying))) = (&self.race, self.opening) {
             let count = race.racers.len();
-            self.redraw = Some(self.fate);
+            let over = race.kind == Kind::Race && (race.is_done() || race.phase() == Phase::Over);
+            self.redraw = Some(self.fate).filter(|_| self.formed || !over);
             return self.begin(count, self.level, laps, seed.wrapping_add(1), qualifying);
         }
         if let Some(race) = &self.race {

@@ -146,6 +146,7 @@ pub struct Trace {
     spent: [f32; 2],
     fastest: Option<Measured>,
     last: Option<Measured>,
+    laps: u32,
     broken: bool,
     road: Vec<[f32; 2]>,
     line: Vec<[f32; 2]>,
@@ -193,6 +194,7 @@ impl Trace {
     pub fn lap(&mut self, quickest: bool) {
         let [straights, bends] = std::mem::take(&mut self.spent);
         let done = Measured { top: std::mem::take(&mut self.top), bends, straights };
+        self.laps += 1;
         self.last = Some(done).filter(|_| !std::mem::take(&mut self.broken));
         let mut road = std::mem::take(&mut self.road);
         if let Some(end) = road.last_mut() {
@@ -210,6 +212,10 @@ impl Trace {
 
     pub fn last(&self) -> Option<Measured> {
         self.last
+    }
+
+    pub fn laps(&self) -> u32 {
+        self.laps
     }
 
     pub fn line(&self) -> Option<Vec<[f32; 2]>> {

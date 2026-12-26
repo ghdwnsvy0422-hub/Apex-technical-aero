@@ -19,7 +19,7 @@ fn app_with(name: &str, settings: Settings, profile: Profile) -> App {
 }
 
 fn app_at(folder: std::path::PathBuf) -> App {
-    let launch = Launch { size: (1280, 720), start: None, view: View::Chase, grid: 1, hud: true, autopilot: false, trace: false, drop_device: None, pads: Some("/dev/null".into()), effects: Effects::without("").unwrap(), track: None, asked: Default::default(), menu: Some(Page::Main), fresh: false, proving: false, cast: Vec::new(), duel: None, growth: Default::default() };
+    let launch = Launch { size: (1280, 720), start: None, view: View::Chase, grid: 1, hud: true, autopilot: false, trace: false, drop_device: None, pads: Some("/dev/null".into()), effects: Effects::without("").unwrap(), track: None, asked: Default::default(), menu: Some(Page::Main), fresh: false, proving: false, cast: Vec::new(), duel: None, growth: Default::default(), omen: None };
     make(launch, Store::at(folder)).unwrap()
 }
 
@@ -309,4 +309,25 @@ fn wander_1() {
 #[ignore]
 fn wander_2() {
     fuzz(std::env::var("SEED").map_or(1, |seed| seed.parse().unwrap()) + 1000);
+}
+
+#[test]
+fn only_enter_space_and_escape_end_a_replay() {
+    let mut app = app_with("strike", automatic(), Profile { greeted: true, ..Default::default() });
+    app.go_to(Mode::Race);
+    for (code, ends) in [(KeyCode::AltLeft, false), (KeyCode::SuperLeft, false), (KeyCode::KeyP, false), (KeyCode::Space, true)] {
+        app.replay = Some(Replay::default());
+        app.menu.shut();
+        app.strike(code);
+        assert_eq!(app.replay.is_none(), ends, "{code:?}");
+    }
+}
+
+#[test]
+fn a_season_round_keeps_its_weather_until_it_is_driven() {
+    let mut round = season(3, &automatic());
+    assert_eq!((round.omen(41), round.omen(42)), (41, 41));
+    let next = round.next().unwrap().to_string();
+    round.score(&next, &[0, 1, 2, 3, 4], 5);
+    assert_eq!(round.omen(43), 43);
 }

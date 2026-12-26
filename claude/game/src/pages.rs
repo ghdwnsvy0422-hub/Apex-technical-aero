@@ -1587,28 +1587,32 @@ impl View<'_> {
     }
 
     fn shift(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
-        let Some((.., duel)) = menu.shift() else { return };
+        let Some((own, before, duel)) = menu.shift() else { return };
         let u = grid.unit;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
-        let (w, h, top) = (392.0, 464.0, 304.0);
+        let (w, h, top) = (924.0, 176.0, 304.0);
         let x = grid.from_right(MARGIN + w);
-        let (inset, wide, count) = (x + 24.0, w - 48.0, duel.gaps.len() - 1);
+        let (inset, wide, count) = (x + 236.0, 386.0, duel.gaps.len() - 1);
+        let (side, end) = (x + 652.0, x + w - 24.0);
         let gone = self.flow.fought();
         let place = gone * count as f32;
         let here = (place as usize).min(count - 1);
         let gap = duel.gaps[here] + (duel.gaps[here + 1] - duel.gaps[here]) * (place - here as f32);
         let tone = |gap: f32| hex(if gap < 0.0 { GOOD } else { BAD }, 1.0);
         self.card(canvas, grid.area(x, top, w, h));
-        canvas.text("바꾸기 전과 견주기", grid.at(inset, top + 40.0), Face::Title, 25.0 * u, 0.0, white);
-        canvas.text(&format!("{gap:+.2}"), grid.at(x + w - 24.0, top + 42.0), Face::Number, 36.0 * u, 1.0, if gap.abs() < 0.005 { white } else { clear(tone(gap)) });
-        let map = Fitted::new(&menu.circuit().outline, grid.area(inset + 10.0, top + 74.0, wide - 20.0, 176.0));
+        let words = swapped(before, own);
+        let size = canvas.fit(&words, Face::Title, 23.0 * u, wide * u);
+        canvas.text(&words, grid.at(inset, top + 38.0), Face::Title, size, 0.0, white);
+        canvas.text("견준 결과", grid.at(side, top + 40.0), Face::Text, 21.0 * u, 0.0, soft);
+        canvas.text(&format!("{gap:+.2}"), grid.at(end, top + 46.0), Face::Number, 42.0 * u, 1.0, if gap.abs() < 0.005 { white } else { clear(tone(gap)) });
+        let map = Fitted::new(&menu.circuit().outline, grid.area(x + 28.0, top + 24.0, 176.0, h - 48.0));
         let near = |share: f32| {
             let k = (share * count as f32) as usize;
             let (from, to) = (k.saturating_sub(NEAR / 2), (k + NEAR / 2).min(count));
             ((duel.gaps[to] - duel.gaps[from]) / BARELY).clamp(-1.0, 1.0)
         };
         let whole: Vec<Vec2> = (0..=count).map(|k| map.along(k as f32 / count as f32)).collect();
-        canvas.trail(&whole, 7.0 * u, &|share| {
+        canvas.trail(&whole, 6.0 * u, &|share| {
             let won = near(share);
             if share > gone { hex(WHITE, 0.22) } else { mixed(hex(WHITE, 0.6), tone(won), won.abs()) }
         });
@@ -1616,21 +1620,21 @@ impl View<'_> {
             canvas.disc(map.along(gone), 5.0 * u, 10.0 * u, tint);
         }
         let most = duel.gaps.iter().fold(0.05_f32, |most, gap| most.max(gap.abs()));
-        let (middle, half) = (top + 318.0, 38.0);
+        let (middle, half) = (top + 106.0, 44.0);
         let line: Vec<Vec2> = (0..=here + 1).map(|k| grid.at(inset + wide * k as f32 / count as f32, middle + duel.gaps[k] / most * half)).collect();
         canvas.under(&line, grid.at(0.0, middle).y, &|k| hex(if duel.gaps[k] + duel.gaps[k + 1] < 0.0 { GOOD } else { BAD }, 0.42));
         canvas.fill(grid.area(inset, middle, wide, 1.5), hex(WHITE, 0.4));
         canvas.trail(&line, 2.5 * u, &|_| white);
-        for (k, (name, won)) in [("가장 번 곳", true), ("가장 잃은 곳", false)].into_iter().enumerate() {
-            let y = top + 398.0 + k as f32 * 38.0;
-            canvas.text(name, grid.at(inset, y), Face::Text, 22.0 * u, 0.0, soft);
+        for (k, (name, won)) in [("번 곳", true), ("잃은 곳", false)].into_iter().enumerate() {
+            let y = top + 98.0 + k as f32 * 42.0;
+            canvas.text(name, grid.at(side, y), Face::Text, 21.0 * u, 0.0, soft);
             let Some((number, share, gap)) = duel.most(won).filter(|_| gone >= 1.0) else {
-                canvas.text(if gone < 1.0 { "?" } else { "없음" }, grid.at(x + w - 24.0, y), Face::Text, 22.0 * u, 1.0, soft);
+                canvas.text(if gone < 1.0 { "?" } else { "없음" }, grid.at(end, y), Face::Text, 22.0 * u, 1.0, soft);
                 continue;
             };
-            let end = x + w - 24.0 - canvas.text(&format!("{gap:+.2}"), grid.at(x + w - 24.0, y + 1.0), Face::Number, 27.0 * u, 1.0, clear(tone(gap))) / u;
-            canvas.text(&format!("{number}번 코너"), grid.at(end - 14.0, y), Face::Text, 22.0 * u, 1.0, white);
-            canvas.disc(map.along(share), 6.0 * u, 12.0 * u, tone(gap));
+            let left = end - canvas.text(&format!("{gap:+.2}"), grid.at(end, y + 1.0), Face::Number, 25.0 * u, 1.0, clear(tone(gap))) / u;
+            canvas.text(&format!("{number}번 코너"), grid.at(left - 10.0, y), Face::Text, 21.0 * u, 1.0, white);
+            canvas.disc(map.along(share), 5.0 * u, 10.0 * u, tone(gap));
         }
     }
 

@@ -49,7 +49,7 @@ pub fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
-const FIGHT: f32 = 7.0;
+const FIGHT: f32 = 5.0;
 
 impl Flow {
     pub fn settled() -> Flow {

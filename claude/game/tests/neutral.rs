@@ -263,3 +263,30 @@ fn cars_that_run_side_by_side_in_a_neutral_race_owe_nothing() {
     let owed = owed.into_inner().unwrap();
     assert!(owed.is_empty(), "{owed:?}");
 }
+
+#[test]
+fn a_lap_with_a_neutral_part_is_not_compared_with_a_free_one() {
+    let track = Track::named("bahrain").unwrap();
+    let mut race = broken_down(&track, 4, None, 5, 3, 1.3);
+    let (mut slow, mut laps) = ([false; 4], [0; 4]);
+    let (mut left_out, mut kept) = (0, 0);
+    while race.phase() != Phase::Over {
+        let neutral = race.neutral().is_some();
+        race.step(&track, Controls::default());
+        for k in [0, 1, 3] {
+            slow[k] |= neutral;
+            let trace = &race.racers[k].trace;
+            if trace.laps() > laps[k] {
+                laps[k] = trace.laps();
+                if std::mem::take(&mut slow[k]) {
+                    left_out += 1;
+                    assert!(trace.last().is_none(), "car {k} lap {}", laps[k]);
+                } else {
+                    kept += trace.last().is_some() as usize;
+                }
+            }
+        }
+    }
+    println!("{left_out} left out, {kept} kept");
+    assert!(left_out > 2 && kept > 2);
+}

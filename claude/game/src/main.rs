@@ -743,6 +743,7 @@ fn start(options: &Options, proving: bool) -> Result<(), String> {
             cast: Vec::new(),
             duel: None,
             growth: Default::default(),
+            omen: None,
             pads: options.pads.clone(),
             effects: Effects::without(&options.without)?,
             track: options.circuit.as_deref().map(Track::named).transpose()?,

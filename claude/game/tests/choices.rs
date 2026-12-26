@@ -677,7 +677,7 @@ fn a_garage_before_a_race_with_changing_weather_plans_for_rain() {
 }
 
 #[test]
-fn a_second_test_drive_shows_where_the_change_won_and_a_new_change_hides_it() {
+fn a_test_drive_is_compared_with_the_tested_setup_that_is_most_like_it() {
     let mut menu = Menu::new(Settings { circuit: "monza".into(), ..Settings::default() });
     menu.hire(std::sync::Arc::new(Bench::default()));
     menu.open(Page::Garage);
@@ -696,7 +696,20 @@ fn a_second_test_drive_shows_where_the_change_won_and_a_new_change_hides_it() {
     let second = menu.sheet().own.unwrap().lap;
     let gap = *menu.shift().unwrap().2.gaps.last().unwrap();
     assert!((gap - (second - first)).abs() < 0.002, "{gap} {first} {second}");
+    let second = *menu.settings.setup();
     menu.point(Item::Ratio);
     menu.press(Press::Right);
-    assert!(menu.shift().is_none());
+    assert_eq!(menu.shift().unwrap().0, second);
+    menu.press(Press::Left);
+    menu.point(Item::Wing);
+    menu.press(Press::Right);
+    told(&mut menu);
+    let first = *menu.settings.setup();
+    menu.point(Item::Gearbox);
+    menu.press(Press::Right);
+    told(&mut menu);
+    menu.point(Item::Trial);
+    menu.press(Press::Accept);
+    told(&mut menu);
+    assert_eq!(menu.shift().unwrap().1, first, "one part was changed from the first setup, not from the second");
 }

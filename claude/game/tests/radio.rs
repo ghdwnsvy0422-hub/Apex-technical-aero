@@ -240,3 +240,29 @@ fn the_engineer_tells_where_the_setup_wins_and_loses_against_the_next_car() {
     assert!(!told.is_empty() && told.len() <= 4, "{words:?}");
     assert!(told.iter().all(|words| !words.contains("직선은 0") || words.contains("느리고")), "{told:?}");
 }
+
+#[test]
+fn a_leader_is_compared_with_the_same_lap_of_the_car_behind() {
+    let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+    game.set_aids(apex::assist::Aids { auto: true, ..Default::default() });
+    game.begin(2, 0.0, 9, 3, false);
+    game.proceed();
+    let player = game.race.as_ref().unwrap().player.unwrap();
+    let mut radio = Radio::default();
+    let (mut told, mut led) = (0, 0);
+    for _ in 0..20 * 60 * 30 {
+        game.advance(Default::default(), 1.0 / 30.0);
+        let race = game.race.as_ref().unwrap();
+        if race.phase() == apex::race::Phase::Over { break; }
+        if radio.listen(&game, 1.0 / 30.0) && radio.message().unwrap().text.contains("보다 ") {
+            let race = game.race.as_ref().unwrap();
+            told += 1;
+            if race.order()[0] == player {
+                led += 1;
+                assert_eq!(race.racers[1 - player].trace.laps(), race.racers[player].trace.laps(), "{:?}", radio.message());
+            }
+        }
+    }
+    println!("{told} {led}");
+    assert!(led > 0, "{told} {led}");
+}

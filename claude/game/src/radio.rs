@@ -64,6 +64,8 @@ pub struct Radio {
     rejoined: Option<f32>,
     drained: Option<u32>,
     compared: u32,
+    due: bool,
+    versus: Option<usize>,
     urgent: bool,
     introduced: bool,
 }
@@ -209,9 +211,18 @@ impl Radio {
         }
         if lap != self.compared {
             self.compared = lap;
-            let (at, side) = if place > 0 { (place - 1, "앞차") } else { (1, "뒤차") };
-            let other = order.get(at).and_then(|k| race.racers[*k].trace.last());
-            let said = own.trace.last().zip(other).filter(|_| lap > 2 && lap % 2 == 1 && fighting).and_then(|(own, other)| compared(&own, &other));
+            self.due = lap > 2 && lap % 2 == 1;
+        }
+        let (at, side) = if place > 0 { (place - 1, "앞차") } else { (1, "뒤차") };
+        let rival = order.get(at).copied();
+        if self.versus.is_some() && self.versus != rival {
+            self.forget(Call::Compared);
+            self.versus = None;
+        }
+        if let Some(other) = rival.map(|k| &race.racers[k].trace).filter(|other| self.due && fighting && other.laps() >= own.trace.laps()) {
+            self.due = false;
+            self.versus = rival;
+            let said = own.trace.last().zip(other.last()).and_then(|(own, other)| compared(&own, &other));
             self.armed[Call::Compared as usize] = true;
             self.call(Call::Compared, said.is_some(), || format!("{side} {}보다 {}", name(at), said.clone().unwrap_or_default()));
         }

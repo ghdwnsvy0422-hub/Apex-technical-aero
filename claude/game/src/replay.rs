@@ -59,6 +59,8 @@ struct Seen {
     cars: Vec<(CarView, Vec3)>,
     distance: Vec<f32>,
     busy: Vec<bool>,
+    gone: Vec<bool>,
+    tracks: Vec<usize>,
     engines: Vec<(f32, f32, usize)>,
     air: Air,
 }
@@ -74,6 +76,11 @@ impl Clip {
     fn leader(&self) -> usize {
         let first = &self.seen[0].distance;
         (0..first.len()).max_by(|a, b| first[*a].total_cmp(&first[*b])).unwrap_or(0)
+    }
+
+    fn leading(&self) -> usize {
+        let seen = self.seen.iter().find(|seen| seen.clock >= self.moment + AWAY).unwrap_or(&self.seen[0]);
+        (0..seen.distance.len()).max_by(|a, b| seen.distance[*a].total_cmp(&seen.distance[*b])).unwrap_or(0)
     }
 
     fn washed(&self, clock: f32, eye: Vec3, water: f32) -> Vec<Particle> {
@@ -136,7 +143,9 @@ impl Tape {
         let distance = race.racers.iter().map(|racer| racer.distance).collect();
         let away = |k: usize| race.racers[k].retired || track.lane.is_some_and(|lane| lane.encloses(race.racers[k].s, race.racers[k].d));
         let engines = race.racers.iter().map(|racer| (racer.car.rpm, racer.car.controls.throttle.max(racer.car.clutch), racer.car.gear)).collect();
-        self.ring.push_back(Seen { clock, cars, distance, engines, busy: (0..race.racers.len()).map(away).collect(), air: Air { wet: Wet { water: race.weather.water(race.green().max(0.0)), rain: race.weather.rain(race.green().max(0.0)), motion: Vec3::ZERO }, lights: race.lights() } });
+        let gone = race.racers.iter().map(|racer| racer.retired && race.neutral().is_none()).collect();
+        let tracks = race.racers.iter().map(|racer| racer.car.track_index()).collect();
+        self.ring.push_back(Seen { gone, tracks, clock, cars, distance, engines, busy: (0..race.racers.len()).map(away).collect(), air: Air { wet: Wet { water: race.weather.water(race.green().max(0.0)), rain: race.weather.rain(race.green().max(0.0)), motion: Vec3::ZERO }, lights: race.lights() } });
         while self.ring.front().is_some_and(|first| first.clock < clock - KEPT) {
             self.ring.pop_front();
         }
@@ -202,13 +211,14 @@ fn carried(a: Vec3, leaving: Vec3, b: Vec3, coming: Vec3, t: f32) -> Vec3 {
     a * (2.0 * t3 - 3.0 * t2 + 1.0) + leaving * (t3 - 2.0 * t2 + t) + b * (3.0 * t2 - 2.0 * t3) + coming * (t3 - t2)
 }
 
-fn drone(track: &Track, cars: &[CarView], subject: usize) -> Vec3 {
+pub fn drone(track: &Track, cars: &[CarView], subject: usize, hint: usize) -> Vec3 {
     let place = |k: usize| cars[k].body.w_axis.truncate();
-    let own = track.locate(place(subject).x, place(subject).z, None);
+    let own = track.locate(place(subject).x, place(subject).z, Some(hint));
     let at = |up: f32| {
-        let sample = track.at((own.s + AHEAD).rem_euclid(track.length));
+        let s = (own.s + AHEAD).rem_euclid(track.length);
+        let sample = track.at(s);
         let spot = sample.pos + sample.right * own.d * 0.55;
-        spot.with_y(track.ground(spot.x, spot.z, None).0 + up)
+        spot.with_y(track.ground(spot.x, spot.z, Some((s / track.step) as usize % track.samples.len())).0 + up)
     };
     let low = at(FLYING);
     let near = (0..cars.len()).map(|k| place(k).distance(low)).fold(f32::MAX, f32::min);
@@ -339,7 +349,7 @@ impl Replay {
         let at = clip.seen.iter().rposition(|seen| seen.clock <= clock).unwrap_or(0).min(clip.seen.len() - 2);
         let (a, b) = (&clip.seen[at], &clip.seen[at + 1]);
         let share = ((clock - a.clock) / (b.clock - a.clock)).clamp(0.0, 1.0);
-        let cars = (0..a.cars.len()).map(|k| {
+        let cars = (0..a.cars.len()).filter(|k| !a.gone[*k]).map(|k| {
             let car = between(&a.cars[k], &b.cars[k], share, b.clock - a.clock);
             let ((rpm, throttle, gear), (next, ..)) = (a.engines[k], b.engines[k]);
             Source { car: Some(k), rpm: rpm + (next - rpm) * share, throttle, gear, limited: false, place: car.body.w_axis.truncate() - eye, velocity: a.cars[k].1, facing: -car.body.z_axis.truncate() }
@@ -361,34 +371,36 @@ impl Replay {
         let (a, b) = (&clip.seen[at], &clip.seen[at + 1]);
         let seconds = b.clock - a.clock;
         let share = ((clock - a.clock) / seconds).clamp(0.0, 1.0);
-        let mut cars: Vec<CarView> = a.cars.iter().zip(&b.cars).map(|(a, b)| between(a, b, share, seconds)).collect();
+        let cars: Vec<CarView> = a.cars.iter().zip(&b.cars).map(|(a, b)| between(a, b, share, seconds)).collect();
+        let flies = self.flies(clip);
         let spot = |k: usize| cars[k].body.w_axis.truncate() + RAISED;
         let (subject, middle, wide) = match clip.play {
             Play::Start => {
                 let mut ahead: Vec<usize> = (0..cars.len()).collect();
                 ahead.sort_by(|x, y| a.distance[*y].total_cmp(&a.distance[*x]));
                 let pack = &ahead[..ahead.len().min(7)];
-                (ahead[0], pack.iter().map(|k| spot(*k)).sum::<Vec3>() / pack.len() as f32, 11.0)
+                (if flies { clip.leading() } else { ahead[0] }, pack.iter().map(|k| spot(*k)).sum::<Vec3>() / pack.len() as f32, 11.0)
             }
             Play::Pass { by, of, .. } => (by, (spot(by) + spot(of)) * 0.5, spot(by).distance(spot(of)) * 0.5 + NARROWEST),
             Play::Finish { of, .. } => (of, spot(of), 3.4),
         };
-        let s = track.locate(middle.x, middle.z, None).s;
-        let flies = self.flies(clip);
+        let s = track.locate(middle.x, middle.z, Some(a.tracks[subject])).s;
         let segment = if flies { DRONE } else { broadcast::segment(track, s) };
         let fresh = self.post.is_none_or(|(at, known, _)| (at, known) != (self.at, segment));
         if fresh {
             self.post = Some((self.at, segment, if flies { middle } else { broadcast::post(track, segment) }));
         }
-        let eye = if flies { drone(track, &cars, subject) } else { self.post.map_or(middle, |(_, _, eye)| eye) };
+        let eye = if flies { drone(track, &cars, subject, a.tracks[subject]) } else { self.post.map_or(middle, |(_, _, eye)| eye) };
         let pace = if flies { a.cars[subject].1 } else { Vec3::ZERO };
         self.seen = Some((eye, (middle - eye).cross(Vec3::Y).normalize_or(Vec3::X), pace));
         let distance = eye.distance(middle).max(1.0);
         let camera = Camera { eye, target: middle, up: Vec3::Y, fov: (2.0 * (wide.clamp(NARROWEST, WIDEST) / distance).atan()).clamp(0.06, 1.05) };
         let particles = clip.washed(clock, eye, a.air.wet.water);
         let focus = if flies { eye.distance(cars[subject].body.w_axis.truncate()) } else { distance };
-        cars.swap(0, subject);
+        let mut shown = vec![cars[subject]];
+        shown.extend((0..cars.len()).filter(|k| *k != subject && !a.gone[*k]).map(|k| cars[k]));
+        let air = Air { wet: Wet { motion: pace, ..a.air.wet }, ..a.air };
         let glass = Glass { flare: 1.0, distance: focus, blur: if flies { 1.6 } else { 4.0 }, drops: 0.6, ..Default::default() };
-        Some(Still { shot: Shot::Grid, camera, cars, look: Look::default(), glass, fresh, place: None, title: 0.0, since: self.clock, swing: 0.0, indoors: false, works: Works::default(), particles, air: Some(a.air) })
+        Some(Still { shot: Shot::Grid, camera, cars: shown, look: Look::default(), glass, fresh, place: None, title: 0.0, since: self.clock, swing: 0.0, indoors: false, works: Works::default(), particles, air: Some(air) })
     }
 }
