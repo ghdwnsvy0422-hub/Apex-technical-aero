@@ -114,6 +114,8 @@ const BUNCHING: f32 = 42.0;
 const HAIRPIN: f32 = 24.0;
 const LINK: f32 = 22.0;
 const FADING: f32 = 6.0;
+const TURNING_IN: (usize, f32) = (12, 6.0);
+const CHORD: f32 = 8.0;
 const LINKED: (f32, f32, f32) = (0.025, 0.040, 0.9);
 pub const LAPPED: f32 = 0.6;
 const BEND_REACH: usize = 6;
@@ -399,15 +401,24 @@ fn linked(track: &Track, s: f32) -> f32 {
     if now * next < 0.0 { smoothstep(LINKED.0, LINKED.1, now.abs().min(next.abs())) } else { 0.0 }
 }
 
+fn curved(track: &Track, s: f32, path: &dyn Fn(f32) -> f32) -> f32 {
+    let [a, b, c] = [-CHORD, 0.0, CHORD].map(|along| {
+        let sample = track.at(s + along);
+        sample.pos + sample.right * path(s + along)
+    });
+    arc(a, b, c)
+}
+
+fn arc(a: glam::Vec3, b: glam::Vec3, c: glam::Vec3) -> f32 {
+    let (u, v) = (b - a, c - b);
+    2.0 * (u.x * v.z - u.z * v.x).abs() / (u.length() * v.length() * (c - a).length()).max(1e-3)
+}
+
 fn bends(track: &Track) -> Vec<f32> {
     let n = track.samples.len();
     let line = |i: usize| track.samples[i % n].line_pos;
     (0..n)
-        .map(|i| {
-            let (a, b, c) = (line(i + n - BEND_REACH), line(i), line(i + BEND_REACH));
-            let (u, v) = (b - a, c - b);
-            2.0 * (u.x * v.z - u.z * v.x).abs() / (u.length() * v.length() * (c - a).length()).max(1e-3)
-        })
+        .map(|i| arc(line(i + n - BEND_REACH), line(i), line(i + BEND_REACH)))
         .collect()
 }
 
@@ -620,7 +631,18 @@ impl Rival {
             .map(|(gap, other)| (other.speed.powi(2) + 2.0 * EASY_BRAKING * (gap - LENGTH - 1.5).max(0.0)).sqrt())
             .fold(f32::MAX, f32::min);
         let pace = self.pace.with(located.s + speed * 0.12, car.pace()) * 0.97;
-        let target = lane.speed(along + speed * 0.05, (!served).then_some(stall)).min(queue).min(pace).min(beside);
+        let turning = match along < lane.walled.0 && !served {
+            true => (0..TURNING_IN.0)
+                .map(|k| (located.s + k as f32 * TURNING_IN.1, k as f32 * TURNING_IN.1))
+                .map(|(s, ahead)| {
+                    let bend = curved(track, s, &entry);
+                    let easier = (curved(track, s, &|s| track.at(s).line).max(TURNING) / bend.max(TURNING)).sqrt().min(1.0);
+                    ((self.pace.with(s, car.pace()) * easier).powi(2) + 2.0 * EASY_BRAKING * ahead).sqrt()
+                })
+                .fold(f32::MAX, f32::min),
+            false => f32::MAX,
+        };
+        let target = lane.speed(along + speed * 0.05, (!served).then_some(stall)).min(queue).min(pace).min(beside).min(turning * (1.0 - MISSING * ((located.d - path(located.s)).abs() - MISSED).clamp(0.0, 4.0)));
         if speed > target + 0.1 || target < 0.4 {
             controls.brake = ((speed - target) * 0.35 + if target < 1.0 { 0.4 } else { 0.0 }).clamp(0.0, 1.0);
             controls.throttle = 0.0;

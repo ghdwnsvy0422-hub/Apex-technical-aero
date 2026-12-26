@@ -1720,8 +1720,7 @@ impl Race {
             };
             let astray = racing && racer.ghost <= 0.0 && racer.finish.is_none() && !away(racer.s, racer.d) && racer.car.velocity.length() < sample.speed * STRAY && !queued(racer.car.velocity.dot(sample.tangent));
             racer.stray = if astray { racer.stray + TICK } else { 0.0 };
-            let turning_in = racer.pitting && !racer.served && track.lane.as_ref().is_some_and(|lane| lane.approaches(place.s, place.d));
-            let outside = free && racer.finish.is_none() && !turning_in && track.is_outside(&place);
+            let outside = free && racer.finish.is_none() && track.is_outside(&place);
             racer.clean &= !track.is_outside(&place);
             let usual = if free && moved < LEAP { moved.max(0.0) / self.ladder.fastest(place.s).max(1.0) } else { 0.0 };
             let along = if racer.car.backing() { 0.0 } else { racer.car.velocity.dot(sample.tangent) };

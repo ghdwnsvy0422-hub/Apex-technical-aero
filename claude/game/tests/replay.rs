@@ -12,6 +12,18 @@ fn raced(cars: usize, laps: u32) -> Game {
     raced_out(cars, laps, false)
 }
 
+fn raced_with(cars: usize, wing: f32) -> Game {
+    let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    game.set_setup(apex::setup::Setup { wing, ..Default::default() });
+    game.begin(cars, 70.0, 1, 5, false);
+    while game.race.as_ref().unwrap().phase() != Phase::Over {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    game.tape.close();
+    game
+}
+
 fn raced_out(cars: usize, laps: u32, skip: bool) -> Game {
     let mut game = Game::on(Track::named("spielberg").unwrap(), None);
     game.set_aids(Aids { auto: true, ..Aids::default() });
@@ -161,8 +173,8 @@ fn the_podium_fits_between_the_walls_of_every_circuit() {
 #[test]
 fn a_player_on_the_podium_is_honoured_at_once_and_others_are_not() {
     let mut met = [false; 2];
-    for cars in [3, 12] {
-        let game = raced(cars, 1);
+    for (cars, wing) in [(3, 0.0), (20, 1.0)] {
+        let game = raced_with(cars, wing);
         let race = game.race.as_ref().unwrap();
         let place = race.order().iter().position(|k| Some(*k) == race.player).unwrap();
         let ceremony = Replay::ceremony(&game);

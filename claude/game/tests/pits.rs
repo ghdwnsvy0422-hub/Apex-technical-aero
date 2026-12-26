@@ -516,3 +516,38 @@ fn nobody_queues_behind_a_car_that_slid_off_on_the_other_side() {
     }
     println!("{slowest}");
 }
+
+#[test]
+fn cars_stay_on_the_road_on_their_way_into_the_pits() {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let wide = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| while let Some(id) = BUNDLED.get(next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)).map(|circuit| circuit.0) {
+                let track = Track::named(id).unwrap();
+                let lane = track.lane.unwrap();
+                let mut race = Race::new(&track, 2, None, 100.0, 4, 3);
+                let mut out = 0.0f32;
+                let (mut from, mut took) = (None, 0.0);
+                while race.phase() != Phase::Over && race.clock < 500.0 {
+                    race.step(&track, Controls::default());
+                    let racer = &race.racers[0];
+                    let along = lane.along(racer.s);
+                    if racer.pitting && !racer.served && (-120.0..60.0f32.min(lane.walled.0)).contains(&along) {
+                        let from = *from.get_or_insert(race.clock);
+                        took = race.clock - from;
+                        let to = lane.path(along, track.at(racer.s).line, track.half_width, None);
+                        out = out.max((racer.d.abs() - track.half_width.max(to.abs())).min((racer.d - to).abs()));
+                    }
+                }
+                println!("{id} {out:.1} m in {took:.1} s, stops {}", race.racers[0].stops);
+                assert!(race.racers[0].stops > 0, "{id}");
+                if out > 0.5 {
+                    wide.lock().unwrap().push((id, out));
+                }
+            });
+        }
+    });
+    let wide = wide.into_inner().unwrap();
+    assert!(wide.is_empty(), "{wide:?}");
+}

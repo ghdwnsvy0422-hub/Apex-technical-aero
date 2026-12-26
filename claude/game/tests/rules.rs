@@ -618,7 +618,7 @@ fn a_queue_at_the_first_corner_is_not_a_yellow_flag() {
 }
 
 #[test]
-fn a_car_on_its_way_into_the_pits_is_not_warned_for_leaving_the_track_there() {
+fn a_car_on_its_way_into_the_pits_is_not_warned_for_leaving_the_track() {
     let track = Track::named("suzuka").unwrap();
     let lane = track.lane.clone().unwrap();
     let side = lane.stall(0).1.signum();
