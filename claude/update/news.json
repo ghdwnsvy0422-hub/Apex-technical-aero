@@ -1,12 +1,12 @@
 {
- "number": 202612260536,
+ "number": 202612260733,
  "whole": "https://gofile.io/d/XPCdwTJG",
  "parts": [
   {
    "path": "Apex.exe",
-   "sha": "96a1f65ae0cf3a785aab0abf0c444b7ae8f09dcccaea33c6329e30bbcf4d6328",
-   "size": 32728064,
-   "pack": "96a1f65ae0cf3a78.gz"
+   "sha": "9f452b89d76ff66cc3ae15bb0b84fb6abb1151d0c5efa995e579ce599a2b12fd",
+   "size": 32846336,
+   "pack": "9f452b89d76ff66c.gz"
   },
   {
    "path": "assets/cache/body_1c3f9c6f82244d7a_7.5_5c454de250881cac.bin",
@@ -760,9 +760,9 @@
   },
   {
    "path": "읽어보기.txt",
-   "sha": "1d04e2ada54193f49c65d1c16c2a151e8f24c291c826f7db28c3da276b42c19d",
-   "size": 4642,
-   "pack": "1d04e2ada54193f4.gz"
+   "sha": "0c699cc3accdc13c9e59538a4d3e5e83b8186cda6185c229c255058d9a99ea91",
+   "size": 4879,
+   "pack": "0c699cc3accdc13c.gz"
   },
   {
    "path": "자료 출처.txt",
