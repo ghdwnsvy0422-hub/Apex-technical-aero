@@ -93,6 +93,10 @@ impl Lane {
         d * self.sign() > self.wall && self.is_walled(self.along(s))
     }
 
+    pub fn approaches(&self, s: f32, d: f32) -> bool {
+        d * self.sign() > 0.0 && (-HUG..0.0).contains(&self.along(s))
+    }
+
     pub fn is_limited(&self, s: f32, d: f32) -> bool {
         let along = self.along(s);
         d * self.sign() > self.wall && along > self.limited.0 && along < self.limited.1

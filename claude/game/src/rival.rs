@@ -36,7 +36,6 @@ const PUSHING: f32 = 38.0;
 const TURNS: [f32; 2] = [38.0, 58.0];
 const APPROACH: f32 = 45.0;
 const STRAIGHT: f32 = 0.0022;
-const SWEEPING: f32 = 0.0033;
 const FRESH_MOTOR: f32 = 0.84;
 const TIRED_MOTOR: f32 = 0.10;
 const WOUND_UP: (f32, f32, f32) = (0.022, 0.060, 0.24);
@@ -54,8 +53,8 @@ const STRAYING: f32 = 2.5;
 const ATTACKING_WIDE: f32 = 0.05;
 const RAID: (f32, f32) = (30.0, 260.0);
 const HEAVY: f32 = 9.0;
-const REACHING: f32 = 33.0;
-const DIVE: f32 = 10.0;
+const REACHING: f32 = 24.0;
+const DIVE: f32 = 7.0;
 const TOWED: f32 = 0.1;
 const DIVING: f32 = 1.045;
 const SPARE: f32 = 0.6;
@@ -114,6 +113,7 @@ const BUNCH: (usize, f32) = (4, 30.0);
 const BUNCHING: f32 = 42.0;
 const HAIRPIN: f32 = 24.0;
 const LINK: f32 = 22.0;
+const FADING: f32 = 6.0;
 const LINKED: (f32, f32, f32) = (0.025, 0.040, 0.9);
 pub const LAPPED: f32 = 0.6;
 const BEND_REACH: usize = 6;
@@ -474,12 +474,13 @@ pub struct Rival {
     filed: f32,
     moved: f32,
     edge: f32,
+    inside: f32,
     pub turning_in: Option<f32>,
 }
 
 impl Rival {
     pub fn new(pace: Arc<Pace>, seed: u32) -> Rival {
-        Rival { pace, form: 1.0, risk: 1.0, seed, calm: false, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, file: None, filed: 0.0, moved: 0.0, edge: ROOM, turning_in: None }
+        Rival { pace, form: 1.0, risk: 1.0, seed, calm: false, corner: u32::MAX, nerve: 1.0, shift: 0.0, aim: 0.0, wait: 0.0, raid: None, settled: false, lessons: Vec::new(), wide: false, slipped: 0.0, waited: 0.0, turning: false, file: None, filed: 0.0, moved: 0.0, edge: ROOM, inside: 0.0, turning_in: None }
     }
 
     pub fn aim_for(&mut self, difficulty: f32) {
@@ -517,8 +518,9 @@ impl Rival {
         let duel = self.duel(near, me, &located, track.length);
         let off = if duel == Duel::Attacking { ATTACKING_WIDE } else { OFF_LINE };
         let astray = self.shift.abs().max((located.d - track.at(located.s).line).abs() - STRAYING);
+        self.inside = astray.max(self.inside - speed * TICK / FADING);
         let care = (1.0 - off * (astray / 4.0).min(1.2)) * (1.0 - mix(WASH.0, WASH.1, smoothstep(35.0, 65.0, speed)) * car.tow) * if self.raid.is_some() && duel != Duel::Yielding { DIVING } else { duel.share() };
-        let care = care * (1.0 - (1.0 - self.pace.ladder.cramped(located.s + speed * 0.3)) * (astray / ELSEWHERE).min(1.0));
+        let care = care * (1.0 - (1.0 - self.pace.ladder.cramped(located.s + speed * 0.3)) * (self.inside / ELSEWHERE).min(1.0));
         let mine = done(near, me);
         let crowd = near.iter().enumerate().filter(|(k, other)| *k != me && (other.distance - mine).abs() < PACKED).count();
         let care = care * (1.0 - CROWDED * crowd.saturating_sub(1).min(4) as f32);
@@ -578,7 +580,7 @@ impl Rival {
             let room = self.turning_in.unwrap_or(f32::MAX).min(track.length - located.s);
             let window = track.length * (1.0 - SPARE) * car.tune.surge.max(car.boost / TANK).max(1.0).sqrt();
             let brisk = if self.turning_in.is_some() { PUSHING } else { BOOSTING };
-            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < SWEEPING && speed > brisk && slip < SLIPPING.0 && controls.throttle > 0.95 && (room < window && !pressed || room < (car.boost * speed * LAST_CALL * if car.controls.boost { KEEPING_ON } else { 1.0 } + SOON_ENOUGH).min(window) || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
+            controls.boost = !outside && car.boost > 0.0 && bend.max(track.at(located.s).curvature.abs()) < STRAIGHT && speed > brisk && slip < SLIPPING.0 && controls.throttle > 0.95 && (room < window && !pressed || room < (car.boost * speed * LAST_CALL * if car.controls.boost { KEEPING_ON } else { 1.0 } + SOON_ENOUGH).min(window) || duel == Duel::Attacking || car.tow > 0.15 || near.iter().any(|o| (0.0..HUNTING).contains(&(o.distance - done(near, me))) && o.distance != done(near, me)));
         }
         controls
     }

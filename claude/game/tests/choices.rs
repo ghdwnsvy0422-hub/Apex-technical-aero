@@ -46,7 +46,7 @@ fn the_forecast_is_what_the_car_then_drives() {
         for (track, setup, level) in cases {
             scope.spawn(move || {
                 let told = Course::new(&Track::named(track).unwrap()).forecast(&setup.tune(), level);
-                let game = driven(track, setup, level);
+                let game = driven_against(track, setup, level, (level - 40.0).max(0.0));
                 let race = game.race.as_ref().unwrap();
                 let lap = race.racers[race.player.unwrap()].best.unwrap();
                 println!("{track} {level} told {:.2} driven {lap:.2} top {:.0}", told.lap, told.top * 3.6);

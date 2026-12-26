@@ -616,3 +616,25 @@ fn a_queue_at_the_first_corner_is_not_a_yellow_flag() {
         }
     });
 }
+
+#[test]
+fn a_car_on_its_way_into_the_pits_is_not_warned_for_leaving_the_track_there() {
+    let track = Track::named("suzuka").unwrap();
+    let lane = track.lane.clone().unwrap();
+    let side = lane.stall(0).1.signum();
+    let mut stopped = 0;
+    for seed in 1..=3 {
+        let mut race = Race::new(&track, 6, None, 100.0, 5, seed);
+        let mut known = [0; 6];
+        while race.phase() != Phase::Over {
+            race.step(&track, Controls::default());
+            for (k, racer) in race.racers.iter().enumerate() {
+                let into = racer.pitting && !racer.served && racer.d * side > 0.0 && (-90.0..0.0).contains(&lane.along(racer.s));
+                assert!(racer.conduct.warnings == known[k] || !into, "warned {} m before the pits", -lane.along(racer.s));
+                known[k] = racer.conduct.warnings;
+            }
+        }
+        stopped += race.racers.iter().map(|racer| racer.stops).sum::<u32>();
+    }
+    assert!(stopped > 12);
+}
