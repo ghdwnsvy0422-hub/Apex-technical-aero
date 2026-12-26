@@ -26,8 +26,8 @@ use apex::tyres::Compound;
 use glam::{Mat4, Vec2, Vec3};
 use serde_json::json;
 
-const PAGES: [Page; 19] = [
-    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits, Page::Keys, Page::School, Page::Season, Page::Founding, Page::Develop,
+const PAGES: [Page; 20] = [
+    Page::Main, Page::Race, Page::Free, Page::Settings, Page::Pause, Page::Garage, Page::Sound, Page::Aids, Page::Records, Page::Result, Page::Prepare, Page::Shop, Page::Confirm, Page::Credits, Page::Keys, Page::Pads, Page::School, Page::Season, Page::Founding, Page::Develop,
 ];
 const SIZES: [(f32, f32); 7] = [(1280.0, 720.0), (1920.0, 1080.0), (3840.0, 2160.0), (3440.0, 1440.0), (5120.0, 1440.0), (1024.0, 768.0), (800.0, 1200.0)];
 
@@ -1130,7 +1130,9 @@ fn the_pillar_in_front_of_the_driver_can_be_seen_through_or_hidden() {
     assert_eq!(seen, [1.0, 0.0, 0.5]);
     let mut kept = serde_json::to_value(&menu.settings).unwrap();
     kept["pillar"] = 9.into();
-    assert!(Settings::read(&kept).pillar < 3);
+    kept["curve"] = 9.into();
+    let read = Settings::read(&kept);
+    assert!(read.pillar < 3 && read.curve < 3);
 }
 
 #[test]
@@ -1218,4 +1220,19 @@ fn a_season_race_is_neither_left_nor_restarted_by_a_single_press() {
         assert_eq!(choose(&mut menu, item), None, "another key in between starts over");
         assert_eq!(menu.press(Press::Accept), Some(act));
     }
+}
+
+#[test]
+fn the_stick_can_be_set_on_the_page_for_pads_and_wheels() {
+    let mut menu = menu();
+    menu.open(Page::Aids);
+    choose(&mut menu, Item::Pads);
+    assert_eq!(menu.page(), Some(Page::Pads));
+    to(&mut menu, Item::Dead);
+    menu.press(Press::Left);
+    to(&mut menu, Item::Curve);
+    menu.press(Press::Right);
+    menu.press(Press::Right);
+    assert_eq!((menu.settings.dead, menu.settings.curve), (10, 2));
+    assert!(menu.items().iter().filter(|item| **item != Item::Back).all(|item| item.is_choice()), "every row but the way back shows its value");
 }

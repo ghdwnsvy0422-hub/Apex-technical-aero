@@ -4,8 +4,7 @@ use crate::sim::{Controls, Device};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const STICK_DEADZONE: f32 = 0.15;
-const STICK_CURVE: f32 = 1.7;
+pub const CURVES: [f32; 3] = [2.2, 1.7, 1.2];
 const TRIGGER_DEADZONE: f32 = 0.05;
 const PEDAL_DEADZONE: f32 = 0.03;
 const PEDAL_FULL: f32 = 0.97;
@@ -25,6 +24,7 @@ pub enum Part {
     Throttle,
     Brake,
     View,
+    Behind,
     Reset,
     Other,
     Across,
@@ -119,6 +119,7 @@ struct Connected {
     parts: [f32; 3],
     leaning: BTreeMap<u32, Press>,
     boost: Option<u32>,
+    behind: Option<u32>,
 }
 
 struct Seen {
@@ -143,6 +144,8 @@ pub struct Devices {
     setup: Option<Setup>,
     fresh: bool,
     pub reach: f32,
+    pub dead: f32,
+    pub curve: f32,
     menu: bool,
 }
 
@@ -263,7 +266,7 @@ impl Setup {
 
 impl Devices {
     pub fn new(binding: Option<Binding>) -> Devices {
-        Devices { connected: BTreeMap::new(), binding: binding.filter(Binding::usable), setup: None, fresh: false, reach: 1.0, menu: false }
+        Devices { connected: BTreeMap::new(), binding: binding.filter(Binding::usable), setup: None, fresh: false, reach: 1.0, dead: 0.15, curve: CURVES[1], menu: false }
     }
 
     pub fn in_menu(&mut self, open: bool) {
@@ -281,7 +284,7 @@ impl Devices {
     pub fn apply(&mut self, signal: Signal) -> Option<Command> {
         match signal {
             Signal::Connected { device, key, name, standard } => {
-                self.connected.insert(device, Connected { key, name, standard, values: BTreeMap::new(), parts: [0.0; 3], leaning: BTreeMap::new(), boost: None });
+                self.connected.insert(device, Connected { key, name, standard, values: BTreeMap::new(), parts: [0.0; 3], leaning: BTreeMap::new(), boost: None, behind: None });
             }
             Signal::Disconnected { device } => {
                 if self.connected.remove(&device).is_some() {
@@ -310,6 +313,7 @@ impl Devices {
         if !down {
             found.leaning.remove(&code);
             found.boost.take_if(|held| *held == code);
+            found.behind.take_if(|held| *held == code);
             return None;
         }
         let source = Source { device: found.key.clone(), code };
@@ -342,6 +346,9 @@ impl Devices {
         }
         if part == Part::Accept && found.standard {
             found.boost = Some(code);
+        }
+        if part == Part::Behind && found.standard {
+            found.behind = Some(code);
         }
         if let Some(press) = part.press().filter(|_| found.standard) {
             if !matches!(press, Press::Accept | Press::Back) {
@@ -425,7 +432,7 @@ impl Devices {
         }
         for pad in self.connected.values().filter(|c| c.standard && !self.bound(&c.key)) {
             let total = result.get_or_insert(Controls { device: Device::Stick, ..Default::default() });
-            let steer = beyond(pad.parts[0], STICK_DEADZONE).powf(STICK_CURVE) * pad.parts[0].signum();
+            let steer = beyond(pad.parts[0], self.dead).powf(self.curve) * pad.parts[0].signum();
             if total.device == Device::Stick && steer.abs() > total.steer.abs() {
                 total.steer = steer;
             }
@@ -434,6 +441,10 @@ impl Devices {
             total.brake = total.brake.max(beyond(pad.parts[2].max(0.0), TRIGGER_DEADZONE));
         }
         result
+    }
+
+    pub fn looks_behind(&self) -> bool {
+        self.connected.values().any(|c| c.behind.is_some())
     }
 
     pub fn direction(&self) -> Option<Press> {

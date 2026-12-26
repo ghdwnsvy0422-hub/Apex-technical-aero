@@ -51,12 +51,13 @@ pub enum Action {
     GearDown,
     Pit,
     View,
+    Behind,
     Reset,
 }
 
 impl Action {
-    pub const ALL: [Action; 10] =
-        [Action::Throttle, Action::Brake, Action::Left, Action::Right, Action::Boost, Action::GearUp, Action::GearDown, Action::Pit, Action::View, Action::Reset];
+    pub const ALL: [Action; 11] =
+        [Action::Throttle, Action::Brake, Action::Left, Action::Right, Action::Boost, Action::GearUp, Action::GearDown, Action::Pit, Action::View, Action::Behind, Action::Reset];
 
     fn usual(self) -> KeyCode {
         match self {
@@ -69,6 +70,7 @@ impl Action {
             Action::GearDown => KeyCode::KeyQ,
             Action::Pit => KeyCode::KeyP,
             Action::View => KeyCode::KeyC,
+            Action::Behind => KeyCode::KeyV,
             Action::Reset => KeyCode::KeyR,
         }
     }
@@ -85,6 +87,7 @@ impl Action {
     }
 }
 
+const SPOKEN_FOR: [KeyCode; 3] = [KeyCode::KeyW, KeyCode::KeyS, KeyCode::Space];
 const NAMES: [(KeyCode, &str); 65] = [
     (KeyCode::KeyA, "A"), (KeyCode::KeyB, "B"), (KeyCode::KeyC, "C"), (KeyCode::KeyD, "D"), (KeyCode::KeyE, "E"), (KeyCode::KeyF, "F"),
     (KeyCode::KeyG, "G"), (KeyCode::KeyH, "H"), (KeyCode::KeyI, "I"), (KeyCode::KeyJ, "J"), (KeyCode::KeyL, "L"), (KeyCode::KeyO, "O"),
@@ -128,6 +131,12 @@ impl From<BTreeMap<Action, String>> for Keys {
         for (action, name) in &kept {
             let Some((code, _)) = NAMES.iter().find(|(_, known)| known == name) else { return Keys::default() };
             keys.0[*action as usize] = *code;
+        }
+        for action in [Action::Behind].into_iter().filter(|action| !kept.contains_key(action)) {
+            let taken = |keys: &Keys, code: KeyCode| Action::ALL.iter().any(|other| *other != action && keys.code(*other) == code);
+            if taken(&keys, keys.code(action)) {
+                keys.0[action as usize] = NAMES.iter().map(|(code, _)| *code).find(|code| !taken(&keys, *code) && !SPOKEN_FOR.contains(code)).unwrap_or(action.usual());
+            }
         }
         let repeated = keys.0.iter().enumerate().any(|(k, code)| keys.0[..k].contains(code));
         if repeated { Keys::default() } else { keys }
@@ -213,6 +222,10 @@ impl Keyboard {
         self.held.clear();
     }
 
+    pub fn looks_behind(&self) -> bool {
+        self.held.contains(&self.keys.code(Action::Behind))
+    }
+
     pub fn direction(&self) -> Option<Press> {
         let wanted = |press: &Press| self.held.iter().any(|code| menu_key(*code) == Some(*press));
         [Press::Up, Press::Down, Press::Left, Press::Right].into_iter().find(wanted)
@@ -232,7 +245,7 @@ impl Keyboard {
 }
 
 pub fn choose(keys: Controls, controller: Option<Controls>) -> Controls {
-    let pressed = keys.throttle != 0.0 || keys.brake != 0.0 || keys.steer != 0.0;
-    let controller = controller.map(|found| Controls { boost: found.boost || keys.boost, ..found });
-    controller.filter(|_| !pressed).unwrap_or(keys)
+    let Some(found) = controller else { return keys };
+    let (steer, device) = if keys.steer != 0.0 { (keys.steer, keys.device) } else { (found.steer, found.device) };
+    Controls { throttle: found.throttle.max(keys.throttle), brake: found.brake.max(keys.brake), steer, device, boost: found.boost || keys.boost, ..found }
 }

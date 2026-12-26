@@ -136,6 +136,8 @@ pub struct Settings {
     pub force: u32,
     pub flipped: bool,
     pub wheel: u32,
+    pub dead: u32,
+    pub curve: usize,
     pub volume: u32,
     pub engine: u32,
     pub others: u32,
@@ -180,6 +182,8 @@ impl Default for Settings {
             slot: 0,
             aids: Aids::default(),
             force: 60,
+            dead: 15,
+            curve: 1,
             flipped: false,
             wheel: 100,
             volume: 80,
@@ -284,6 +288,7 @@ impl Settings {
         self.wheel = self.wheel.clamp(50, 300);
         self.field = stepped(self.field as usize, 0, FIELDS) as u32;
         self.pillar = self.pillar.min(PILLARS.len() - 1);
+        (self.dead, self.curve) = (self.dead.min(40), self.curve.min(2));
         self.slot = if self.slot < self.kit.setups.len() { self.slot } else { usual.slot };
         self.kit.setups = self.kit.setups.map(|setup| setup.sane());
         self
@@ -366,6 +371,7 @@ pub enum Page {
     Confirm,
     Credits,
     Keys,
+    Pads,
     School,
     Season,
     Founding,
@@ -397,11 +403,12 @@ impl Page {
             "confirm" => Ok(Page::Confirm),
             "credits" => Ok(Page::Credits),
             "keys" => Ok(Page::Keys),
+            "pads" => Ok(Page::Pads),
             "school" => Ok(Page::School),
             "season" => Ok(Page::Season),
             "founding" => Ok(Page::Founding),
             "develop" => Ok(Page::Develop),
-            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits, keys, school, season, founding, develop")),
+            _ => Err(format!("{name} 화면이 없습니다. 고를 수 있는 화면: main, race, free, settings, pause, garage, sound, aids, records, result, prepare, shop, confirm, credits, keys, pads, school, season, founding, develop")),
         }
     }
 
@@ -434,7 +441,8 @@ impl Page {
                 Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Height, Item::Pressure, Item::Trial, Item::Advise, Item::Back,
             ],
             Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
-            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Pillar, Item::Typed, Item::Pits, Item::Gears, Item::Force, Item::Flipped, Item::Wheel, Item::Back],
+            Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Pillar, Item::Typed, Item::Pits, Item::Gears, Item::Pads, Item::Back],
+            Page::Pads => &[Item::Force, Item::Dead, Item::Curve, Item::Flipped, Item::Wheel, Item::Back],
             Page::Records => &[Item::Back],
             Page::Result => &[Item::Again, Item::Garage, Item::Compare, Item::Replay, Item::Change, Item::Leave],
         }
@@ -520,6 +528,9 @@ pub enum Item {
     Opening,
     Pillar,
     Keys,
+    Pads,
+    Dead,
+    Curve,
     Key(Action),
     Usual,
     School,
@@ -560,6 +571,7 @@ pub fn action_name(action: Action) -> &'static str {
         Action::GearDown => "기어 내리기",
         Action::Pit => "피트 부르기",
         Action::View => "시점 바꾸기",
+        Action::Behind => "뒤 보기",
         Action::Reset => "트랙으로 돌아오기",
     }
 }
@@ -580,7 +592,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Height | Pressure | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Flipped | Wheel | Rounds | Distance | Compare | Method | Area(_)
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Height | Pressure | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Dead | Curve | Flipped | Wheel | Rounds | Distance | Compare | Method | Area(_)
         )
     }
 
@@ -1466,6 +1478,7 @@ impl Menu {
                 return self.close(Act::Start(self.mode));
             }
             Item::Keys => self.open(Page::Keys),
+            Item::Pads => self.open(Page::Pads),
             Item::Key(action) => self.asking = Some(action),
             Item::Usual => self.settings.keys = Keys::default(),
             Item::Shop => self.open(Page::Shop),
@@ -1592,6 +1605,8 @@ impl Menu {
             Item::Field => chosen.field = stepped(chosen.field as usize, by * FIELD_STEP, FIELDS) as u32,
             Item::Detail => chosen.detail = !chosen.detail,
             Item::Force => chosen.force = (chosen.force as i32 + by * 20).clamp(0, 100) as u32,
+            Item::Dead => chosen.dead = (chosen.dead as i32 + by * 5).clamp(0, 40) as u32,
+            Item::Curve => chosen.curve = (chosen.curve as i32 + by).clamp(0, 2) as usize,
             Item::Flipped => chosen.flipped = !chosen.flipped,
             Item::Wheel => chosen.wheel = (chosen.wheel as i32 + by * 25).clamp(50, 300) as u32,
             Item::Scale => chosen.scale = SCALES[turned(SCALES.iter().position(|known| *known == chosen.scale).unwrap_or(0), SCALES.len(), by)],

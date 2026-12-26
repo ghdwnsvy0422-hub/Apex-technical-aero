@@ -100,6 +100,7 @@ pub struct Game {
     pub driver: usize,
     pub tyre: usize,
     pub view: View,
+    pub behind: bool,
     pub time: f32,
     pub race: Option<Race>,
     pub level: f32,
@@ -210,6 +211,7 @@ impl Game {
             driver: 0,
             tyre: 0,
             view: View::Chase,
+            behind: false,
             time: 0.0,
             smoother: Smoother::default(),
             hurry: false,
@@ -959,6 +961,10 @@ impl Game {
         cars
     }
 
+    pub fn looks_behind(&self) -> bool {
+        self.behind && self.view != View::Trackside
+    }
+
     pub fn camera(&self) -> Camera {
         let body = self.shown.body_transform();
         let origin = body.transform_point3(Vec3::ZERO);
@@ -971,6 +977,9 @@ impl Game {
             fov: fov.to_radians(),
         };
         let wide = self.field / cockpit::FIELD;
+        if self.looks_behind() {
+            return attached(Vec3::new(0.0, 1.45, 1.6), Vec3::new(0.0, 0.55, 12.0), 58.0 * wide);
+        }
         match self.view {
             View::Chase => {
                 let flat = Vec3::new(self.heading.x, self.heading.y * 0.6, self.heading.z).normalize();
@@ -1026,6 +1035,7 @@ impl Game {
 
     pub fn glass(&self) -> Glass {
         match self.view {
+            _ if self.looks_behind() => Glass { flare: 0.7, drops: 0.7, ..Default::default() },
             View::Chase => Glass { flare: 0.7, drops: 0.7, ..Default::default() },
             View::Overhead => Glass { flare: 1.0, drops: 1.0, ..Default::default() },
             View::Cockpit => Glass { flare: 0.3, drops: 1.0, visor: true, pillar: self.pillar, ..Default::default() },

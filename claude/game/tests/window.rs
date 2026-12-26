@@ -257,3 +257,15 @@ fn a_wider_field_shows_more_from_every_driving_view() {
         assert!((game.camera().fov / usual - 94.0 / 74.0).abs() < 0.01, "{view:?}");
     }
 }
+
+#[test]
+fn keys_kept_before_a_new_control_was_added_stay_as_they_were() {
+    let mut kept = serde_json::to_value(Keys::default()).unwrap();
+    let kept = kept.as_object_mut().unwrap();
+    let name = |action: Action| serde_json::to_value(action).unwrap().as_str().unwrap().to_string();
+    kept.remove(&name(Action::Behind)).unwrap();
+    kept.insert(name(Action::Boost), "V".into());
+    let read: Keys = serde_json::from_value(kept.clone().into()).unwrap();
+    assert_eq!(read.code(Action::Boost), KeyCode::KeyV);
+    assert!(Action::ALL.iter().filter(|action| **action != Action::Behind).all(|action| read.code(*action) != read.code(Action::Behind)));
+}

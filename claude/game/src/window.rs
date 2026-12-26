@@ -26,7 +26,7 @@ use crate::replay::Replay;
 use crate::menu::{noted, Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
 use crate::profile::{Duel, Past, Profile, Summary};
 use crate::overlay::Overlay;
-use crate::pads::{Devices, Hold, Signal};
+use crate::pads::{CURVES, Devices, Hold, Signal};
 use crate::pages::{hit, scene, swapped, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::forge::Forge;
@@ -91,6 +91,7 @@ pub struct Launch {
     pub size: (u32, u32),
     pub start: Option<f32>,
     pub view: View,
+    pub behind: bool,
     pub grid: usize,
     pub hud: bool,
     pub autopilot: bool,
@@ -222,6 +223,7 @@ struct App {
     pairing: Option<Receiver<Option<Pair>>>,
     due: bool,
     showed: bool,
+    turned: bool,
     governor: Governor,
     radio: Radio,
     haste: Haste,
@@ -305,6 +307,7 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
         pairing: None,
         due: false,
         showed: false,
+        turned: false,
         governor: Governor::default(),
         radio: Radio::default(),
         haste: Haste::default(),
@@ -774,6 +777,8 @@ impl App {
             replay.still(&self.game.tape, &self.game.track)
         } else if self.is_showing() { self.opening.as_mut().map(|opening| opening.still(&self.game)) } else { None };
         let left = std::mem::replace(&mut self.showed, still.is_some()) && still.is_none();
+        self.game.behind = self.launch.behind || self.focused && !self.menu.is_open() && (self.keyboard.looks_behind() || self.devices.looks_behind());
+        let turned = std::mem::replace(&mut self.turned, self.game.looks_behind()) != self.game.looks_behind();
         let Some(screen) = &mut self.screen else { return Ok(()) };
         if self.renderer.is_none() {
             thread::sleep(Duration::from_millis(15));
@@ -864,8 +869,8 @@ impl App {
                 time: game.time + self.idled + self.opening.as_ref().map_or(0.0, |opening| opening.clock().min(opening.seconds())),
                 shutter: if staged { 0.0 } else if still.is_some() { 0.7 } else { shutter(self.menu.settings.blur, self.rate.shown.map_or(0.0, |rate| 1.0 / rate.max(1.0))) },
                 start_lights: still.as_ref().and_then(|still| still.air).map_or(game.race.as_ref().map_or(0.0, |race| race.lights()), |air| air.lights),
-                own: game.view == View::Cockpit && !staged && still.is_none(),
-                mirrors: matches!(game.view, View::Cockpit | View::Overhead) && !staged && still.is_none(),
+                own: game.view == View::Cockpit && !game.looks_behind() && !staged && still.is_none(),
+                mirrors: matches!(game.view, View::Cockpit | View::Overhead) && !game.looks_behind() && !staged && still.is_none(),
                 wet: if staged && self.menu.page().is_some_and(crate::menu::Page::is_indoors) { Default::default() } else { still.as_ref().and_then(|still| still.air).map_or(game.wet(), |air| air.wet) },
                 refresh_reflections: true,
                 glass: if let Some(still) = &still { still.glass } else if staged { Glass { flare: 0.5, ..Default::default() } } else { game.glass() },
@@ -874,7 +879,7 @@ impl App {
                     (None, Some(opening)) if !staged && game.shake => opening.echo(),
                     _ => Look::default(),
                 },
-                fresh: left || still.as_ref().is_some_and(|still| still.fresh),
+                fresh: left || turned || still.as_ref().is_some_and(|still| still.fresh),
             });
         }
         self.canvas.begin();
@@ -1348,6 +1353,7 @@ impl App {
         }
         self.game.shake = self.menu.settings.shake;
         self.devices.reach = self.menu.settings.wheel as f32 / 100.0;
+        (self.devices.dead, self.devices.curve) = (self.menu.settings.dead as f32 / 100.0, CURVES[self.menu.settings.curve]);
         self.game.field = self.menu.settings.field as f32;
         self.game.pillar = PILLARS[self.menu.settings.pillar];
         self.stretch();

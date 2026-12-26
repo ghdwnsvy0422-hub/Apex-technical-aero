@@ -56,6 +56,7 @@ struct Options {
     start: Option<f32>,
     run: f32,
     view: View,
+    behind: bool,
     orbit: Option<Vec<f32>>,
     grid: usize,
     hud: bool,
@@ -112,6 +113,7 @@ fn defaults() -> Options {
         start: None,
         run: 0.0,
         view: View::Chase,
+        behind: false,
         orbit: None,
         grid: 1,
         hud: true,
@@ -188,7 +190,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             }
             "--start" => options.start = value.parse().ok(),
             "--run" => options.run = value.parse().unwrap_or(0.0),
-            "--view" => options.view = View::named(value),
+            "--view" => (options.view, options.behind) = (View::named(value), value == "behind"),
             "--orbit" => options.orbit = Some(value.split(',').filter_map(|v| v.parse().ok()).collect()),
             "--grid" => options.grid = value.parse().unwrap_or(1),
             "--no-hud" => options.hud = false,
@@ -429,7 +431,7 @@ fn keep(renderer: &Renderer, target: &Texture, path: &str) -> Result<(), String>
 fn reel(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Instant) -> Result<(), String> {
     let path = options.shot.as_deref().ok_or("an opening needs --shot=path with {}")?;
     let mut game = Game::on(track.clone(), None);
-    game.view = options.view;
+    (game.view, game.behind) = (options.view, options.behind);
     game.team = options.teams.first().copied().unwrap_or(0);
     game.driver = options.driver;
     game.line_up(options.cars.unwrap_or(8).clamp(2, 22), options.level.unwrap_or(60.0), options.laps, 1);
@@ -507,7 +509,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     }
     renderer.effects = Effects::without(&options.without)?;
     let mut game = Game::on(track.clone(), options.start);
-    game.view = options.view;
+    (game.view, game.behind) = (options.view, options.behind);
     game.autopilot = !options.autopilot;
     game.driver = options.driver;
     game.tyre = options.tyre;
@@ -755,6 +757,7 @@ fn start(options: &Options, proving: bool) -> Result<(), String> {
             size: options.size,
             start: options.start,
             view: options.view,
+            behind: options.behind,
             grid: options.grid,
             hud: options.hud,
             autopilot: options.autopilot,

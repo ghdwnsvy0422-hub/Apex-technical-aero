@@ -238,6 +238,7 @@ fn heading(page: Page, mode: Mode) -> &'static str {
         Page::Confirm => "구매 확인",
         Page::Credits => "크레딧 충전",
         Page::Keys => "키 바꾸기",
+        Page::Pads => "패드와 휠",
         Page::School => "연습",
         Page::Season => "시즌",
         Page::Founding => "새 시즌",
@@ -345,6 +346,9 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Method => "개발 방식",
         Item::Replay => "다시보기",
         Item::Force => "진동과 휠 힘",
+        Item::Pads => "패드와 휠",
+        Item::Dead => "스틱 빈 구간",
+        Item::Curve => "스틱 반응",
         Item::Flipped => "휠 힘 방향",
         Item::Wheel => "휠 민감도",
         Item::Keys => "키 바꾸기",
@@ -436,6 +440,9 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Detail => "그래픽 카드가 단계마다 쓰는 시간을 보여 줍니다.",
         Item::Force => "패드 진동과 레이싱 휠 힘의 세기입니다.",
         Item::Wheel => "레이싱 휠을 조금만 돌려도 많이 꺾이게 하려면 높이세요.",
+        Item::Pads => "진동 세기, 스틱과 휠의 민감도를 고릅니다.",
+        Item::Dead => "손을 떼도 차가 한쪽으로 쏠리면 높이고, 조금 밀어도 꺾이게 하려면 낮추세요.",
+        Item::Curve => "부드러움은 가운데가 둔해서 고속에서 편하고, 예민함은 바로 꺾입니다.",
         Item::Flipped => "휠이 가운데가 아니라 바깥으로 돌면 바꾸세요.",
         Item::Full => "전체 화면이나 창으로 바꿉니다. 달리는 중에는 F11을 누르세요.",
         Item::Field => "운전석 시점의 시야각입니다. 다른 시점도 같은 비율로 넓어집니다.",
@@ -480,7 +487,7 @@ fn row(item: Item, page: Page) -> (f32, f32) {
         Page::Race if item == Item::Go => (62.0, 31.0),
         Page::Race => (49.0, 26.0),
         Page::Settings => (52.0, 27.0),
-        Page::Keys => (56.0, 27.0),
+        Page::Keys => (52.0, 27.0),
         Page::Aids => (57.0, 27.0),
         Page::Garage => (52.0, 27.0),
         _ if matches!(item, Item::Go | Item::Ready) => (78.0, 34.0),
@@ -504,7 +511,7 @@ pub fn slots(size: Vec2, menu: &Menu) -> Vec<Slot> {
     let mut y = first_row(page);
     let mut made = Vec::new();
     for &item in menu.items() {
-        if matches!(item, Item::Go | Item::Ready) || (item == Item::Back && matches!(page, Page::Settings | Page::Sound | Page::Aids | Page::Shop | Page::Credits | Page::School)) || matches!(item, Item::Deal | Item::Trial | Item::Usual) || (item == Item::Advise && page == Page::Prepare) {
+        if matches!(item, Item::Go | Item::Ready) || (item == Item::Back && matches!(page, Page::Settings | Page::Sound | Page::Aids | Page::Pads | Page::Shop | Page::Credits | Page::School)) || matches!(item, Item::Deal | Item::Trial | Item::Usual) || (item == Item::Advise && page == Page::Prepare) {
             y += 22.0;
         }
         let height = row(item, page).0;
@@ -914,7 +921,7 @@ impl View<'_> {
         self.hints(canvas, page, grid, soft);
         self.arrive(canvas, 2);
         match page {
-            Page::Main | Page::Settings | Page::Sound | Page::Aids | Page::Keys | Page::School => self.entry(canvas, menu, grid, tint),
+            Page::Main | Page::Settings | Page::Sound | Page::Aids | Page::Pads | Page::Keys | Page::School => self.entry(canvas, menu, grid, tint),
             Page::Garage => {
                 self.garage(canvas, menu, grid, tint);
                 self.options(canvas, menu, grid, tint);
@@ -1135,6 +1142,8 @@ impl View<'_> {
             Item::Detail => plain(SWITCH[chosen.detail as usize]),
             Item::Force => plain(&if chosen.force == 0 { "끔".into() } else { format!("{}%", chosen.force) }),
             Item::Wheel => plain(&format!("{}%", chosen.wheel)),
+            Item::Dead => plain(&format!("{}%", chosen.dead)),
+            Item::Curve => plain(["부드러움", "보통", "예민함"][chosen.curve]),
             Item::Flipped => plain(["기본", "반대"][chosen.flipped as usize]),
             Item::Scale => plain(&if chosen.scale == 0 { "자동".into() } else { format!("{}%", chosen.scale) }),
             Item::Full => plain(["창", "전체 화면"][chosen.full as usize]),

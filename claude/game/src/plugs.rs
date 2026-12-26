@@ -129,6 +129,7 @@ fn translate(device: usize, event: EventType) -> Option<Signal> {
         let part = match button {
             Button::North => Part::View,
             Button::West => Part::Pit,
+            Button::RightThumb => Part::Behind,
             Button::RightTrigger => Part::ShiftUp,
             Button::LeftTrigger => Part::ShiftDown,
             Button::Select => Part::Reset,

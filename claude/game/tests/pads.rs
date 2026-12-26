@@ -134,14 +134,46 @@ fn unplugging_while_accelerating_lets_go_and_the_keyboard_carries_on() {
 }
 
 #[test]
-fn keys_win_over_an_idle_or_drifting_controller() {
+fn a_key_takes_over_only_what_it_does_itself() {
     let mut keyboard = Keyboard::default();
     keyboard.press(KeyCode::KeyA);
     let stick = Controls { steer: 0.3, throttle: 0.2, device: Device::Stick, ..Default::default() };
     let chosen = choose(keyboard.controls(), Some(stick));
-    assert_eq!((chosen.steer, chosen.device), (-1.0, Device::Keys));
+    assert_eq!((chosen.steer, chosen.device, chosen.throttle), (-1.0, Device::Keys, 0.2));
     keyboard.release_all();
     assert_eq!(choose(keyboard.controls(), Some(stick)).steer, 0.3);
+    keyboard.press(KeyCode::KeyS);
+    let chosen = choose(keyboard.controls(), Some(stick));
+    assert_eq!((chosen.steer, chosen.device, chosen.brake), (0.3, Device::Stick, 1.0), "braking on the keys must not let go of the stick");
+}
+
+#[test]
+fn the_dead_middle_and_the_answer_of_the_stick_can_be_chosen() {
+    let mut devices = pad();
+    let steer = |devices: &mut Devices, value: f32, dead: f32, curve: usize| {
+        (devices.dead, devices.curve) = (dead, apex::pads::CURVES[curve]);
+        axis(devices, PAD, 0, value, Part::Steer);
+        devices.controls().unwrap().steer
+    };
+    assert_eq!(steer(&mut devices, 0.2, 0.25, 1), 0.0);
+    assert!(steer(&mut devices, 0.2, 0.05, 1) > 0.0);
+    assert!(steer(&mut devices, 0.5, 0.15, 0) < steer(&mut devices, 0.5, 0.15, 1) && steer(&mut devices, 0.5, 0.15, 1) < steer(&mut devices, 0.5, 0.15, 2));
+    assert!((0..3).all(|curve| steer(&mut devices, -1.0, 0.4, curve) == -1.0), "the full lock is always there");
+}
+
+#[test]
+fn the_view_behind_lasts_as_long_as_its_button_is_held() {
+    let mut devices = pad();
+    assert!(!devices.looks_behind());
+    button(&mut devices, PAD, 12, true, Part::Behind);
+    assert!(devices.looks_behind());
+    button(&mut devices, PAD, 12, false, Part::Behind);
+    assert!(!devices.looks_behind());
+    let mut keyboard = Keyboard::default();
+    assert_eq!(keyboard.press(KeyCode::KeyV), None);
+    assert!(keyboard.looks_behind());
+    keyboard.release(KeyCode::KeyV);
+    assert!(!keyboard.looks_behind());
 }
 
 #[test]
