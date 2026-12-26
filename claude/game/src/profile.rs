@@ -51,13 +51,14 @@ pub struct Past {
     #[serde(default)]
     pub water: f32,
     pub measured: Option<Measured>,
+    pub tyre: Option<usize>,
 }
 
 impl Past {
     pub fn of(game: &Game) -> Option<Past> {
         let race = game.race.as_ref()?;
         let own = &race.racers[race.player?];
-        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest() })
+        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest(), tyre: own.quickest_on().map(|compound| compound.index()) })
     }
 
     fn is_like(&self, other: &Past) -> bool {

@@ -304,3 +304,36 @@ fn rivals_answer_a_driver_who_steers_into_the_pits_without_help() {
     println!("{answers} of 8 answered");
     assert!(answers >= 2);
 }
+
+#[test]
+fn the_engineer_says_how_the_stops_against_a_rival_turned_out() {
+    use apex::radio::Radio;
+    let told = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for (id, seed) in [("budapest", 1), ("budapest", 2), ("bahrain", 1), ("bahrain", 3)] {
+            let told = &told;
+            scope.spawn(move || {
+                let mut game = driven(id, 8, 12, seed);
+                game.proceed();
+                let mut radio = Radio::default();
+                while !over(&game) {
+                    game.advance(Controls::default(), 1.0 / 30.0);
+                    if radio.listen(&game, 1.0 / 30.0) {
+                        let text = radio.message().unwrap().text.clone();
+                        let race = game.race.as_ref().unwrap();
+                        let player = race.player.unwrap();
+                        let named = (0..8).find(|k| *k != player && text.contains(&game.code(*k)));
+                        if let Some(k) = named.filter(|_| ["언더컷", "늦게 멈춘", "피트에서 자리를", "도 멈췄습니다"].iter().any(|word| text.contains(word))) {
+                            let ahead = race.racers[player].distance > race.racers[k].distance;
+                            assert_eq!(race.racers[player].stops, race.racers[k].stops, "{text}");
+                            told.lock().unwrap().push((text.clone(), text.ends_with("앞입니다") == ahead));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let told = told.into_inner().unwrap();
+    println!("{told:?}");
+    assert!(told.len() >= 2 && told.iter().filter(|(_, right)| *right).count() * 10 >= told.len() * 8, "{told:?}");
+}

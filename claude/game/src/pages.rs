@@ -14,7 +14,7 @@ use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press,
 use crate::race::Turn;
 use crate::opening::{Caption, Shot, Still, SKIP};
 use crate::pair::Pair;
-use crate::profile::{Duel, Profile, Summary, DECIDING};
+use crate::profile::{Duel, Past, Profile, Summary, DECIDING};
 use crate::tyres::Compound;
 use crate::track::smoothstep;
 use crate::shop::Kind;
@@ -682,8 +682,16 @@ fn apart(own: &Setup, right: &Setup) -> Vec<&'static str> {
     parts.chain(trims.into_iter().filter(|(_, own, right)| (own - right).abs() > 0.01).map(|(name, ..)| name)).collect()
 }
 
+fn is_on_other_tyres(summary: &Summary, past: &Past) -> bool {
+    summary.now.is_some_and(|now| now.tyre != past.tyre)
+}
+
+fn has_changed_tyres(summary: &Summary, past: &Past) -> bool {
+    past.tyre.is_some() && is_on_other_tyres(summary, past)
+}
+
 pub fn kept(summary: &Summary) -> Option<f32> {
-    let (own, old) = (summary.report.own.as_ref()?, summary.past.filter(|_| summary.alike)?.measured?);
+    let (own, old) = (summary.report.own.as_ref()?, summary.past.filter(|past| summary.alike && !is_on_other_tyres(summary, past))?.measured?);
     Some(old.bends + old.straights - own.bends - own.straights)
 }
 
@@ -705,16 +713,19 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
         let said = match kept(summary) {
             Some(real) if real.abs() < 0.005 => format!("{said} 레이스에서는 지난번과 같았습니다."),
             Some(real) => format!("{said} 레이스에서는 {:.2}초 {}.", real.abs(), if real > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
+            None if changed.is_some_and(|past| summary.alike && has_changed_tyres(summary, &past)) => format!("{said} 레이스 기록은 타이어가 달라 비교하지 않았습니다."),
             None => said,
         };
         return Some([title, said, race]);
     }
     let Some(past) = summary.past.filter(|_| summary.alike) else { return Some([title, format!("빈 트랙에서 {}, 이번 레이스에서는 {}입니다.", clock(summary.told), clock(now.lap)), String::new()]) };
     let won = ((past.lap - now.lap) * 100.0).round() / 100.0;
-    Some([title, match won {
-        0.0 => "지난 레이스와 같은 세팅, 같은 기록입니다.".into(),
+    let tyres = if has_changed_tyres(summary, &past) { " 타이어는 달랐습니다." } else { "" };
+    let said = match won {
+        0.0 => "지난 레이스와 같은 세팅, 같은 기록입니다.".to_string(),
         won => format!("지난 레이스와 같은 세팅으로 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
-    }, String::new()])
+    };
+    Some([title, said + tyres, String::new()])
 }
 
 pub fn lesson(summary: &Summary) -> Option<String> {

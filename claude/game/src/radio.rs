@@ -1,6 +1,6 @@
 use crate::game::Game;
 use crate::lesson::object;
-use crate::race::{Answer, Kind, Order, Phase, Racer};
+use crate::race::{Answer, Kind, Order, Phase, Race, Racer};
 use crate::report::Measured;
 use crate::tyres::Compound;
 
@@ -29,6 +29,7 @@ pub enum Call {
     WornTyres,
     Answered,
     Boxed,
+    Settled,
     Wasting,
     FlatBattery,
     RainAhead,
@@ -47,12 +48,21 @@ pub enum Call {
 }
 
 const WITHIN: f32 = 3.0;
+const UNSETTLED: f32 = 20.0;
 const CALLS: usize = Call::Flag as usize + 1;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Message {
     pub text: String,
     pub age: f32,
+}
+
+struct Bout {
+    with: usize,
+    ahead: bool,
+    first: bool,
+    stops: u32,
+    since: f32,
 }
 
 #[derive(Default)]
@@ -74,6 +84,7 @@ pub struct Radio {
     answered: Option<Answer>,
     urgent: bool,
     introduced: bool,
+    bout: Option<Bout>,
     stage: Option<u32>,
 }
 
@@ -103,6 +114,41 @@ pub fn compared(own: &Measured, other: &Measured) -> Option<String> {
 }
 
 impl Radio {
+    fn judge(&mut self, race: &Race, player: usize, slowed: bool, dt: f32, name: impl Fn(usize) -> String) {
+        let order = race.order();
+        let own = &race.racers[player];
+        let away = |racer: &Racer| racer.pitting || racer.service.is_some();
+        let ahead = |k: usize| own.distance > race.racers[k].distance;
+        let gap = |k: usize| if ahead(k) { race.gap(player, k) } else { race.gap(k, player) };
+        if self.bout.is_none() && race.weather.is_dry() && !slowed && race.green() > UNSETTLED {
+            let place = order.iter().position(|k| *k == player).unwrap_or(0);
+            let beside = [place.checked_sub(1), Some(place + 1)].into_iter().flatten().filter_map(|at| order.get(at).copied());
+            let found = beside.filter(|k| race.racers[*k].stops == own.stops && race.racers[*k].pitting != own.pitting && !race.racers[*k].served && !own.served && gap(*k) < WITHIN).min_by(|a, b| gap(*a).total_cmp(&gap(*b)));
+            self.bout = found.map(|with| Bout { with, ahead: ahead(with), first: own.pitting, stops: own.stops + 1, since: 0.0 });
+        }
+        let Some(bout) = &mut self.bout else { return };
+        let other = &race.racers[bout.with];
+        let done = own.stops == bout.stops && other.stops == bout.stops && !away(own) && !away(other);
+        bout.since = if done { bout.since + dt } else { 0.0 };
+        let void = slowed || other.retired || other.is_broken() || own.stops > bout.stops || other.stops > bout.stops || own.stops < bout.stops && other.stops < bout.stops && !away(own) && !away(other);
+        if !void && bout.since < REJOINING {
+            return;
+        }
+        let (with, was, first) = (bout.with, bout.ahead, bout.first);
+        self.bout = None;
+        self.armed[Call::Settled as usize] = true;
+        self.call(Call::Settled, !void, || {
+            let (code, apart) = (name(with), gap(with));
+            match (was, ahead(with)) {
+                (false, true) if first => format!("언더컷 성공. {code}보다 {apart:.1}초 앞입니다"),
+                (false, true) => format!("늦게 멈춘 선택이 통했습니다. {code}보다 {apart:.1}초 앞입니다"),
+                (true, false) => format!("{code}에게 피트에서 자리를 내줬습니다. {apart:.1}초 뒤입니다"),
+                (true, true) => format!("{code}도 멈췄습니다. 자리를 지켜 {apart:.1}초 앞입니다"),
+                (false, false) => format!("{code}도 멈췄습니다. 아직 {apart:.1}초 뒤입니다"),
+            }
+        });
+    }
+
     pub fn message(&self) -> Option<&Message> {
         self.current.as_ref()
     }
@@ -246,6 +292,7 @@ impl Radio {
                 format!("{} {} 피트로 들어갑니다. {}", if race.racers[k].distance > own.distance { "앞차" } else { "뒤차" }, game.code(k), if own.stops > race.racers[k].stops { "그 사이 달아나세요" } else { "새 타이어라 빨라집니다. 우리 피트를 정하세요" })
             });
         }
+        self.judge(race, player, slowed, dt, |k| game.code(k));
         if lap != self.compared {
             self.compared = lap;
             self.due = lap > 2 && lap % 2 == 1;

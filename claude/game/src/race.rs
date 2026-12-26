@@ -264,6 +264,11 @@ impl Racer {
         (self.distance / length).max(0.0) as u32 + 1
     }
 
+    pub fn quickest_on(&self) -> Option<Compound> {
+        let best = self.best?;
+        self.turns.iter().min_by(|a, b| (a.time - best).abs().total_cmp(&(b.time - best).abs())).map(|turn| turn.compound)
+    }
+
     fn is_coming_in(&self, lane: &Lane) -> bool {
         !self.served && (self.pitting && lane.along(self.s) >= -COMMITTED || lane.encloses(self.s, self.d))
     }
