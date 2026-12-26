@@ -597,6 +597,7 @@ pub enum Act {
     Develop(usize, bool, usize),
     Replay,
     Trial,
+    Pair,
     Deal(&'static str),
     Buy(&'static str),
     Order(&'static str),
@@ -623,6 +624,7 @@ pub struct Menu {
     pub settings: Settings,
     mode: Mode,
     pages: Vec<(Page, usize)>,
+    aside: Vec<(Page, usize)>,
     advice: Option<Advice>,
     urged: Option<Change>,
     slower: Option<(String, Lost)>,
@@ -728,7 +730,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -987,6 +989,18 @@ impl Menu {
         self.shift.as_ref().filter(|_| !self.trying)
     }
 
+    pub fn is_comparable(&self) -> bool {
+        self.page() == Some(Page::Garage) && self.shift().is_some_and(|(own, ..)| own == self.settings.setup())
+    }
+
+    pub fn step_aside(&mut self) {
+        self.aside = std::mem::take(&mut self.pages);
+    }
+
+    pub fn step_back(&mut self) {
+        self.pages = std::mem::take(&mut self.aside);
+    }
+
     pub fn is_trying(&self) -> bool {
         self.trying
     }
@@ -1031,6 +1045,9 @@ impl Menu {
 
     fn try_out(&mut self) -> Option<Act> {
         let setup = *self.settings.setup();
+        if self.is_comparable() {
+            return Some(Act::Pair);
+        }
         if self.driven().contains(&setup) {
             self.tell("이미 시험한 세팅입니다. 부품이나 조정을 바꾸고 다시 달려 보세요.".into());
             return None;

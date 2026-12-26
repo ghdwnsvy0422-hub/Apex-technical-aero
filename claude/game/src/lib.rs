@@ -44,6 +44,7 @@ pub mod outline;
 pub mod overlay;
 pub mod overpass;
 pub mod pads;
+pub mod pair;
 pub mod pages;
 pub mod people;
 pub mod phantom;

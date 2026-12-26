@@ -2327,7 +2327,8 @@ fn object_lit(in: ObjectOut, front: bool) -> vec4f {
   let shaded = object_surface(in, front);
   if (shaded.alpha <= 0.0) { discard; }
   let colour = haze(shade(shaded.surface, in.world, in.clip.xy), in.world);
-  return vec4f(colour, select(1.0, 0.5, pillar || shaded.alpha < 0.95 || object.soil.w > 0.5));
+  let faded = dot(colour, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.25, 1.55, 1.9);
+  return vec4f(select(colour, mix(colour, faded, 0.85), object.soil.w > 0.5), select(1.0, 0.5, pillar || shaded.alpha < 0.95 || object.soil.w > 0.5));
 }
 
 @fragment fn object_fragment(in: ObjectOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {

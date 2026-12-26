@@ -713,3 +713,32 @@ fn a_test_drive_is_compared_with_the_tested_setup_that_is_most_like_it() {
     told(&mut menu);
     assert_eq!(menu.shift().unwrap().1, first, "one part was changed from the first setup, not from the second");
 }
+
+#[test]
+fn a_tested_change_can_be_watched_side_by_side_and_the_garage_is_still_there_afterwards() {
+    let mut menu = Menu::new(Settings { circuit: "monza".into(), ..Settings::default() });
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    menu.open(Page::Garage);
+    told(&mut menu);
+    menu.point(Item::Trial);
+    assert_eq!(menu.press(Press::Accept), None);
+    told(&mut menu);
+    assert!(!menu.is_comparable(), "there is nothing to compare the first setup with");
+    menu.point(Item::Wing);
+    menu.press(Press::Left);
+    menu.point(Item::Trial);
+    menu.press(Press::Accept);
+    told(&mut menu);
+    assert!(menu.is_comparable());
+    assert_eq!(menu.press(Press::Accept), Some(Act::Pair));
+    let (page, item) = (menu.page(), menu.item());
+    menu.step_aside();
+    assert!(!menu.is_open());
+    menu.step_back();
+    assert_eq!((menu.page(), menu.item()), (page, item));
+    assert!(menu.is_comparable());
+    menu.point(Item::Ratio);
+    menu.press(Press::Right);
+    menu.point(Item::Trial);
+    assert!(!menu.is_comparable() && menu.press(Press::Accept) != Some(Act::Pair), "the new setup has not been driven");
+}

@@ -21,12 +21,13 @@ use crate::scale::{shutter, Governor};
 use crate::input::{Confirm, choose, Action, menu_key, Command, Keyboard, Keys};
 use crate::light::{Effects, Time};
 use crate::opening::{Look, Opening, Still};
+use crate::pair::Pair;
 use crate::replay::Replay;
 use crate::menu::{noted, Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS};
 use crate::profile::{Duel, Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{Devices, Hold, Signal};
-use crate::pages::{hit, scene, Standing, View as Pages};
+use crate::pages::{hit, scene, swapped, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::forge::Forge;
 use crate::testing::{lost, Bench};
@@ -217,6 +218,8 @@ struct App {
     lesson: Option<Lesson>,
     opening: Option<Opening>,
     replay: Option<Replay>,
+    pair: Option<(Pair, String)>,
+    pairing: Option<Receiver<Option<Pair>>>,
     due: bool,
     showed: bool,
     governor: Governor,
@@ -298,6 +301,8 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
         lesson: None,
         opening: None,
         replay: None,
+        pair: None,
+        pairing: None,
         due: false,
         showed: false,
         governor: Governor::default(),
@@ -609,6 +614,7 @@ impl App {
         } else if let Some(press) = self.repeat.advance(held, dt) {
             self.press(press);
         }
+        self.hear_pair();
         self.try_out();
         if (self.menu.is_open() && !self.menu.is_halted()) || self.replay.is_some() && self.focused {
             self.idled += dt.min(SLOWEST);
@@ -616,6 +622,16 @@ impl App {
         if self.menu.is_open() {
             self.show_choice();
             self.work_ahead();
+        } else if let Some((pair, _)) = &mut self.pair {
+            if self.focused && self.renderer.is_some() {
+                pair.advance(dt);
+                if let Some(heard) = pair.heard(&self.game.track) {
+                    self.sound.replay(&self.game.track, &heard, dt);
+                }
+            }
+            if pair.is_over() {
+                self.end_pair();
+            }
         } else if let Some(replay) = &mut self.replay {
             if self.focused {
                 replay.advance(&self.game.tape, dt);
@@ -751,7 +767,9 @@ impl App {
         if self.devices.controls().is_some() {
             self.game.brake_key = "";
         }
-        let still: Option<Still> = if let Some(replay) = self.replay.as_mut().filter(|_| !self.menu.is_open()) {
+        let still: Option<Still> = if let Some((pair, _)) = &self.pair {
+            Some(pair.still(&self.game.track))
+        } else if let Some(replay) = self.replay.as_mut().filter(|_| !self.menu.is_open()) {
             replay.still(&self.game.tape, &self.game.track)
         } else if self.is_showing() { self.opening.as_mut().map(|opening| opening.still(&self.game)) } else { None };
         let left = std::mem::replace(&mut self.showed, still.is_some()) && still.is_none();
@@ -875,6 +893,9 @@ impl App {
             if replay.is_first() {
                 pages.skippable(&mut self.canvas, replay.since());
             }
+        } else if let Some((pair, words)) = self.pair.as_ref().filter(|_| self.renderer.is_some()) {
+            pages.pair(&mut self.canvas, pair, game.team, words);
+            pages.skippable(&mut self.canvas, pair.since());
         } else if let (Some(still), Some(opening)) = (&still, &self.opening) {
             pages.reel(&mut self.canvas, opening.caption(), still);
             pages.skippable(&mut self.canvas, opening.clock());
@@ -1046,6 +1067,7 @@ impl App {
                     self.replay = Some(Replay::of(&self.game));
                 }
             }
+            Some(Act::Pair) => self.compare(),
             Some(Act::Trial) => {
                 if let Some(season) = &mut self.profile.championship {
                     season.test();
@@ -1476,6 +1498,53 @@ impl App {
         }
     }
 
+    fn compare(&mut self) {
+        let Some((own, before, _)) = self.menu.shift().filter(|_| self.pairing.is_none()) else { return };
+        if self.menu.is_paused() && self.game.track.id != self.menu.circuit().id {
+            return self.menu.tell("다음 서킷으로 넘어간 뒤에 볼 수 있습니다.".into());
+        }
+        let (setups, day, circuit, seat) = ([*own, *before], self.menu.day(), self.menu.circuit().id.clone(), self.menu.seat());
+        let (send, receive) = channel();
+        thread::spawn(move || {
+            let _ = send.send(Pair::of(&circuit, setups, &day, seat));
+        });
+        self.pairing = Some(receive);
+        self.menu.tell("두 세팅의 차를 같은 코너에 세우고 있습니다.".into());
+    }
+
+    fn hear_pair(&mut self) {
+        let Some(made) = self.pairing.as_ref().and_then(|made| match made.try_recv() {
+            Ok(made) => Some(made),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(None),
+        }) else {
+            return;
+        };
+        self.pairing = None;
+        let Some((own, before, _)) = self.menu.shift().filter(|_| self.menu.is_comparable()) else { return };
+        let Some(pair) = made else { return self.menu.tell("두 세팅이 거의 똑같이 달려서 보여 줄 코너가 없습니다.".into()) };
+        let words = swapped(before, own);
+        if self.game.track.id != self.menu.circuit().id {
+            let agreed = self.agreed(self.menu.heading());
+            let Ok(track) = Track::named(&agreed.circuit) else { return };
+            self.keep_view();
+            self.game = self.launch.game(track, &agreed, Mode::Free);
+            self.light();
+            self.load();
+        }
+        self.menu.step_aside();
+        self.pair = Some((pair, words));
+        self.show_cursor();
+    }
+
+    fn end_pair(&mut self) -> bool {
+        let Some((pair, _)) = self.pair.take() else { return false };
+        self.menu.step_back();
+        self.menu.tell(pair.verdict());
+        self.show_cursor();
+        true
+    }
+
     fn end_replay(&mut self) {
         let asked = self.replay.take().is_some_and(|replay| !replay.is_ceremony());
         self.menu.open(Page::Result);
@@ -1486,6 +1555,9 @@ impl App {
     }
 
     fn pass_over(&mut self) -> bool {
+        if self.end_pair() {
+            return true;
+        }
         if self.replay.is_some() && !self.menu.is_open() {
             self.end_replay();
             return true;
@@ -1709,7 +1781,7 @@ impl App {
     }
 
     fn rest(&mut self) {
-        if !self.menu.is_open() && self.replay.is_none() && self.renderer.is_some() && self.devices.prompt().is_none() {
+        if !self.menu.is_open() && self.replay.is_none() && self.pair.is_none() && self.renderer.is_some() && self.devices.prompt().is_none() {
             self.pause();
         }
     }

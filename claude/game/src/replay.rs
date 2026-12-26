@@ -225,7 +225,7 @@ pub fn drone(track: &Track, cars: &[CarView], subject: usize, hint: usize) -> Ve
     at(FLYING + (OVER - FLYING) * (1.0 - smoothstep(TIGHT * 0.6, TIGHT * 1.4, near)))
 }
 
-fn between(a: &(CarView, Vec3), b: &(CarView, Vec3), share: f32, seconds: f32) -> CarView {
+pub(crate) fn between(a: &(CarView, Vec3), b: &(CarView, Vec3), share: f32, seconds: f32) -> CarView {
     let ((_, turn, place), (_, next, there)) = (a.0.body.to_scale_rotation_translation(), b.0.body.to_scale_rotation_translation());
     let body = if place.distance(there) > 20.0 {
         a.0.body

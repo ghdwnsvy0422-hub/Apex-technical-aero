@@ -16,6 +16,7 @@ use apex::haste::Speed;
 use apex::hud::{Board, Status};
 use apex::light::{Effects, Time};
 use apex::opening::{Look, Opening};
+use apex::pair::Pair;
 use apex::replay::Replay;
 use apex::race::Phase;
 use apex::menu::{Asked, Item, Menu, Mode, Page, Press, Settings};
@@ -98,6 +99,7 @@ struct Options {
     pad: bool,
     opening: Option<String>,
     replay: Option<f32>,
+    pair: Option<f32>,
     film: Option<f32>,
     rain: Vec<f32>,
 }
@@ -153,6 +155,7 @@ fn defaults() -> Options {
         pad: false,
         opening: None,
         replay: None,
+        pair: None,
         film: None,
         rain: Vec::new(),
     }
@@ -237,6 +240,7 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--menu" => options.menu = Some(value.into()),
             "--turn" => options.turn = value.parse().unwrap_or(0),
             "--row" => options.row = value.parse().unwrap_or(0),
+            "--pair" => options.pair = value.parse().ok(),
             "--replay" => options.replay = value.parse().ok(),
             "--opening" => options.opening = Some(value.into()),
             "--film" => options.film = value.parse().ok(),
@@ -594,7 +598,14 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         }
         replay.seek(&game.tape, seconds.abs());
     }
-    let still = options.replay.filter(|_| shown.is_none()).and_then(|_| replay.still(&game.tape, &game.track));
+    let pair = options.pair.and_then(|seconds| {
+        let own = apex::setup::Setup::default();
+        let before = apex::setup::Setup { wing: -1.0, ..own };
+        let mut pair = Pair::of(&game.track.id, [own, before], &apex::testing::Day::dry(options.level.unwrap_or(60.0), 10), (game.team, game.driver))?;
+        (0..(seconds / frame) as usize).for_each(|_| pair.advance(frame));
+        Some((pair, apex::pages::swapped(&before, &own)))
+    });
+    let still = pair.as_ref().map(|(pair, _)| pair.still(&game.track)).or_else(|| options.replay.filter(|_| shown.is_none()).and_then(|_| replay.still(&game.tape, &game.track)));
     let moving = options.pit.is_some() || steps > 0 || !options.inputs.is_empty();
     let target = canvas_texture(renderer, options.size);
     let view = target.create_view(&Default::default());
@@ -659,7 +670,15 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                 fresh: false,
             });
         }
-        if let Some(told) = still.as_ref().and_then(|_| replay.words(&game.tape, |k| game.code(k))) {
+        if let Some((pair, words)) = &pair {
+            let (season, profile) = (Season::load()?, Profile::default());
+            let mut canvas = Canvas::new()?;
+            canvas.begin();
+            let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() };
+            pages.pair(&mut canvas, pair, game.team, words);
+            Overlay::new(renderer.device(), renderer.queue(), FORMAT)?.draw(&view, options.size, &mut canvas, false);
+        }
+        if let Some(told) = still.as_ref().filter(|_| pair.is_none()).and_then(|_| replay.words(&game.tape, |k| game.code(k))) {
             let (season, profile) = (Season::load()?, Profile::default());
             let mut canvas = Canvas::new()?;
             canvas.begin();

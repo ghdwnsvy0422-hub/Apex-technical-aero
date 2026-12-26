@@ -13,6 +13,7 @@ use crate::logos;
 use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press, Table, PRESETS};
 use crate::race::Turn;
 use crate::opening::{Caption, Shot, Still, SKIP};
+use crate::pair::Pair;
 use crate::profile::{Duel, Profile, Summary, DECIDING};
 use crate::tyres::Compound;
 use crate::track::smoothstep;
@@ -638,7 +639,7 @@ fn folded(canvas: &mut Canvas, words: &str, size: f32, room: f32) -> Vec<String>
     lines
 }
 
-fn swapped(before: &Setup, now: &Setup) -> String {
+pub fn swapped(before: &Setup, now: &Setup) -> String {
     let parts = (0..PARTS.len()).filter(|part| before.get(*part) != now.get(*part)).map(|part| {
         let [was, is] = [before, now].map(|setup| PARTS[part][setup.get(part)]);
         format!("{} {was} → {is}", FITTED[part].trim_end_matches(['을', '를']))
@@ -1063,7 +1064,7 @@ impl View<'_> {
         if slot.item == Item::Next {
             return self.quest(canvas, menu, area, near, on);
         }
-        let words = if slot.item == Item::Deal { self.deal(menu) } else { label(slot.item, menu.mode(), page) };
+        let words = if slot.item == Item::Deal { self.deal(menu) } else if slot.item == Item::Trial && menu.is_comparable() { "코너에서 나란히 보기" } else { label(slot.item, menu.mode(), page) };
         canvas.text(words, Vec2::new(area.x + (near * NUDGE * u).round(), baseline), face, shown * u, 0.0, colour);
         if let Item::Key(action) = slot.item {
             let waiting = menu.asking() == Some(action);
@@ -1636,7 +1637,7 @@ impl View<'_> {
         }
         let most = duel.gaps.iter().fold(0.05_f32, |most, gap| most.max(gap.abs()));
         let (middle, half) = (top + 138.0, 24.0);
-        let key = [true, false].into_iter().filter_map(|won| duel.most(won)).max_by(|a, b| a.2.abs().total_cmp(&b.2.abs())).filter(|_| gone >= 1.0);
+        let key = duel.key().filter(|_| gone >= 1.0);
         let (first, last, room) = key.map_or((0, here + 1, wide / count as f32), |(_, share, _)| {
             let first = ((share - CLOSE_UP) * count as f32).max(0.0) as usize;
             let last = (first + (CLOSE_UP * 2.0 * count as f32) as usize).min(count);
@@ -2340,6 +2341,35 @@ impl View<'_> {
         let shown = smoothstep(0.85, 1.0, slide);
         canvas.text(title, Vec2::new(left + 62.0 * u, foot - 58.0 * u), Face::Title, 46.0 * u, 0.0, hex(WHITE, shown));
         canvas.text(line, Vec2::new(left + 62.0 * u, foot - 20.0 * u), Face::Text, 28.0 * u, 0.0, hex(SOFT, shown));
+    }
+
+    pub fn pair(&self, canvas: &mut Canvas, pair: &Pair, team: usize, words: &str) {
+        let grid = Grid::new(self.size);
+        let u = grid.unit;
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        let [r, g, b] = self.season.teams[team].tint();
+        let told = pair.told();
+        let (w, h) = (1240.0, 148.0);
+        let (x, top) = (self.size.x / u * 0.5 - w * 0.5, 1080.0 - MARGIN - h);
+        self.card(canvas, grid.area(x, top, w, h));
+        canvas.text(&format!("{}번 코너", pair.number), grid.at(x + 32.0, top + 62.0), Face::Title, 44.0 * u, 0.0, white);
+        let size = canvas.fit(words, Face::Text, 25.0 * u, 470.0 * u);
+        canvas.text(words, grid.at(x + 32.0, top + 110.0), Face::Text, size, 0.0, soft);
+        for (k, (name, pace, colour)) in [("지금 세팅", told.speeds[0], [r, g, b, 1.0]), ("이전 세팅 (회색 차)", told.speeds[1], hex(WHITE, 0.45))].into_iter().enumerate() {
+            let y = top + 58.0 + k as f32 * 50.0;
+            canvas.fill(grid.area(x + 540.0, y - 26.0, 8.0, 32.0), colour);
+            canvas.text(name, grid.at(x + 562.0, y), Face::Text, 25.0 * u, 0.0, if k == 0 { white } else { soft });
+            canvas.text(&format!("{:.0}", pace * 3.6), grid.at(x + 916.0, y + 1.0), Face::Number, 34.0 * u, 1.0, if k == 0 { white } else { soft });
+        }
+        canvas.text("km/h", grid.at(x + 926.0, top + 58.0), Face::Text, 20.0 * u, 0.0, soft);
+        let shown = (told.gap * 100.0).round() / 100.0 + 0.0;
+        let (word, colour) = match shown {
+            gap if gap < 0.0 => ("앞섬", hex(GOOD, 1.0)),
+            gap if gap > 0.0 => ("뒤짐", hex(BAD, 1.0)),
+            _ => ("같음", white),
+        };
+        canvas.text(word, grid.at(x + w - 32.0, top + 44.0), Face::Text, 25.0 * u, 1.0, soft);
+        canvas.text(&format!("{:.2}", shown.abs()), grid.at(x + w - 32.0, top + 108.0), Face::Number, 66.0 * u, 1.0, clear(colour));
     }
 
     pub fn skippable(&self, canvas: &mut Canvas, clock: f32) {

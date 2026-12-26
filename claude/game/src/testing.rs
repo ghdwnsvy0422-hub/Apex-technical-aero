@@ -1,4 +1,6 @@
+use crate::game::portrait;
 use crate::growth::{Growth, POWERS};
+use crate::pair::Moment;
 use crate::pits;
 use crate::race::{fading, scheme, Race, TANK};
 use crate::report::{corners, Corner};
@@ -24,6 +26,10 @@ const NEARLY: f32 = 0.45;
 const USUAL_LAPS: u32 = 5;
 const MOST_LAPS: u32 = 80;
 const MARKS: usize = 512;
+const COMING: f32 = 110.0;
+const GOING: f32 = 140.0;
+const MOST_ROAD: f32 = 500.0;
+const BLINK: usize = 4;
 
 type Road = Vec<[f32; 2]>;
 
@@ -50,6 +56,10 @@ impl Shift {
         let middle = |corner: &Corner| (corner.from + (corner.to - corner.from).rem_euclid(length) * 0.5).rem_euclid(length) / length;
         let corners = corners.iter().map(|corner| (corner.number, middle(corner), across(corner))).collect();
         Shift { gaps, speeds, corners }
+    }
+
+    pub fn key(&self) -> Option<(usize, f32, f32)> {
+        [true, false].into_iter().filter_map(|won| self.most(won)).max_by(|a, b| a.2.abs().total_cmp(&b.2.abs()))
     }
 
     pub fn most(&self, won: bool) -> Option<(usize, f32, f32)> {
@@ -103,10 +113,10 @@ impl Ground {
     }
 
     pub fn drive_tuned(&self, tune: Tune, level: f32, water: f32) -> Option<Forecast> {
-        self.traced(tune, level, water).map(|(told, _)| told)
+        self.traced(tune, level, water, false).map(|(told, ..)| told)
     }
 
-    fn traced(&self, tune: Tune, level: f32, water: f32) -> Option<(Forecast, Road)> {
+    fn traced(&self, tune: Tune, level: f32, water: f32, filmed: bool) -> Option<(Forecast, Road, Vec<Moment>)> {
         let track = &self.track;
         let mut rival = Rival::new(Arc::new(Arc::new(Ladder::tuned(track, &tune)).pace(level)), SEED);
         let mut car = Car::on_grid(track, 0.0, track.at(0.0).line);
@@ -115,7 +125,8 @@ impl Ground {
         car.velocity = car.forward() * LAUNCH;
         let mut last = 0.0;
         let mut lap: Option<Forecast> = None;
-        let (mut best, mut clock, mut laps): (Option<(Forecast, Road)>, f32, usize) = (None, 0.0, 0);
+        let (mut best, mut clock, mut laps): (Option<(Forecast, Road, Vec<Moment>)>, f32, usize) = (None, 0.0, 0);
+        let (mut trail, mut ticks): (Vec<Moment>, usize) = (Vec::new(), 0);
         let mut marks: Road = Vec::new();
         while laps <= LAPS {
             car.controls = rival.alone(&car, track);
@@ -129,15 +140,20 @@ impl Ground {
             let speed = car.velocity.length();
             if last > track.length * 0.75 && s < track.length * 0.25 {
                 let over = s / speed.max(1.0);
-                if let Some(done) = lap.map(|lap| Forecast { lap: clock - over, heat: lap.heat / clock.max(1.0), ..lap }).filter(|done| best.as_ref().is_none_or(|(best, _)| done.lap < best.lap)) {
+                if let Some(done) = lap.map(|lap| Forecast { lap: clock - over, heat: lap.heat / clock.max(1.0), ..lap }).filter(|done| best.as_ref().is_none_or(|(best, ..)| done.lap < best.lap)) {
                     marks.push([done.lap, speed]);
-                    best = Some((done, std::mem::take(&mut marks)));
+                    best = Some((done, std::mem::take(&mut marks), std::mem::take(&mut trail)));
                 }
                 (lap, clock, laps) = (Some(Forecast { lap: 0.0, top: 0.0, bends: 0.0, straights: 0.0, used: 0.0, tyres: 0.0, corners: [0.0; 3], heat: 0.0 }), over, laps + 1);
                 car.boost = TANK * tune.surge;
                 marks.clear();
+                trail.clear();
             }
             last = s;
+            ticks += 1;
+            if filmed && lap.is_some() && ticks % BLINK == 0 {
+                trail.push(Moment { clock, along: s, car: portrait(&car, (0, 0), car.tyres.compound.index()), velocity: car.velocity, engine: (car.rpm, car.controls.throttle, car.gear as usize) });
+            }
             while lap.is_some() && marks.len() < MARKS && marks.len() as f32 * track.length / MARKS as f32 <= s {
                 marks.push([clock - (s - marks.len() as f32 * track.length / MARKS as f32) / speed.max(1.0), speed]);
             }
@@ -250,7 +266,7 @@ fn work(shared: &Shared) {
             board.driving.insert(next.0.clone());
             next
         };
-        let found = std::panic::catch_unwind(|| ground(&wish.circuit).map(|ground| (ground.traced(grown(&setup, wish.growth), wish.level as f32, wish.water as f32 / 100.0), ground))).ok().flatten();
+        let found = std::panic::catch_unwind(|| ground(&wish.circuit).map(|ground| (ground.traced(grown(&setup, wish.growth), wish.level as f32, wish.water as f32 / 100.0, false).map(|(told, road, _)| (told, road)), ground))).ok().flatten();
         let mut board = locked(shared);
         board.driving.remove(&wish);
         let told = found.and_then(|(told, ground)| {
@@ -260,6 +276,35 @@ fn work(shared: &Shared) {
         });
         board.done.insert(wish, told);
     }
+}
+
+pub fn watched(circuit: &str, setups: [Setup; 2], day: &Day) -> Option<(usize, [Vec<Moment>; 2])> {
+    let ground = ground(circuit)?;
+    let [own, before] = std::thread::scope(|both| {
+        let ground = &ground;
+        setups.map(|setup| both.spawn(move || ground.traced(grown(&setup, day.growth), day.level.round(), day.water, true))).map(|run| run.join().ok().flatten())
+    });
+    let (own, before) = own.zip(before)?;
+    let length = ground.track.length;
+    let shift = Shift::new(&own.1, &before.1, &ground.corners, length);
+    let (number, _, won) = shift.key().filter(|(.., gap)| gap.abs() > SEEN * 0.5)?;
+    let corner = ground.corners.iter().find(|corner| corner.number == number)?;
+    let to = if corner.to < corner.from { length } else { corner.to };
+    let (from, to) = ((corner.from - COMING).max(0.0), (to + GOING).min(length));
+    let last = shift.gaps.len() - 1;
+    let gap = |s: f32| shift.gaps[((s / length * last as f32) as usize).min(last)] * won.signum();
+    let starts = (0..).map(|k| from + k as f32 * 10.0).take_while(|start| start + MOST_ROAD <= to);
+    let start = starts.max_by(|a, b| (gap(a + MOST_ROAD) - gap(*a)).total_cmp(&(gap(b + MOST_ROAD) - gap(*b))));
+    let (from, to) = start.map_or((from, to), |start| (start, start + MOST_ROAD));
+    let settled = |mut seen: Vec<Moment>| {
+        seen.truncate(seen.partition_point(|moment| moment.along <= to));
+        seen.drain(..seen.partition_point(|moment| moment.along <= from).saturating_sub(1));
+        let first = *seen.first()?;
+        let entered = first.clock - (first.along - from) / first.velocity.length().max(1.0);
+        seen.iter_mut().for_each(|moment| moment.clock -= entered);
+        Some(seen)
+    };
+    Some((number, [settled(own.2)?, settled(before.2)?]))
 }
 
 type Loss = Arc<OnceLock<Option<f32>>>;
