@@ -27,6 +27,18 @@ fn a_good_setup_is_not_taken_back_at_once() {
 }
 
 #[test]
+fn reaching_the_goal_never_makes_the_rivals_easier() {
+    for (circuit, from, place, of) in [("monza", 8, 6, 8), ("monza", 22, 17, 22), ("shanghai", 8, 7, 8)] {
+        for pace in [Some(45.0), Some(10.0), None] {
+            let done = Outcome { circuit: circuit.into(), from, of, pace, ..outcome(place, 0.0) };
+            assert_eq!((done.has_reached(), followed(40.0, &done)), (Some(true), 40.0), "{circuit} {from} to {place}, {pace:?}");
+        }
+    }
+    let last = Outcome { circuit: "monaco".into(), from: 2, of: 2, ..outcome(2, 10.0) };
+    assert!(last.has_reached() == Some(false) && followed(40.0, &last) < 40.0, "the last place is never the goal");
+}
+
+#[test]
 fn a_fast_driver_who_crashed_gets_only_a_little_relief() {
     let next = followed(40.0, &outcome(8, 55.0));
     assert!((38.0..40.0).contains(&next), "{next}");
@@ -42,7 +54,7 @@ fn a_level_that_moved_by_single_points_is_kept_when_the_game_is_opened_again() {
 
 #[test]
 fn where_passing_is_rare_the_goal_is_to_hold_the_place_and_the_rivals_do_not_ease_for_it() {
-    assert_eq!([1, 2, 5, 8, 22].map(|from| goal("monaco", from)), [1, 2, 5, 7, 20]);
+    assert_eq!([1, 2, 5, 8, 22].map(|from| goal("monaco", from, 22)), [1, 2, 5, 7, 20]);
     let there = |place, pace| Outcome { circuit: "monaco".into(), ..outcome(place, pace) };
     assert_eq!(there(5, 40.0).has_reached(), Some(true));
     assert_eq!(followed(40.0, &there(8, 45.0)), 40.0, "stuck behind slower cars");
@@ -65,7 +77,7 @@ fn a_driver_at_the_back_without_one_clean_lap_is_helped_too() {
 #[test]
 fn where_few_cars_pass_the_goal_asks_for_less() {
     for circuit in ["shanghai", "mexico", "madrid", "austin", "silverstone"] {
-        assert_eq!([1, 2, 5, 8, 22].map(|from| goal(circuit, from)), [1, 1, 4, 7, 19], "{circuit}");
+        assert_eq!([1, 2, 5, 8, 22].map(|from| goal(circuit, from, 22)), [1, 1, 4, 7, 19], "{circuit}");
     }
 }
 
@@ -78,7 +90,7 @@ fn an_automatic_race_changes_nothing() {
 
 #[test]
 fn the_goal_lies_a_little_ahead_of_the_place_on_the_grid_and_pays() {
-    assert_eq!([1, 2, 3, 5, 8, 22].map(|from| goal("monza", from)), [1, 1, 2, 4, 6, 17]);
+    assert_eq!([1, 2, 3, 5, 8, 22].map(|from| goal("monza", from, 22)), [1, 1, 2, 4, 6, 17]);
     let paid = |place| Profile::reward(&outcome(place, 40.0), true);
     let step = paid(6) - paid(7);
     assert!(paid(4) - paid(5) > step + 15, "reaching the goal is worth more than a place");

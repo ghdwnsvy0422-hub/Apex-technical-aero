@@ -9,6 +9,7 @@ use crate::input::{key_name, Action, Bound, Keys};
 use crate::lesson::{Lesson, ORDER, TRYOUT};
 use crate::quest::Quest;
 use crate::light::hours;
+use crate::profile::Past;
 use crate::rival::{Course as Road, Forecast, HARDEST};
 use crate::race::ranked_laps;
 use crate::setup::{advise, changes, choices, fit, Lost, outlook, proven_at, tested, step, Advice, Change, Kit, Setup, Tune};
@@ -440,7 +441,7 @@ impl Page {
             Page::Keys => &KEY_ROWS,
             Page::Pause => &[Item::Resume, Item::Restart, Item::Change, Item::Auto, Item::Settings, Item::Leave],
             Page::Garage => &[
-                Item::Slot, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Height, Item::Pressure, Item::Trial, Item::Advise, Item::Back,
+                Item::Slot, Item::Past, Item::Aero, Item::Gearbox, Item::Suspension, Item::Energy, Item::Wing, Item::Ratio, Item::Balance, Item::Height, Item::Pressure, Item::Trial, Item::Advise, Item::Back,
             ],
             Page::Sound => &[Item::Volume, Item::Music, Item::Engine, Item::Others, Item::Effects, Item::Crowd, Item::Mute, Item::Back],
             Page::Aids => &[Item::Preset, Item::Brake, Item::Steer, Item::Grip, Item::Line, Item::Pillar, Item::Typed, Item::Pits, Item::Gears, Item::Follow, Item::Pads, Item::Back],
@@ -488,6 +489,7 @@ pub enum Item {
     Qualifying,
     Garage,
     Slot,
+    Past,
     Aero,
     Gearbox,
     Suspension,
@@ -595,7 +597,7 @@ impl Item {
         use Item::*;
         matches!(
             self,
-            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Height | Pressure | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Dead | Curve | Flipped | Wheel | Rounds | Distance | Compare | Follow | Method | Area(_)
+            Circuit | Team | Driver | Tyre | Level | Cars | Laps | Time | Weather | Quality | Volume | Music | Mute | Units | Frames | Qualifying | Slot | Past | Aero | Gearbox | Suspension | Energy | Wing | Ratio | Balance | Height | Pressure | Engine | Others | Effects | Crowd | Preset | Brake | Steer | Grip | Line | Gears | Kind | Goods | Pack | Shake | Blur | Typed | Pits | Auto | Opening | Pillar | Scale | Detail | Full | Field | Force | Dead | Curve | Flipped | Wheel | Rounds | Distance | Compare | Follow | Method | Area(_)
         )
     }
 
@@ -642,6 +644,8 @@ pub struct Menu {
     aside: Vec<(Page, usize)>,
     sure: Option<Item>,
     pub finished: bool,
+    pub notebook: BTreeMap<String, Vec<Past>>,
+    leaf: usize,
     pub watchable: bool,
     weighed: bool,
     advice: Option<Advice>,
@@ -754,7 +758,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), sure: None, finished: false, watchable: false, weighed: false, advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), sure: None, finished: false, notebook: Default::default(), leaf: 0, watchable: false, weighed: false, advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -1069,6 +1073,31 @@ impl Menu {
 
     fn nearest(&self, setup: &Setup) -> Option<Setup> {
         self.driven().iter().rev().min_by_key(|driven| driven.unlike(setup)).copied()
+    }
+
+    pub fn races(&self) -> &[Past] {
+        self.notebook.get(&self.circuit().id).map_or(&[], |races| races)
+    }
+
+    pub fn leaf(&self) -> usize {
+        self.leaf.min(self.races().len().saturating_sub(1))
+    }
+
+    pub fn proved(&self, setup: &Setup) -> Option<Forecast> {
+        self.bench.as_ref().filter(|_| self.driven().contains(setup))?.told(&self.circuit().id, setup, &self.day())
+    }
+
+    fn refit(&mut self) {
+        let Some(past) = self.races().get(self.leaf()).copied() else {
+            return self.tell("이 서킷에서 레이스를 마치면 그때 세팅과 기록이 여기에 남습니다.".into());
+        };
+        let was = *self.settings.setup();
+        if past.setup == was {
+            return self.tell("지금 세팅과 같습니다.".into());
+        }
+        *self.settings.setup_mut() = past.setup;
+        self.weigh_against(was);
+        self.tell(format!("{}번 세팅을 그때대로 바꿨습니다.", self.settings.slot + 1));
     }
 
     fn try_out(&mut self) -> Option<Act> {
@@ -1477,6 +1506,7 @@ impl Menu {
             Item::Sound => self.open(Page::Sound),
             Item::Aids => self.open(Page::Aids),
             Item::Records => self.open(Page::Records),
+            Item::Past => self.refit(),
             Item::Trial => return self.try_out(),
             Item::Advise if self.page() == Some(Page::Garage) => return self.heed(),
             Item::Advise => {
@@ -1541,6 +1571,10 @@ impl Menu {
                 return;
             }
             _ => {}
+        }
+        if item == Item::Past {
+            self.leaf = turned(self.leaf(), self.races().len().max(1), by);
+            return;
         }
         let longest = self.circuit().laps;
         let was = *self.settings.setup();

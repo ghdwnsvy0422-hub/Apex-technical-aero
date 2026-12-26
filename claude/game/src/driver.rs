@@ -160,6 +160,7 @@ pub struct LapTimer {
     pub lap: u32,
     pub current: f32,
     pub last: Option<f32>,
+    pub clean: Option<f32>,
     pub best: Option<f32>,
     pub valid: bool,
     progress: f32,
@@ -178,6 +179,7 @@ impl LapTimer {
             lap: 0,
             current: 0.0,
             last: None,
+            clean: None,
             best: None,
             valid: false,
             progress: 0.0,
@@ -259,6 +261,7 @@ impl LapTimer {
                 self.record = std::mem::take(&mut self.marks);
             }
             self.marks.clear();
+            self.clean = Some(self.current).filter(|_| self.valid && self.progress > length * 0.95);
             if self.valid && self.progress > length * 0.95 {
                 self.last = Some(self.current);
                 self.best = Some(self.best.map_or(self.current, |best| best.min(self.current)));

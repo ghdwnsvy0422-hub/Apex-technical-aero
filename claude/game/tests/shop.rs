@@ -286,9 +286,27 @@ fn a_saved_setup_out_of_range_is_put_right() {
     let mut profile = Profile::default();
     let mut setup = apex::setup::Setup::default();
     (setup.aero, setup.wing) = (3, 9.0);
-    profile.remember("monza", Past { setup, lap: 80.0, level: 60.0, carried: false, laps: 5, cars: 8, water: 0.0, measured: None, tyre: None, aids: None, growth: [0; 8] });
+    profile.remember("monza", Past { setup, lap: 80.0, level: 60.0, carried: false, laps: 5, cars: 8, water: 0.0, measured: None, tyre: None, aids: None, growth: [0; 8], place: 3 });
     profile.save(&store).unwrap();
     let read = Profile::load(&store).circuits["monza"].last.unwrap().setup;
     assert_eq!((read.aero, read.wing), (2, 1.0));
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_race_is_compared_with_the_newest_one_like_it() {
+    let mut profile = Profile::default();
+    let race = |lap: f32, laps: u32| Past { lap, laps, cars: 8, ..Default::default() };
+    assert_eq!(profile.remember("spa", race(100.0, 5)), None);
+    assert_eq!(profile.remember("spa", race(101.0, 12)).unwrap().lap, 100.0, "nothing alike: the newest");
+    assert_eq!(profile.remember("spa", race(99.0, 5)).unwrap().lap, 100.0);
+    assert_eq!(profile.remember("spa", race(98.0, 5)).unwrap().lap, 99.0);
+    for k in 0..9 {
+        profile.remember("spa", race(k as f32 + 50.0, 5));
+    }
+    assert_eq!(profile.notebook()["spa"].iter().map(|past| past.lap).collect::<Vec<_>>(), [58.0, 57.0, 56.0, 55.0, 54.0, 53.0]);
+    let read: Profile = serde_json::from_value(serde_json::to_value(&profile).unwrap()).unwrap();
+    assert_eq!(read, profile);
+    let old: Profile = serde_json::from_value(serde_json::json!({ "circuits": { "spa": { "races": 1, "last": { "lap": 90.0 } } } })).unwrap();
+    assert_eq!(old.notebook()["spa"].len(), 1);
 }

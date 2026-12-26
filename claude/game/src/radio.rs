@@ -202,7 +202,7 @@ impl Radio {
                 Some(duel) => format!("라이벌은 {}, 지금 {}:{}. {}", game.code(k), duel.won, duel.lost, race.style(k).strength()),
                 None => format!("라이벌은 {}. {}", game.code(k), race.style(k).strength()),
             }, age: 0.0 }));
-            let aim = lined.filter(|_| !self.introduced).and_then(|race| Some(goal(&game.track.id, race.lined_up(race.player?))));
+            let aim = lined.filter(|_| !self.introduced).and_then(|race| Some(goal(&game.track.id, race.lined_up(race.player?), race.racers.len())));
             let news = match (news, aim) {
                 (Some(news), Some(aim)) => Some(Message { text: format!("오늘 목표는 {aim}위입니다. {}", news.text), ..news }),
                 (None, Some(aim)) => Some(Message { text: format!("오늘 목표는 {aim}위입니다"), age: 0.0 }),

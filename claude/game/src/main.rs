@@ -291,6 +291,17 @@ fn shoot(shots: &[Options]) -> Result<(), String> {
     Ok(())
 }
 
+fn noted(own: &Setup) -> Vec<Past> {
+    let race = |setup: Setup, lap: f32, place: usize| Past { setup, lap, place, cars: 8, laps: 5, ..Default::default() };
+    vec![
+        race(*own, 89.512, 6),
+        race(Setup { aero: (own.aero + 1) % 3, ..*own }, 89.874, 7),
+        Past { water: 0.4, ..race(Setup { aero: (own.aero + 1) % 3, gearbox: (own.gearbox + 1) % 3, wing: 1.0, height: -1.0, pressure: 0.5, ..*own }, 101.268, 4) },
+        Past { carried: true, ..race(Setup { energy: (own.energy + 1) % 3, ..*own }, 88.401, 3) },
+        race(Setup { suspension: (own.suspension + 2) % 3, ratio: 0.5, ..*own }, 90.950, 8),
+    ]
+}
+
 fn sampled(game: &Game) -> Option<Past> {
     let setup = Setup { aero: (game.setup.aero + 1) % 3, ..game.setup };
     Past::of(game).map(|now| Past { setup, lap: now.lap + 0.42, ..now })
@@ -709,6 +720,9 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
         if let Some(Shown { menu, canvas, overlay, season, flow }) = shown.as_mut().filter(|_| options.hud) {
             canvas.begin();
             let standing = Standing::of(&game);
+            if menu.page() == Some(Page::Garage) {
+                menu.notebook = [(menu.circuit().id.clone(), noted(menu.settings.setup()))].into();
+            }
             while menu.progress().is_some() {
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 menu.advance(0.0);

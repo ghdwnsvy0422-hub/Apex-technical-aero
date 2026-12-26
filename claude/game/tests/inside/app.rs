@@ -435,7 +435,7 @@ fn the_rivals_follow_the_driver_in_a_race_and_in_a_season_unless_told_not_to() {
     let level = app.menu.settings.level;
     let last = |circuit: &str, level: f32| Outcome { circuit: circuit.into(), place: 8, from: 5, of: 8, best: None, level, laps: 5, beaten: None, pace: Some(level - 30.0), carried: false, late: false, foe: None };
     let circuit = app.game.track.id.clone();
-    app.menu.settings.level = 50.0;
+    (app.menu.settings.level, app.game.level) = (50.0, 50.0);
     assert_eq!(app.follow(&last(&circuit, 50.0)), Some([50.0, 44.0]));
     assert_eq!(app.menu.settings.level, 44.0);
     assert_eq!(app.follow(&last(&circuit, 50.0)), None, "the level was changed by hand meanwhile");
@@ -550,6 +550,72 @@ fn starting_over_in_last_place_after_a_lap_eases_the_rivals_at_once_and_says_so(
     }
 }
 
+fn behind(app: &mut App, stops: u32, pace: f32) {
+    app.menu.open(Page::Race);
+    app.go_to(Mode::Race);
+    app.menu.shut();
+    app.go_on();
+    (0..60 * 8).for_each(|_| app.tick());
+    let race = app.game.race.as_mut().unwrap();
+    let own = race.ladder.time(pace);
+    for racer in &mut race.racers {
+        racer.best = racer.rival.as_ref().map(|rival| race.ladder.time(rival.pace.difficulty));
+    }
+    let racer = &mut race.racers[race.player.unwrap()];
+    (racer.best, racer.distance, racer.stops) = (Some(own), -500.0, stops);
+}
+
+#[test]
+fn starting_over_costs_nothing_after_ones_own_stop_or_with_a_good_pace() {
+    let settings = Settings { level: 58.0, laps: 5, aids: Aids::default(), ..automatic() };
+    let mut app = app_with("own_stop", settings, Profile { greeted: true, races: 5, ..Default::default() });
+    for (stops, pace, eased) in [(1, 10.0, false), (0, 70.0, false), (0, 10.0, true)] {
+        behind(&mut app, stops, pace);
+        app.pause();
+        app.choose(Item::Restart);
+        assert_eq!(app.menu.settings.level < 58.0, eased, "{stops} stops, pace {pace}: {}", app.menu.settings.level);
+    }
+}
+
+#[test]
+fn every_way_out_of_a_race_in_last_place_gives_the_same_help() {
+    let settings = Settings { level: 58.0, laps: 5, aids: Aids::default(), ..automatic() };
+    let ways: [fn(&mut App); 4] = [
+        |app| {
+            app.pause();
+            app.choose(Item::Leave);
+        },
+        |app| {
+            app.pause();
+            app.choose(Item::Change);
+            app.choose(Item::Go);
+        },
+        |app| (0..2).for_each(|_| app.obey(Command::NextTrack)),
+        |app| (0..2).for_each(|_| app.obey(Command::NewRace)),
+    ];
+    for (k, way) in ways.into_iter().enumerate() {
+        let mut app = app_with(&format!("way_{k}"), settings.clone(), Profile { greeted: true, races: 5, ..Default::default() });
+        behind(&mut app, 0, 10.0);
+        way(&mut app);
+        assert_eq!(app.menu.settings.level, 52.0, "way {k}");
+        assert!(k == 0 || app.game.level == 52.0, "way {k} races at {}", app.game.level);
+    }
+}
+
+#[test]
+fn a_strength_changed_with_the_keys_is_followed_too() {
+    let settings = Settings { level: 40.0, laps: 5, aids: Aids::default(), ..automatic() };
+    let mut app = app_with("by_key", settings, Profile { greeted: true, races: 5, ..Default::default() });
+    behind(&mut app, 0, 10.0);
+    app.obey(Command::Easier);
+    app.obey(Command::Harder);
+    app.obey(Command::Harder);
+    assert_eq!(app.game.level, 45.0);
+    app.pause();
+    app.choose(Item::Leave);
+    assert!(app.menu.settings.level < 45.0);
+}
+
 #[test]
 fn a_lesson_gives_a_strength_only_to_someone_who_never_raced() {
     for (races, follow, given) in [(0, true, true), (0, false, false), (20, true, false)] {
@@ -577,6 +643,7 @@ fn a_lesson_gives_a_strength_only_to_someone_who_never_raced() {
         assert_eq!(app.menu.settings.level != 43.0, given, "{races} {follow}: {}", app.menu.settings.level);
         assert_eq!(app.summary.as_ref().unwrap().trusted, None, "the lesson drives with aids of its own");
         assert_eq!(app.menu.settings.aids.trust, 36);
+        assert!(app.menu.notebook.is_empty(), "a lesson is no race to compare a setup with");
         assert!(app.profile.rating.value != Profile::default().rating.value);
     }
 }

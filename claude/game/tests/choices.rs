@@ -807,3 +807,22 @@ fn the_ranked_page_names_the_button_for_a_part_it_has_no_row_for() {
     let wing = apex::pages::remedy(&step(Change::Wing(0.5)), &own);
     assert!(!wing.contains("추천 쓰기") && wing.contains("코너에서 법니다"), "{wing}");
 }
+
+#[test]
+fn the_engineer_gives_no_verdict_while_the_neighbours_are_still_tested() {
+    let mut menu = Menu::new(Settings { circuit: "monza".into(), slot: 0, level: 60.0, ..Settings::default() });
+    menu.settings.kit.setups[0] = Setup { aero: 2, ..Setup::default() };
+    menu.settings.know("monza", menu.settings.kit.setups[0]);
+    menu.hire(std::sync::Arc::new(Bench::default()));
+    menu.open(Page::Garage);
+    let mut waited = 0;
+    while menu.progress().is_some() {
+        let said = counsel(&menu);
+        let words = format!("{} {}", said.0, said.1.join(" "));
+        assert!(!words.contains("하나씩으로는") && !words.contains("함께 바꿔") && !words.contains("잘 맞습니다"), "{words}");
+        waited += (menu.sheet().own.is_some() && words.contains("시험")) as usize;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        menu.advance(0.0);
+    }
+    assert!(waited > 0, "the page tells what is going on");
+}

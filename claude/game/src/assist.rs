@@ -74,10 +74,10 @@ impl Aids {
         Aids { auto: self.auto, trust: self.trust, ..*other } == *self
     }
 
-    pub fn learn(&mut self, strayed: f32, lap: f32, own: f32) {
+    pub fn learn(&mut self, strayed: f32, lap: Option<f32>, own: f32) {
         self.trust = match strayed {
             astray if astray > STRAYED.1 => self.trust.saturating_sub(DOUBTED),
-            astray if astray < STRAYED.0 && lap < own * KEEPING_UP => self.trust + GAINED,
+            astray if astray < STRAYED.0 && lap.is_some_and(|lap| lap < own * KEEPING_UP) => self.trust + GAINED,
             _ => self.trust,
         }
         .clamp(TRUSTED.0, TRUSTED.1);

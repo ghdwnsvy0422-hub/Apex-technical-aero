@@ -72,7 +72,7 @@ fn raced() -> Profile {
 }
 
 fn past(lap: f32, aero: usize) -> Past {
-    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, water: 0.0, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), tyre: None, aids: None, growth: [0; 8] }
+    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, water: 0.0, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), tyre: None, aids: None, growth: [0; 8], place: 3 }
 }
 
 #[test]
@@ -1311,4 +1311,39 @@ fn a_finished_race_is_left_without_a_warning() {
         menu.pause();
         assert_eq!(choose(&mut menu, Item::Leave), Some(Act::Leave));
     }
+}
+
+#[test]
+fn the_garage_keeps_a_notebook_of_the_races_here_and_fits_one_of_their_setups_again() {
+    let mut menu = menu();
+    menu.open(Page::Garage);
+    let own = *menu.settings.setup();
+    assert_eq!(choose(&mut menu, Item::Past), None);
+    assert!(menu.said().unwrap().contains("레이스를 마치면") && *menu.settings.setup() == own);
+    let circuit = menu.settings.circuit.clone();
+    let races = vec![Past { setup: own, ..past(80.0, 0) }, past(81.0, 2), past(82.0, 1)];
+    menu.notebook = [(circuit, races.clone()), ("spa".into(), vec![past(110.0, 0)])].into();
+    choose(&mut menu, Item::Past);
+    assert!(menu.said().unwrap().contains("같습니다"));
+    menu.press(Press::Right);
+    assert_eq!(menu.press(Press::Accept), None);
+    assert_eq!(*menu.settings.setup(), races[1].setup);
+    menu.press(Press::Right);
+    menu.press(Press::Right);
+    assert_eq!(menu.leaf(), 0, "round to the newest");
+    menu.press(Press::Left);
+    assert_eq!(menu.races()[menu.leaf()].lap, 82.0);
+    menu.settings.circuit = "spa".into();
+    assert_eq!((menu.races().len(), menu.leaf()), (1, 0));
+}
+
+#[test]
+fn many_changes_are_named_in_short() {
+    use apex::pages::briefly;
+    let own = Setup::default();
+    assert_eq!(briefly(&own, &own), "없음");
+    let one = briefly(&own, &Setup { wing: 0.5, ..own });
+    assert!(one.contains("→") && one.starts_with("날개 각도"), "{one}");
+    let many = briefly(&own, &Setup { wing: 0.5, ratio: 0.5, balance: 0.5, height: 0.5, pressure: 0.5, ..own });
+    assert_eq!(many, "날개 각도, 기어비, 제동 균형 외 2");
 }

@@ -452,17 +452,42 @@ fn the_braking_aid_brakes_later_for_a_driver_who_keeps_to_the_road() {
 #[test]
 fn the_braking_aid_comes_earlier_again_for_a_driver_who_leaves_the_road() {
     let mut aids = Aids { trust: 40, ..Aids::default() };
-    aids.learn(10.0, 80.0, 80.0);
+    aids.learn(10.0, Some(80.0), 80.0);
     assert_eq!(aids.trust, 32);
-    aids.learn(1.5, 80.0, 80.0);
+    aids.learn(1.5, Some(80.0), 80.0);
     assert_eq!(aids.trust, 32, "a wheel over the edge now and then changes nothing");
-    aids.learn(0.0, 100.0, 80.0);
+    aids.learn(0.0, Some(100.0), 80.0);
     assert_eq!(aids.trust, 32, "a slow lap proves nothing");
-    aids.learn(0.0, 80.0, 80.0);
+    aids.learn(0.0, Some(80.0), 80.0);
     assert_eq!(aids.trust, 36);
-    (0..20).for_each(|_| aids.learn(0.0, 80.0, 80.0));
+    (0..20).for_each(|_| aids.learn(0.0, Some(80.0), 80.0));
     assert_eq!((aids.trust, aids.stage()), (60, apex::assist::STAGES));
-    (0..20).for_each(|_| aids.learn(10.0, 80.0, 80.0));
+    (0..20).for_each(|_| aids.learn(10.0, Some(80.0), 80.0));
     assert_eq!((aids.trust, aids.stage()), (12, 1));
     assert!(Aids { trust: 40, auto: true, ..Aids::all() }.is_like(&Aids::all()) && !Aids::all().is_like(&Aids::none()));
+}
+
+#[test]
+fn the_braking_aid_gets_careful_again_although_no_lap_was_clean() {
+    let mut aids = Aids { trust: 36, ..Aids::default() };
+    (0..3).for_each(|_| aids.learn(4.5, None, 80.0));
+    assert_eq!(aids.trust, 12);
+    aids.learn(0.0, None, 80.0);
+    assert_eq!(aids.trust, 12, "a lap that does not count proves nothing");
+}
+
+#[test]
+fn a_lap_off_the_road_does_not_count_as_the_last_clean_one() {
+    let mut timer = apex::driver::LapTimer::new(0.0);
+    let lap = |timer: &mut apex::driver::LapTimer, clean: bool| {
+        for k in 1..=100 {
+            timer.advance((k * 10 % 1000) as f32, 1000.0, 0.5);
+            timer.valid &= clean || k == 100;
+        }
+    };
+    lap(&mut timer, true);
+    lap(&mut timer, true);
+    assert!(timer.clean.is_some_and(|time| (time - 50.0).abs() < 1.0), "{:?}", timer.clean);
+    lap(&mut timer, false);
+    assert!(timer.last.is_some() && timer.clean.is_none(), "{:?}", timer.clean);
 }

@@ -33,17 +33,18 @@ const EDGE: f32 = 3.0;
 const EASIER: (f32, f32) = (2.0, 6.0);
 const HARDER: (f32, f32) = (1.0, 3.0);
 const TAKEN: f32 = 0.4;
+const OLDER: usize = 5;
 const UNKNOWN: f32 = 4.0;
 const NARROW: [&str; 1] = ["monaco"];
 const CLOSE: [&str; 5] = ["shanghai", "mexico", "madrid", "austin", "silverstone"];
 
-pub fn goal(circuit: &str, from: usize) -> usize {
+pub fn goal(circuit: &str, from: usize, of: usize) -> usize {
     let better = match circuit {
         _ if is_narrow(circuit) => from / 8,
         _ if CLOSE.contains(&circuit) => (from / 7).max(1),
         _ => (from / 4).max(1),
     };
-    from.saturating_sub(better).max(1)
+    from.saturating_sub(better).min(of.saturating_sub(1)).max(1)
 }
 
 fn is_narrow(circuit: &str) -> bool {
@@ -52,12 +53,12 @@ fn is_narrow(circuit: &str) -> bool {
 
 impl Outcome {
     pub fn has_reached(&self) -> Option<bool> {
-        (self.from > 0 && self.of > 1).then(|| self.place <= goal(&self.circuit, self.from))
+        (self.from > 0 && self.of > 1).then(|| self.place <= goal(&self.circuit, self.from, self.of))
     }
 }
 
 pub fn followed(level: f32, outcome: &Outcome) -> f32 {
-    if outcome.carried || outcome.of < 2 {
+    if outcome.carried || outcome.of < 2 || outcome.place > 1 && outcome.has_reached() == Some(true) {
         return level;
     }
     let share = (outcome.place - 1) as f32 / (outcome.of - 1) as f32;
@@ -86,6 +87,13 @@ pub struct Record {
     pub place: Option<usize>,
     pub lap: Option<f32>,
     pub last: Option<Past>,
+    pub older: [Option<Past>; OLDER],
+}
+
+impl Record {
+    pub fn races(&self) -> Vec<Past> {
+        self.last.into_iter().chain(self.older.into_iter().flatten()).collect()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
@@ -103,13 +111,14 @@ pub struct Past {
     pub tyre: Option<usize>,
     pub aids: Option<Aids>,
     pub growth: [u32; POWERS],
+    pub place: usize,
 }
 
 impl Past {
     pub fn of(game: &Game) -> Option<Past> {
         let race = game.race.as_ref()?;
         let own = &race.racers[race.player?];
-        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest(), tyre: own.quickest_on().map(|compound| compound.index()), aids: Some(game.aids).filter(|_| !game.is_carried()), growth: game.growth.powers() })
+        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest(), tyre: own.quickest_on().map(|compound| compound.index()), aids: Some(game.aids).filter(|_| !game.is_carried()), growth: game.growth.powers(), place: race.order().iter().position(|k| Some(*k) == race.player).map_or(0, |at| at + 1) })
     }
 
     pub fn is_like(&self, other: &Past) -> bool {
@@ -320,7 +329,7 @@ impl Profile {
         match store.mended(FILE) {
             Ok((known, damaged)) => {
                 let mut known = Profile { damaged, ..known.unwrap_or_default() };
-                for past in known.circuits.values_mut().filter_map(|record| record.last.as_mut()) {
+                for past in known.circuits.values_mut().flat_map(|record| record.last.iter_mut().chain(record.older.iter_mut().flatten())) {
                     past.setup = past.setup.sane();
                 }
                 for record in known.circuits.values_mut() {
@@ -357,7 +366,15 @@ impl Profile {
     }
 
     pub fn remember(&mut self, circuit: &str, now: Past) -> Option<Past> {
-        self.circuits.entry(circuit.into()).or_default().last.replace(now)
+        let record = self.circuits.entry(circuit.into()).or_default();
+        let before = record.races();
+        record.older = std::array::from_fn(|k| before.get(k).copied());
+        record.last = Some(now);
+        before.iter().find(|past| now.is_like(past)).or(before.first()).copied()
+    }
+
+    pub fn notebook(&self) -> BTreeMap<String, Vec<Past>> {
+        self.circuits.iter().map(|(id, record)| (id.clone(), record.races())).filter(|(_, races)| !races.is_empty()).collect()
     }
 
     pub fn level(&self) -> f32 {

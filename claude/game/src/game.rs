@@ -344,6 +344,10 @@ impl Game {
         if self.carried || own.rival.is_some() || own.turns.is_empty() && own.best.is_none() {
             return None;
         }
+        let stopped_alone = race.racers.iter().enumerate().any(|(k, racer)| k != player && !racer.retired && racer.stops < own.stops);
+        if stopped_alone || race.measured().is_some_and(|pace| pace >= self.level) {
+            return None;
+        }
         Some(Outcome { pace: race.measured(), level: self.easiest, ..self.abandoned(race.racers.len()) })
     }
 
@@ -566,10 +570,10 @@ impl Game {
     fn learn(&mut self) {
         let strayed = std::mem::take(&mut self.strayed);
         let steady = self.race.as_ref().is_none_or(|race| race.neutral().is_none() && !race.is_guided());
-        let (Some(ladder), Some(lap)) = (&self.ladder, self.timer.last) else { return };
+        let Some(ladder) = &self.ladder else { return };
         if self.aids.brake && self.timer.lap > 1 && steady && !self.autopilot && !self.is_driven() && self.water() == 0.0 {
             let own = ladder.lap(ladder.grip(self.aids.trust as f32));
-            self.aids.learn(strayed, lap, own);
+            self.aids.learn(strayed, self.timer.clean, own);
         }
     }
 

@@ -296,6 +296,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Qualifying => "예선",
         Item::Garage => "차 세팅",
         Item::Slot => "세팅",
+        Item::Past => "지난 레이스 세팅",
         Item::Aero => "공력",
         Item::Gearbox => "변속기",
         Item::Suspension => "서스펜션",
@@ -412,6 +413,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Qualifying => "한 바퀴 기록으로 출발 순서를 정합니다.",
         Item::Garage => "부품과 세부 조정을 고릅니다.",
         Item::Slot => "세 가지를 만들어 두고 서킷마다 골라 씁니다.",
+        Item::Past => "이 서킷에서 달린 레이스를 보고, 결정을 누르면 그때 세팅으로 바꿉니다.",
         Item::Aero => "다운포스는 코너가, 저항 줄임은 직선이 빠릅니다.",
         Item::Gearbox => "코너 탈출이 많으면 가속, 직선이 길면 최고 속도입니다.",
         Item::Suspension => "민첩하면 느린 코너가, 안정되면 연석과 타이어가 편합니다.",
@@ -493,7 +495,7 @@ fn row(item: Item, page: Page) -> (f32, f32) {
         Page::Settings => (52.0, 27.0),
         Page::Keys => (52.0, 27.0),
         Page::Aids => (57.0, 27.0),
-        Page::Garage => (52.0, 27.0),
+        Page::Garage => (48.0, 26.0),
         _ if matches!(item, Item::Go | Item::Ready) => (78.0, 34.0),
         _ => (66.0, 30.0),
     }
@@ -600,6 +602,9 @@ fn advised(menu: &Menu) -> (String, Vec<String>) {
         return ("엔지니어: 시험 주행을 해 보세요".into(), vec![tip.into(), "아래 표의 차이는 짐작입니다. 비슷한 세팅을 달려 볼수록 좁아집니다.".into()]);
     };
     let felt = ailment(symptom(&own, &right)).to_string();
+    if let Some((done, all)) = menu.progress() {
+        return (format!("엔지니어: 시험 주행 중 {done}/{all}"), vec![felt, "하나씩 바꾼 세팅으로 빈 트랙을 달리고 있습니다.".into()]);
+    }
     match advice.step {
         Some(step) => {
             (format!("엔지니어: {}", hint(&step, menu.settings.setup())[0]), vec![felt, format!("잘 맞으면 한 바퀴에 {} 빨라집니다.", about(step.gain))])
@@ -691,6 +696,20 @@ pub fn swapped(before: &Setup, now: &Setup) -> String {
     };
     let trims = [("날개 각도", before.wing, now.wing), ("기어비", before.ratio, now.ratio), ("제동 균형", before.balance, now.balance), ("차 높이", before.height, now.height), ("타이어 압력", before.pressure, now.pressure)];
     parts.chain(trims.into_iter().filter(|(_, was, is)| was != is).map(|(name, was, is)| format!("{name} {} → {}", click(was), click(is)))).collect::<Vec<_>>().join(", ")
+}
+
+pub fn briefly(before: &Setup, now: &Setup) -> String {
+    let changed = apart(before, now);
+    match changed.len() {
+        0 => "없음".into(),
+        1 | 2 => swapped(before, now),
+        3 => changed.join(", "),
+        more => format!("{} 외 {}", changed[..3].join(", "), more - 3),
+    }
+}
+
+fn ago(races: usize) -> String {
+    if races == 0 { "지난 레이스".into() } else { format!("{}번 전", races + 1) }
 }
 
 fn apart(own: &Setup, right: &Setup) -> Vec<&'static str> {
@@ -988,6 +1007,7 @@ impl View<'_> {
             Page::Garage => {
                 self.garage(canvas, menu, grid, tint);
                 self.options(canvas, menu, grid, tint);
+                self.notebook(canvas, menu, grid, tint);
                 self.shift(canvas, menu, grid, tint);
             }
             Page::Prepare => self.prepare(canvas, menu, grid, tint),
@@ -1229,6 +1249,7 @@ impl View<'_> {
             Item::Gears => plain(["수동", "자동"][chosen.aids.gears as usize]),
             Item::Preset => plain(PRESETS.iter().find(|(_, aids)| chosen.aids.is_like(&aids())).map_or("직접 고름", |(name, _)| name)),
             Item::Slot => plain(&format!("{}번", chosen.slot + 1)),
+            Item::Past => plain(&if menu.races().is_empty() { "아직 없음".into() } else { ago(menu.leaf()) }),
             Item::Kind => plain(KINDS[Kind::ALL.iter().position(|kind| *kind == menu.kind()).unwrap_or(0)]),
             Item::Goods => plain(menu.goods().map_or("", |goods| &goods.name)),
             Item::Pack => plain(&menu.pack().name),
@@ -1776,6 +1797,43 @@ impl View<'_> {
         }
     }
 
+    fn notebook(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
+        let races = menu.races();
+        if menu.page() != Some(Page::Garage) || menu.item() != Some(Item::Past) || races.is_empty() {
+            return;
+        }
+        let u = grid.unit;
+        let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
+        let (w, high) = (924.0, 46.0);
+        let tall = 60.0 + races.len() as f32 * high;
+        let (x, top) = (grid.from_right(MARGIN + w), 1080.0 - MARGIN - tall);
+        self.card(canvas, grid.area(x, top, w, tall));
+        let ends = [x + 640.0, x + 772.0, x + w - 24.0];
+        canvas.text("지금 세팅에서 바뀌는 것", grid.at(x + 220.0, top + 34.0), Face::Text, 21.0 * u, 0.0, soft);
+        for (name, end) in ["순위", "레이스에서", "빈 트랙에서"].into_iter().zip(ends) {
+            canvas.text(name, grid.at(end, top + 34.0), Face::Text, 21.0 * u, 1.0, soft);
+        }
+        for (k, past) in races.iter().enumerate() {
+            let y = top + 78.0 + k as f32 * high;
+            let shade = if k == menu.leaf() { white } else { soft };
+            if k == menu.leaf() {
+                canvas.fill(grid.area(x, y - 32.0, w, high), hex(WHITE, 0.10));
+                canvas.fill(grid.area(x, y - 32.0, 8.0, high), tint);
+            }
+            let when = [Some(ago(k)), (past.water > 0.0).then(|| "비".into()), past.carried.then(|| "자동".into())].into_iter().flatten().collect::<Vec<String>>().join(", ");
+            let size = canvas.fit(&when, Face::Text, 24.0 * u, 184.0 * u);
+            canvas.text(&when, grid.at(x + 24.0, y), Face::Text, size, 0.0, shade);
+            let words = briefly(menu.settings.setup(), &past.setup);
+            let size = canvas.fit(&words, Face::Text, 22.0 * u, 340.0 * u);
+            canvas.text(&words, grid.at(x + 220.0, y), Face::Text, size, 0.0, shade);
+            let place = if past.place > 0 { format!("{}/{}", past.place, past.cars) } else { "-".into() };
+            let alone = menu.proved(&past.setup).map_or("?".into(), |told| clock(told.lap));
+            for (text, end) in [place, clock(past.lap), alone].iter().zip(ends) {
+                canvas.text(text, grid.at(end, y + 1.0), Face::Number, 28.0 * u, 1.0, shade);
+            }
+        }
+    }
+
     fn options(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
         let Some((own, choices)) = menu.options() else { return };
         let u = grid.unit;
@@ -2067,7 +2125,7 @@ impl View<'_> {
         let from = format!("출발 {}위", report.from);
         canvas.text(&from, grid.at(x + w - 32.0, 120.0), Face::Text, 23.0 * u, 1.0, soft);
         let (good, bad) = (hex(GOOD, 1.0), hex(BAD, 1.0));
-        let aim = goal(&summary.circuit, report.from);
+        let aim = goal(&summary.circuit, report.from, report.of);
         let (aimed, colour) = if report.place <= aim { (format!("목표 {aim}위 달성"), good) } else { (format!("목표 {aim}위"), soft) };
         canvas.text(&aimed, grid.at(x + w - 32.0, 156.0), Face::Title, 25.0 * u, 1.0, colour);
         let mut told: Vec<(&str, String, Colour)> = Vec::new();

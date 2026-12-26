@@ -375,6 +375,7 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
     app.menu.follow(app.profile.championship.as_ref());
     app.recall();
     app.menu.aim(Quest::of(&app.profile));
+    app.menu.notebook = app.profile.notebook();
     if app.launch.fresh && app.profile.is_new() {
         app.greet();
     }
@@ -445,6 +446,10 @@ impl Screen {
             }
         }
     }
+}
+
+fn easier([was, now]: [f32; 2]) -> String {
+    format!("상대 실력을 낮췄습니다 ({was:.0} → {now:.0})")
 }
 
 impl App {
@@ -1025,7 +1030,13 @@ impl App {
             self.relieve();
         }
         match act {
-            Some(Act::Start(mode)) => self.go_to(mode),
+            Some(Act::Start(mode)) => {
+                let eased = self.ease();
+                self.go_to(mode);
+                if let Some(eased) = eased {
+                    self.say(&easier(eased));
+                }
+            }
             Some(Act::Restart) if self.game.race.is_some() => self.race_again(),
             Some(Act::Restart) => {
                 let view = self.game.view;
@@ -1210,8 +1221,8 @@ impl App {
             self.game.level = self.menu.settings.level;
         }
         self.game.restart();
-        if let Some([was, now]) = eased {
-            self.say(&format!("상대 실력을 낮췄습니다 ({was:.0} → {now:.0})"));
+        if let Some(eased) = eased {
+            self.say(&easier(eased));
         }
     }
 
@@ -1444,7 +1455,7 @@ impl App {
     fn tally(&mut self) {
         if let Some(outcome) = self.game.outcome() {
             let ranked = self.menu.mode() == Mode::Ranked;
-            let past = Past::of(&self.game).and_then(|now| self.profile.remember(&outcome.circuit, now));
+            let past = Past::of(&self.game).filter(|_| !matches!(self.menu.mode(), Mode::School(_))).and_then(|now| self.profile.remember(&outcome.circuit, now));
             let gained = self.profile.finish(&outcome, ranked);
             self.keep_profile();
             let stage = self.game.aids.stage();
@@ -1488,7 +1499,7 @@ impl App {
     fn follow(&mut self, outcome: &Outcome) -> Option<[f32; 2]> {
         let level = match (self.menu.mode(), &mut self.profile.championship) {
             _ if !self.menu.settings.follow => return None,
-            (Mode::Race, _) if self.menu.settings.level == outcome.level => &mut self.menu.settings.level,
+            (Mode::Race, _) if self.menu.settings.level == self.game.level => &mut self.menu.settings.level,
             (Mode::Season, Some(season)) if season.is_at(&outcome.circuit) => &mut season.terms.level,
             _ => return None,
         };
@@ -1569,6 +1580,7 @@ impl App {
 
     fn keep_profile(&mut self) {
         self.menu.aim(Quest::of(&self.profile));
+        self.menu.notebook = self.profile.notebook();
         let saved = self.profile.save(&self.store);
         if !self.profile.unread {
             self.warn(saved);
@@ -1857,6 +1869,7 @@ impl App {
                     self.launch.view = self.game.view;
                     self.launch.start = None;
                     self.wrap_up();
+                    self.ease();
                     self.menu.settings.circuit = track.id.clone();
                     self.launch.duel = self.profile.duel;
                     self.game = self.launch.game(track, &self.raced(), self.menu.mode());
