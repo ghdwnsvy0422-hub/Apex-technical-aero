@@ -244,8 +244,15 @@ impl Keyboard {
     }
 }
 
-pub fn choose(keys: Controls, controller: Option<Controls>) -> Controls {
-    let Some(found) = controller else { return keys };
-    let (steer, device) = if keys.steer != 0.0 { (keys.steer, keys.device) } else { (found.steer, found.device) };
+const RESTING: f32 = 0.05;
+
+pub fn choose(keys: Controls, controller: Option<Controls>, typing: &mut bool) -> Controls {
+    let Some(found) = controller else {
+        *typing = true;
+        return keys;
+    };
+    let active = |controls: &Controls| controls.steer.abs().max(controls.throttle).max(controls.brake) > RESTING;
+    *typing = keys.steer != 0.0 || !active(&found) && (*typing || active(&keys));
+    let (steer, device) = if *typing { (keys.steer, keys.device) } else { (found.steer, found.device) };
     Controls { throttle: found.throttle.max(keys.throttle), brake: found.brake.max(keys.brake), steer, device, boost: found.boost || keys.boost, ..found }
 }

@@ -2,11 +2,11 @@ use glam::{Mat4, Vec3};
 
 pub const LEAST: f32 = 0.6;
 const STEP: f32 = 0.1;
-const TARGET: f32 = 1.0 / 45.0;
+const TARGET: (f32, f32) = (1.0 / 45.0, 1.3);
 const WINDOW: u32 = 90;
 const MOSTLY: f32 = 0.6;
 const HITCH: f32 = 0.25;
-const EASY: f32 = 1.0 / 55.0;
+const EASY: f32 = 60.0 / 55.0;
 const PATIENCE: u32 = 8;
 const LONGEST: u32 = 128;
 const STRAINED: u32 = 6;
@@ -27,15 +27,21 @@ pub struct Governor {
     patience: u32,
     risen: bool,
     strained: u32,
+    usual: f32,
 }
 
 impl Default for Governor {
     fn default() -> Governor {
-        Governor { share: 1.0, frames: 0, slow: 0, tired: 0, rested: 0, patience: PATIENCE, risen: false, strained: 0 }
+        Governor { share: 1.0, frames: 0, slow: 0, tired: 0, rested: 0, patience: PATIENCE, risen: false, strained: 0, usual: USUAL_FRAME }
     }
 }
 
 impl Governor {
+    pub fn beside(display: Option<u32>) -> Governor {
+        let usual = display.filter(|rate| *rate > 0).map_or(USUAL_FRAME, |rate| 1000.0 / rate as f32);
+        Governor { usual: usual.max(USUAL_FRAME), ..Default::default() }
+    }
+
     pub fn is_strained(&self) -> bool {
         self.strained >= STRAINED
     }
@@ -45,8 +51,8 @@ impl Governor {
             return false;
         }
         self.frames += 1;
-        self.slow += (seconds > TARGET) as u32;
-        self.tired += (seconds > EASY) as u32;
+        self.slow += (seconds > TARGET.0.max(self.usual * TARGET.1)) as u32;
+        self.tired += (seconds > self.usual * EASY) as u32;
         if self.frames < WINDOW {
             return false;
         }

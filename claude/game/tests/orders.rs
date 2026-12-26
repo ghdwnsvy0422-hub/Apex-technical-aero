@@ -273,3 +273,34 @@ fn a_rival_close_by_answers_a_stop_and_the_engineer_tells() {
     println!("{answers} answers, {words:?}");
     assert!(answers > 5 && came > 0 && !words.is_empty());
 }
+
+#[test]
+fn rivals_answer_a_driver_who_steers_into_the_pits_without_help() {
+    use apex::race::Race;
+    use apex::sim::Car;
+    let track = Track::named("budapest").unwrap();
+    let lane = track.lane.clone().unwrap();
+    let mut answers = 0;
+    for seed in 1..=8 {
+        let mut race = Race::new(&track, 6, Some(2), 60.0, 12, seed);
+        let player = race.player.unwrap();
+        let near = |race: &Race| race.order().into_iter().filter(|k| *k != player).find(|k| (40.0..60.0).contains(&(lane.along(race.racers[*k].s) - lane.walled.0)));
+        while race.green() < 100.0 || near(&race).is_none() {
+            race.step(&track, Controls::default());
+        }
+        let first = near(&race).unwrap();
+        let lap = race.racers[first].lap(track.length);
+        for k in (0..6).filter(|k| *k != player) {
+            race.racers[k].plan = vec![(lap + 2, apex::tyres::Compound::Hard)];
+        }
+        let (s, (_, d)) = (lane.at(lane.walled.0 + 5.0), lane.stall(0));
+        let behind = race.racers[first].distance - 45.0;
+        let own = &mut race.racers[player];
+        (own.car, own.s, own.d, own.distance) = (Car::on_grid(&track, s, d), s, d, behind);
+        race.step(&track, Controls::default());
+        assert!(!race.racers[player].pitting, "nobody helps this driver");
+        answers += race.answered.is_some_and(|answer| answer.to == player) as usize;
+    }
+    println!("{answers} of 8 answered");
+    assert!(answers >= 2);
+}

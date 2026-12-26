@@ -65,7 +65,7 @@ fn nothing_connected_leaves_the_keyboard_in_charge() {
     assert!(devices.controls().is_none());
     let mut keyboard = Keyboard::default();
     keyboard.press(KeyCode::KeyW);
-    assert_eq!(choose(keyboard.controls(), devices.controls()).throttle, 1.0);
+    assert_eq!(choose(keyboard.controls(), devices.controls(), &mut false).throttle, 1.0);
 }
 
 #[test]
@@ -138,12 +138,12 @@ fn a_key_takes_over_only_what_it_does_itself() {
     let mut keyboard = Keyboard::default();
     keyboard.press(KeyCode::KeyA);
     let stick = Controls { steer: 0.3, throttle: 0.2, device: Device::Stick, ..Default::default() };
-    let chosen = choose(keyboard.controls(), Some(stick));
+    let chosen = choose(keyboard.controls(), Some(stick), &mut false);
     assert_eq!((chosen.steer, chosen.device, chosen.throttle), (-1.0, Device::Keys, 0.2));
     keyboard.release_all();
-    assert_eq!(choose(keyboard.controls(), Some(stick)).steer, 0.3);
+    assert_eq!(choose(keyboard.controls(), Some(stick), &mut false).steer, 0.3);
     keyboard.press(KeyCode::KeyS);
-    let chosen = choose(keyboard.controls(), Some(stick));
+    let chosen = choose(keyboard.controls(), Some(stick), &mut false);
     assert_eq!((chosen.steer, chosen.device, chosen.brake), (0.3, Device::Stick, 1.0), "braking on the keys must not let go of the stick");
 }
 
@@ -458,4 +458,17 @@ fn losing_only_the_wheel_is_noticed_while_the_pedals_stay() {
     assert!(devices.is_whole());
     devices.apply(Signal::Disconnected { device: WHEEL });
     assert!(!devices.is_whole());
+}
+
+#[test]
+fn a_pad_that_lies_untouched_leaves_the_driving_to_the_keys() {
+    let devices = pad();
+    let (mut keyboard, mut typing) = (Keyboard::default(), false);
+    keyboard.press(KeyCode::KeyW);
+    assert_eq!(choose(keyboard.controls(), devices.controls(), &mut typing).device, Device::Keys);
+    keyboard.release_all();
+    assert_eq!(choose(keyboard.controls(), devices.controls(), &mut typing).device, Device::Keys, "rolling between two presses");
+    let stick = Controls { steer: 0.4, device: Device::Stick, ..Default::default() };
+    assert_eq!(choose(keyboard.controls(), Some(stick), &mut typing).device, Device::Stick);
+    assert_eq!(choose(keyboard.controls(), devices.controls(), &mut typing).device, Device::Stick, "the stick in the middle still steers");
 }

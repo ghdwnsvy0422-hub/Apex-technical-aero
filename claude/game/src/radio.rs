@@ -230,7 +230,11 @@ impl Radio {
             self.answered = race.answered;
             let told = race.answered.filter(|answer| answer.to == player);
             self.armed[Call::Answered as usize] = true;
-            self.call(Call::Answered, told.is_some(), || format!("{}, 우리를 보고 바로 들어옵니다. 나가서 전력으로 달리세요", game.code(told.map_or(0, |answer| answer.by))));
+            self.call(Call::Answered, told.is_some(), || {
+                let Some(answer) = told else { return String::new() };
+                let soon = answer.lap <= race.racers[answer.by].lap(game.track.length);
+                format!("{}, 우리를 보고 {} 들어옵니다. 나가서 전력으로 달리세요", game.code(answer.by), if soon { "바로" } else { "다음 바퀴에" })
+            });
         }
         let boxed = [ahead, behind].into_iter().flatten().filter(|(_, seconds)| *seconds < WITHIN).map(|(at, _)| order[at]).find(|k| race.racers[*k].pitting && race.racers[*k].service.is_none() && !race.racers[*k].served);
         if boxed != self.boxed {

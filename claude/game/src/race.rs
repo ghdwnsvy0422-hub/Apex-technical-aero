@@ -60,6 +60,7 @@ const CRAWLING: f32 = 9.0;
 const NOWHERE: f32 = 1e4;
 const SEEN_OUT: f32 = 12.0;
 const CALLED: f32 = 190.0;
+const WANDERED: f32 = 1.0;
 const COMMITTED: f32 = 120.0;
 const AWAY: f32 = 30.0;
 const TURNING_IN: f32 = 12.0;
@@ -170,9 +171,21 @@ pub struct Turn {
     pub compound: Compound,
     pub stops: u32,
     pub lost: f32,
+    pub cause: Cause,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Debug)]
+pub enum Cause {
+    #[default]
+    Driven,
+    Neutral,
+    Mishap,
+    Stop,
 }
 
 pub struct Racer {
+    cause: Cause,
+    entered: bool,
     pub car: Car,
     pub rival: Option<Rival>,
     pub distance: f32,
@@ -250,12 +263,16 @@ impl Racer {
         (self.distance / length).max(0.0) as u32 + 1
     }
 
+    fn is_coming_in(&self, lane: &Lane) -> bool {
+        !self.served && (self.pitting && lane.along(self.s) >= -COMMITTED || lane.encloses(self.s, self.d))
+    }
+
     fn is_leaving(&self, lane: &Lane) -> bool {
         self.served && self.service.is_none() && lane.holds(self.s, self.d)
     }
 
     fn tread(&self) -> Turn {
-        Turn { time: 0.0, life: self.car.tyres.life(), heat: 0.0, compound: self.car.tyres.compound, stops: self.stops, lost: self.car.tyres.lost() }
+        Turn { time: 0.0, life: self.car.tyres.life(), heat: 0.0, compound: self.car.tyres.compound, stops: self.stops, lost: self.car.tyres.lost(), cause: Cause::Driven }
     }
 
     fn attend(&mut self, lane: &Lane, clear: bool, planned: Option<Compound>, advised: impl Fn(&Racer) -> Compound) {
@@ -603,6 +620,8 @@ impl Race {
                     broken: false,
                     rank: (place * stride + seed as usize * 3 + 2) % count,
                     rescues: 0,
+                    cause: Cause::Driven,
+                    entered: false,
                     s,
                     d,
                     stall: place * 5 % STALLS,
@@ -1449,7 +1468,6 @@ impl Race {
         let boxed = track.lane.as_ref().map_or_else(|| vec![false; self.racers.len()], |lane| self.boxed_in(lane));
         let letting_in = self.let_in(track, &near, &boxed);
         let sees: Vec<bool> = (0..self.racers.len()).map(|j| self.racers[j].rival.is_some() || Some(j) == self.player && self.usher.is_some()).collect();
-        let inside: Vec<bool> = self.racers.iter().map(|racer| racer.pitting).collect();
         let mut usher = self.usher.take();
         let mut guide = self.guide.take().filter(|_| {
             let own = &self.racers[self.player.unwrap_or(0)];
@@ -1564,8 +1582,11 @@ impl Race {
         }
         (self.usher, self.guide) = (usher, guide);
         if self.kind == Kind::Race && self.weather.is_dry() && !slowing {
-            let entering: Vec<usize> = (0..self.racers.len()).filter(|k| self.racers[*k].pitting && !inside[*k]).collect();
+            let entering: Vec<usize> = (0..self.racers.len()).filter(|k| track.lane.as_ref().is_some_and(|lane| self.racers[*k].is_coming_in(lane)) && !self.racers[*k].entered).collect();
             entering.into_iter().for_each(|k| self.answer(k));
+        }
+        for racer in &mut self.racers {
+            racer.entered = track.lane.as_ref().is_some_and(|lane| racer.is_coming_in(lane));
         }
         for k in 1..self.racers.len() {
             let (before, rest) = self.racers.split_at_mut(k);
@@ -1600,6 +1621,13 @@ impl Race {
             let free = racer.ghost <= 0.0 || qualifying;
             let counts = free && !slowed && !racer.pitting && !grid && racer.service.is_none() && racer.finish.is_none();
             racer.trace.record(&self.corners, length, place.s, &racer.car, self.bent[(place.s.rem_euclid(length) / self.step) as usize % self.bent.len()], counts, behind[k]);
+            let cause = match () {
+                _ if racer.pitting || racer.service.is_some() || track.lane.as_ref().is_some_and(|lane| lane.holds(place.s, place.d)) => Cause::Stop,
+                _ if !free || racer.stray > WANDERED => Cause::Mishap,
+                _ if slowed => Cause::Neutral,
+                _ => Cause::Driven,
+            };
+            racer.cause = racer.cause.max(cause);
             let now = self.clock - (racer.distance.rem_euclid(length) / racer.car.velocity.length().max(1.0)).min(TICK);
             if qualifying {
                 if let Some(began) = racer.began {
@@ -1616,8 +1644,9 @@ impl Race {
             if crossing {
                 if let Some(began) = racer.began.filter(|_| racer.finish.is_none() && !qualifying) {
                     let worn = racer.worn.filter(|(_, at)| *at > length * 0.5).map_or(racer.tread(), |(worn, _)| worn);
-                    racer.turns.push(Turn { time: now - began, heat: racer.warmed[0] / racer.warmed[1], ..worn });
+                    racer.turns.push(Turn { time: now - began, heat: racer.warmed[0] / racer.warmed[1], cause: racer.cause, ..worn });
                 }
+                racer.cause = Cause::Driven;
                 racer.worn = None;
                 racer.warmed = [0.0; 2];
                 let done = racer.began.filter(|_| racer.finish.is_none() && racer.clean).map(|began| now - began);

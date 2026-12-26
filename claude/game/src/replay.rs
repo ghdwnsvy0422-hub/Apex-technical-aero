@@ -243,9 +243,11 @@ impl Tape {
             let (hit, before) = (racer.car.impact, self.hit[k]);
             self.hit[k] = hit;
             let failed = racer.is_broken() && !std::mem::replace(&mut self.lost[k], racer.is_broken());
-            let known = self.waiting.iter().any(|(_, _, play)| matches!(play, Play::Crash { .. }));
-            if racer.finish.is_none() && !racer.retired && (failed || hit > HARD && hit > before + 1.0) && !known {
-                self.waiting.push((clock, own + hit + if failed { 12.0 } else { 0.0 }, Play::Crash { of: k, lap, failed }));
+            let score = own + hit + if failed { 12.0 } else { 0.0 };
+            let known = self.waiting.iter().position(|(_, _, play)| matches!(play, Play::Crash { .. }));
+            if racer.finish.is_none() && !racer.retired && (failed || hit > HARD && hit > before + 1.0) && known.is_none_or(|at| self.waiting[at].1 < score) {
+                known.into_iter().for_each(|at| { self.waiting.remove(at); });
+                self.waiting.push((clock, score, Play::Crash { of: k, lap, failed }));
             }
         }
         let best = race.racers.iter().enumerate().filter_map(|(k, racer)| Some((k, racer.best?))).min_by(|a, b| a.1.total_cmp(&b.1));
@@ -372,13 +374,14 @@ impl Replay {
         (!self.honour && self.at < tape.clips.len()).then(|| (self.at + 1, tape.clips.len()))
     }
 
-    pub fn turn(&mut self, tape: &Tape, by: i32) {
+    pub fn turn(&mut self, tape: &Tape, by: i32) -> bool {
         let last = tape.clips.len().saturating_sub(self.podium.is_none() as usize);
         if self.honour || by > 0 && self.at >= last {
-            return;
+            return false;
         }
         let at = if by > 0 { self.at + 1 } else if self.clock > EARLY { self.at } else { self.at.saturating_sub(1) };
         (self.at, self.clock, self.post) = (at, 0.0, None);
+        true
     }
 
     pub fn is_ceremony(&self) -> bool {

@@ -448,6 +448,9 @@ impl Hud {
             self.verdict(board, below);
             if let Some(order) = board.order.filter(|_| board.pit.service.is_none() && board.briefing.is_none()) {
                 self.order(order, board.order_keys, if status.televised { 215.0 } else { 306.0 }, board.stop, board.speed.is_some());
+            } else if let Some(stop) = board.stop.filter(|_| board.pit.service.is_none() && board.pit.call.is_none() && board.briefing.is_none()) {
+                let y = self.foot(if status.televised { 215.0 } else { 306.0 }, 70.0);
+                self.stop(stop, y);
             }
             if let Some(speed) = board.speed.filter(|_| board.pit.service.is_none() && board.briefing.is_none()) {
                 self.haste(speed, board.go_key, if status.televised { 215.0 } else { 306.0 });
@@ -864,8 +867,7 @@ impl Hud {
         let u = self.unit;
         let (w, h) = (372.0 * u, 40.0 * u);
         let x = 262.0 * u;
-        let fits = x + w + 16.0 * u < self.size.x * 0.5 - beside * u;
-        let y = self.size.y - if fits { 74.0 } else { 214.0 } * u;
+        let y = self.foot(beside, 74.0);
         let colour = [BLUE, WHITE, SIGNAL][order as usize];
         self.slant(x, y, w, h, PANEL);
         self.text("페이스", x + 20.0 * u, y + 27.0 * u, 0, 18.0 * u, 0.0, MUTED);
@@ -878,7 +880,20 @@ impl Hud {
             self.text(&key, x + (at + 24.0) * u, y + 27.0 * u, 1, 20.0 * u, 0.5, WHITE);
         }
         if let Some(stop) = stop {
-            let y = y - if raised { 88.0 } else { 42.0 } * u;
+            self.stop(stop, y - if raised { 88.0 } else { 42.0 } * u);
+        }
+    }
+
+    fn foot(&self, beside: f32, above: f32) -> f32 {
+        let u = self.unit;
+        let fits = (262.0 + 372.0 + 16.0) * u < self.size.x * 0.5 - beside * u;
+        self.size.y - if fits { above } else { above + 140.0 } * u
+    }
+
+    fn stop(&mut self, stop: Stop, y: f32) {
+        let u = self.unit;
+        let (x, w) = (262.0 * u, 372.0 * u);
+        {
             self.slant(x, y, w, 36.0 * u, PANEL);
             self.text("다음 피트", x + 20.0 * u, y + 25.0 * u, 0, 18.0 * u, 0.0, MUTED);
             self.text(&format!("{}바퀴째", stop.lap), x + 162.0 * u, y + 26.0 * u, 1, 25.0 * u, 0.5, if stop.was.is_some() { AMBER } else { WHITE });
@@ -895,8 +910,7 @@ impl Hud {
         let u = self.unit;
         let (w, h) = (372.0 * u, 40.0 * u);
         let x = 262.0 * u;
-        let fits = x + w + 16.0 * u < self.size.x * 0.5 - beside * u;
-        let y = self.size.y - if fits { 120.0 } else { 260.0 } * u;
+        let y = self.foot(beside, 120.0);
         let hurried = speed.seeking || speed.pace > 1;
         self.slant(x, y, w, h, PANEL);
         self.text("배속", x + 20.0 * u, y + 27.0 * u, 0, 18.0 * u, 0.0, MUTED);

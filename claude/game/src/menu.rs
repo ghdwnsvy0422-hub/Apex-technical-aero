@@ -638,6 +638,7 @@ pub struct Menu {
     pages: Vec<(Page, usize)>,
     aside: Vec<(Page, usize)>,
     sure: Option<Item>,
+    pub finished: bool,
     weighed: bool,
     advice: Option<Advice>,
     urged: Option<Change>,
@@ -744,7 +745,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), sure: None, weighed: false, advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), sure: None, finished: false, weighed: false, advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -1366,7 +1367,7 @@ impl Menu {
     }
 
     fn is_costly(&self, item: Item) -> bool {
-        self.page() == Some(Page::Pause) && matches!(self.mode, Mode::Season | Mode::Ranked) && matches!(item, Item::Leave | Item::Restart)
+        self.page() == Some(Page::Pause) && !self.finished && matches!(self.mode, Mode::Season | Mode::Ranked) && matches!(item, Item::Leave | Item::Restart)
     }
 
     fn warn(&mut self, item: Item) {

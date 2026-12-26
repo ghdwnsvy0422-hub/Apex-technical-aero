@@ -364,3 +364,32 @@ fn what_the_braking_aid_learned_is_kept_for_the_next_race() {
     app.tune();
     assert_eq!(app.game.aids.trust, 28);
 }
+
+#[test]
+fn every_key_named_on_the_screen_ends_what_is_being_shown() {
+    use crate::setup::Setup;
+    use crate::testing::Day;
+    let mut app = app_with("shown", automatic(), Profile { greeted: true, ..Default::default() });
+    app.go_to(Mode::Race);
+    for code in [KeyCode::Enter, KeyCode::Escape, KeyCode::Space, KeyCode::Backspace] {
+        app.replay = Some(Replay::default());
+        app.menu.shut();
+        app.key(code, false);
+        assert!(app.replay.is_none() && app.menu.page() == Some(Page::Result), "{code:?} ends the replay");
+        app.keyboard.release_all();
+        app.menu.open(Page::Garage);
+        app.menu.step_aside();
+        app.pair = Some((Pair::of("spielberg", [Setup { wing: 1.0, ..Default::default() }, Setup { wing: -1.0, ..Default::default() }], &Day::dry(60.0, 10), (1, 0)).unwrap(), String::new()));
+        app.key(code, false);
+        assert!(app.pair.is_none() && app.menu.page() == Some(Page::Garage), "{code:?} ends the comparison");
+        app.keyboard.release_all();
+    }
+    app.replay = Some(Replay::default());
+    app.menu.shut();
+    let halt = app.keyboard.keys.code(Action::Pit);
+    app.key(halt, false);
+    assert!(app.replay.as_ref().is_some_and(Replay::is_paused));
+    app.keyboard.release_all();
+    app.key(KeyCode::ArrowRight, false);
+    assert!(app.replay.is_some());
+}

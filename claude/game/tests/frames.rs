@@ -109,3 +109,14 @@ fn a_machine_that_is_slow_at_the_coarsest_picture_is_told_apart() {
     run(&mut governor, 1.0 / 60.0, 90 * 12);
     assert!(!governor.is_strained());
 }
+
+#[test]
+fn a_display_of_fifty_or_thirty_pictures_a_second_is_judged_by_its_own_rate() {
+    for rate in [50, 30] {
+        let mut governor = Governor::beside(Some(rate * 1000));
+        run(&mut governor, 0.1, 5000);
+        assert_eq!(governor.share, LEAST);
+        run(&mut governor, 1.0 / rate as f32, 60 * 60 * 5);
+        assert_eq!((governor.share, governor.is_strained()), (1.0, false), "{rate}");
+    }
+}

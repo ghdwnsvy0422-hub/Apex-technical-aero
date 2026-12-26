@@ -396,6 +396,26 @@ fn the_replay_can_be_halted_and_leafed_through() {
     assert_eq!((replay.count(&game.tape), replay.since()), (Some((2, count)), 0.0), "the first press goes back to the start of the scene");
     replay.turn(&game.tape, -1);
     assert_eq!(replay.count(&game.tape), Some((1, count)));
-    (0..count + 5).for_each(|_| replay.turn(&game.tape, 1));
+    (0..count + 5).for_each(|_| { replay.turn(&game.tape, 1); });
     assert!(replay.is_on_podium(&game.tape), "leafing on stops at the last scene");
+}
+
+#[test]
+fn the_own_crash_is_kept_when_another_car_hit_something_just_before() {
+    let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+    game.set_aids(Aids { auto: true, ..Aids::default() });
+    game.begin(6, 60.0, 8, 3, false);
+    game.proceed();
+    while game.race.as_ref().unwrap().green() < 40.0 {
+        game.advance(Controls::default(), 1.0 / 60.0);
+    }
+    let player = game.race.as_ref().unwrap().player.unwrap();
+    let other = (0..6).find(|k| *k != player).unwrap();
+    for struck in [other, player] {
+        game.race.as_mut().unwrap().racers[struck].car.impact = 30.0;
+        (0..30).for_each(|_| game.advance(Controls::default(), 1.0 / 60.0));
+    }
+    (0..60 * 12).for_each(|_| game.advance(Controls::default(), 1.0 / 60.0));
+    let crashed: Vec<usize> = game.tape.plays().into_iter().filter_map(|play| match play { Play::Crash { of, .. } => Some(of), _ => None }).collect();
+    assert_eq!(crashed, [player]);
 }

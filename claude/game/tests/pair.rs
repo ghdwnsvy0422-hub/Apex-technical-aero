@@ -67,3 +67,14 @@ fn two_setups_that_drive_alike_have_nothing_to_show() {
     let same = Setup::default();
     assert!(Pair::of("spielberg", [same, same], &Day::dry(60.0, 10), (0, 0)).is_none());
 }
+
+#[test]
+fn a_wet_test_is_shown_on_a_wet_road() {
+    let (stuck, slim) = (Setup { wing: 1.0, ..Setup::default() }, Setup { wing: -1.0, ..Setup::default() });
+    let track = Track::named("spielberg").unwrap();
+    let water = |day: Day| Pair::of("spielberg", [stuck, slim], &day, (1, 0)).unwrap().still(&track).air.unwrap().wet;
+    let wet = water(Day { water: 0.5, ..Day::dry(60.0, 10) });
+    assert!(wet.water == 0.5 && wet.rain > 0.0);
+    let dry = water(Day::dry(60.0, 10));
+    assert_eq!((dry.water, dry.rain), (0.0, 0.0));
+}

@@ -224,6 +224,7 @@ struct App {
     due: bool,
     showed: bool,
     turned: bool,
+    typing: bool,
     spared: bool,
     lower: Option<&'static str>,
     governor: Governor,
@@ -310,6 +311,7 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
         due: false,
         showed: false,
         turned: false,
+        typing: true,
         spared: false,
         lower: None,
         governor: Governor::default(),
@@ -498,11 +500,7 @@ impl App {
     }
 
     fn load_with(&mut self, kit: Option<Kit>) {
-        if let Some(quality) = self.lower.take().filter(|_| self.quality == self.menu.settings.quality) {
-            (self.menu.settings.quality, self.kept.quality) = (quality.into(), quality.into());
-            self.spared = false;
-            self.keep();
-        }
+        self.relieve();
         let Some(screen) = &self.screen else { return };
         self.again = false;
         self.dawn = None;
@@ -571,7 +569,7 @@ impl App {
         println!("loaded {} {}, graphics memory {:?} MB", self.game.track.id, self.quality, renderer.memory().map(|bytes| bytes >> 20));
         let screen = self.screen.as_ref().expect("screen");
         renderer.effects = self.launch.effects;
-        self.governor = Governor::default();
+        self.governor = Governor::beside(self.window.as_ref().and_then(|window| window.current_monitor()?.refresh_rate_millihertz()));
         renderer.share = share(&self.menu.settings, &self.governor);
         renderer.resize(screen.config.width, screen.config.height);
         self.renderer = Some(renderer);
@@ -645,7 +643,7 @@ impl App {
                 self.end_pair();
             }
         } else if let Some(replay) = &mut self.replay {
-            if self.focused {
+            if self.focused && self.renderer.is_some() {
                 replay.advance(&self.game.tape, dt);
                 if let Some(heard) = replay.heard(&self.game.tape) {
                     self.sound.replay(&self.game.track, &heard, dt);
@@ -663,7 +661,7 @@ impl App {
                 opening.advance(dt);
             }
             let controller = self.devices.controls().filter(|_| self.focused);
-            let wanted = choose(self.keyboard.controls(), controller);
+            let wanted = choose(self.keyboard.controls(), controller, &mut self.typing);
             let watched = self.trying_out().map_or(1, Tryout::pace);
             for _ in 0..watched {
                 let rung = match watched {
@@ -1015,6 +1013,9 @@ impl App {
             self.forget();
             self.lesson = self.lesson.take().filter(|_| act == Some(Act::Restart)).map(|lesson| Lesson::new(lesson.number));
         }
+        if act == Some(Act::Restart) {
+            self.relieve();
+        }
         match act {
             Some(Act::Start(mode)) => self.go_to(mode),
             Some(Act::Restart) if self.game.race.is_some() => self.game.restart(),
@@ -1267,6 +1268,7 @@ impl App {
         }
         self.wrap_up();
         self.forget();
+        self.relieve();
         self.lifted = 0.0;
         let mut agreed = self.agreed(mode);
         let same = self.game.track.id == agreed.circuit;
@@ -1455,15 +1457,23 @@ impl App {
         self.menu.urge(change, told.and_then(|summary| Some((summary.circuit.clone(), summary.lost()?))));
     }
 
+    fn relieve(&mut self) {
+        if let Some(quality) = self.lower.take().filter(|_| self.quality == self.menu.settings.quality) {
+            (self.menu.settings.quality, self.kept.quality) = (quality.into(), quality.into());
+            self.spared = false;
+            self.keep();
+        }
+    }
+
     fn spare(&mut self) {
         let chosen = &self.menu.settings;
-        if chosen.scale != 0 || !self.governor.is_strained() || self.launch.asked.quality.is_some() || std::mem::replace(&mut self.spared, true) {
+        if chosen.scale != 0 || self.menu.said().is_some() || !self.governor.is_strained() || self.launch.asked.quality.is_some() || std::mem::replace(&mut self.spared, true) {
             return;
         }
         let lower = QUALITIES.iter().position(|quality| *quality == self.quality).and_then(|at| at.checked_sub(1)).map(|at| QUALITIES[at]);
         self.lower = lower;
         self.menu.tell(match lower {
-            Some(quality) => format!("이 컴퓨터에는 화질이 무거워서, 다음 서킷부터 \"{}\"으로 낮춥니다. 설정에서 되돌릴 수 있습니다.", crate::pages::quality_name(quality)),
+            Some(quality) => format!("이 컴퓨터에는 화질이 무거워서, 다음 레이스부터 \"{}\"으로 낮춥니다. 설정에서 되돌릴 수 있습니다.", crate::pages::quality_name(quality)),
             None => "가장 낮은 화질에서도 화면이 느립니다. 레이스에서 차 수를 줄이면 부드러워집니다.".into(),
         });
     }
@@ -1611,11 +1621,13 @@ impl App {
     fn leaf(&mut self, press: Press) -> bool {
         let Some(replay) = self.replay.as_mut().filter(|_| !self.menu.is_open()) else { return false };
         match press {
-            Press::Left => replay.turn(&self.game.tape, -1),
-            Press::Right => replay.turn(&self.game.tape, 1),
+            Press::Left | Press::Right => {
+                if replay.turn(&self.game.tape, if press == Press::Left { -1 } else { 1 }) {
+                    self.sound.ring(Chime::Change);
+                }
+            }
             _ => return false,
         }
-        self.sound.ring(Chime::Change);
         true
     }
 
@@ -1631,7 +1643,9 @@ impl App {
         if self.pass_over() && self.menu.is_open() {
             return;
         }
+        self.menu.finished = self.game.race.as_ref().is_some_and(|race| race.player.is_some_and(|k| race.racers[k].finish.is_some()));
         self.menu.pause();
+        self.spare();
         self.show_cursor();
     }
 
@@ -1666,6 +1680,10 @@ impl App {
                 self.say(UNKNOWN);
             } else if (before && self.devices.controls().is_none() || whole && !self.devices.is_whole()) && self.devices.prompt().is_none() {
                 self.say(UNPLUGGED);
+                if !self.menu.is_open() && self.replay.is_none() && self.pair.is_none() && !self.is_showing() && !self.game.is_driven() {
+                    self.pause();
+                    self.menu.tell(UNPLUGGED.into());
+                }
             }
             if let Some(command) = command.filter(|_| self.focused) {
                 self.obey(command);
@@ -1685,6 +1703,35 @@ impl App {
                 eprintln!("{error}");
             }
             self.say(READY);
+        }
+    }
+
+    fn key(&mut self, code: KeyCode, repeat: bool) {
+        if self.menu.asking().is_some() {
+            if !repeat {
+                let before = self.menu.settings.clone();
+                self.menu.type_key(code);
+                self.settle(&before);
+            }
+            return;
+        }
+        let command = self.keyboard.press(code);
+        if let Some(press @ (Press::Left | Press::Right)) = menu_key(code).filter(|_| !repeat && !self.menu.is_open() && (self.trying_out().is_some() || self.haste.shown(&self.game).is_some())) {
+            return self.obey(Command::Press(press));
+        }
+        if repeat {
+            return;
+        }
+        if self.menu.is_open() {
+            if let Some(press) = menu_key(code) {
+                self.press(press);
+            } else if command == Some(Command::Full) {
+                self.obey(Command::Full);
+            }
+        } else if let Some(command) = command {
+            self.obey(command);
+        } else {
+            self.strike(code);
         }
     }
 
@@ -1715,7 +1762,7 @@ impl App {
             replay.pause();
             return;
         }
-        if filmed && command != Command::Mute && !matches!(command, Command::Pause | Command::Press(Press::Accept | Press::Back)) {
+        if filmed && command != Command::Mute && !matches!(command, Command::Pause | Command::Quit | Command::Skip | Command::Press(Press::Accept | Press::Back)) {
             return;
         }
         if !(filmed && command == Command::Mute) && self.pass_over() {
@@ -1908,37 +1955,13 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
-                if event.state == ElementState::Released {
-                    self.keyboard.release(code);
-                    return;
-                }
-                if self.menu.asking().is_some() {
-                    if !event.repeat {
-                        let before = self.menu.settings.clone();
-                        self.menu.type_key(code);
-                        self.settle(&before);
+                match event.state {
+                    ElementState::Released => self.keyboard.release(code),
+                    ElementState::Pressed => {
+                        self.key(code, event.repeat);
+                        self.leave(events);
                     }
-                    return;
                 }
-                let command = self.keyboard.press(code);
-                if let Some(press @ (Press::Left | Press::Right)) = menu_key(code).filter(|_| !event.repeat && !self.menu.is_open() && (self.trying_out().is_some() || self.haste.shown(&self.game).is_some())) {
-                    return self.obey(Command::Press(press));
-                }
-                if event.repeat {
-                    return;
-                }
-                if self.menu.is_open() {
-                    if let Some(press) = menu_key(code) {
-                        self.press(press);
-                    } else if command == Some(Command::Full) {
-                        self.obey(Command::Full);
-                    }
-                } else if let Some(command) = command {
-                    self.obey(command);
-                } else {
-                    self.strike(code);
-                }
-                self.leave(events);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Vec2::new(position.x as f32, position.y as f32);

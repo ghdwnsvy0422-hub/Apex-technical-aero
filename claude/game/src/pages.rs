@@ -650,7 +650,7 @@ fn folded(canvas: &mut Canvas, words: &str, size: f32, room: f32) -> Vec<String>
 
 pub fn lost_to(summary: &Summary, behind: &Behind) -> Vec<(&'static str, f32)> {
     let setup = summary.step.filter(|_| !summary.testing).map_or(0.0, |step| step.gain * behind.clear as f32).clamp(0.0, behind.pace.max(0.0));
-    let mut rows = vec![("출발과 첫 바퀴", behind.start), ("앞차에 막힘", behind.traffic), ("피트와 벌점", behind.pits), ("타이어", behind.tyres), ("세팅", setup), (if summary.carried { "차 속도" } else { "운전" }, behind.pace - setup)];
+    let mut rows = vec![("출발과 첫 바퀴", behind.start), ("앞차에 막힘", behind.traffic), ("피트와 벌점", behind.pits), ("사고", behind.mishap), ("가상 세이프티카", behind.neutral), ("타이어", behind.tyres), ("세팅", setup), (if summary.carried { "차 속도" } else { "운전" }, behind.pace - setup)];
     rows.retain(|(_, lost)| lost.abs() >= 0.05);
     let mut rest = behind.gap - rows.iter().map(|(_, lost)| lost).sum::<f32>();
     while rows.len() > LOSSES || rows.len() == LOSSES && rest.abs() >= 0.05 {

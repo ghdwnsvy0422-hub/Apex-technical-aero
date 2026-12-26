@@ -1,4 +1,4 @@
-use crate::race::{Race, Turn};
+use crate::race::{Cause, Race, Turn};
 use crate::sim::{Car, TICK};
 use crate::track::Track;
 use serde::{Deserialize, Serialize};
@@ -96,6 +96,8 @@ pub struct Behind {
     pub start: f32,
     pub traffic: f32,
     pub pits: f32,
+    pub mishap: f32,
+    pub neutral: f32,
     pub tyres: f32,
     pub pace: f32,
     pub clear: usize,
@@ -105,17 +107,23 @@ pub struct Behind {
 pub struct Spent {
     pub time: f32,
     pub tyres: f32,
-    pub broken: bool,
+    pub cause: Cause,
     pub held: f32,
 }
 
 impl Behind {
     pub fn split(ahead: usize, gap: f32, penalties: f32, own: &[Spent], first: &[Spent]) -> Behind {
-        let mut told = Behind { ahead, gap, start: 0.0, traffic: 0.0, pits: penalties, tyres: 0.0, pace: 0.0, clear: 0 };
+        let mut told = Behind { ahead, gap, start: 0.0, traffic: 0.0, pits: penalties, mishap: 0.0, neutral: 0.0, tyres: 0.0, pace: 0.0, clear: 0 };
         for (own, first) in own.iter().zip(first).skip(1) {
             let lost = own.time - first.time;
-            if own.broken || first.broken {
-                told.pits += lost;
+            let cause = own.cause.max(first.cause);
+            if let Some(share) = match cause {
+                Cause::Stop => Some(&mut told.pits),
+                Cause::Mishap => Some(&mut told.mishap),
+                Cause::Neutral => Some(&mut told.neutral),
+                Cause::Driven => None,
+            } {
+                *share += lost;
             } else if own.held > own.time * STUCK && lost > 0.0 {
                 told.traffic += lost;
             } else {
@@ -125,7 +133,7 @@ impl Behind {
                 told.clear += 1;
             }
         }
-        told.start = gap - told.pits - told.traffic - told.tyres - told.pace;
+        told.start = gap - told.pits - told.mishap - told.neutral - told.traffic - told.tyres - told.pace;
         told
     }
 }
@@ -136,7 +144,7 @@ fn behind(race: &Race, player: usize, ahead: usize) -> Option<Behind> {
         return None;
     }
     let gap = own.finish? + own.conduct.penalty - first.finish? - first.conduct.penalty;
-    let spent = |racer: &crate::race::Racer| racer.turns.iter().enumerate().map(|(k, turn)| Spent { time: turn.time, tyres: turn.lost, broken: racer.trace.is_broken(k), held: racer.trace.held(k) }).collect::<Vec<_>>();
+    let spent = |racer: &crate::race::Racer| racer.turns.iter().enumerate().map(|(k, turn)| Spent { time: turn.time, tyres: turn.lost, cause: turn.cause, held: racer.trace.held(k) }).collect::<Vec<_>>();
     Some(Behind::split(ahead, gap, own.conduct.penalty - first.conduct.penalty, &spent(own), &spent(first)))
 }
 

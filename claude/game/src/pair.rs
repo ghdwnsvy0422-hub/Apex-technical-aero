@@ -37,6 +37,7 @@ pub struct Pair {
     seen: [Vec<Moment>; 2],
     clock: f32,
     since: f32,
+    water: f32,
 }
 
 fn found(seen: &[Moment], value: f32, of: impl Fn(&Moment) -> f32) -> (usize, f32) {
@@ -49,6 +50,8 @@ fn blend(seen: &[Moment], (at, share): (usize, f32), of: impl Fn(&Moment) -> f32
     mix(of(&seen[at]), of(&seen[at + 1]), share)
 }
 
+const RAINING: f32 = 0.6;
+
 impl Pair {
     pub fn of(circuit: &str, setups: [Setup; 2], day: &Day, seat: (usize, usize)) -> Option<Pair> {
         let (number, mut seen) = watched(circuit, setups, day)?;
@@ -56,7 +59,7 @@ impl Pair {
             (moment.car.team, moment.car.driver) = seat;
         }
         seen[1].iter_mut().for_each(|moment| moment.car.ghost = true);
-        seen.iter().all(|seen| seen.len() > 2).then_some(Pair { number, seen, clock: 0.0, since: 0.0 })
+        seen.iter().all(|seen| seen.len() > 2).then_some(Pair { number, seen, clock: 0.0, since: 0.0, water: day.water })
     }
 
     fn length(&self) -> f32 {
@@ -96,6 +99,9 @@ impl Pair {
         let last = self.seen.iter().map(|seen| seen[seen.len() - 1].along).fold(f32::MAX, f32::min);
         let [own, before] = [0, 1].map(|which| blend(&self.seen[which], found(&self.seen[which], last, |moment| moment.along), |moment| moment.clock));
         let gap = ((own - before) * 100.0).round() / 100.0;
+        if gap == 0.0 {
+            return format!("{}번 코너를 지나는 시간이 이전 세팅과 같았습니다.", self.number);
+        }
         format!("{}번 코너를 지나는 동안 이전 세팅보다 {:.2}초 {}", self.number, gap.abs(), if gap > 0.0 { "느렸습니다." } else { "빨랐습니다." })
     }
 
@@ -119,7 +125,7 @@ impl Pair {
         let target = middle + (line(s + FURTHER) - line(s)) - Vec3::Y * 0.4;
         let velocity = self.seen[0][self.at(0).0].velocity * if self.clock < self.length() { SLOW } else { 0.0 };
         let glass = Glass { flare: 1.0, distance: eye.distance(middle), blur: 0.4, ..Default::default() };
-        Still { shot: Shot::Grid, camera: Camera { eye, target, up: Vec3::Y, fov: OPEN }, cars: cars.to_vec(), look: Look::default(), glass, fresh: self.since == 0.0, place: None, title: 0.0, since: self.since, swing: 0.0, indoors: false, works: Default::default(), particles: Vec::new(), air: Some(Air { wet: Wet { motion: velocity, ..Default::default() }, lights: 0.0 }) }
+        Still { shot: Shot::Grid, camera: Camera { eye, target, up: Vec3::Y, fov: OPEN }, cars: cars.to_vec(), look: Look::default(), glass, fresh: self.since == 0.0, place: None, title: 0.0, since: self.since, swing: 0.0, indoors: false, works: Default::default(), particles: Vec::new(), air: Some(Air { wet: Wet { water: self.water, rain: if self.water > 0.0 { RAINING } else { 0.0 }, motion: velocity }, lights: 0.0 }) }
     }
 
     pub fn heard(&self, track: &Track) -> Option<Heard> {
