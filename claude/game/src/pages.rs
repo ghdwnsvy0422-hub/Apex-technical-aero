@@ -15,7 +15,7 @@ use crate::menu::{action_name, circuits, Circuit, Item, Menu, Mode, Page, Press,
 use crate::race::Turn;
 use crate::opening::{Caption, Shot, Still, SKIP};
 use crate::pair::Pair;
-use crate::profile::{goal, Duel, Past, Profile, Summary, DECIDING};
+use crate::profile::{goal, passing, Duel, Past, Profile, Summary, DECIDING};
 use crate::tyres::Compound;
 use crate::track::smoothstep;
 use crate::shop::Kind;
@@ -1031,7 +1031,7 @@ impl View<'_> {
                 }
             }
             Page::Race | Page::Free => {
-                self.circuit(canvas, menu.circuit(), grid, tint);
+                self.circuit(canvas, menu.circuit(), page == Page::Race, grid, tint);
                 if let Some(duel) = self.profile.duel.filter(|duel| page == Page::Race && !duel.is_decided()) {
                     self.duel(canvas, duel, menu.seat(), grid, tint);
                 }
@@ -1355,7 +1355,7 @@ impl View<'_> {
         }
     }
 
-    fn circuit(&self, canvas: &mut Canvas, circuit: &Circuit, grid: Grid, tint: Colour) {
+    fn circuit(&self, canvas: &mut Canvas, circuit: &Circuit, racing: bool, grid: Grid, tint: Colour) {
         let u = grid.unit;
         let (w, h) = (600.0, 500.0);
         let x = grid.from_right(MARGIN + w);
@@ -1364,7 +1364,12 @@ impl View<'_> {
         let inset = x + 36.0;
         let size = canvas.fit(&circuit.name, Face::Title, 34.0 * u, (w - 72.0) * u);
         canvas.text(&circuit.name, grid.at(inset, 418.0), Face::Title, size, 0.0, hex(WHITE, 1.0));
-        canvas.text(circuit.place, grid.at(inset, 454.0), Face::Text, 23.0 * u, 0.0, hex(SOFT, 1.0));
+        let place = match passing(&circuit.id) {
+            Some(passing) if racing => format!("{}, {passing}", circuit.place),
+            _ => circuit.place.to_string(),
+        };
+        let size = canvas.fit(&place, Face::Text, 23.0 * u, (w - 72.0) * u);
+        canvas.text(&place, grid.at(inset, 454.0), Face::Text, size, 0.0, hex(SOFT, 1.0));
         let facts = [(format!("{:.2}", circuit.length / 1000.0), "km"), (circuit.laps.to_string(), "바퀴까지")];
         let mut pen = grid.at(inset, 516.0);
         for (value, meaning) in facts {

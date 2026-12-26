@@ -47,6 +47,14 @@ pub fn goal(circuit: &str, from: usize, of: usize) -> usize {
     from.saturating_sub(better).min(of.saturating_sub(1)).max(1)
 }
 
+pub fn passing(circuit: &str) -> Option<&'static str> {
+    match circuit {
+        _ if is_narrow(circuit) => Some("추월이 거의 없어 순위를 지키면 목표 달성"),
+        _ if CLOSE.contains(&circuit) => Some("추월이 적어 목표가 낮음"),
+        _ => None,
+    }
+}
+
 fn is_narrow(circuit: &str) -> bool {
     NARROW.contains(&circuit)
 }

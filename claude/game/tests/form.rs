@@ -79,6 +79,9 @@ fn where_few_cars_pass_the_goal_asks_for_less() {
     for circuit in ["shanghai", "mexico", "madrid", "austin", "silverstone"] {
         assert_eq!([1, 2, 5, 8, 22].map(|from| goal(circuit, from, 22)), [1, 1, 4, 7, 19], "{circuit}");
     }
+    for (circuit, _) in apex::course::BUNDLED {
+        assert_eq!(apex::profile::passing(circuit).is_some(), goal(circuit, 8, 22) > goal("monza", 8, 22), "{circuit}: the race page says so");
+    }
 }
 
 #[test]
