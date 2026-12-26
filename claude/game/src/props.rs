@@ -949,7 +949,7 @@ impl Props<'_> {
             };
             let (height, _) = track.profile(&sample, 0.0);
             let target = (sample.pos - sample.right * sign * 1.0).with_y(height);
-            let lamp = Lamp::new(head, target, 78.0, Vec3::new(1.03, 1.0, 0.95), 0.74).narrow();
+            let lamp = Lamp::new(head, target, 78.0, Vec3::new(1.03, 1.0, 0.95), 0.94).narrow();
             let aim = Vec3::from(lamp.aim);
             let along = aim.cross(Vec3::Y).normalize();
             let lift = along.cross(aim);
