@@ -217,6 +217,7 @@
     [15.1, -5.32, 4.74], [13.44, -0.6, 4.74]
   ],
   "surroundings": {
+    "firs": 0.0,
     "kind": "street",
     "dry": 1,
     "stands": [

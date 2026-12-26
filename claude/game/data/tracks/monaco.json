@@ -120,6 +120,7 @@
     [3.04, -25.01, 3.65], [2.41, -20.05, 3.66], [1.81, -15.09, 3.66], [1.22, -10.12, 3.67], [0.63, -5.15, 3.68]
   ],
   "surroundings": {
+    "firs": 0.25,
     "kind": "street",
     "stands": [{"at_m": 2110, "length_m": 78, "gap_m": 1.0, "rows": 12, "side": "right"},
       {"at_m": 186, "length_m": 84, "gap_m": 2.9, "rows": 8, "side": "left", "open": true},

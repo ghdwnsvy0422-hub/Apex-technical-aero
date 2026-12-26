@@ -69,7 +69,13 @@ fn far_towers(direction: vec3f, behind: vec3f, pw: f32) -> vec3f {
     let hues = array<vec3f, 4>(vec3f(1.0, 0.10, 0.45), vec3f(0.10, 0.60, 1.0), vec3f(1.0, 0.50, 0.10), vec3f(0.55, 0.15, 1.0));
     let crown_hue = select(vec3f(1.0, 0.80, 0.60) * 0.5, hues[u32(pick * 3.99)], frame.runoff.w > 0.5);
     let glow = (warm * lit * 0.35 + crown_hue * crown * 0.7) * night * select(1.0, 0.6, layer == 0);
-    let hazy = behind * mix(select(0.80, 0.90, layer == 0), 0.45, night);
+    let corner = 0.5 + (other - 0.5) * 0.36;
+    let side = select(1.12, 0.84, across > corner);
+    let floors = smoothstep(0.30, 0.42, fract(grid.y * 0.62)) * smoothstep(0.10, 0.24, fract(grid.x * 0.8));
+    let panes = mix(1.0 - 0.17 * floors, 0.90, coarse);
+    let tint = mix(vec3f(1.05, 1.0, 0.94), vec3f(0.94, 1.0, 1.06), pick);
+    let day = select(0.80, 0.90, layer == 0) * side * panes * tint;
+    let hazy = behind * mix(day, vec3f(0.45), night);
     colour = mix(colour, hazy + glow, inside);
   }
   return colour;
@@ -85,6 +91,11 @@ fn far_towers(direction: vec3f, behind: vec3f, pw: f32) -> vec3f {
   let sun = smoothstep(0.99996, 0.999985, dot(direction, frame.sun_direction.xyz)) * frame.sun_direction.w;
   var open_sky = mix(colour, low * vec3f(0.93, 0.98, 1.05), horizon * 0.85);
   let pw = length(fwidth(direction));
+  let city = clamp(frame.lens.w / 3.0, 0.0, 1.0) * step(0.1, frame.runoff.w);
+  if (city > 0.0) {
+    let hue = mix(vec3f(0.105, 0.070, 0.042), vec3f(0.105, 0.058, 0.060), step(0.5, frame.runoff.w));
+    open_sky += hue * city * (0.8 * exp(-max(direction.y, 0.0) * 7.0) + 0.05 * exp(-max(direction.y, 0.0) * 2.0));
+  }
   if (frame.runoff.w > 0.1 && direction.y < 0.09) { open_sky = far_towers(direction, open_sky, pw); }
   return vec4f(open_sky + frame.sun_colour.rgb / max(frame.sun_colour.r, 0.001) * sun, 1.0);
 }

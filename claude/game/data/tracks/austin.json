@@ -193,6 +193,7 @@
     [-15.4, 12.01, 20.63], [-11.46, 8.93, 20.86], [-7.51, 5.86, 21.12], [-3.57, 2.79, 21.4]
   ],
   "surroundings": {
+    "firs": 0.05,
     "kind": "countryside",
     "runoff": {"paved": true, "coat": "stripes", "kerb": "red_white_blue"},
     "dry": 0.3,

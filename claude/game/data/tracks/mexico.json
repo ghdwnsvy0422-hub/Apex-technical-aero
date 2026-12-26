@@ -154,6 +154,7 @@
     [-14.9, 2.17, 17.07], [-9.96, 1.46, 17.04], [-5.01, 0.74, 17.02]
   ],
   "surroundings": {
+    "firs": 0.2,
     "kind": "countryside", "urban": true,
     "runoff": {"paved": true, "coat": "green", "kerb": "red_white_green"},
     "dry": 0.1,

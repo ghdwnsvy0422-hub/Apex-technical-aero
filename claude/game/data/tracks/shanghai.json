@@ -192,6 +192,7 @@
     [9.51, 2.22, 4.57], [4.64, 1.09, 4.54]
   ],
   "surroundings": {
+    "firs": 0.05,
     "kind": "countryside", "urban": true,
     "runoff": {"paved": true},
     "stands": [

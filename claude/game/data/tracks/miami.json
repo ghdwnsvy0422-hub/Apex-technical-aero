@@ -191,6 +191,7 @@
     [1.53, 12.13, 2.2]
   ],
   "surroundings": {
+    "firs": 0.0,
     "kind": "street",
     "runoff": {"coat": "aqua"},
     "stands": [

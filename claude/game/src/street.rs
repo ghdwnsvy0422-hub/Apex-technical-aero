@@ -941,8 +941,8 @@ pub fn trees(track: &Track, city: &City) -> Vec<PlantPatch> {
     let young = if city.flag == Flag::Monaco { 1.0 } else { 0.62 };
     let mut plants = Vec::new();
     let mut plant = |p: Vec2, share: f32, random: &mut Random| {
-        let pine = random.next() < 0.35;
-        let (kind, size) = if pine { ((random.next() * 3.0).floor(), random.range(0.5, 0.85)) } else { (3.0 + (random.next() * 3.0).floor(), random.range(0.6, 1.2) * share) };
+        let pine = random.next() < track.surroundings.firs.unwrap_or(0.35);
+        let (kind, size) = if pine { (1.0 + (random.next() * 2.0).floor(), random.range(0.5, 0.85)) } else { (3.0 + (random.next() * 3.0).floor(), random.range(0.6, 1.2) * share) };
         plants.push(planted([p.x, track.terrain_height(p.x, p.y).0 - 0.1, p.y], kind, size, random));
     };
     for (p, _) in city.trees.iter().filter(|(p, palm)| !palm && probe.free(*p, 2.2)) {
