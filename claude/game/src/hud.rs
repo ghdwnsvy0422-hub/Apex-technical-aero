@@ -809,7 +809,7 @@ impl Hud {
         }
         let (title, colour, note) = if let Some(left) = board.waiting.filter(|_| !board.qualifying) {
             let compound = own.and_then(|k| board.rows[k].compound).unwrap_or_default();
-            let name = ["소프트", "미디엄", "하드", "인터미디어트", "웨트"][compound.index()];
+            let name = compound.name();
             (format!("그리드 P{}   {name} 타이어", own.unwrap_or(0) + 1), rubber(compound), format!("{} 타이어 바꾸기     {} 바로 출발     {left:.0}초", board.pit_key, board.go_key))
         } else if board.qualifying && board.over {
             (format!("예선 P{}", own.unwrap_or(0) + 1), GREEN, format!("{} 그리드로", board.go_key))

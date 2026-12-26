@@ -646,6 +646,7 @@ pub struct Menu {
     pub finished: bool,
     pub notebook: BTreeMap<String, Vec<Past>>,
     leaf: usize,
+    refitted: Option<(usize, Setup, Setup)>,
     pub watchable: bool,
     weighed: bool,
     advice: Option<Advice>,
@@ -758,7 +759,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), sure: None, finished: false, notebook: Default::default(), leaf: 0, watchable: false, weighed: false, advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), sure: None, finished: false, notebook: Default::default(), leaf: 0, refitted: None, watchable: false, weighed: false, advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -842,7 +843,7 @@ impl Menu {
             _ => self.pages.push((page, 0)),
         }
         if matches!(page, Page::Garage | Page::Prepare) {
-            (self.since, self.trying, self.outlook, self.shift) = (None, false, None, None);
+            (self.since, self.trying, self.outlook, self.shift, self.leaf) = (None, false, None, None, 0);
             self.consult();
         }
     }
@@ -1084,7 +1085,15 @@ impl Menu {
     }
 
     pub fn proved(&self, setup: &Setup) -> Option<Forecast> {
-        self.bench.as_ref().filter(|_| self.driven().contains(setup))?.told(&self.circuit().id, setup, &self.day())
+        self.bench.as_ref().filter(|_| self.driven().contains(setup) || self.races().iter().any(|past| past.setup == *setup))?.told(&self.circuit().id, setup, &self.day())
+    }
+
+    pub fn turn_to(&mut self, leaf: usize) {
+        if self.leaf() == leaf {
+            self.refit();
+        } else {
+            self.leaf = leaf;
+        }
     }
 
     fn refit(&mut self) {
@@ -1092,12 +1101,19 @@ impl Menu {
             return self.tell("이 서킷에서 레이스를 마치면 그때 세팅과 기록이 여기에 남습니다.".into());
         };
         let was = *self.settings.setup();
-        if past.setup == was {
+        let slot = self.settings.slot;
+        let undone = self.refitted.take().filter(|(at, _, now)| *at == slot && *now == was && past.setup == was).map(|(_, before, _)| before);
+        if past.setup == was && undone.is_none() {
             return self.tell("지금 세팅과 같습니다.".into());
         }
-        *self.settings.setup_mut() = past.setup;
+        *self.settings.setup_mut() = undone.unwrap_or(past.setup);
         self.weigh_against(was);
-        self.tell(format!("{}번 세팅을 그때대로 바꿨습니다.", self.settings.slot + 1));
+        let when = if self.is_midrace() { " 다음 레이스부터 적용됩니다." } else { "" };
+        if undone.is_some() {
+            return self.tell(format!("바꾸기 전 세팅으로 되돌렸습니다.{when}"));
+        }
+        self.refitted = Some((slot, was, past.setup));
+        self.tell(format!("{}번 세팅을 바꿨습니다.{when} 한 번 더 누르면 되돌립니다.", slot + 1));
     }
 
     fn try_out(&mut self) -> Option<Act> {
@@ -1245,7 +1261,8 @@ impl Menu {
             let nearby: Vec<Setup> = changes(&base).into_iter().map(|change| change.on(base)).collect();
             let others: Vec<(usize, Setup)> = if fitted { choices(&self.settings.kit) } else { nearby.iter().map(|setup| (advice.pick, *setup)).collect() };
             self.wishes = [own, advice.setup].into_iter().chain(self.since).chain(others.iter().map(|other| other.1)).chain(nearby.iter().copied()).chain(recent).chain(nudged).map(|setup| (setup, day)).chain(rainy).collect();
-            bench.want_each(circuit, self.wishes.iter().copied());
+            let raced: Vec<(Setup, Day)> = self.notebook.get(circuit).filter(|_| !fitted).map_or(Vec::new(), |races| races.iter().map(|past| (past.setup, day)).collect());
+            bench.want_each(circuit, self.wishes.iter().chain(&raced).copied());
             let lap = |setup: &Setup| bench.told(circuit, setup, &day).map(|told| told.race());
             let best = Some(advice.setup).filter(|_| !fitted).into_iter().chain([own]).chain(others.iter().map(|other| other.1)).filter_map(|setup| Some((setup, lap(&setup)?))).min_by(|a, b| a.1.total_cmp(&b.1));
             let done = others.iter().all(|(_, setup)| bench.has_tried(circuit, setup, &day));

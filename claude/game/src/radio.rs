@@ -11,6 +11,7 @@ const WORN: f32 = 0.25;
 const TIRED: f32 = 0.5;
 const EMPTY: f32 = 0.12;
 const CLOSE: f32 = 1.0;
+const DAMP: f32 = 0.05;
 const APART: f32 = 2.0;
 const HURRY: f32 = 25.0;
 const STILL: f32 = 2.0;
@@ -27,6 +28,7 @@ pub enum Call {
     Racing,
     Damaged,
     WrongTyres,
+    Reordered,
     WornTyres,
     Answered,
     Boxed,
@@ -95,6 +97,7 @@ pub struct Radio {
     introduced: bool,
     bout: Option<Bout>,
     stage: Option<u32>,
+    ordered: Option<Compound>,
 }
 
 fn gap(ahead: &Racer, behind: &Racer) -> f32 {
@@ -241,16 +244,26 @@ impl Radio {
         let left = race.laps.saturating_sub(lap);
         let (sky, now) = (&race.weather, race.green().max(0.0));
         let fitted = own.call.unwrap_or(own.car.tyres.compound);
-        let wrong = !sky.is_dry() && Compound::fitting(sky.water(now + race.ladder.lap(1.0) * 0.5)).is_grooved() != fitted.is_grooved();
+        let due = race.next_stop().filter(|stop| !sky.is_dry() && stop.lap <= lap).map(|stop| stop.compound).filter(|compound| *compound != fitted && (own.call.is_none() || compound.is_grooved() != fitted.is_grooved()));
         let wasted = race.wasted(player);
-        self.call(Call::WrongTyres, wrong && working && left > 0, || {
-            let told = match race.advised(player) {
+        let dry = sky.water(now) < DAMP;
+        self.call(Call::WrongTyres, due.is_some() && working && left > 0, || {
+            let told = match due.unwrap_or(fitted) {
+                Compound::Intermediate if dry => "곧 노면이 젖습니다. 인터미디어트로 바꾸세요",
+                Compound::Wet if dry => "곧 노면에 물이 많아집니다. 웨트로 바꾸세요",
                 Compound::Intermediate => "노면이 젖었습니다. 인터미디어트로 바꾸세요",
                 Compound::Wet => "노면에 물이 많습니다. 웨트로 바꾸세요",
-                _ => "노면이 말랐습니다. 마른 노면 타이어로 바꾸세요",
+                _ => "노면이 마릅니다. 마른 노면 타이어로 바꾸세요",
             };
             if wasted < 1.0 { told.into() } else { format!("{told}. 늦으면 한 바퀴에 {wasted:.0}초씩 잃습니다") }
         });
+        let before = std::mem::replace(&mut self.ordered, own.call);
+        if let (Some(before), Some(after), true) = (before, own.call, race.is_trusting()) {
+            if before != after {
+                self.armed[Call::Reordered as usize] = true;
+                self.call(Call::Reordered, true, || format!("날씨가 바뀌어 {} 타이어로 준비합니다", after.name()));
+            }
+        }
         let round = race.ladder.lap(1.0);
         let minutes = |seconds: f32| if seconds < round { "한 바퀴 안에".to_string() } else { format!("{:.0}바퀴쯤 뒤에", seconds / round) };
         let (coming, ending) = (sky.starts(now).filter(|_| sky.rain(now) <= 0.05), sky.stops(now).filter(|_| sky.rain(now) > 0.05));

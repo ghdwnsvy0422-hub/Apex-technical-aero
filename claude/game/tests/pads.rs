@@ -482,3 +482,16 @@ fn a_pad_that_lies_untouched_leaves_the_driving_to_the_keys() {
     assert_eq!(choose(keyboard.controls(), Some(stick), &mut typing).device, Device::Stick);
     assert_eq!(choose(keyboard.controls(), devices.controls(), &mut typing).device, Device::Stick, "the stick in the middle still steers");
 }
+
+#[test]
+fn losing_the_pad_in_hand_is_noticed_although_another_one_is_left() {
+    let mut devices = pad();
+    connect(&mut devices, 7, "second", true);
+    axis(&mut devices, 7, 3, 0.9, Part::Throttle);
+    devices.apply(Signal::Disconnected { device: PAD });
+    assert!(!devices.was_in_hand(), "the pad on the table does not matter");
+    connect(&mut devices, PAD, "pad", true);
+    axis(&mut devices, PAD, 0, 0.02, Part::Steer);
+    devices.apply(Signal::Disconnected { device: 7 });
+    assert!(devices.was_in_hand() && !devices.was_in_hand());
+}

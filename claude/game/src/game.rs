@@ -344,7 +344,9 @@ impl Game {
         if self.carried || own.rival.is_some() || own.turns.is_empty() && own.best.is_none() {
             return None;
         }
-        let stopped_alone = race.racers.iter().enumerate().any(|(k, racer)| k != player && !racer.retired && racer.stops < own.stops);
+        let owed = |racer: &Racer| own.stops.saturating_sub(racer.stops) as f32 * race.toll;
+        let behind = |racer: &Racer| (racer.distance - own.distance) / race.ladder.length * race.ladder.lap(1.0);
+        let stopped_alone = race.racers.iter().enumerate().any(|(k, racer)| k != player && !racer.retired && behind(racer) < owed(racer));
         if stopped_alone || race.measured().is_some_and(|pace| pace >= self.level) {
             return None;
         }
@@ -622,7 +624,11 @@ impl Game {
             None => Some(first),
             Some(now) => turn.skip_while(|compound| *compound != now).nth(1),
         };
+        let trusted = race.racers[player].call.is_none();
         race.call(next);
+        if trusted {
+            race.trust();
+        }
         next
     }
 

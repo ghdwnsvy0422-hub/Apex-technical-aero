@@ -236,6 +236,7 @@ fn the_result_tells_what_the_new_setup_did() {
     assert!(raced > 0.0 && said.contains(&format!("레이스에서는 {raced:.2}초 빨랐습니다")), "{raced} {said}");
     let alike = Summary::of(&second, None, 0, false, Some(Past { lap: now.lap + 0.5, ..now })).unwrap();
     assert_eq!(effect(&alike).unwrap()[1], "지난 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
+    assert_eq!(effect(&Summary { ago: 2, ..alike.clone() }).unwrap()[1], "3번 전 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
     let other = now.tyre.map(|tyre| (tyre + 1) % 3);
     assert!(other.is_some(), "the fastest lap knows its tyre");
     summary.past = Some(Past { tyre: other, ..past });

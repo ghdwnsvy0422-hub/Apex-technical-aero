@@ -99,3 +99,8 @@ fn the_goal_lies_a_little_ahead_of_the_place_on_the_grid_and_pays() {
     assert!(paid(4) - paid(5) > step + 15, "reaching the goal is worth more than a place");
     assert_eq!(paid(3) - paid(4), step);
 }
+
+#[test]
+fn the_words_about_a_narrow_circuit_promise_no_more_than_the_goal() {
+    assert!(!apex::profile::passing("monaco").unwrap().contains("지키면"));
+}

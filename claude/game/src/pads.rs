@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const CURVES: [f32; 3] = [2.2, 1.7, 1.2];
+const HELD: f32 = 0.25;
 const TRIGGER_DEADZONE: f32 = 0.05;
 const PEDAL_DEADZONE: f32 = 0.03;
 const PEDAL_FULL: f32 = 0.97;
@@ -149,6 +150,8 @@ pub struct Devices {
     pub dead: f32,
     pub curve: f32,
     menu: bool,
+    held: Option<usize>,
+    dropped: bool,
 }
 
 const STEPS: [&str; 14] = [
@@ -269,7 +272,7 @@ impl Setup {
 
 impl Devices {
     pub fn new(binding: Option<Binding>) -> Devices {
-        Devices { connected: BTreeMap::new(), binding: binding.filter(Binding::usable), setup: None, fresh: false, reach: 1.0, dead: 0.15, curve: CURVES[1], menu: false }
+        Devices { connected: BTreeMap::new(), binding: binding.filter(Binding::usable), setup: None, fresh: false, reach: 1.0, dead: 0.15, curve: CURVES[1], menu: false, held: None, dropped: false }
     }
 
     pub fn in_menu(&mut self, open: bool) {
@@ -278,6 +281,10 @@ impl Devices {
 
     pub fn is_whole(&self) -> bool {
         self.binding.as_ref().is_some_and(|binding| [&binding.left, &binding.throttle, &binding.brake].iter().all(|range| self.connected.values().any(|c| c.key == range.source.device)))
+    }
+
+    pub fn was_in_hand(&mut self) -> bool {
+        std::mem::take(&mut self.dropped)
     }
 
     pub fn finished(&mut self) -> Option<Binding> {
@@ -292,11 +299,15 @@ impl Devices {
             Signal::Disconnected { device } => {
                 if self.connected.remove(&device).is_some() {
                     self.setup = None;
+                    self.dropped = self.held.take_if(|held| *held == device).is_some();
                 }
             }
             Signal::Axis { device, code, value, part } => {
                 let found = self.connected.get_mut(&device).filter(|_| value.is_finite())?;
                 found.values.insert(code, value);
+                if part != Part::Other && value.abs() > HELD {
+                    self.held = Some(device);
+                }
                 if (part as usize) < found.parts.len() {
                     found.parts[part as usize] = value;
                 }
@@ -313,6 +324,7 @@ impl Devices {
 
     fn button(&mut self, device: usize, code: u32, down: bool, part: Part) -> Option<Command> {
         let found = self.connected.get_mut(&device)?;
+        self.held = Some(device);
         if !down {
             found.leaning.remove(&code);
             found.boost.take_if(|held| *held == code);

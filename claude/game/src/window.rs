@@ -27,7 +27,7 @@ use crate::menu::{level_after, noted, Act, Asked, Item, Menu, Mode, Page, Press,
 use crate::profile::{followed, Duel, Outcome, Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{CURVES, Devices, Hold, Signal};
-use crate::pages::{hit, scene, swapped, Standing, View as Pages};
+use crate::pages::{hit, leaf_at, scene, swapped, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::forge::Forge;
 use crate::testing::{lost, Bench};
@@ -1455,6 +1455,7 @@ impl App {
     fn tally(&mut self) {
         if let Some(outcome) = self.game.outcome() {
             let ranked = self.menu.mode() == Mode::Ranked;
+            let before = self.profile.notebook().remove(&outcome.circuit).unwrap_or_default();
             let past = Past::of(&self.game).filter(|_| !matches!(self.menu.mode(), Mode::School(_))).and_then(|now| self.profile.remember(&outcome.circuit, now));
             let gained = self.profile.finish(&outcome, ranked);
             self.keep_profile();
@@ -1488,6 +1489,7 @@ impl App {
             if let Some(summary) = &mut self.summary {
                 summary.duel = self.profile.duel.filter(|duel| outcome.beaten.is_some() && outcome.foe == Some(duel.foe));
                 (summary.grown, summary.moved, summary.trusted) = (grown, moved, trusted);
+                summary.ago = before.iter().position(|known| Some(*known) == past).unwrap_or(0);
                 summary.stopped = self.radio.verdict.clone();
                 self.bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&self.bench);
@@ -1746,7 +1748,7 @@ impl App {
             let command = self.devices.apply(signal);
             if self.devices.unknown().is_some() && !unknown {
                 self.say(UNKNOWN);
-            } else if (before && self.devices.controls().is_none() || whole && !self.devices.is_whole()) && self.devices.prompt().is_none() {
+            } else if (self.devices.was_in_hand() || before && self.devices.controls().is_none() || whole && !self.devices.is_whole()) && self.devices.prompt().is_none() {
                 self.say(UNPLUGGED);
                 if !self.menu.is_open() && self.replay.is_none() && self.pair.is_none() && !self.is_showing() && !self.game.is_driven() {
                     self.pause();
@@ -1869,14 +1871,15 @@ impl App {
                     self.launch.view = self.game.view;
                     self.launch.start = None;
                     self.wrap_up();
-                    self.ease();
+                    let eased = self.ease();
                     self.menu.settings.circuit = track.id.clone();
                     self.launch.duel = self.profile.duel;
                     self.game = self.launch.game(track, &self.raced(), self.menu.mode());
                     self.light();
                     self.recall();
                     self.forget();
-                    self.say(&self.game.track.name.to_uppercase());
+                    let name = self.game.track.name.to_uppercase();
+                    self.say(&eased.map_or(name.clone(), |eased| format!("{name}. {}", easier(eased))));
                     self.load();
                 }
                 Err(reason) => eprintln!("{reason}"),
@@ -2047,7 +2050,10 @@ impl ApplicationHandler for App {
                 if let Some(held) = self.flow.hurry() {
                     self.carry(held);
                 }
-                if let Some((item, press)) = self.under_cursor() {
+                let size = self.screen.as_ref().map(|screen| Vec2::new(screen.config.width as f32, screen.config.height as f32));
+                if let Some(leaf) = size.and_then(|size| leaf_at(size, &self.menu, self.cursor)) {
+                    self.menu.turn_to(leaf);
+                } else if let Some((item, press)) = self.under_cursor() {
                     self.menu.point(item);
                     if let Some(press) = press {
                         self.press(press);

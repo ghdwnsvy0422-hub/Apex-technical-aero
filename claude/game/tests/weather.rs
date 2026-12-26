@@ -432,3 +432,74 @@ fn nobody_puts_on_rain_tyres_long_before_the_rain() {
     assert_eq!(early.len(), 4);
     assert!(early.iter().flat_map(|(_, stops)| stops).flatten().all(|since| *since > -90.0), "{early:?}");
 }
+
+#[test]
+fn the_pit_key_the_card_and_the_radio_name_the_same_tyre() {
+    let mut due = 0;
+    for circuit in ["montreal", "spa"] {
+        let track = Track::named(circuit).unwrap();
+        for seed in 1..6 {
+            let mut game = Game::on(track.clone(), None);
+            game.sky = Sky::Changing;
+            game.set_aids(apex::assist::Aids { auto: true, ..Default::default() });
+            game.begin(4, 40.0, 7, seed, false);
+            let mut radio = Radio::default();
+            for _ in 0..(900.0 / 0.05) as usize {
+                let race = game.race.as_ref().unwrap();
+                if race.waiting().is_some() {
+                    game.proceed();
+                    continue;
+                }
+                let own = &race.racers[race.player.unwrap()];
+                if own.stops > 0 || own.pitting || race.is_done() {
+                    break;
+                }
+                let stop = race.next_stop().filter(|stop| race.phase() == Phase::Green && stop.lap <= own.lap(track.length));
+                let water = game.water();
+                if radio.listen(&game, 0.05) {
+                    let said = radio.message().unwrap().text.clone();
+                    if said.contains("바꾸세요") && said.contains("노면") {
+                        let wanted = stop.map(|stop| stop.compound).unwrap_or_else(|| panic!("{circuit} {seed}: no stop is planned but: {said}"));
+                        let named = if said.contains("인터미디어트") { Compound::Intermediate } else if said.contains("웨트") { Compound::Wet } else { Compound::Medium };
+                        assert_eq!((named.is_grooved(), named == Compound::Wet), (wanted.is_grooved(), wanted == Compound::Wet), "{circuit} {seed}: {said}");
+                        assert!(water > 0.03 || !said.contains("젖었습니다"), "{circuit} {seed}, water {water}: {said}");
+                        if radio.message().unwrap().age == 0.0 {
+                            due += 1;
+                            assert_eq!(game.call_pit(), Some(wanted), "{circuit} {seed}");
+                            break;
+                        }
+                    }
+                }
+                if let Some(stop) = game.race.as_ref().unwrap().next_stop().filter(|now| Some(*now) == stop) {
+                    assert_eq!(game.race.as_ref().unwrap().advised(game.race.as_ref().unwrap().player.unwrap()), stop.compound, "{circuit} {seed}");
+                }
+                game.advance(Controls::default(), 0.05);
+            }
+        }
+    }
+    assert!(due >= 5, "{due} calls");
+}
+
+#[test]
+fn a_tyre_ordered_with_one_press_follows_the_weather_and_a_chosen_one_stays() {
+    let track = Track::named("spa").unwrap();
+    let ordered = |presses: usize| {
+        let mut game = Game::on(track.clone(), None);
+        game.sky = Sky::Rain;
+        game.begin(2, 40.0, 7, 3, false);
+        game.race.as_mut().unwrap().expect(Weather::steady(0.45, 0.45));
+        while game.race.as_ref().unwrap().phase() == Phase::Grid {
+            game.advance(Controls::default(), 0.1);
+        }
+        let first = game.call_pit();
+        assert_eq!(first, Some(Compound::Intermediate));
+        let chosen = (1..presses).fold(first, |_, _| game.call_pit());
+        game.race.as_mut().unwrap().weather = Weather::steady(1.0, 1.0);
+        (0..200).for_each(|_| game.advance(Controls::default(), 0.1));
+        let race = game.race.as_ref().unwrap();
+        (chosen, race.racers[race.player.unwrap()].call)
+    };
+    assert_eq!(ordered(1).1, Some(Compound::Wet));
+    let (chosen, kept) = ordered(2);
+    assert!(chosen.is_some() && chosen != Some(Compound::Wet) && kept == chosen, "{chosen:?} {kept:?}");
+}

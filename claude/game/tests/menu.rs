@@ -162,6 +162,7 @@ fn summary() -> Summary {
         told: 118.888,
         now: Some(past(118.888, 0)),
         past: Some(past(128.888, 2)),
+        ago: 0,
         hoped: -0.88,
         sides: [0.10, -0.98, 0.02],
         aided: true,
@@ -1346,4 +1347,67 @@ fn many_changes_are_named_in_short() {
     assert!(one.contains("→") && one.starts_with("날개 각도"), "{one}");
     let many = briefly(&own, &Setup { wing: 0.5, ratio: 0.5, balance: 0.5, height: 0.5, pressure: 0.5, ..own });
     assert_eq!(many, "날개 각도, 기어비, 제동 균형 외 2");
+}
+
+fn with_notebook() -> (Menu, Vec<Past>) {
+    let mut menu = menu();
+    let races = vec![past(80.0, 0), past(81.0, 2), past(82.0, 1)];
+    menu.notebook = [(menu.settings.circuit.clone(), races.clone()), ("spa".into(), races.clone())].into();
+    (menu, races)
+}
+
+#[test]
+fn an_old_setup_is_fitted_with_the_mouse_too() {
+    let (mut menu, races) = with_notebook();
+    menu.open(Page::Garage);
+    menu.point(Item::Past);
+    for (w, h) in SIZES {
+        let size = Vec2::new(w, h);
+        let area = slots(size, &menu).into_iter().find(|slot| slot.item == Item::Past).unwrap().area;
+        assert_eq!(hit(size, &menu, area.middle()), Some((Item::Past, Some(Press::Accept))), "{w}x{h}");
+        let lines: Vec<usize> = (0..(h as usize)).filter_map(|y| apex::pages::leaf_at(size, &menu, Vec2::new(w * 0.75, y as f32))).collect();
+        assert!((0..races.len()).all(|k| lines.iter().filter(|line| **line == k).count() > 5) && lines.is_sorted(), "{w}x{h}: {lines:?}");
+        assert_eq!(apex::pages::leaf_at(size, &menu, Vec2::new(w * 0.2, h * 0.8)), None);
+    }
+    menu.turn_to(1);
+    assert_eq!(menu.leaf(), 1);
+    assert_ne!(*menu.settings.setup(), races[1].setup, "the first click only chooses");
+    menu.turn_to(1);
+    assert_eq!(*menu.settings.setup(), races[1].setup);
+}
+
+#[test]
+fn fitting_an_old_setup_can_be_taken_back_and_says_when_it_counts() {
+    let (mut menu, races) = with_notebook();
+    menu.open(Page::Pause);
+    menu.open(Page::Garage);
+    let own = *menu.settings.setup();
+    menu.point(Item::Past);
+    menu.press(Press::Right);
+    menu.press(Press::Accept);
+    assert_eq!(*menu.settings.setup(), races[1].setup);
+    let said = menu.said().unwrap();
+    assert!(said.contains("다음 레이스부터") && said.contains("되돌"), "{said}");
+    menu.press(Press::Accept);
+    assert_eq!(*menu.settings.setup(), own, "pressed again it is taken back");
+    menu.press(Press::Accept);
+    menu.point(Item::Aero);
+    menu.press(Press::Right);
+    let changed = *menu.settings.setup();
+    menu.point(Item::Past);
+    menu.press(Press::Accept);
+    assert_ne!(*menu.settings.setup(), changed);
+}
+
+#[test]
+fn the_notebook_opens_at_the_newest_race() {
+    let (mut menu, _) = with_notebook();
+    menu.open(Page::Race);
+    menu.open(Page::Garage);
+    menu.point(Item::Past);
+    menu.press(Press::Right);
+    assert_eq!(menu.leaf(), 1);
+    menu.press(Press::Back);
+    menu.open(Page::Garage);
+    assert_eq!(menu.leaf(), 0);
 }

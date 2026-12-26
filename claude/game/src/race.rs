@@ -362,6 +362,7 @@ pub struct Race {
     resting: bool,
     led: bool,
     moved: Option<(u32, f32)>,
+    trusting: bool,
     pub laps: u32,
     pub clock: f32,
     spare: f32,
@@ -695,7 +696,7 @@ impl Race {
             }
         }
         let hold = LIGHTS + 0.4 + (seed.wrapping_mul(2_654_435_769) >> 24) as f32 / 256.0 * 1.6;
-        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, turning: track.lane.as_ref().map_or(0.0, |lane| lane.at(-COMMITTED)), ladder, hold, ended: None, seed, answered: Vec::new(), stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, order: Order::Keep, usher: None, guide: None, resting: false, led: false, moved: None }
+        Race { racers, player, laps, clock: 0.0, spare: 0.0, bump: 0.0, kind: Kind::Race, corners: corners(track), bent: course.bent(), step: track.step, difficulty, growth: Growth::default(), styles: Vec::new(), ladders: Vec::new(), prepared: 0.0, law, toll: stop, turning: track.lane.as_ref().map_or(0.0, |lane| lane.at(-COMMITTED)), ladder, hold, ended: None, seed, answered: Vec::new(), stops: track.lane.is_some(), fate: None, slowed: None, trail: Vec::new(), weather: Weather::default(), driven: false, order: Order::Keep, usher: None, guide: None, resting: false, led: false, moved: None, trusting: false }
     }
 
     pub fn qualifying(track: &Track, count: usize, player: Option<usize>, difficulty: f32, seed: u32) -> Race {
@@ -967,15 +968,20 @@ impl Race {
     }
 
     pub fn wasted(&self, k: usize) -> f32 {
-        let (water, now) = (self.weather.water(self.green().max(0.0)), self.racers[k].car.tyres.compound);
+        let (water, now) = (self.weather.water(self.green().max(0.0) + self.ladder.lap(1.0)), self.racers[k].car.tyres.compound);
         let lap = |compound: Compound| self.ladder.lap(compound.hold(water));
         (lap(now) - lap(self.advised(k))).max(0.0)
     }
 
     fn shelter(&self, k: usize, later: u32) -> Option<Compound> {
         let racer = &self.racers[k];
+        self.weathered(k, later).filter(|(_, due)| *due && !racer.pitting && !racer.broken).map(|(best, _)| best)
+    }
+
+    fn weathered(&self, k: usize, later: u32) -> Option<(Compound, bool)> {
+        let racer = &self.racers[k];
         let left = self.laps.saturating_sub(racer.lap(self.ladder.length) + later);
-        if self.weather.is_dry() || left == 0 || racer.finish.is_some() || racer.pitting || racer.broken {
+        if self.weather.is_dry() || left == 0 || racer.finish.is_some() {
             return None;
         }
         let lap = self.ladder.lap(1.0);
@@ -1001,13 +1007,13 @@ impl Race {
         let nerve = 0.75 + (self.seed.wrapping_mul(31).wrapping_add(k as u32 * 97) % 64) as f32 / 64.0 * 0.6;
         let gain = cost(current, used, 0, all) - fresh(best);
         if best == current && !tired || gain <= self.toll * nerve {
-            return None;
+            return Some((best, false));
         }
         let waiting = (1..all.min((OUTLOOK / lap) as usize + 1)).any(|wait| {
             let then = [slick, Compound::Intermediate, Compound::Wet].into_iter().map(|compound| cost(compound, 0.0, wait, all)).fold(f32::MAX, f32::min);
             cost(current, used, 0, wait) + then < fresh(best) - WORTH_WAITING
         });
-        (tired || !waiting).then_some(best)
+        Some((best, tired || !waiting))
     }
 
     fn dry(&self, k: usize) -> Compound {
@@ -1223,7 +1229,16 @@ impl Race {
         }
     }
 
+    pub fn trust(&mut self) {
+        self.trusting = true;
+    }
+
+    pub fn is_trusting(&self) -> bool {
+        self.trusting
+    }
+
     pub fn call(&mut self, compound: Option<Compound>) {
+        self.trusting = false;
         if let Some(player) = self.player {
             self.racers[player].call = compound;
         }
@@ -1231,8 +1246,12 @@ impl Race {
 
     pub fn advised(&self, k: usize) -> Compound {
         if !self.weather.is_dry() {
-            let water = self.weather.water(self.green().max(0.0) + self.ladder.lap(1.0));
-            let wanted = Compound::fitting(water);
+            let soon = || Compound::fitting(self.weather.water(self.green().max(0.0) + self.ladder.lap(1.0)));
+            let racer = &self.racers[k];
+            if let Some((_, planned)) = racer.plan.first().filter(|(lap, _)| *lap <= racer.lap(self.ladder.length)) {
+                return *planned;
+            }
+            let wanted = self.weathered(k, 0).map_or_else(soon, |(best, _)| best);
             return if wanted.is_grooved() { wanted } else { self.dry(k) };
         }
         suited(&self.law, &self.racers[k], self.laps, self.needs_two_compounds(), self.ladder.length, self.toll)
@@ -1490,6 +1509,9 @@ impl Race {
                     self.racers[k].plan.clear();
                 }
             }
+        }
+        if let Some(player) = self.player.filter(|k| self.trusting && racing && !self.weather.is_dry() && (self.clock / THINKING) as u32 != ((self.clock - TICK) / THINKING) as u32 && self.racers[*k].call.is_some() && self.racers[*k].service.is_none()) {
+            self.racers[player].call = Some(self.advised(player));
         }
         let weathered: Vec<Option<Compound>> = (0..self.racers.len()).map(|k| (!self.weather.is_dry() && self.racers[k].service.is_some()).then(|| self.advised(k))).collect();
         let mut leaving: Vec<bool> = self.racers.iter().map(|racer| track.lane.as_ref().is_some_and(|lane| racer.is_leaving(lane))).collect();

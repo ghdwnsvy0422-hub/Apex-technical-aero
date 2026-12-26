@@ -534,10 +534,22 @@ pub fn hit(size: Vec2, menu: &Menu, at: Vec2) -> Option<(Item, Option<Press>)> {
     let press = match slot.arrows {
         Some([left, _]) if left.holds(at) => Some(Press::Left),
         Some([_, right]) if right.holds(at) => Some(Press::Right),
-        Some(_) if !matches!(slot.item, Item::Area(_)) => None,
+        Some(_) if !matches!(slot.item, Item::Area(_) | Item::Past) => None,
         _ => Some(Press::Accept),
     };
     Some((slot.item, press))
+}
+
+fn leaves(menu: &Menu, grid: Grid) -> Option<[f32; 4]> {
+    let races = menu.races().len();
+    let tall = 60.0 + races as f32 * LEAF;
+    (menu.page() == Some(Page::Garage) && menu.item() == Some(Item::Past) && races > 0).then(|| [grid.from_right(MARGIN + 924.0), 1080.0 - MARGIN - tall, 924.0, tall])
+}
+
+pub fn leaf_at(size: Vec2, menu: &Menu, at: Vec2) -> Option<usize> {
+    let grid = Grid::new(size);
+    let [x, top, w, _] = leaves(menu, grid)?;
+    (0..menu.races().len()).find(|k| grid.area(x, top + 46.0 + *k as f32 * LEAF, w, LEAF).holds(at))
 }
 
 fn speed(top: f32) -> String {
@@ -698,6 +710,10 @@ pub fn swapped(before: &Setup, now: &Setup) -> String {
     parts.chain(trims.into_iter().filter(|(_, was, is)| was != is).map(|(name, was, is)| format!("{name} {} → {}", click(was), click(is)))).collect::<Vec<_>>().join(", ")
 }
 
+fn that_race(races: usize) -> String {
+    if races == 0 { ago(races) } else { format!("{} 레이스", ago(races)) }
+}
+
 pub fn briefly(before: &Setup, now: &Setup) -> String {
     let changed = apart(before, now);
     match changed.len() {
@@ -708,7 +724,9 @@ pub fn briefly(before: &Setup, now: &Setup) -> String {
     }
 }
 
-fn ago(races: usize) -> String {
+const LEAF: f32 = 46.0;
+
+pub fn ago(races: usize) -> String {
     if races == 0 { "지난 레이스".into() } else { format!("{}번 전", races + 1) }
 }
 
@@ -755,7 +773,7 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
             won => format!("{} 한 바퀴 {:.2}초 {}.", balance(summary.sides.map(|side| -side)).0, won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
         };
         let said = match kept(summary) {
-            Some(real) if real.abs() < 0.005 => format!("{said} 레이스에서는 지난번과 같았습니다.{helped}"),
+            Some(real) if real.abs() < 0.005 => format!("{said} 레이스에서는 {}와 같았습니다.{helped}", that_race(summary.ago)),
             Some(real) => format!("{said} 레이스에서는 {:.2}초 {}.{helped}", real.abs(), if real > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
             None => match changed.and_then(|past| now.unlike(&past).or(has_changed_tyres(summary, &past).then_some("타이어가"))) {
                 Some(what) => format!("{said} 레이스 기록은 {what} 달라 비교하지 않았습니다."),
@@ -768,8 +786,8 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
     let won = ((past.lap - now.lap) * 100.0).round() / 100.0;
     let tyres = if has_changed_tyres(summary, &past) { " 타이어는 달랐습니다." } else { "" };
     let said = match won {
-        0.0 => "지난 레이스와 같은 세팅, 같은 기록입니다.".to_string(),
-        won => format!("지난 레이스와 같은 세팅으로 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
+        0.0 => format!("{}와 같은 세팅, 같은 기록입니다.", that_race(summary.ago)),
+        won => format!("{}와 같은 세팅으로 {:.2}초 {}.", that_race(summary.ago), won.abs(), if won > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
     };
     Some([title, said + tyres + &helped, String::new()])
 }
@@ -1803,19 +1821,14 @@ impl View<'_> {
     }
 
     fn notebook(&self, canvas: &mut Canvas, menu: &Menu, grid: Grid, tint: Colour) {
-        let races = menu.races();
-        if menu.page() != Some(Page::Garage) || menu.item() != Some(Item::Past) || races.is_empty() {
-            return;
-        }
+        let Some([x, top, w, tall]) = leaves(menu, grid) else { return };
+        let (races, high) = (menu.races(), LEAF);
         let u = grid.unit;
         let (white, soft) = (hex(WHITE, 1.0), hex(SOFT, 1.0));
-        let (w, high) = (924.0, 46.0);
-        let tall = 60.0 + races.len() as f32 * high;
-        let (x, top) = (grid.from_right(MARGIN + w), 1080.0 - MARGIN - tall);
         self.card(canvas, grid.area(x, top, w, tall));
-        let ends = [x + 640.0, x + 772.0, x + w - 24.0];
+        let ends = [x + 590.0, x + 660.0, x + 784.0, x + w - 24.0];
         canvas.text("지금 세팅에서 바뀌는 것", grid.at(x + 220.0, top + 34.0), Face::Text, 21.0 * u, 0.0, soft);
-        for (name, end) in ["순위", "레이스에서", "빈 트랙에서"].into_iter().zip(ends) {
+        for (name, end) in ["바퀴", "순위", "레이스에서", "빈 트랙에서"].into_iter().zip(ends) {
             canvas.text(name, grid.at(end, top + 34.0), Face::Text, 21.0 * u, 1.0, soft);
         }
         for (k, past) in races.iter().enumerate() {
@@ -1829,13 +1842,16 @@ impl View<'_> {
             let size = canvas.fit(&when, Face::Text, 24.0 * u, 184.0 * u);
             canvas.text(&when, grid.at(x + 24.0, y), Face::Text, size, 0.0, shade);
             let words = briefly(menu.settings.setup(), &past.setup);
-            let size = canvas.fit(&words, Face::Text, 22.0 * u, 340.0 * u);
+            let size = canvas.fit(&words, Face::Text, 22.0 * u, 304.0 * u);
             canvas.text(&words, grid.at(x + 220.0, y), Face::Text, size, 0.0, shade);
             let place = if past.place > 0 { format!("{}/{}", past.place, past.cars) } else { "-".into() };
-            let alone = menu.proved(&past.setup).map_or("?".into(), |told| clock(told.lap));
-            for (text, end) in [place, clock(past.lap), alone].iter().zip(ends) {
+            for (text, end) in [past.laps.to_string(), place, clock(past.lap)].iter().zip(ends) {
                 canvas.text(text, grid.at(end, y + 1.0), Face::Number, 28.0 * u, 1.0, shade);
             }
+            match menu.proved(&past.setup) {
+                Some(told) => canvas.text(&clock(told.lap), grid.at(ends[3], y + 1.0), Face::Number, 28.0 * u, 1.0, shade),
+                None => canvas.text("시험 중", grid.at(ends[3], y), Face::Text, 22.0 * u, 1.0, soft),
+            };
         }
     }
 
@@ -2430,7 +2446,7 @@ impl View<'_> {
             }
             let past = summary.past.filter(|_| summary.alike).and_then(|past| past.measured);
             if past.is_some() {
-                canvas.text("지난 레이스", grid.at(before, 712.0), Face::Text, 22.0 * u, 1.0, soft);
+                canvas.text(&ago(summary.ago), grid.at(before, 712.0), Face::Text, 22.0 * u, 1.0, soft);
             }
             let old = past.unwrap_or(*own);
             let against = other.unwrap_or(own);

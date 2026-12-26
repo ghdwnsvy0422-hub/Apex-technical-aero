@@ -77,6 +77,10 @@ impl Compound {
         self.index() > 2
     }
 
+    pub fn name(self) -> &'static str {
+        ["소프트", "미디엄", "하드", "인터미디어트", "웨트"][self.index()]
+    }
+
     pub fn fitting(water: f32) -> Compound {
         [Compound::Medium, Compound::Intermediate, Compound::Wet].into_iter().max_by(|a, b| a.hold(water).total_cmp(&b.hold(water))).unwrap_or_default()
     }

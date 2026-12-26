@@ -578,6 +578,21 @@ fn starting_over_costs_nothing_after_ones_own_stop_or_with_a_good_pace() {
 }
 
 #[test]
+fn a_driver_far_behind_is_helped_even_after_a_stop() {
+    let settings = Settings { level: 58.0, laps: 5, aids: Aids::default(), ..automatic() };
+    let mut app = app_with("far_behind", settings, Profile { greeted: true, races: 5, ..Default::default() });
+    behind(&mut app, 1, 10.0);
+    let race = app.game.race.as_mut().unwrap();
+    let player = race.player.unwrap();
+    race.racers[player].distance = -6000.0;
+    app.obey(Command::NextTrack);
+    app.obey(Command::NextTrack);
+    assert_eq!(app.menu.settings.level, 52.0);
+    let (said, _) = app.notice.clone().unwrap();
+    assert!(said.contains("58") && said.contains("52") && said.contains(&app.game.track.name.to_uppercase()), "{said}");
+}
+
+#[test]
 fn every_way_out_of_a_race_in_last_place_gives_the_same_help() {
     let settings = Settings { level: 58.0, laps: 5, aids: Aids::default(), ..automatic() };
     let ways: [fn(&mut App); 4] = [
