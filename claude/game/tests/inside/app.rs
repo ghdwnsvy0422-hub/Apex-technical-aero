@@ -523,16 +523,73 @@ fn giving_up_in_last_place_makes_the_rivals_a_little_easier_and_says_so() {
 }
 
 #[test]
-fn the_result_page_tells_when_the_braking_aid_grew() {
+fn starting_over_in_last_place_after_a_lap_eases_the_rivals_at_once_and_says_so() {
+    let settings = Settings { level: 58.0, laps: 5, aids: Aids::default(), ..automatic() };
+    let mut app = app_with("over_again", settings, Profile { greeted: true, races: 5, ..Default::default() });
+    for (key, turns, expected) in [(false, 0, 58.0), (true, 1, 54.0), (false, 1, 50.0)] {
+        app.menu.open(Page::Race);
+        app.go_to(Mode::Race);
+        app.menu.shut();
+        app.go_on();
+        (0..60 * 8).for_each(|_| app.tick());
+        let race = app.game.race.as_mut().unwrap();
+        let racer = &mut race.racers[race.player.unwrap()];
+        racer.distance = -500.0;
+        racer.turns = vec![crate::race::Turn { time: 100.0, life: 0.8, heat: 90.0, compound: crate::tyres::Compound::Medium, stops: 0, lost: 0.0, cause: Default::default() }; turns];
+        app.notice = None;
+        if key {
+            app.obey(Command::NewRace);
+            assert_eq!(app.game.level, 58.0, "asked first");
+            app.obey(Command::NewRace);
+        } else {
+            app.pause();
+            app.choose(Item::Restart);
+        }
+        assert_eq!((app.menu.settings.level, app.game.level), (expected, expected));
+        assert_eq!(app.notice.as_ref().is_some_and(|(text, _)| text.contains(&format!("{expected:.0}"))), turns > 0);
+    }
+}
+
+#[test]
+fn a_lesson_gives_a_strength_only_to_someone_who_never_raced() {
+    for (races, follow, given) in [(0, true, true), (0, false, false), (20, true, false)] {
+        let settings = Settings { level: 43.0, follow, aids: Aids { trust: 36, ..Aids::default() }, ..automatic() };
+        let mut app = app_with(&format!("lesson_{races}_{follow}"), settings, Profile { greeted: true, races, ..Default::default() });
+        app.choose(Item::School);
+        app.choose(Item::Lesson(1));
+        app.go_to(app.menu.mode());
+        app.menu.shut();
+        app.go_on();
+        let laps = std::mem::replace(&mut app.game.race.as_mut().unwrap().laps, 0);
+        while app.game.race.as_ref().unwrap().racers.iter().all(|racer| racer.finish.is_none()) {
+            app.tick();
+        }
+        let race = app.game.race.as_mut().unwrap();
+        race.laps = laps;
+        for racer in &mut race.racers {
+            racer.best = Some(90.0);
+            racer.finish = Some(200.0);
+        }
+        app.tick();
+        app.game.settle();
+        app.tally();
+        assert!(app.ended.is_some(), "counted");
+        assert_eq!(app.menu.settings.level != 43.0, given, "{races} {follow}: {}", app.menu.settings.level);
+        assert_eq!(app.summary.as_ref().unwrap().trusted, None, "the lesson drives with aids of its own");
+        assert_eq!(app.menu.settings.aids.trust, 36);
+        assert!(app.profile.rating.value != Profile::default().rating.value);
+    }
+}
+
+#[test]
+fn the_result_page_keeps_telling_when_the_braking_aid_grew() {
     let mut app = app_with("grew", Settings { laps: 1, ..automatic() }, Profile { greeted: true, races: 5, ..Default::default() });
-    for (trust, words) in [(24, Some("제동 보조 1/5단계에서 2/5단계")), (25, None), (13, Some("2/5단계에서 1/5단계"))] {
+    for (trust, stages) in [(24, Some([1, 2])), (25, None), (13, Some([2, 1]))] {
         app.go_to(Mode::Race);
         app.menu.shut();
         app.game.aids.trust = trust;
-        app.menu.tell(String::new());
         app.race_out();
-        println!("{trust}: {:?}", app.menu.said());
-        assert_eq!(app.menu.said().filter(|said| !said.is_empty()).map(|said| words.is_some_and(|words| said.contains(words))), words.map(|_| true));
+        assert_eq!(app.summary.as_ref().unwrap().trusted, stages);
         app.replay = None;
     }
 }

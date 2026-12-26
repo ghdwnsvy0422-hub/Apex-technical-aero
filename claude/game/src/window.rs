@@ -23,7 +23,7 @@ use crate::light::{Effects, Time};
 use crate::opening::{Look, Opening, Still};
 use crate::pair::Pair;
 use crate::replay::Replay;
-use crate::menu::{noted, Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS, QUALITIES};
+use crate::menu::{level_after, noted, Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS, QUALITIES};
 use crate::profile::{followed, Duel, Outcome, Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{CURVES, Devices, Hold, Signal};
@@ -33,10 +33,10 @@ use crate::forge::Forge;
 use crate::testing::{lost, Bench};
 use crate::update::{self, Word};
 use crate::render::{Glass, Kit, Quality, Renderer, Scene};
-use crate::assist::{Aids, STAGES};
+use crate::assist::Aids;
 use crate::rival::{Ladder, HARDEST};
 use crate::race::{ranked_laps, Kind, Phase};
-use crate::setup::Setup;
+use crate::setup::{tested, Setup};
 use crate::shelf;
 use crate::sound::{score, Chime, Mix, Sound, Tune};
 use crate::shop::{catalogue, TestTill, Till};
@@ -76,7 +76,6 @@ const READY: &str = "조작 장치 준비 완료";
 const SOUND: [&str; 2] = ["소리 켬", "소리 끔"];
 const BINDING: &str = "controller.json";
 const WITHHELD: &str = "경쟁전으로 잡힌 서킷입니다. 경쟁전을 마친 뒤에 연습할 수 있습니다.";
-const LEVEL_STEP: f32 = 5.0;
 const NOTICE_SECONDS: f32 = 6.0;
 const CALM_SECONDS: f32 = 0.35;
 const OUTING: f32 = 1200.0;
@@ -1012,11 +1011,8 @@ impl App {
         if act == Some(Act::Leave) {
             self.withdraw();
         }
-        let eased = if act == Some(Act::Leave) && self.menu.mode() == Mode::Race { self.game.given_up().and_then(|outcome| self.follow(&outcome)) } else { None };
-        if let Some([was, now]) = eased {
+        if let Some([was, now]) = if act == Some(Act::Leave) { self.ease() } else { None } {
             self.menu.tell(format!("상대 실력을 낮췄습니다 ({was:.0} → {now:.0}). 레이스 화면에서 바꿀 수 있습니다."));
-            self.kept = self.menu.settings.clone();
-            self.keep();
         }
         if act == Some(Act::Leave) {
             self.keep_view();
@@ -1209,10 +1205,22 @@ impl App {
 
     fn race_again(&mut self) {
         let over = self.game.race.as_ref().is_some_and(|race| race.kind == Kind::Race && (race.is_done() || race.phase() == Phase::Over));
-        if self.menu.mode() == Mode::Race && over {
+        let eased = self.ease();
+        if self.menu.mode() == Mode::Race && (over || eased.is_some()) {
             self.game.level = self.menu.settings.level;
         }
         self.game.restart();
+        if let Some([was, now]) = eased {
+            self.say(&format!("상대 실력을 낮췄습니다 ({was:.0} → {now:.0})"));
+        }
+    }
+
+    fn ease(&mut self) -> Option<[f32; 2]> {
+        let outcome = self.game.given_up().filter(|_| self.menu.mode() == Mode::Race)?;
+        let eased = self.follow(&outcome)?;
+        self.kept = self.menu.settings.clone();
+        self.keep();
+        Some(eased)
     }
 
     fn raced(&self) -> Settings {
@@ -1341,7 +1349,7 @@ impl App {
             return;
         }
         let agreed = self.agreed(mode);
-        let wish = (agreed.circuit.clone(), *agreed.setup(), agreed.level);
+        let wish = (agreed.circuit.clone(), *agreed.setup(), tested(agreed.level, false));
         if self.ahead.as_ref() != Some(&wish) {
             self.ahead = Some(wish.clone());
             self.working = Some(thread::spawn(move || {
@@ -1440,13 +1448,11 @@ impl App {
             let gained = self.profile.finish(&outcome, ranked);
             self.keep_profile();
             let stage = self.game.aids.stage();
-            if self.game.aids.brake && stage != self.stood {
-                let how = if stage > self.stood { "이제 더 늦게 밟습니다" } else { "조금 더 일찍 밟습니다" };
-                self.menu.tell(format!("제동 보조 {}/{STAGES}단계에서 {stage}/{STAGES}단계로 바뀌었습니다. {how}.", self.stood));
-            }
+            let taught = matches!(self.menu.mode(), Mode::School(_));
+            let trusted = (!taught && self.game.aids.brake && stage != self.stood).then_some([self.stood, stage]);
             if let (Mode::School(_) | Mode::Race, Some(level)) = (self.menu.mode(), outcome.pace) {
-                let first = self.menu.mode() != Mode::Race || self.profile.races == 1;
-                if first && self.profile.taught(level) {
+                let fresh = self.profile.races == 1;
+                if (taught || fresh) && self.profile.taught(level) && fresh && self.menu.settings.follow {
                     let before = self.menu.settings.clone();
                     self.menu.suggest(level);
                     self.settle(&before);
@@ -1470,7 +1476,7 @@ impl App {
             self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked) + self.profile.prize, self.record, past);
             if let Some(summary) = &mut self.summary {
                 summary.duel = self.profile.duel.filter(|duel| outcome.beaten.is_some() && outcome.foe == Some(duel.foe));
-                (summary.grown, summary.moved) = (grown, moved);
+                (summary.grown, summary.moved, summary.trusted) = (grown, moved, trusted);
                 summary.stopped = self.radio.verdict.clone();
                 self.bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&self.bench);
@@ -1867,8 +1873,8 @@ impl App {
                 self.race_again();
                 self.forget();
             }
-            Command::Easier => self.change_level(-LEVEL_STEP),
-            Command::Harder => self.change_level(LEVEL_STEP),
+            Command::Easier => self.change_level(-1),
+            Command::Harder => self.change_level(1),
             Command::NextView => self.game.view = self.game.view.next(),
             Command::Reset => self.game.reset(),
             Command::Full => {}
@@ -1904,8 +1910,8 @@ impl App {
         if self.profile.withholds(next) { Course::after(next) } else { next }
     }
 
-    fn change_level(&mut self, by: f32) {
-        let level = (self.game.level + by).clamp(0.0, HARDEST);
+    fn change_level(&mut self, by: i32) {
+        let level = level_after(self.game.level, by);
         self.game.set_level(level);
         (self.menu.settings.level, self.kept.level) = (level, level);
         self.keep();

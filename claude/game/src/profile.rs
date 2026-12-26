@@ -3,6 +3,7 @@ use crate::championship::Championship;
 use crate::course::BUNDLED;
 use crate::pits::STALLS;
 use crate::game::Game;
+use crate::growth::POWERS;
 use crate::hud::clock;
 use crate::rating::{artificial, Rating};
 use crate::report::{report, Measured, Report};
@@ -32,10 +33,16 @@ const EDGE: f32 = 3.0;
 const EASIER: (f32, f32) = (2.0, 6.0);
 const HARDER: (f32, f32) = (1.0, 3.0);
 const TAKEN: f32 = 0.4;
+const UNKNOWN: f32 = 4.0;
 const NARROW: [&str; 1] = ["monaco"];
+const CLOSE: [&str; 5] = ["shanghai", "mexico", "madrid", "austin", "silverstone"];
 
 pub fn goal(circuit: &str, from: usize) -> usize {
-    let better = if is_narrow(circuit) { from / 8 } else { (from / 4).max(1) };
+    let better = match circuit {
+        _ if is_narrow(circuit) => from / 8,
+        _ if CLOSE.contains(&circuit) => (from / 7).max(1),
+        _ => (from / 4).max(1),
+    };
     from.saturating_sub(better).max(1)
 }
 
@@ -50,8 +57,11 @@ impl Outcome {
 }
 
 pub fn followed(level: f32, outcome: &Outcome) -> f32 {
-    let Some(pace) = outcome.pace.filter(|_| !outcome.carried && outcome.of > 1) else { return level };
+    if outcome.carried || outcome.of < 2 {
+        return level;
+    }
     let share = (outcome.place - 1) as f32 / (outcome.of - 1) as f32;
+    let Some(pace) = outcome.pace else { return if share > CROWD { (level - UNKNOWN).round().max(0.0) } else { level } };
     let away = pace + SPREAD * (outcome.of - 1) as f32 * 0.5 - EDGE - level;
     let next = match outcome.place {
         1 if away > 0.0 => level + (away * TAKEN).clamp(HARDER.0, HARDER.1),
@@ -92,13 +102,14 @@ pub struct Past {
     pub measured: Option<Measured>,
     pub tyre: Option<usize>,
     pub aids: Option<Aids>,
+    pub growth: [u32; POWERS],
 }
 
 impl Past {
     pub fn of(game: &Game) -> Option<Past> {
         let race = game.race.as_ref()?;
         let own = &race.racers[race.player?];
-        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest(), tyre: own.quickest_on().map(|compound| compound.index()), aids: Some(game.aids).filter(|_| !game.is_carried()) })
+        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest(), tyre: own.quickest_on().map(|compound| compound.index()), aids: Some(game.aids).filter(|_| !game.is_carried()), growth: game.growth.powers() })
     }
 
     pub fn is_like(&self, other: &Past) -> bool {
@@ -112,6 +123,7 @@ impl Past {
             (self.laps != other.laps, "바퀴 수가"),
             (self.cars != other.cars, "차 대수가"),
             ((self.water - other.water).abs() >= AS_WET, "날씨가"),
+            (self.growth != other.growth, "차 개발 단계가"),
         ]
         .into_iter()
         .find_map(|(changed, what)| changed.then_some(what))
@@ -215,6 +227,7 @@ pub struct Summary {
     pub credits: u32,
     pub grown: u32,
     pub moved: Option<[f32; 2]>,
+    pub trusted: Option<[u32; 2]>,
     pub stopped: Option<Verdict>,
     pub beaten: Option<bool>,
     pub duel: Option<Duel>,
@@ -267,7 +280,7 @@ impl Summary {
         let lap = |setup: &Setup| course.forecast(&game.tuned(setup), level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, stopped: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, trusted: None, stopped: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), level), told, now, past, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {

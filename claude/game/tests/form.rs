@@ -52,8 +52,25 @@ fn where_passing_is_rare_the_goal_is_to_hold_the_place_and_the_rivals_do_not_eas
 }
 
 #[test]
-fn an_automatic_race_and_a_race_without_a_measured_lap_change_nothing() {
-    assert_eq!(followed(40.0, &Outcome { pace: None, ..outcome(8, 0.0) }), 40.0);
+fn a_driver_at_the_back_without_one_clean_lap_is_helped_too() {
+    let lost = |place| Outcome { pace: None, ..outcome(place, 0.0) };
+    let next = followed(40.0, &lost(8));
+    assert!((34.0..=38.0).contains(&next), "{next}");
+    assert_eq!(followed(40.0, &lost(4)), 40.0);
+    assert_eq!(followed(40.0, &lost(1)), 40.0, "nothing shows that it was too easy");
+    assert_eq!(followed(40.0, &Outcome { carried: true, ..lost(8) }), 40.0);
+    assert!(followed(40.0, &Outcome { circuit: "monaco".into(), ..lost(8) }) < 40.0);
+}
+
+#[test]
+fn where_few_cars_pass_the_goal_asks_for_less() {
+    for circuit in ["shanghai", "mexico", "madrid", "austin", "silverstone"] {
+        assert_eq!([1, 2, 5, 8, 22].map(|from| goal(circuit, from)), [1, 1, 4, 7, 19], "{circuit}");
+    }
+}
+
+#[test]
+fn an_automatic_race_changes_nothing() {
     assert_eq!(followed(40.0, &Outcome { carried: true, ..outcome(8, 10.0) }), 40.0);
     assert_eq!(followed(40.0, &Outcome { of: 1, ..outcome(1, 80.0) }), 40.0);
     assert!(followed(1.0, &outcome(8, 0.0)) >= 0.0 && followed(99.5, &outcome(1, 100.0)) <= 100.0);

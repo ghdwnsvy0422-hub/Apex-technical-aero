@@ -692,10 +692,15 @@ pub struct Sheet {
 struct Match {
     circuit: String,
     left: f32,
+    level: f32,
     day: Option<Day>,
 }
 
 pub const PRESETS: [(&str, fn() -> Aids); 3] = [("입문", Aids::all), ("일반", Aids::default), ("숙련", Aids::none)];
+
+pub fn level_after(level: f32, by: i32) -> f32 {
+    ((if by > 0 { (level / STEP).floor() } else { (level / STEP).ceil() } + by as f32) * STEP).clamp(0.0, HARDEST)
+}
 
 fn survey(circuit: &str) -> Option<Arc<Road>> {
     static KNOWN: LazyLock<Mutex<HashMap<String, Arc<Road>>>> = LazyLock::new(Default::default);
@@ -860,7 +865,7 @@ impl Menu {
 
     pub fn reveal(&mut self, circuit: &str, level: f32) {
         let laps = survey(circuit).map_or(self.settings.laps, |road| ranked_laps(&Arc::new(road.ladder(&Tune::default()))));
-        self.matched = Some(Match { circuit: circuit.into(), left: PREPARING, day: Some(Day::dry(level, laps)) });
+        self.matched = Some(Match { circuit: circuit.into(), left: PREPARING, level, day: Some(Day::dry(level, laps)) });
         self.mode = Mode::Ranked;
         self.open(Page::Main);
         self.open(Page::Prepare);
@@ -875,7 +880,7 @@ impl Menu {
     }
 
     pub fn teach(&mut self, number: usize) {
-        self.matched = Some(Match { circuit: Lesson::new(number).plan().circuit.into(), left: PREPARING, day: None });
+        self.matched = Some(Match { circuit: Lesson::new(number).plan().circuit.into(), left: PREPARING, level: 0.0, day: None });
         self.mode = Mode::School(number);
         self.pages.clear();
     }
@@ -902,7 +907,7 @@ impl Menu {
             self.matched = None;
             return self.open(Page::Founding);
         };
-        self.matched = Some(Match { circuit, left: PREPARING, day: None });
+        self.matched = Some(Match { circuit, left: PREPARING, level: 0.0, day: None });
         self.mode = Mode::Season;
         self.open(Page::Season);
         self.point(Item::Go);
@@ -949,8 +954,8 @@ impl Menu {
     }
 
     fn level(&self) -> f32 {
-        if let Some(day) = self.ranked() {
-            return day.level;
+        if let Some(found) = self.matched.as_ref().filter(|found| found.day.is_some()) {
+            return found.level;
         }
         self.terms.filter(|_| self.is_in_season()).map_or(self.settings.level, |terms| terms.level)
     }
@@ -961,7 +966,7 @@ impl Menu {
 
     pub fn day(&self) -> Day {
         if let Some(day) = self.ranked() {
-            return day;
+            return Day { level: self.tested(), ..day };
         }
         let settings = &self.settings;
         let water = if settings.weather == Sky::Rain && !self.is_in_season() { Weather::sample(Sky::Rain).water(0.0) } else { 0.0 };
@@ -1554,7 +1559,7 @@ impl Menu {
             Item::Team => chosen.team = turned(chosen.team, TEAMS, by),
             Item::Driver => chosen.driver = turned(chosen.driver, 2, by),
             Item::Tyre => chosen.tyre = turned(chosen.tyre, TYRES, by),
-            Item::Level => chosen.level = ((if by > 0 { (chosen.level / STEP).floor() } else { (chosen.level / STEP).ceil() } + by as f32) * STEP).clamp(0.0, HARDEST),
+            Item::Level => chosen.level = level_after(chosen.level, by),
             Item::Cars => chosen.cars = stepped(chosen.cars, by, CARS),
             Item::Laps => chosen.laps = stepped(chosen.laps as usize, by, (1, longest as usize)) as u32,
             Item::Time => {

@@ -544,6 +544,8 @@ fn speed(top: f32) -> String {
 
 const NUDGES: [[&str; 3]; 5] = [["한 칸 낮춤", "지금", "한 칸 세움"], ["한 칸 짧게", "지금", "한 칸 길게"], ["한 칸 뒤로", "지금", "한 칸 앞으로"], ["한 칸 낮춤", "지금", "한 칸 높임"], ["한 칸 낮춤", "지금", "한 칸 높임"]];
 
+const NOTED: f32 = 0.04;
+
 fn ailment(symptom: Symptom) -> &'static str {
     match symptom {
         Symptom::Slow => "느린 코너에서 시간을 가장 많이 잃습니다.",
@@ -553,6 +555,17 @@ fn ailment(symptom: Symptom) -> &'static str {
         Symptom::Top => "긴 직선 끝에서 속도가 모자랍니다.",
         Symptom::Tyres => "한 바퀴는 빠르지만 타이어가 오래가지 못합니다.",
         Symptom::Fine => "크게 모자란 곳이 없습니다.",
+    }
+}
+
+pub fn suited(own: &Forecast, right: &Forecast) -> String {
+    let slower = [own.corners[0] - right.corners[0], own.corners[1] - right.corners[1], own.corners[2] - right.corners[2], own.straights - right.straights, own.tyres - right.tyres];
+    let places = ["느린 코너에서", "중간 속도 코너에서", "빠른 코너에서", "직선에서", "타이어로"];
+    let most = |sign: f32| (0..places.len()).filter(|k| slower[*k] * sign > NOTED).max_by(|a, b| (slower[*a] * sign).total_cmp(&(slower[*b] * sign))).map(|k| places[k]);
+    match (most(1.0), most(-1.0)) {
+        (Some(loses), Some(wins)) => format!("{loses} 잃는 시간을 {wins} 되찾습니다."),
+        (Some(loses), None) => format!("{loses} 조금 잃지만 전체로는 가장 빠른 편입니다."),
+        _ => ailment(Symptom::Fine).into(),
     }
 }
 
@@ -595,7 +608,7 @@ fn advised(menu: &Menu) -> (String, Vec<String>) {
             let both = apart(menu.settings.setup(), &advice.setup);
             ("엔지니어: 함께 바꿔 보세요".into(), vec![felt, if both.is_empty() { "하나만 바꿔서는 더 빨라지지 않습니다.".into() } else { format!("하나씩으로는 안 됩니다. 같이 바꿀 것: {}.", both.join(", ")) }])
         }
-        None => ("엔지니어: 이 서킷에 잘 맞습니다".into(), vec![felt, "이대로 레이스에 나가도 좋습니다.".into()]),
+        None => ("엔지니어: 이 서킷에 잘 맞습니다".into(), vec![suited(&own, &right), "이대로 레이스에 나가도 좋습니다.".into()]),
     }
 }
 
@@ -771,6 +784,13 @@ pub fn hint(step: &Step, own: &Setup) -> [String; 2] {
         _ => String::new(),
     };
     [title, format!("한 바퀴에 {} 빨라질 듯합니다.{sides}", about(step.gain))]
+}
+
+pub fn remedy(step: &Step, own: &Setup) -> String {
+    match step.change {
+        Change::Part(..) => format!("\"엔지니어 추천 쓰기\"로 바꾸면 한 바퀴에 {} 빨라질 듯합니다.", about(step.gain)),
+        _ => hint(step, own)[1].clone(),
+    }
 }
 
 fn about(gain: f32) -> String {
@@ -1651,7 +1671,7 @@ impl View<'_> {
             _ if elsewhere && gain > 0.005 => format!("그 세팅으로 바꾸면 한 바퀴에 {} 빨라질 듯합니다.", about(gain)),
             _ if elsewhere => "그 세팅이 이 서킷에 더 맞습니다.".to_string(),
             _ if testing.is_some() => "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".to_string(),
-            Some(step) => hint(&step, menu.settings.setup())[1].clone(),
+            Some(step) => remedy(&step, menu.settings.setup()),
             None => "한 가지만 바꿔서는 더 빨라지지 않습니다.".to_string(),
         };
         let sky = match menu.odds() {
@@ -2068,17 +2088,21 @@ impl View<'_> {
         if summary.grown > 0 {
             told.push(("받은 개발 점수", format!("+{}", summary.grown), good));
         }
+        if let Some([was, now]) = summary.trusted.filter(|_| told.len() < 4) {
+            told.push(("제동 보조", format!("{was} → {now}단계, {}", if now > was { "더 늦게" } else { "더 일찍" }), white));
+        }
         if let Some(stopped) = summary.stopped.as_ref().filter(|_| told.len() < 4) {
             told.push(("피트 대결", format!("{}보다 {:.1}초 {}", stopped.code, stopped.apart, if stopped.ahead { "앞" } else { "뒤" }), if stopped.ahead { good } else { bad }));
         }
         told.push(("받은 크레딧", format!("+{}", grouped((summary.credits as f32 * self.flow.grow()).round() as u32)), white));
         let mut y = 322.0;
-        let tall = 26.0 + told.len() as f32 * 40.0;
+        let pitch = (148.0 / told.len() as f32).min(40.0);
+        let tall = 26.0 + told.len() as f32 * pitch;
         self.card(canvas, grid.area(x, y, w, tall));
         for (k, (name, value, colour)) in told.into_iter().enumerate() {
-            let line = y + 42.0 + k as f32 * 40.0;
-            canvas.text(name, grid.at(inset, line), Face::Text, 23.0 * u, 0.0, soft);
-            canvas.text(&value, grid.at(x + w - 32.0, line), Face::Title, 27.0 * u, 1.0, colour);
+            let line = y + 2.0 + (k + 1) as f32 * pitch;
+            canvas.text(name, grid.at(inset, line), Face::Text, (pitch * 0.7).min(23.0) * u, 0.0, soft);
+            canvas.text(&value, grid.at(x + w - 32.0, line), Face::Title, (pitch * 0.8).min(27.0) * u, 1.0, colour);
         }
         y += tall + 14.0;
         if let Some(behind) = &report.behind {
@@ -2108,7 +2132,7 @@ impl View<'_> {
                 }
                 [format!("가장 손해 본 코너: {}번", loss.number), format!("{ahead}보다 바퀴마다 {:.2}초 손해", loss.seconds), lesson(summary).unwrap_or_default()]
             }
-            None if report.best.is_none() => ["코너 비교".to_string(), "끝까지 달린 바퀴가 없어".to_string(), "비교할 기록이 없습니다.".to_string()],
+            None if report.best.is_none() => ["코너 비교".to_string(), "깨끗하게 달린 바퀴가 없어".to_string(), "비교할 기록이 없습니다.".to_string()],
             None => ["손해 본 코너가 없습니다".to_string(), format!("{ahead}보다 느린 곳이 없었습니다."), if summary.carried { "세팅이 잘 맞았습니다." } else { "이대로 달리세요." }.to_string()],
         };
         for (k, line) in lines.iter().enumerate() {

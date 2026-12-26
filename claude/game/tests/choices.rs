@@ -610,6 +610,7 @@ fn the_engineer_tells_how_the_car_feels_once_it_ran() {
         told(&mut menu);
         let after = counsel(&menu);
         assert_ne!(before, after);
+        assert!(!after.0.contains("잘 맞습니다") || !after.1[0].contains("가장 많이 잃습니다") && !after.1[0].contains("시간을 잃습니다"), "praise and blame at once: {after:?}");
         println!("{circuit} {after:?}");
         after
     };
@@ -784,4 +785,25 @@ fn a_tested_change_can_be_watched_side_by_side_and_the_garage_is_still_there_aft
     menu.press(Press::Right);
     menu.point(Item::Trial);
     assert!(!menu.is_comparable() && menu.press(Press::Accept) != Some(Act::Pair), "the new setup has not been driven");
+}
+
+#[test]
+fn praise_for_a_setup_names_what_it_gives_up_and_what_it_wins() {
+    use apex::rival::Forecast;
+    let right = Forecast { lap: 90.0, top: 90.0, bends: 40.0, straights: 50.0, used: 0.0, tyres: 1.0, corners: [10.0, 15.0, 15.0], heat: 90.0 };
+    let traded = apex::pages::suited(&Forecast { corners: [10.2, 15.0, 15.0], straights: 49.8, ..right }, &right);
+    assert_eq!(traded, "느린 코너에서 잃는 시간을 직선에서 되찾습니다.");
+    let slower = apex::pages::suited(&Forecast { corners: [10.0, 15.0, 15.1], ..right }, &right);
+    assert!(slower.starts_with("빠른 코너에서 조금 잃지만"), "{slower}");
+    assert_eq!(apex::pages::suited(&right, &right), "크게 모자란 곳이 없습니다.");
+}
+
+#[test]
+fn the_ranked_page_names_the_button_for_a_part_it_has_no_row_for() {
+    use apex::setup::{Change, Step};
+    let step = |change| Step { change, gain: 0.2, bends: 0.2, straights: 0.0, tyres: 0.0 };
+    let own = Setup::default();
+    assert!(apex::pages::remedy(&step(Change::Part(3, 0)), &own).contains("엔지니어 추천 쓰기"));
+    let wing = apex::pages::remedy(&step(Change::Wing(0.5)), &own);
+    assert!(!wing.contains("추천 쓰기") && wing.contains("코너에서 법니다"), "{wing}");
 }

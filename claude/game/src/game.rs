@@ -11,7 +11,7 @@ use crate::profile::{Duel, Outcome};
 use crate::phantom::{Phantom, Reference};
 use crate::replay::Tape;
 use crate::race::{Kind, Phase, Race, Racer, TANK};
-use crate::setup::{Setup, Tune};
+use crate::setup::{tested, Setup, Tune};
 use crate::testing::lost;
 use crate::rival::{Ladder, Rival};
 use crate::skids::{Mark, Skids};
@@ -283,7 +283,7 @@ impl Game {
             self.enter(race);
         } else if let Some(mut race) = self.race.take() {
             let behind = self.opposed.gain(&self.track.id) - self.growth.gain(&self.track.id);
-            race.place_by_setup(&self.track, lost(&self.track.id, &self.setup, level).unwrap_or(0.0) + behind);
+            race.place_by_setup(&self.track, lost(&self.track.id, &self.setup, tested(level, false)).unwrap_or(0.0) + behind);
             race.prepare(CHOOSING);
             race.tempt_fate();
             self.enter(race);
@@ -340,8 +340,11 @@ impl Game {
     pub fn given_up(&self) -> Option<Outcome> {
         let race = self.race.as_ref().filter(|race| race.kind == Kind::Race && race.phase() == Phase::Green)?;
         let player = race.player.filter(|player| race.racers[*player].finish.is_none() && race.order().last() == Some(player))?;
-        let pace = race.measured().filter(|_| !self.carried && race.racers[player].rival.is_none())?;
-        Some(Outcome { pace: Some(pace), level: self.easiest, ..self.abandoned(race.racers.len()) })
+        let own = &race.racers[player];
+        if self.carried || own.rival.is_some() || own.turns.is_empty() && own.best.is_none() {
+            return None;
+        }
+        Some(Outcome { pace: race.measured(), level: self.easiest, ..self.abandoned(race.racers.len()) })
     }
 
     pub fn fresh_best(&mut self) -> Option<f32> {

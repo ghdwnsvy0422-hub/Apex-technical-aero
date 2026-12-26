@@ -720,6 +720,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             let mut summary = Summary::of(&game, Some(12.0), 108, false, sampled(&game));
             if let Some(summary) = summary.as_mut().filter(|_| menu.page() == Some(Page::Result)) {
                 summary.duel = game.foe().map(|foe| Duel { foe, won: 2, lost: 1 });
+                (summary.moved, summary.trusted) = (Some([58.0, 54.0]), Some([1, 2]));
                 let bench = Bench::default();
                 bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&bench);

@@ -72,7 +72,7 @@ fn raced() -> Profile {
 }
 
 fn past(lap: f32, aero: usize) -> Past {
-    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, water: 0.0, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), tyre: None, aids: None }
+    Past { setup: Setup { aero, ..Setup::default() }, lap, level: 60.0, carried: true, laps: 5, cars: 22, water: 0.0, measured: Some(Measured { top: 91.0, bends: 58.88, straights: 60.0 }), tyre: None, aids: None, growth: [0; 8] }
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn races_are_compared_although_the_rivals_changed_and_the_page_says_what_else_di
     assert!(alike && text.contains("레이스에서는") && text.contains("제동 보조도 더 늦게 밟았습니다"), "{text}");
     let (_, text) = said(Past { aids: Some(Aids { grip: false, ..Aids::default() }), ..before });
     assert!(text.contains("운전 보조가 달랐습니다"), "{text}");
-    for (other, reason) in [(Past { laps: 9, ..before }, "바퀴 수가"), (Past { cars: 9, ..before }, "차 대수가"), (Past { water: 0.8, ..before }, "날씨가"), (Past { carried: true, ..before }, "운전한 사람이")] {
+    for (other, reason) in [(Past { laps: 9, ..before }, "바퀴 수가"), (Past { cars: 9, ..before }, "차 대수가"), (Past { water: 0.8, ..before }, "날씨가"), (Past { carried: true, ..before }, "운전한 사람이"), (Past { growth: [2; 8], ..before }, "차 개발 단계가")] {
         let (alike, text) = said(other);
         assert!(!alike && text.contains(&format!("레이스 기록은 {reason} 달라 비교하지 않았습니다")), "{text}");
     }
@@ -153,7 +153,7 @@ fn summary() -> Summary {
         style: apex::style::Style::Straights,
         gained: Some(-28.4),
         credits: 180,
-        grown: 9, moved: Some([88.0, 82.0]), stopped: Some(apex::radio::Verdict { code: "HAM".into(), ahead: true, apart: 18.8 }),
+        grown: 9, moved: Some([88.0, 82.0]), trusted: Some([2, 3]), stopped: Some(apex::radio::Verdict { code: "HAM".into(), ahead: true, apart: 18.8 }),
         beaten: Some(false),
         duel: Some(apex::profile::Duel { foe: 9, won: 1, lost: 3 }),
         record: true,
@@ -810,6 +810,20 @@ fn a_ranked_match_shows_its_circuit_and_leaves_the_chosen_one_alone() {
 }
 
 #[test]
+fn the_ranked_page_tests_at_the_same_pace_as_the_garage_and_the_result() {
+    use apex::setup::tested;
+    for level in [20.0, 37.0, 38.0, 47.0] {
+        for auto in [false, true] {
+            let mut menu = menu();
+            menu.settings.aids.auto = auto;
+            choose(&mut menu, Item::Ranked);
+            menu.reveal("monza", level);
+            assert_eq!(menu.day().level, tested(level, auto), "{level} {auto}");
+        }
+    }
+}
+
+#[test]
 fn the_preparation_ends_by_itself() {
     let mut menu = matched();
     let mut seconds = 0;
@@ -1130,7 +1144,7 @@ fn the_preparation_advises_for_the_ranked_race() {
     choose(&mut menu, Item::Ranked);
     menu.reveal("monza", 75.0);
     let laps = ranked_laps(&std::sync::Arc::new(Ladder::new(&Track::named("monza").unwrap())));
-    assert_eq!(menu.day(), Day::dry(75.0, laps));
+    assert_eq!(menu.day(), Day::dry(60.0, laps));
 }
 
 #[test]
