@@ -38,6 +38,11 @@ struct PuffOut {
     up = along;
     right = normalize(cross(along, toward));
     extent = vec2f(max(0.0045, distance(puff.pos, frame.eye.xyz) * 0.00035) * puff.size, 0.015 + length(puff.velocity) * 0.0065);
+  } else if (puff.look.w > 5.5 && puff.look.w < 6.5) {
+    let along = puff.velocity - toward * dot(puff.velocity, toward) + vec3f(0.0, 0.6 + puff.look.z, 0.0);
+    up = normalize(along + right * (puff.look.z - 0.5) * 1.5 + vec3f(1e-4));
+    right = normalize(cross(up, toward) + vec3f(1e-4));
+    extent = vec2f(puff.size * 0.86, puff.size * (1.0 + min(length(along) * 0.055, 0.75)));
   } else {
     let angle = puff.look.z * 6.28 + puff.age * (puff.look.z - 0.5) * select(1.0, 24.0, puff.look.w > 2.5);
     let turned = right * cos(angle) + up * sin(angle);
@@ -96,13 +101,14 @@ struct PuffOut {
     return vec4f(bright * lit, 1.0);
   }
   let swirl = vec2f(noise(in.uv * 1.1 + in.look.z * 31.0 + in.age * 0.5), noise(in.uv * 1.1 + in.look.z * 57.0 - in.age * 0.4)) - 0.5;
-  let texture_noise = layered_noise(in.uv * 1.7 + swirl * 1.1 + in.look.z * 50.0 + in.age * 0.35);
+  let grain = select(vec2f(1.7), vec2f(3.1, 1.25), kind == 6u);
+  let texture_noise = layered_noise(in.uv * grain + swirl * 1.1 + in.look.z * 50.0 + in.age * 0.35);
   var density = smoothstep(1.0, 0.15, radius + (texture_noise - 0.5) * 0.9);
   density *= in.look.y * (1.0 - life) * smoothstep(0.0, 0.06, life);
   let depth = textureLoad(scene_depth, vec2i(in.clip.xy), 0);
   let behind = 0.1 / max(depth, 1e-5) - 0.1 / max(in.clip.z, 1e-5);
-  density *= clamp(behind / 0.5, 0.0, 1.0);
-  if (kind == 6u) { density *= mix(0.25, 1.0, smoothstep(2.0, 11.0, distance(in.world, frame.eye.xyz))); }
+  density *= clamp(behind / select(0.5, 1.1, kind == 6u), 0.0, 1.0);
+  if (kind == 6u) { density *= mix(0.0, 1.0, smoothstep(1.2, 10.0, distance(in.world, frame.eye.xyz))); }
   if (density < 0.003) { discard; }
   let tinted = paint[OWN * HEADER + 15u];
   let albedo = select(select(vec3f(0.36, 0.30, 0.22), mix(vec3f(0.66), tinted.rgb, tinted.w), in.look.w < 0.5), vec3f(0.80, 0.82, 0.84), kind == 6u);
