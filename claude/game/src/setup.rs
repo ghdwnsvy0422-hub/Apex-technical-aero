@@ -10,6 +10,7 @@ pub const GENTLE: f32 = 15.0;
 pub const HARD: f32 = 60.0;
 const DRIVING: f32 = 63.0;
 const TURNING: f32 = 42.0;
+const LEANING: f32 = 0.016;
 pub const TRIMS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
 const LONG_STRAIGHT: f32 = 500.0;
 const WORTH: f32 = 0.03;
@@ -153,7 +154,7 @@ impl Setup {
             gearing: of([1.05, 1.0, 0.96], safe.gearbox) * (1.0 - 0.01 * ratio),
             thrust: of([0.14, 0.0, -0.14], safe.gearbox) - 0.06 * ratio,
             waste: of([0.003, 0.0, 0.003], safe.gearbox) + 0.004 * ratio * ratio + 0.002 * balance * balance - 0.0015 * pressure,
-            mechanical: of([0.036, 0.0, -0.077], safe.suspension),
+            mechanical: of([0.036, 0.0, -0.077], safe.suspension) - LEANING * balance,
             springs,
             kerbs: of([0.95, 1.0, 1.01], safe.suspension) * (1.0 + 0.03 * height.min(0.0)),
             wear: of([1.04, 1.0, 0.955], safe.suspension) * (1.0 - 0.08 * pressure + 0.01 * pressure * pressure),

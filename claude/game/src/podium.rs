@@ -214,10 +214,10 @@ pub fn still(track: &Track, first: &[CarView; 3], clock: f32) -> Still {
         (Vec3::new(mix(-4.6, 2.2, t), mix(1.5, 2.3, t), mix(11.2, 9.6, t)), Vec3::new(0.0, 1.75, 0.0), mix(46.0, 40.0, t))
     } else if view(clock) == 1 {
         let t = (clock - CLOSE) / (CARS - CLOSE);
-        (Vec3::new(mix(1.5, 0.5, t), 1.95, 3.1), Vec3::new(0.0, HEIGHTS[0] + 1.25, 0.0), mix(42.0, 38.0, t))
+        (Vec3::new(mix(1.5, 0.5, t), 1.95, 3.1), Vec3::new(0.10, HEIGHTS[0] + 1.25, 0.0), mix(48.0, 45.0, t))
     } else {
         let t = smoothstep(CARS, SECONDS, clock);
-        (Vec3::new(mix(7.4, 6.2, t), mix(0.9, 1.5, t), mix(8.2, 9.8, t)), Vec3::new(-0.4, 1.3, 1.2), mix(44.0, 48.0, t))
+        (Vec3::new(mix(7.4, 6.2, t), mix(0.9, 1.5, t), mix(8.2, 9.8, t)), Vec3::new(0.15, 1.45, 1.0), mix(50.0, 53.0, t))
     };
     let (eye, target) = (at.transform_point3(eye), at.transform_point3(target));
     let least = track.ground(eye.x, eye.z, None).0 + 0.5;

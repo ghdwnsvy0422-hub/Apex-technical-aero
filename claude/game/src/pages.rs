@@ -408,7 +408,7 @@ fn advice(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Ratio => "+는 최고 속도, -는 가속이 좋아집니다.",
         Item::Height => "낮추면 잘 붙지만, 거친 노면과 빗길에서 바닥이 긁힙니다.",
         Item::Pressure => "+는 타이어가 식고 오래갑니다. -는 뜨거워지고 잘 붙습니다.",
-        Item::Balance => "+는 앞바퀴, -는 뒷바퀴로 더 멈춥니다.",
+        Item::Balance => "+는 앞바퀴로 더 멈춰 빠른 코너가, -는 느린 코너가 좋아집니다.",
         Item::Trial => "지금 세팅으로 빈 트랙을 달려 기록을 잽니다. 시즌에서는 그랑프리마다 여섯 번까지입니다.",
         Item::Advise if page == Page::Garage => "가장 먼저 고칠 한 가지를 바꾸고 시험 주행까지 합니다.",
         Item::Advise => "세 세팅 가운데 맞는 것을 고르고, 다시 누르면 한 가지씩 고칩니다.",

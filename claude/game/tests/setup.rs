@@ -166,3 +166,10 @@ fn every_choice_is_right_somewhere_and_none_is_right_on_most_circuits() {
     let kinds: std::collections::BTreeSet<[usize; PARTS]> = right.iter().map(|setup| [0, 1, 2, 3].map(|part| setup.get(part))).collect();
     assert!(kinds.len() >= 15, "{}", kinds.len());
 }
+
+#[test]
+fn the_brake_balance_wants_the_front_on_some_circuits_and_the_rear_on_others() {
+    let right: Vec<f32> = apex::course::BUNDLED.iter().map(|(id, _)| proven(id).unwrap().balance).collect();
+    let (front, rear) = (right.iter().filter(|own| **own > 0.0).count(), right.iter().filter(|own| **own < 0.0).count());
+    assert!(front >= 5 && rear >= 5, "{front} {rear}");
+}
