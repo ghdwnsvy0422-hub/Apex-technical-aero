@@ -14,7 +14,7 @@ use crate::weather::Weather;
 use std::sync::Arc;
 
 pub const SLOT: f32 = 8.0;
-const SAFE_BALANCE: f32 = 0.60;
+const SAFE_BALANCE: f32 = 0.61;
 pub const FRONT_ROW: f32 = 12.0;
 const NEXT_DOOR: std::ops::Range<f32> = 1.0..15.0;
 const PASSING_BY: f32 = 5.0;

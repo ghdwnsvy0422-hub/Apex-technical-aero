@@ -348,12 +348,15 @@ fn a_car_that_touches_another_backs_off_instead_of_turning_it_round() {
 #[test]
 fn places_change_hands_after_the_first_lap() {
     let circuits = ["monza", "spa", "shanghai", "bahrain", "silverstone", "lusail"];
+    let seeds = [2, 5, 8, 13];
     let passes: usize = std::thread::scope(|scope| {
         let races: Vec<_> = circuits
-            .map(|id| {
+            .into_iter()
+            .flat_map(|id| seeds.map(|seed| (id, seed)))
+            .map(|(id, seed)| {
                 scope.spawn(move || {
                     let track = Track::named(id).unwrap();
-                    let mut race = Race::new(&track, 8, None, 70.0, 5, 2);
+                    let mut race = Race::new(&track, 8, None, 70.0, 5, seed);
                     let mut ahead = [[0i8; 8]; 8];
                     let mut passes = 0;
                     while race.phase() != Phase::Over {
@@ -366,15 +369,14 @@ fn places_change_hands_after_the_first_lap() {
                             ahead[a][b] = side;
                         }
                     }
-                    println!("{id} {passes}");
+                    println!("{id} {seed} {passes}");
                     passes
                 })
             })
-            .into_iter()
             .collect();
         races.into_iter().map(|race| race.join().unwrap()).sum()
     });
-    assert!(passes >= 12, "{passes}");
+    assert!(passes >= 12 * seeds.len(), "{passes}");
 }
 
 #[test]

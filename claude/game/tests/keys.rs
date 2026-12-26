@@ -15,6 +15,10 @@ struct Run {
 }
 
 fn typist(name: &str, aids: Aids, sight: Option<f32>) -> Run {
+    slow_typist(name, aids, sight, LATE)
+}
+
+fn slow_typist(name: &str, aids: Aids, sight: Option<f32>, late: usize) -> Run {
     let track = Track::named(name).unwrap();
     let ladder = Ladder::new(&track);
     let start = track.length - 200.0;
@@ -22,7 +26,7 @@ fn typist(name: &str, aids: Aids, sight: Option<f32>) -> Run {
     car.aided = aids.grip;
     let (mut timer, mut smoother) = (LapTimer::new(start), Smoother::default());
     let mut run = Run { lap: None, outside: 0.0, hardest: 0.0, weave: 0.0 };
-    let mut late = VecDeque::from(vec![[0.0f32; 3]; LATE]);
+    let mut late = VecDeque::from(vec![[0.0f32; 3]; late]);
     let (mut straight, mut swing) = (0.0f32, 0.0f32);
     for _ in 0..(240.0 / TICK) as usize {
         let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
@@ -134,4 +138,18 @@ fn the_keyboard_aid_leaves_pads_and_wheels_alone() {
         let wanted = Controls { steer: 0.4, throttle: 1.0, device, ..Default::default() };
         assert_eq!(help(&car, &track, &ladder, &Aids::default(), wanted, None).steer, 0.4);
     }
+}
+
+#[test]
+fn the_keyboard_aid_catches_a_tail_that_steps_out_however_late_the_hands_are() {
+    std::thread::scope(|scope| {
+        for name in ["monza", "spielberg"] {
+            for late in [45, 48, 51, 54] {
+                scope.spawn(move || {
+                    let run = slow_typist(name, Aids { keys: true, brake: false, ..Aids::default() }, None, late);
+                    assert!(run.lap.is_some() && run.hardest < 3.0, "{name} {late} {:?} hardest {:.1}", run.lap, run.hardest);
+                });
+            }
+        }
+    });
 }

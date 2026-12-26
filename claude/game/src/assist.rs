@@ -21,6 +21,7 @@ const SETTLED: (f32, f32) = (6.0, 14.0);
 const TYPED_TURN: f32 = 0.6;
 const TYPED_PULL: f32 = 8.0;
 const CALMING: f32 = 0.35;
+const CATCHING: (f32, f32) = (0.07, 4.0);
 const SLIPPING: (f32, f32) = (0.05, 0.16);
 const EARLY: f32 = 1.2;
 const CALLED: (f32, f32) = (7.0, 22.0);
@@ -113,6 +114,8 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
         let facing = car.forward().dot(track.at(place.s).right.cross(Vec3::NEG_Y));
         let sliding = car.wheels[2].slip_angle.abs().max(car.wheels[3].slip_angle.abs());
         given.brake *= 1.0 - 0.8 * smoothstep(SLIPPING.0, SLIPPING.1, sliding);
+        let tail = (car.wheels[2].slip_angle + car.wheels[3].slip_angle) * 0.5;
+        let eased = (eased - (tail - tail.clamp(-CATCHING.0, CATCHING.0)) * CATCHING.1).clamp(-1.0, 1.0);
         given.steer = mix(wanted.steer, eased, smoothstep(SETTLED.0, SETTLED.1, speed) * smoothstep(0.35, 0.7, facing));
     }
     if aids.steer && speed > 3.0 {
