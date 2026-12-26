@@ -90,7 +90,8 @@ const NUDGE: f32 = 14.0;
 const MARGIN: f32 = 72.0;
 const FULL_TABLE: f32 = 1800.0;
 const VERSUS: f32 = 796.0;
-const NEAR: usize = 3;
+const CLOSE_UP: f32 = 0.05;
+const NEAR: usize = 12;
 const SLOW_LAP: f32 = 1.06;
 const PLAIN: f32 = 0.05;
 const FASTEST: u32 = 0xB45CFF;
@@ -1476,8 +1477,22 @@ impl View<'_> {
             canvas.text("피트는 비에 맞춰 정합니다.", grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);
         }
         let Some(stops) = menu.stops() else { return };
-        canvas.text(if stops.len() > 1 { "피트 계획" } else { "교체 없이" }, grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);
-        at += 92.0;
+        let rainy = sheet.odds >= 0.05;
+        let name = if rainy { "맑으면" } else if stops.len() > 1 { "피트 계획" } else { "교체 없이" };
+        canvas.text(name, grid.at(at, line), Face::Text, 20.0 * u, 0.0, soft);
+        at += if rainy { 66.0 } else { 92.0 };
+        if rainy {
+            let ring = |canvas: &mut Canvas, at: f32, tyre: Compound| canvas.disc(grid.at(at, line - 7.0), 10.0 * u, 6.0 * u, hex(TYRES[tyre.index()].1, 1.0));
+            for (tyre, laps) in stops {
+                ring(canvas, at + 11.0, tyre);
+                at += 27.0 + canvas.text(&laps.to_string(), grid.at(at + 27.0, line), Face::Number, 22.0 * u, 0.0, white) / u + 12.0;
+            }
+            let at = inset + w - 48.0;
+            ring(canvas, at - 11.0, Compound::Intermediate);
+            ring(canvas, at - 38.0, Compound::Wet);
+            canvas.text("비 오면", grid.at(at - 56.0, line), Face::Text, 20.0 * u, 1.0, soft);
+            return;
+        }
         for (tyre, laps) in stops {
             canvas.disc(grid.at(at + 11.0, line - 7.0), 10.0 * u, 6.0 * u, hex(TYRES[tyre.index()].1, 1.0));
             let words = format!("{laps}바퀴");
@@ -1620,7 +1635,22 @@ impl View<'_> {
             canvas.disc(map.along(gone), 5.0 * u, 10.0 * u, tint);
         }
         let most = duel.gaps.iter().fold(0.05_f32, |most, gap| most.max(gap.abs()));
-        let (middle, half) = (top + 106.0, 44.0);
+        let (middle, half) = (top + 138.0, 24.0);
+        let key = [true, false].into_iter().filter_map(|won| duel.most(won)).max_by(|a, b| a.2.abs().total_cmp(&b.2.abs())).filter(|_| gone >= 1.0);
+        let (first, last, room) = key.map_or((0, here + 1, wide / count as f32), |(_, share, _)| {
+            let first = ((share - CLOSE_UP) * count as f32).max(0.0) as usize;
+            let last = (first + (CLOSE_UP * 2.0 * count as f32) as usize).min(count);
+            (first, last, (wide - 74.0) / (last - first) as f32)
+        });
+        let (slowest, fastest) = duel.speeds[first..=last].iter().flatten().fold((f32::MAX, 0.0_f32), |(low, high), speed| (low.min(*speed), high.max(*speed)));
+        for (which, colour) in [(1, hex(WHITE, 0.42)), (0, if key.is_some() { clear(tint) } else { white })] {
+            let line: Vec<Vec2> = (first..=last).map(|k| grid.at(inset + room * (k - first) as f32, top + 106.0 - 52.0 * (duel.speeds[k][which] - slowest) / (fastest - slowest).max(1.0))).collect();
+            canvas.trail(&line, 2.5 * u, &|_| colour);
+        }
+        if let Some((number, ..)) = key {
+            canvas.text(&format!("{number}번 코너"), grid.at(inset + wide, top + 72.0), Face::Text, 17.0 * u, 1.0, white);
+            canvas.text("속도", grid.at(inset + wide, top + 94.0), Face::Text, 17.0 * u, 1.0, soft);
+        }
         let line: Vec<Vec2> = (0..=here + 1).map(|k| grid.at(inset + wide * k as f32 / count as f32, middle + duel.gaps[k] / most * half)).collect();
         canvas.under(&line, grid.at(0.0, middle).y, &|k| hex(if duel.gaps[k] + duel.gaps[k + 1] < 0.0 { GOOD } else { BAD }, 0.42));
         canvas.fill(grid.area(inset, middle, wide, 1.5), hex(WHITE, 0.4));

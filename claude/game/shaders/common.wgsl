@@ -213,7 +213,7 @@ fn lamp_cell(world: vec3f) -> u32 {
 }
 
 fn lamp_strength(lamp: Lamp, toward: vec3f, distance: f32) -> vec3f {
-  let beam = smoothstep(mix(-0.05, 0.34, lamp.colour.w), mix(0.80, 0.98, lamp.colour.w), dot(-toward, lamp.aim.xyz));
+  let beam = smoothstep(mix(-0.05, 0.56, lamp.colour.w), mix(0.80, 0.985, lamp.colour.w), dot(-toward, lamp.aim.xyz));
   let near = distance / lamp.place.w;
   let window = max(1.0 - near * near * near * near, 0.0);
   let far = distance / 22.0;
@@ -258,7 +258,7 @@ fn car_shade(world: vec3f, lamp: vec3f) -> f32 {
     }
     clear *= own;
   }
-  return mix(0.15, 1.0, clear);
+  return mix(0.04, 1.0, clear);
 }
 
 fn off_box(p: vec2f, half_size: vec2f) -> f32 {
@@ -318,7 +318,7 @@ fn lamp_light(s: Surface, world: vec3f, v: vec3f, f0: vec3f, diffuse_colour: vec
     }
     light += diffuse_colour * vec3f(1.05, 1.08, 0.6) * radiance * s.translucency * s.occlusion * max(0.25 - 0.15 * nl, 0.0) / PI;
     if (s.coat > 0.0 && cnl > 0.0) {
-      light += radiance * cnl * s.coat * (0.04 + 0.96 * pow(1.0 - min(vh, 1.0), 5.0)) * min(distribution(max(dot(s.coat_normal, h), 0.0), 0.05) * visibility(cnv, cnl, 0.05), 400.0);
+      light += radiance * cnl * s.coat * (0.04 + 0.96 * pow(1.0 - min(vh, 1.0), 5.0)) * min(distribution(max(dot(s.coat_normal, h), 0.0), 0.05) * visibility(cnv, cnl, 0.05), 900.0);
     }
   }
   return light;

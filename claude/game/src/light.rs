@@ -133,7 +133,7 @@ impl Lamp {
         let distance = to.length();
         let toward = to / distance.max(1e-3);
         let mix = crate::track::mix;
-        let beam = crate::track::smoothstep(mix(-0.05, 0.34, self.more), mix(0.80, 0.98, self.more), -toward.dot(Vec3::from(self.aim)));
+        let beam = crate::track::smoothstep(mix(-0.05, 0.56, self.more), mix(0.80, 0.985, self.more), -toward.dot(Vec3::from(self.aim)));
         let window = (1.0 - (distance / self.reach).powi(4)).max(0.0);
         let fall = window * window / (1.0 + (distance / SOFTNESS).powi(2));
         Vec3::from(self.colour) * beam * fall * normal.dot(toward).max(0.0)
