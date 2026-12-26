@@ -1594,9 +1594,13 @@ impl View<'_> {
         self.card(canvas, grid.area(x, 72.0, w, h));
         let outlook = menu.outlook();
         if let Some((own, right)) = outlook {
-            let (mine, theirs) = (x + w - 156.0, x + w - 28.0);
+            let other = menu.advice().filter(|advice| advice.setup != *menu.settings.setup()).map(|advice| format!("{}번", advice.pick + 1));
+            let theirs = x + w - 28.0;
+            let mine = if other.is_some() { x + w - 156.0 } else { theirs };
             canvas.text("지금", grid.at(mine, 112.0), Face::Text, 22.0 * u, 1.0, soft);
-            canvas.text("추천", grid.at(theirs, 112.0), Face::Text, 22.0 * u, 1.0, soft);
+            if let Some(other) = &other {
+                canvas.text(other, grid.at(theirs, 112.0), Face::Text, 22.0 * u, 1.0, soft);
+            }
             for (k, (name, [own, right], better)) in compared(&own, &right).into_iter().enumerate() {
                 let y = 150.0 + k as f32 * 36.0;
                 canvas.text(name, grid.at(inset, y - 1.0), Face::Text, 24.0 * u, 0.0, soft);
@@ -1606,7 +1610,9 @@ impl View<'_> {
                     None => white,
                 };
                 canvas.text(&own, grid.at(mine, y), Face::Number, 30.0 * u, 1.0, colour);
-                canvas.text(&right, grid.at(theirs, y), Face::Number, 30.0 * u, 1.0, soft);
+                if other.is_some() {
+                    canvas.text(&right, grid.at(theirs, y), Face::Number, 30.0 * u, 1.0, soft);
+                }
             }
         }
         for k in 0..FEELS.len() {
