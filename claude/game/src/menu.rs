@@ -639,6 +639,7 @@ pub struct Menu {
     aside: Vec<(Page, usize)>,
     sure: Option<Item>,
     pub finished: bool,
+    pub watchable: bool,
     weighed: bool,
     advice: Option<Advice>,
     urged: Option<Change>,
@@ -745,7 +746,7 @@ impl Menu {
     }
 
     pub fn driving(settings: Settings, mode: Mode) -> Menu {
-        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), sure: None, finished: false, weighed: false, advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
+        Menu { settings, mode, pages: Vec::new(), aside: Vec::new(), sure: None, finished: false, watchable: false, weighed: false, advice: None, urged: None, slower: None, outlook: None, matched: None, kind: 0, shelves: Default::default(), pack: 0, asking: None, said: None, terms: None, season: None, ready: false, seat: None, stood: None, renewed: false, bench: None, wishes: Vec::new(), heard: 0, since: None, trying: false, shift: None, growth: [0; POWERS], bold: false, versions: [0; AREAS], tests: None, studying: false, table: Table::Order, quest: Quest::default() }
     }
 
     pub fn seat(&self) -> (usize, usize) {
@@ -1446,6 +1447,7 @@ impl Menu {
             Item::Develop => self.open(Page::Develop),
             Item::Area(area) => return Some(Act::Develop(area, self.bold, self.versions[area])),
             Item::Replay => return Some(Act::Replay),
+            Item::Compare if self.watchable => return Some(Act::Pair),
             Item::Settings => self.open(Page::Settings),
             Item::Change => self.open(if self.mode == Mode::Free { Page::Free } else { Page::Race }),
             Item::Back => return self.back(),

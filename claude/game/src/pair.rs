@@ -9,7 +9,10 @@ use crate::track::{mix, smoothstep, Track};
 use glam::Vec3;
 
 pub const HELD: f32 = 2.4;
-const SLOW: f32 = 0.6;
+const CALM: f32 = 0.75;
+const SLOW: f32 = 0.35;
+const LATER: f32 = 1.5;
+const SAME_CORNER: f32 = 40.0;
 const LONGEST_STEP: f32 = 0.05;
 const BEHIND: f32 = 10.0;
 const ABOVE: f32 = 4.8;
@@ -32,12 +35,37 @@ pub struct Told {
     pub gap: f32,
 }
 
-pub struct Pair {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Part {
+    Before,
+    Through,
+    After,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
     pub number: usize,
+    pub part: Part,
+}
+
+impl Place {
+    pub fn name(&self) -> String {
+        match self.part {
+            Part::Before => format!("{}번 코너 앞 직선", self.number),
+            Part::Through => format!("{}번 코너", self.number),
+            Part::After => format!("{}번 코너 뒤 직선", self.number),
+        }
+    }
+}
+
+pub struct Pair {
+    pub place: Place,
     seen: [Vec<Moment>; 2],
     clock: f32,
     since: f32,
     water: f32,
+    bites: [Option<f32>; 2],
+    range: (f32, f32),
 }
 
 fn found(seen: &[Moment], value: f32, of: impl Fn(&Moment) -> f32) -> (usize, f32) {
@@ -51,15 +79,26 @@ fn blend(seen: &[Moment], (at, share): (usize, f32), of: impl Fn(&Moment) -> f32
 }
 
 const RAINING: f32 = 0.6;
+const BRAKED: f32 = 4.0;
+
+pub fn bite(seen: &[Moment]) -> Option<f32> {
+    let pace = |moment: &Moment| moment.velocity.length();
+    let slowest = (0..seen.len()).min_by(|a, b| pace(&seen[*a]).total_cmp(&pace(&seen[*b])))?;
+    let fastest = (0..=slowest).max_by(|a, b| pace(&seen[*a]).total_cmp(&pace(&seen[*b])))?;
+    (pace(&seen[fastest]) - pace(&seen[slowest]) > BRAKED).then(|| seen[fastest].along)
+}
 
 impl Pair {
     pub fn of(circuit: &str, setups: [Setup; 2], day: &Day, seat: (usize, usize)) -> Option<Pair> {
-        let (number, mut seen) = watched(circuit, setups, day)?;
+        let (place, mut seen) = watched(circuit, setups, day)?;
         for moment in seen.iter_mut().flatten() {
             (moment.car.team, moment.car.driver) = seat;
         }
         seen[1].iter_mut().for_each(|moment| moment.car.ghost = true);
-        seen.iter().all(|seen| seen.len() > 2).then_some(Pair { number, seen, clock: 0.0, since: 0.0, water: day.water })
+        let paces = seen.iter().flatten().map(|moment| moment.velocity.length());
+        let range = paces.fold((f32::MAX, 0.0), |(low, high): (f32, f32), pace| (low.min(pace), high.max(pace)));
+        let bites = [bite(&seen[0]), bite(&seen[1])];
+        seen.iter().all(|seen| seen.len() > 2).then_some(Pair { place, seen, clock: 0.0, since: 0.0, water: day.water, bites, range })
     }
 
     fn length(&self) -> f32 {
@@ -69,7 +108,24 @@ impl Pair {
     pub fn advance(&mut self, dt: f32) {
         let dt = dt.min(LONGEST_STEP);
         self.since += dt;
-        self.clock += dt * if self.clock < self.length() { SLOW } else { 1.0 };
+        self.clock += dt * if self.clock < self.length() { self.pace() } else { 1.0 };
+    }
+
+    pub fn pace(&self) -> f32 {
+        if self.place.part != Part::Through {
+            return CALM;
+        }
+        let speed = [0, 1].map(|which| blend(&self.seen[which], self.at(which), |moment| moment.velocity.length())).iter().sum::<f32>() * 0.5;
+        mix(SLOW, CALM, ((speed - self.range.0) / (self.range.1 - self.range.0).max(1.0)).clamp(0.0, 1.0))
+    }
+
+    pub fn rewind(&mut self) {
+        (self.clock, self.since) = (0.0, 0.0);
+    }
+
+    pub fn later(&self) -> Option<f32> {
+        let [own, before] = self.bites;
+        own.zip(before).map(|(own, before)| own - before).filter(|later| self.place.part == Part::Through && (LATER..SAME_CORNER).contains(&later.abs()))
     }
 
     pub fn is_over(&self) -> bool {
@@ -95,14 +151,19 @@ impl Pair {
         Told { speeds: passed.map(|(which, at)| blend(&self.seen[which], at, |moment| moment.velocity.length())), gap: first - second }
     }
 
+    fn object(&self) -> &'static str {
+        if self.place.part == Part::Through { "를" } else { "을" }
+    }
+
     pub fn verdict(&self) -> String {
         let last = self.seen.iter().map(|seen| seen[seen.len() - 1].along).fold(f32::MAX, f32::min);
         let [own, before] = [0, 1].map(|which| blend(&self.seen[which], found(&self.seen[which], last, |moment| moment.along), |moment| moment.clock));
         let gap = ((own - before) * 100.0).round() / 100.0;
+        let braked = self.later().map_or(String::new(), |later| format!(" 브레이크는 {:.0}m {} 밟았습니다.", later.abs(), if later > 0.0 { "늦게" } else { "일찍" }));
         if gap == 0.0 {
-            return format!("{}번 코너를 지나는 시간이 이전 세팅과 같았습니다.", self.number);
+            return format!("{}{} 지나는 시간이 이전 세팅과 같았습니다.{braked}", self.place.name(), self.object());
         }
-        format!("{}번 코너를 지나는 동안 이전 세팅보다 {:.2}초 {}", self.number, gap.abs(), if gap > 0.0 { "느렸습니다." } else { "빨랐습니다." })
+        format!("{}{} 지나는 동안 이전 세팅보다 {:.2}초 {}{braked}", self.place.name(), self.object(), gap.abs(), if gap > 0.0 { "느렸습니다." } else { "빨랐습니다." })
     }
 
     fn cars(&self) -> [CarView; 2] {
@@ -123,7 +184,7 @@ impl Pair {
         let eye = line(s - BEHIND - apart * 0.5) + Vec3::Y * mix(ABOVE, SHELTERED, smoothstep(0.0, 1.0, covered));
         let middle = (spots[0] + spots[1]) * 0.5;
         let target = middle + (line(s + FURTHER) - line(s)) - Vec3::Y * 0.4;
-        let velocity = self.seen[0][self.at(0).0].velocity * if self.clock < self.length() { SLOW } else { 0.0 };
+        let velocity = self.seen[0][self.at(0).0].velocity * if self.clock < self.length() { self.pace() } else { 0.0 };
         let glass = Glass { flare: 1.0, distance: eye.distance(middle), blur: 0.4, ..Default::default() };
         Still { shot: Shot::Grid, camera: Camera { eye, target, up: Vec3::Y, fov: OPEN }, cars: cars.to_vec(), look: Look::default(), glass, fresh: self.since == 0.0, place: None, title: 0.0, since: self.since, swing: 0.0, indoors: false, works: Default::default(), particles: Vec::new(), air: Some(Air { wet: Wet { water: self.water, rain: if self.water > 0.0 { RAINING } else { 0.0 }, motion: velocity }, lights: 0.0 }) }
     }

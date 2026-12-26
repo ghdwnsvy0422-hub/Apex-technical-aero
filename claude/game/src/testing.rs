@@ -1,6 +1,6 @@
 use crate::game::portrait;
 use crate::growth::{Growth, POWERS};
-use crate::pair::Moment;
+use crate::pair::{bite, Moment, Part, Place};
 use crate::pits;
 use crate::race::{fading, scheme, Race, TANK};
 use crate::report::{corners, Corner};
@@ -30,6 +30,8 @@ const MARKS: usize = 512;
 const COMING: f32 = 110.0;
 const GOING: f32 = 140.0;
 const MOST_ROAD: f32 = 500.0;
+const APPROACH: f32 = 45.0;
+const MOST_OF_IT: f32 = 0.6;
 const BLINK: usize = 4;
 
 type Road = Vec<[f32; 2]>;
@@ -297,7 +299,7 @@ fn work(shared: &Shared) {
     }
 }
 
-pub fn watched(circuit: &str, setups: [Setup; 2], day: &Day) -> Option<(usize, [Vec<Moment>; 2])> {
+pub fn watched(circuit: &str, setups: [Setup; 2], day: &Day) -> Option<(Place, [Vec<Moment>; 2])> {
     let ground = ground(circuit)?;
     let [own, before] = std::thread::scope(|both| {
         let ground = &ground;
@@ -315,6 +317,22 @@ pub fn watched(circuit: &str, setups: [Setup; 2], day: &Day) -> Option<(usize, [
     let starts = (0..).map(|k| from + k as f32 * 10.0).take_while(|start| start + MOST_ROAD <= to);
     let start = starts.max_by(|a, b| (gap(a + MOST_ROAD) - gap(*a)).total_cmp(&(gap(b + MOST_ROAD) - gap(*b))));
     let (from, to) = start.map_or((from, to), |start| (start, start + MOST_ROAD));
+    let bites = [&own.2, &before.2].map(|seen| {
+        let inside = |s: f32| seen.partition_point(|moment| moment.along <= s);
+        bite(&seen[inside(from)..inside(to)])
+    });
+    let won = |start: f32| (gap(to) - gap(start)).max(0.0);
+    let late = bites.into_iter().flatten().reduce(f32::min).map(|bite| from.max(bite - APPROACH));
+    let late = late.filter(|late| won(*late) >= won(from) * MOST_OF_IT);
+    let begun = late.unwrap_or(from);
+    let near = |moment: &&Moment| (corner.from..=corner.to.max(to)).contains(&moment.along);
+    let slowest = own.2.iter().filter(near).min_by(|a, b| a.velocity.length().total_cmp(&b.velocity.length())).map_or(from, |moment| moment.along);
+    let part = match slowest {
+        _ if late.is_some() => Part::Through,
+        slowest if slowest > (from + to) * 0.5 || bites.iter().any(Option::is_some) || corner.to < corner.from => Part::Before,
+        _ => Part::After,
+    };
+    let from = begun;
     let settled = |mut seen: Vec<Moment>| {
         seen.truncate(seen.partition_point(|moment| moment.along <= to));
         seen.drain(..seen.partition_point(|moment| moment.along <= from).saturating_sub(1));
@@ -323,7 +341,7 @@ pub fn watched(circuit: &str, setups: [Setup; 2], day: &Day) -> Option<(usize, [
         seen.iter_mut().for_each(|moment| moment.clock -= entered);
         Some(seen)
     };
-    Some((number, [settled(own.2)?, settled(before.2)?]))
+    Some((Place { number, part }, [settled(own.2)?, settled(before.2)?]))
 }
 
 type Loss = Arc<OnceLock<Option<f32>>>;

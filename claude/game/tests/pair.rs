@@ -1,4 +1,4 @@
-use apex::pair::{Pair, HELD};
+use apex::pair::{Pair, Part, HELD};
 use apex::setup::Setup;
 use apex::testing::Day;
 use apex::track::Track;
@@ -27,7 +27,7 @@ fn both_cars_enter_the_deciding_corner_at_the_same_moment_and_leave_it_apart() {
         let seen = play(&mut pair);
         let last = seen[seen.len() - 1];
         let told = pair.told();
-        println!("{circuit} corner {} {:.1} s, {first:?} to {last:?}, {told:?}", pair.number, seen.len() as f32 / 60.0);
+        println!("{circuit} corner {} {:.1} s, {first:?} to {last:?}, {told:?}", pair.place.name(), seen.len() as f32 / 60.0);
         assert!(told.gap.abs() > 0.02, "{told:?}");
         assert_eq!(told.gap < 0.0, last[0] > last[1], "{told:?} {last:?}");
         assert!(seen.len() as f32 / 60.0 > 4.0 && (seen.len() as f32 / 60.0) < 24.0 + HELD);
@@ -77,4 +77,40 @@ fn a_wet_test_is_shown_on_a_wet_road() {
     assert!(wet.water == 0.5 && wet.rain > 0.0);
     let dry = water(Day::dry(60.0, 10));
     assert_eq!((dry.water, dry.rain), (0.0, 0.0));
+}
+
+#[test]
+fn the_scene_begins_shortly_before_the_brakes_and_is_slowest_in_the_corner() {
+    let (stuck, slim) = (Setup { wing: 1.0, ..Setup::default() }, Setup { wing: -1.0, ..Setup::default() });
+    let (slow, late) = (Setup { balance: -1.0, ..Setup::default() }, Setup::default());
+    let mut through = 0;
+    for (circuit, own, before) in [("spielberg", stuck, slim), ("monza", stuck, slim), ("monaco", stuck, slim), ("budapest", stuck, slim), ("spielberg", slow, late), ("monza", slow, late), ("spielberg", late, slim)] {
+        let mut pair = pair(circuit, own, before);
+        let begun = pair.places()[0];
+        let pace = |pair: &Pair| pair.told().speeds.iter().sum::<f32>() * 0.5;
+        let (mut top, mut seen) = ((begun, 0.0), Vec::new());
+        while !pair.is_over() {
+            let now = pace(&pair);
+            if seen.iter().all(|(speed, _)| *speed <= now + 0.5) {
+                top = (pair.places()[0], now);
+            }
+            seen.push((now, pair.pace()));
+            pair.advance(1.0 / 60.0);
+        }
+        println!("{circuit} corner {}: begins {:.0} m before the brakes, {}", pair.place.name(), top.0 - begun, pair.verdict());
+        assert!(pair.later().is_none_or(|later| pair.place.part == Part::Through && later.abs() < 40.0));
+        if pair.place.part != Part::Through {
+            assert!(!pair.verdict().contains("코너를") && seen.iter().all(|(_, pace)| *pace == seen[0].1));
+            continue;
+        }
+        through += 1;
+        assert!(top.0 - begun < 90.0, "{circuit} {top:?} {begun}");
+        let slow = seen.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1;
+        let fast = seen.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1;
+        assert!(slow < 0.45 && fast > 0.6, "{slow} {fast}");
+        pair.rewind();
+        assert_eq!(pair.places()[0], begun);
+        assert!(!pair.is_over());
+    }
+    assert!(through >= 2, "only {through} scenes show a corner");
 }

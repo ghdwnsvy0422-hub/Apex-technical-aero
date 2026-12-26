@@ -94,6 +94,7 @@ const FULL_TABLE: f32 = 1800.0;
 const VERSUS: f32 = 796.0;
 const CLOSE_UP: f32 = 0.05;
 const LOSSES: usize = 4;
+const RIVALS: &str = "결정을 누르면 지난 세팅의 차와 나란히 달리는 장면을 봅니다.";
 const BESIDE: &str = "이전 세팅의 차와 지금 세팅의 차가 가장 크게 갈린 코너를 함께 달립니다.";
 const NEAR: usize = 12;
 const SLOW_LAP: f32 = 1.06;
@@ -938,7 +939,11 @@ impl View<'_> {
         self.burst(canvas, tint);
         let asked = menu.asking().map(|action| format!("'{}'에 쓸 키를 누르세요. Esc를 누르면 그만둡니다.", action_name(action)));
         let playing = page == Page::Garage && menu.is_weighed() && self.flow.fought() < 1.0;
-        let advice = menu.said().filter(|_| !playing).or(asked.as_deref()).unwrap_or(if focus == Item::Trial && menu.is_comparable() { BESIDE } else { advice(focus, menu.mode(), page) });
+        let advice = menu.said().filter(|_| !playing).or(asked.as_deref()).unwrap_or(match focus {
+            Item::Trial if menu.is_comparable() => BESIDE,
+            Item::Compare if menu.watchable => RIVALS,
+            _ => advice(focus, menu.mode(), page),
+        });
         let mut lines = folded(canvas, advice, 24.0 * u, 690.0 * u);
         let mut size = 24.0 * u;
         let taken = slots.last().map_or(0.0, |slot| slot.area.y + slot.area.h);
@@ -2418,7 +2423,7 @@ impl View<'_> {
         let (w, h) = (1240.0, 148.0);
         let (x, top) = (self.size.x / u * 0.5 - w * 0.5, 1080.0 - MARGIN - h);
         self.card(canvas, grid.area(x, top, w, h));
-        canvas.text(&format!("{}번 코너", pair.number), grid.at(x + 32.0, top + 62.0), Face::Title, 44.0 * u, 0.0, white);
+        canvas.text(&pair.place.name(), grid.at(x + 32.0, top + 62.0), Face::Title, 44.0 * u, 0.0, white);
         let size = canvas.fit(words, Face::Text, 25.0 * u, 470.0 * u);
         canvas.text(words, grid.at(x + 32.0, top + 110.0), Face::Text, size, 0.0, soft);
         for (k, (name, pace, colour)) in [("지금 세팅", told.speeds[0], [r, g, b, 1.0]), ("이전 세팅 (회색 차)", told.speeds[1], hex(WHITE, 0.45))].into_iter().enumerate() {
@@ -2444,6 +2449,12 @@ impl View<'_> {
             let u = Grid::new(self.size).unit;
             canvas.text(SKIP[self.pad as usize], Vec2::new(self.size.x - 60.0 * u, self.size.y * (1.0 - REEL_BAR * 0.36)), Face::Text, 26.0 * u, 1.0, hex(WHITE, 0.7 * shown));
         }
+    }
+
+    pub fn repeatable(&self, canvas: &mut Canvas) {
+        let u = Grid::new(self.size).unit;
+        let words = format!("< 처음부터     {} 닫기", if self.pad { "A" } else { "Enter" });
+        canvas.text(&words, Vec2::new(self.size.x - 60.0 * u, 60.0 * u), Face::Text, 26.0 * u, 1.0, hex(WHITE, 0.8));
     }
 
     pub fn steered(&self, canvas: &mut Canvas, key: &str, count: Option<(usize, usize)>, paused: bool) {

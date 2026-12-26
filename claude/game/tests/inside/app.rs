@@ -393,3 +393,36 @@ fn every_key_named_on_the_screen_ends_what_is_being_shown() {
     app.key(KeyCode::ArrowRight, false);
     assert!(app.replay.is_some());
 }
+
+#[test]
+fn the_setups_of_two_races_can_be_watched_from_the_result_page_and_again() {
+    use crate::profile::Past;
+    use crate::setup::Setup;
+    let mut app = app_with("raced", automatic(), Profile { greeted: true, ..Default::default() });
+    app.go_to(Mode::Race);
+    let mut summary = Summary::of(&app.game, None, 0, false, None).unwrap();
+    let now = Past { setup: Setup { wing: 1.0, ..Default::default() }, laps: 5, cars: 6, lap: 80.0, level: 60.0, ..Default::default() };
+    (summary.now, summary.past) = (Some(now), Some(Past { setup: Setup { wing: -1.0, ..Default::default() }, ..now }));
+    app.summary = Some(summary);
+    app.menu.open(Page::Result);
+    app.menu.watchable = true;
+    app.menu.point(Item::Compare);
+    app.key(KeyCode::Enter, false);
+    assert!(app.pairing.is_some());
+    let since = std::time::Instant::now();
+    while app.pair.is_none() && since.elapsed().as_secs() < 90 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        app.hear_pair();
+    }
+    let (pair, words) = app.pair.as_mut().expect("two cars in one corner");
+    assert_eq!(words, "날개 각도 -4 → +4");
+    let begun = pair.places();
+    (0..60).for_each(|_| pair.advance(1.0 / 60.0));
+    assert!(pair.places()[0] > begun[0] + 5.0);
+    app.keyboard.release_all();
+    app.key(KeyCode::ArrowLeft, false);
+    assert_eq!(app.pair.as_ref().unwrap().0.places(), begun);
+    app.keyboard.release_all();
+    app.key(KeyCode::Enter, false);
+    assert!(app.pair.is_none() && app.menu.page() == Some(Page::Result) && app.menu.item() == Some(Item::Compare));
+}

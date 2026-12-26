@@ -220,7 +220,7 @@ struct App {
     opening: Option<Opening>,
     replay: Option<Replay>,
     pair: Option<(Pair, String)>,
-    pairing: Option<Receiver<Option<Pair>>>,
+    pairing: Option<(Receiver<Option<Pair>>, String)>,
     due: bool,
     showed: bool,
     turned: bool,
@@ -593,6 +593,7 @@ impl App {
             self.open()?;
         }
         self.hear_news();
+        self.menu.watchable = self.summary.as_ref().and_then(|summary| summary.now.zip(summary.past)).is_some_and(|(now, past)| now.setup != past.setup);
         if let Some(summary) = self.summary.as_mut().filter(|summary| summary.testing) {
             summary.learn(&self.bench);
             self.urge();
@@ -910,7 +911,7 @@ impl App {
             }
         } else if let Some((pair, words)) = self.pair.as_ref().filter(|_| self.renderer.is_some()) {
             pages.pair(&mut self.canvas, pair, game.team, words);
-            pages.skippable(&mut self.canvas, pair.since());
+            pages.repeatable(&mut self.canvas);
         } else if let (Some(still), Some(opening)) = (&still, &self.opening) {
             pages.reel(&mut self.canvas, opening.caption(), still);
             pages.skippable(&mut self.canvas, opening.clock());
@@ -1546,32 +1547,38 @@ impl App {
     }
 
     fn compare(&mut self) {
-        let Some((own, before, _)) = self.menu.shift().filter(|_| self.pairing.is_none()) else { return };
+        let over = self.menu.page() == Some(Page::Result);
+        let raced = self.summary.as_ref().filter(|_| over).and_then(|summary| Some(([summary.now?.setup, summary.past?.setup], summary.day)));
+        let tried = self.menu.shift().filter(|_| !over).map(|(own, before, _)| ([*own, *before], self.menu.day()));
+        let Some((setups, day)) = raced.or(tried).filter(|_| self.pairing.is_none()) else { return };
         if self.menu.is_paused() && self.game.track.id != self.menu.circuit().id {
             return self.menu.tell("다음 서킷으로 넘어간 뒤에 볼 수 있습니다.".into());
         }
-        let (setups, day, circuit, seat) = ([*own, *before], self.menu.day(), self.menu.circuit().id.clone(), self.menu.seat());
+        let circuit = if over { self.game.track.id.clone() } else { self.menu.circuit().id.clone() };
+        let (seat, words) = (if over { (self.game.team, self.game.driver) } else { self.menu.seat() }, swapped(&setups[1], &setups[0]));
         let (send, receive) = channel();
         thread::spawn(move || {
             let _ = send.send(Pair::of(&circuit, setups, &day, seat));
         });
-        self.pairing = Some(receive);
+        self.pairing = Some((receive, words));
         self.menu.tell("두 세팅의 차를 같은 코너에 세우고 있습니다.".into());
     }
 
     fn hear_pair(&mut self) {
-        let Some(made) = self.pairing.as_ref().and_then(|made| match made.try_recv() {
+        let Some(made) = self.pairing.as_ref().and_then(|(made, _)| match made.try_recv() {
             Ok(made) => Some(made),
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(None),
         }) else {
             return;
         };
-        self.pairing = None;
-        let Some((own, before, _)) = self.menu.shift().filter(|_| self.menu.is_comparable()) else { return };
+        let Some((_, words)) = self.pairing.take() else { return };
+        let over = self.menu.page() == Some(Page::Result) && self.menu.watchable;
+        if !over && !self.menu.is_comparable() {
+            return;
+        }
         let Some(pair) = made else { return self.menu.tell("두 세팅이 거의 똑같이 달려서 보여 줄 코너가 없습니다.".into()) };
-        let words = swapped(before, own);
-        if self.game.track.id != self.menu.circuit().id {
+        if !over && self.game.track.id != self.menu.circuit().id {
             let agreed = self.agreed(self.menu.heading());
             let Ok(track) = Track::named(&agreed.circuit) else { return };
             self.keep_view();
@@ -1619,6 +1626,11 @@ impl App {
     }
 
     fn leaf(&mut self, press: Press) -> bool {
+        if let Some((pair, _)) = self.pair.as_mut().filter(|_| press == Press::Left) {
+            pair.rewind();
+            self.sound.ring(Chime::Change);
+            return true;
+        }
         let Some(replay) = self.replay.as_mut().filter(|_| !self.menu.is_open()) else { return false };
         match press {
             Press::Left | Press::Right => {
