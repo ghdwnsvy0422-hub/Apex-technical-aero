@@ -50,6 +50,19 @@ fn bare_soil(xz: vec2f) -> f32 {
   return smoothstep(0.66, 0.78, spots);
 }
 
+fn wheel_marks(out: f32, s_along: f32) -> f32 {
+  let place = s_along / 70.0;
+  let cell = floor(place);
+  let pick = hash21(vec2f(cell, 23.0));
+  let run = fract(place) * 70.0;
+  let long = 18.0 + 40.0 * fract(pick * 7.3);
+  if (pick < 0.45 || out < 0.0 || run > long) { return 0.0; }
+  let bow = sin(run / long * PI) * (1.0 + 2.6 * fract(pick * 13.7));
+  let ends = smoothstep(0.0, 3.0, run) * (1.0 - smoothstep(long - 5.0, long, run));
+  let rut = 1.0 - smoothstep(0.12, 0.26, abs(abs(out - bow) - 0.80));
+  return rut * ends * smoothstep(0.20, 0.55, noise(vec2f(s_along * 0.9, out * 2.0)));
+}
+
 fn soil(xz: vec2f, normal: vec3f, near: f32, layer: i32) -> Surface {
   let earth = untiled(xz * 0.45, layer, 0.19);
   var s = plain_surface(perturb(normal, vec3f(1.0, 0.0, 0.0), earth.normal, 1.3 * near));
@@ -85,6 +98,10 @@ fn grass_surface(world: vec3f, normal: vec3f, near: f32, mown: f32, path: vec2f,
   colour *= mix(1.0, clamp(patchy, 0.5, 1.6), 0.60);
   let stripe = smoothstep(0.42, 0.58, abs(fract(path.y / 11.0 + noise(path * vec2f(0.4, 0.05)) * 0.05) - 0.5) * 2.0);
   colour *= mix(1.0, mix(0.90, 1.09, stripe), mown);
+  let clump = noise(xz * 1.35 + 17.0) * 0.55 + noise(xz * 3.7 + 5.0) * 0.45;
+  colour *= mix(1.0, mix(0.62, 1.34, smoothstep(0.30, 0.70, clump)), mix(0.55, 0.85, mown) * near);
+  let clover = smoothstep(0.60, 0.72, noise(xz * 0.52 + 71.0)) * mown;
+  colour = mix(colour, vec3f(0.030, 0.066, 0.018) * mix(0.8, 1.2, clump), clover * 0.55);
   s.albedo = colour;
   s.roughness = 0.88;
   s.translucency = 0.30;
@@ -440,7 +457,8 @@ fn coat_colour(a: f32, s_along: f32, width: f32) -> vec3f {
   let verge = 1.0 - smoothstep(0.05, 0.75, a - outer_edge + frayed * 1.6);
   let foot = exp(-abs(beyond) * 3.2) * 0.55;
   let service = band(beyond + frayed * 2.4, 1.3, 4.1, 0.35) * (1.0 - step(0.5, pit));
-  let ridden = max(verge * 0.92, clamp(worn.x * 1.6 + worn.y * 0.8, 0.0, 1.0) * step(a, barrier));
+  let rutted = wheel_marks(a - outer_edge, s_along + select(0.0, 3500.0, d > 0.0)) * step(a, barrier - 0.6);
+  let ridden = max(max(verge * 0.92, rutted * 0.85), clamp(worn.x * 1.6 + worn.y * 0.8, 0.0, 1.0) * step(a, barrier));
   if (!street && max(max(ridden, foot), service) > 0.01) {
     let dirt = soil(in.world.xz, n, near, 8);
     s = lay(s, dirt, clamp(max(ridden, foot), 0.0, 1.0));
