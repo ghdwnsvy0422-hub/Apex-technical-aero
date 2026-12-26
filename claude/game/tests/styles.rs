@@ -78,6 +78,7 @@ fn the_engineer_introduces_the_rival_on_the_grid() {
     let race = game.race.as_ref().unwrap();
     let rival = race.nemesis().unwrap();
     let (code, style) = (game.code(rival), race.style(rival));
+    let aim = apex::profile::goal(race.lined_up(race.player.unwrap()));
     let mut radio = Radio::default();
     let mut words = Vec::new();
     for _ in 0..60 * 12 {
@@ -87,6 +88,6 @@ fn the_engineer_introduces_the_rival_on_the_grid() {
         }
         game.advance(Default::default(), FRAME);
     }
-    assert_eq!(words, vec![format!("라이벌은 {code}. {}", style.strength())]);
+    assert_eq!(words, vec![format!("오늘 목표는 {aim}위입니다. 라이벌은 {code}. {}", style.strength())]);
     assert_eq!(Setup::default(), Style::Even.on(Setup::default()));
 }
