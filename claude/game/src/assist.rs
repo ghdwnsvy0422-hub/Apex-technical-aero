@@ -34,6 +34,7 @@ const HELD_ROAD: (f32, f32) = (0.55, 0.85);
 const TYPED_ACROSS: (f32, f32) = (6.0, 0.3);
 const TYPED_ASIDE: (f32, f32, f32) = (7.0, 0.45, 1.6);
 const TYPED_LAG: f32 = 0.2;
+const HOT_REAR: (f32, f32) = (95.0, 130.0);
 const TYPED_ROOM: f32 = 0.6;
 const CARRIED: f32 = 0.8;
 const SWINGING: (f32, f32) = (0.08, 0.2);
@@ -254,7 +255,8 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
         let room = if leaving { f32::MAX } else { (track.half_width - place.d * wanted.steer.signum()).max(0.0) / TYPED_ROOM };
         let (most, share, turn) = if leaving { TYPED_ASIDE } else { (TYPED_ACROSS.0, TYPED_ACROSS.1, TYPED_TURN) };
         let across = wanted.steer * most.min(speed * share).min(room);
-        let hardest = TYPED_PULL.0 * mix(TYPED_PULL.1, 1.0, smoothstep(HELD_ROAD.0, HELD_ROAD.1, car.pace()));
+        let cool = 1.0 - smoothstep(HOT_REAR.0, HOT_REAR.1, car.tyres.heat[2].max(car.tyres.heat[3]));
+        let hardest = TYPED_PULL.0 * mix(TYPED_PULL.1, 1.0, smoothstep(HELD_ROAD.0, HELD_ROAD.1, car.pace()).min(cool));
         let pull = ((across - car.velocity.dot(here.right)) / TYPED_LAG).clamp(-hardest, hardest);
         let (loose, soon, late) = LOOSE[(aids.lead as usize).min(LOOSE.len() - 1)];
         let bend = (pull / speed).clamp(-turn, turn) / speed - sample.curvature * loose * smoothstep(soon, late, wanted.idle);
