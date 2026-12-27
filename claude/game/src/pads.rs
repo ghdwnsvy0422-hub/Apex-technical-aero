@@ -459,6 +459,7 @@ impl Devices {
                     back: false,
                     held: 0.0,
                     idle: 0.0,
+                    typed: false,
                 });
             }
         }
