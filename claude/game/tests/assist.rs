@@ -491,3 +491,36 @@ fn a_lap_off_the_road_does_not_count_as_the_last_clean_one() {
     lap(&mut timer, false);
     assert!(timer.last.is_some() && timer.clean.is_none(), "{:?}", timer.clean);
 }
+
+#[test]
+fn a_better_setup_is_faster_with_the_braking_aid_too() {
+    let circuits = ["budapest", "monaco", "barcelona", "silverstone", "spielberg"];
+    std::thread::scope(|scope| {
+        for name in circuits {
+            scope.spawn(move || {
+                let track = Track::named(name).unwrap();
+                let course = apex::rival::Course::new(&track);
+                let right = proven(name).unwrap();
+                let setups = [right, Setup { aero: 0, wing: -1.0, ..right }, apex::setup::Kit::default().setups[0], Setup { gearbox: (right.gearbox + 1) % 3, ratio: 1.0, ..right }];
+                let told = setups.map(|setup| course.forecast(&setup.tune(), 15.0).lap);
+                let driven = setups.map(|setup| {
+                    let mut game = apex::game::Game::on(track.clone(), None);
+                    game.set_setup(setup);
+                    game.set_aids(Aids::default());
+                    while game.timer.lap < 3 {
+                        let place = track.locate(game.car.position.x, game.car.position.z, Some(game.car.track_index()));
+                        game.advance(Controls { throttle: 1.0, device: Device::Stick, ..apex::driver::steer_along(&game.car, &track, &place, 0.0) }, 1.0 / 60.0);
+                        assert!(game.time < 400.0, "{name}");
+                    }
+                    game.timer.last.unwrap()
+                });
+                println!("{name} told {told:.2?} driven {driven:.2?}");
+                for a in 0..setups.len() {
+                    for b in 0..setups.len() {
+                        assert!(told[b] - told[a] < 0.8 || driven[b] > driven[a] + 0.2, "{name}: setup {b} should be {:.2} s slower than {a} and is {:.2}", told[b] - told[a], driven[b] - driven[a]);
+                    }
+                }
+            });
+        }
+    });
+}

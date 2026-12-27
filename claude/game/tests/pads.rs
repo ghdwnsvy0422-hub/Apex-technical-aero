@@ -495,3 +495,22 @@ fn losing_the_pad_in_hand_is_noticed_although_another_one_is_left() {
     devices.apply(Signal::Disconnected { device: 7 });
     assert!(devices.was_in_hand() && !devices.was_in_hand());
 }
+
+#[test]
+fn a_knock_on_another_pad_does_not_hide_the_loss_of_the_one_in_hand() {
+    let mut devices = pad();
+    connect(&mut devices, 7, "second", true);
+    axis(&mut devices, PAD, 3, 0.9, Part::Throttle);
+    devices.advance(3.0);
+    axis(&mut devices, 7, 0, 0.5, Part::Steer);
+    axis(&mut devices, 7, 0, 0.0, Part::Steer);
+    devices.apply(Signal::Disconnected { device: PAD });
+    assert!(devices.was_in_hand());
+    connect(&mut devices, PAD, "pad", true);
+    axis(&mut devices, PAD, 3, 0.9, Part::Throttle);
+    axis(&mut devices, PAD, 3, 0.0, Part::Throttle);
+    devices.advance(2.0);
+    axis(&mut devices, 7, 3, 0.9, Part::Throttle);
+    devices.apply(Signal::Disconnected { device: PAD });
+    assert!(!devices.was_in_hand(), "the first one was laid down before");
+}

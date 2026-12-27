@@ -675,3 +675,73 @@ fn the_result_page_keeps_telling_when_the_braking_aid_grew() {
         app.replay = None;
     }
 }
+
+fn past(lap: f32, wing: f32) -> Past {
+    Past { setup: Setup { wing, ..Default::default() }, lap, laps: 5, cars: 8, place: 3, ..Default::default() }
+}
+
+fn with_races(name: &str) -> App {
+    let mut app = app_with(name, automatic(), Profile { greeted: true, races: 3, ..Default::default() });
+    let circuit = app.menu.settings.circuit.clone();
+    app.menu.notebook = [(circuit, vec![past(80.0, 1.0), past(81.0, -1.0), past(82.0, 0.5)])].into();
+    app.menu.open(Page::Garage);
+    app.menu.point(Item::Past);
+    app
+}
+
+const WINDOWS: [Vec2; 2] = [Vec2::new(1920.0, 1080.0), Vec2::new(1366.0, 768.0)];
+
+#[test]
+fn the_notebook_waits_for_the_mouse_on_its_way() {
+    let mut app = with_races("notebook_way");
+    for size in WINDOWS {
+        app.menu.point(Item::Past);
+        let row = crate::pages::slots(size, &app.menu).into_iter().find(|slot| slot.item == Item::Past).unwrap().area;
+        let lines: Vec<f32> = (0..3).map(|leaf| { let all: Vec<f32> = (0..size.y as usize).map(|y| y as f32).filter(|y| leaf_at(size, &app.menu, Vec2::new(size.x * 0.75, *y)) == Some(leaf)).collect(); all[all.len() / 2] }).collect();
+        for share in [0.1, 0.5, 0.9] {
+            for (leaf, y) in lines.iter().enumerate() {
+                let (from, to) = (Vec2::new(row.x + row.w * share, row.y + row.h * 0.5), Vec2::new(size.x * 0.75, *y));
+                app.perch = None;
+                app.menu.point(Item::Past);
+                (0..=60).for_each(|k| app.hover(size, from.lerp(to, k as f32 / 60.0)));
+                assert_eq!((app.menu.item(), leaf_at(size, &app.menu, app.cursor)), (Some(Item::Past), Some(leaf)), "{size} from {share}");
+            }
+        }
+        app.hover(size, row.middle());
+        let below = crate::pages::slots(size, &app.menu).into_iter().find(|slot| slot.area.y > row.y + row.h * 0.5).unwrap();
+        (0..=20).for_each(|k| app.hover(size, row.middle().lerp(below.area.middle(), k as f32 / 20.0)));
+        assert_eq!(app.menu.item(), Some(below.item), "straight down is another row");
+    }
+}
+
+#[test]
+fn an_old_setup_clicked_in_the_notebook_is_raced_and_saved() {
+    let mut app = with_races("notebook_click");
+    let size = WINDOWS[0];
+    let y = (0..size.y as usize).map(|y| y as f32).filter(|y| leaf_at(size, &app.menu, Vec2::new(size.x * 0.75, *y)) == Some(1)).nth(20).unwrap();
+    app.cursor = Vec2::new(size.x * 0.75, y);
+    app.click(size);
+    app.click(size);
+    let wanted = past(81.0, -1.0).setup;
+    assert_eq!(*app.menu.settings.setup(), wanted);
+    assert_eq!(app.game.raced_setup(), wanted, "the car has it");
+    assert_eq!(*app.kept.setup(), wanted, "and so will the disk");
+}
+
+#[test]
+fn a_race_is_counted_the_same_on_the_result_page_and_in_the_notebook() {
+    let mut app = app_with("counted", Settings { laps: 1, ..automatic() }, Profile { greeted: true, races: 3, ..Default::default() });
+    app.go_to(Mode::Race);
+    let circuit = app.menu.settings.circuit.clone();
+    app.menu.shut();
+    app.race_out();
+    app.replay = None;
+    let first = app.profile.notebook()[&circuit][0];
+    app.menu.open(Page::Result);
+    app.choose(Item::Again);
+    app.menu.shut();
+    app.race_out();
+    let summary = app.summary.as_ref().unwrap();
+    assert_eq!(app.profile.notebook()[&circuit][summary.ago], first);
+    assert_eq!(summary.past, Some(first));
+}

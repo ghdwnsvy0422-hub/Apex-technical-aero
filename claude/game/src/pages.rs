@@ -339,7 +339,7 @@ fn label(item: Item, mode: Mode, page: Page) -> &'static str {
         Item::Field => "시야각",
         Item::Shake => "화면 움직임",
         Item::Blur => "모션 블러",
-        Item::Typed => "조향 보정",
+        Item::Typed => "키보드·패드 보정",
         Item::Pits => "피트 자동",
         Item::Auto => "자동 운전",
         Item::Opening => "레이스 오프닝",
@@ -552,6 +552,19 @@ pub fn leaf_at(size: Vec2, menu: &Menu, at: Vec2) -> Option<usize> {
     (0..menu.races().len()).find(|k| grid.area(x, top + 46.0 + *k as f32 * LEAF, w, LEAF).holds(at))
 }
 
+pub fn is_reaching(size: Vec2, menu: &Menu, from: Vec2, to: Vec2) -> bool {
+    let grid = Grid::new(size);
+    let Some([x, top, w, tall]) = leaves(menu, grid) else { return false };
+    let area = grid.area(x, top, w, tall);
+    let way = to - from;
+    if way.length() < PERCHED * grid.unit {
+        return true;
+    }
+    let spare = SPARED * grid.unit;
+    let height = |x: f32| from.y + way.y * (x - from.x) / way.x;
+    way.x > 0.0 && (height(area.x) < area.y + area.h + spare) && (height(area.x + area.w) > area.y - spare)
+}
+
 fn speed(top: f32) -> String {
     format!("{:.0}km/h", top * 3.6)
 }
@@ -725,9 +738,11 @@ pub fn briefly(before: &Setup, now: &Setup) -> String {
 }
 
 const LEAF: f32 = 46.0;
+const PERCHED: f32 = 12.0;
+const SPARED: f32 = 40.0;
 
 pub fn ago(races: usize) -> String {
-    if races == 0 { "지난 레이스".into() } else { format!("{}번 전", races + 1) }
+    if races == 0 { "마지막 레이스".into() } else { format!("{races}번 전") }
 }
 
 fn apart(own: &Setup, right: &Setup) -> Vec<&'static str> {
@@ -774,7 +789,7 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
         };
         let said = match kept(summary) {
             Some(real) if real.abs() < 0.005 => format!("{said} 레이스에서는 {}와 같았습니다.{helped}", that_race(summary.ago)),
-            Some(real) => format!("{said} 레이스에서는 {:.2}초 {}.{helped}", real.abs(), if real > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
+            Some(real) => format!("{said} 레이스에서는 {}보다 {:.2}초 {}.{helped}", that_race(summary.ago), real.abs(), if real > 0.0 { "빨랐습니다" } else { "느렸습니다" }),
             None => match changed.and_then(|past| now.unlike(&past).or(has_changed_tyres(summary, &past).then_some("타이어가"))) {
                 Some(what) => format!("{said} 레이스 기록은 {what} 달라 비교하지 않았습니다."),
                 None => said,
@@ -782,7 +797,7 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
         };
         return Some([title, said, race]);
     }
-    let Some(past) = summary.past.filter(|_| summary.alike) else { return Some([title, format!("빈 트랙에서 {}, 이번 레이스에서는 {}입니다.", clock(summary.told), clock(now.lap)), String::new()]) };
+    let Some(past) = summary.past.filter(|_| summary.alike) else { return Some([title, format!("빈 트랙에서 {}, 이번 레이스에서는 {}{}입니다.", clock(summary.told), clock(now.lap), if now.strayed { "(트랙 이탈 포함)" } else { "" }), String::new()]) };
     let won = ((past.lap - now.lap) * 100.0).round() / 100.0;
     let tyres = if has_changed_tyres(summary, &past) { " 타이어는 달랐습니다." } else { "" };
     let said = match won {
@@ -1838,7 +1853,7 @@ impl View<'_> {
                 canvas.fill(grid.area(x, y - 32.0, w, high), hex(WHITE, 0.10));
                 canvas.fill(grid.area(x, y - 32.0, 8.0, high), tint);
             }
-            let when = [Some(ago(k)), (past.water > 0.0).then(|| "비".into()), past.carried.then(|| "자동".into())].into_iter().flatten().collect::<Vec<String>>().join(", ");
+            let when = [Some(ago(k)), (past.water > 0.0).then(|| "비".into()), past.carried.then(|| "자동".into()), past.strayed.then(|| "이탈".into())].into_iter().flatten().collect::<Vec<String>>().join(", ");
             let size = canvas.fit(&when, Face::Text, 24.0 * u, 184.0 * u);
             canvas.text(&when, grid.at(x + 24.0, y), Face::Text, size, 0.0, shade);
             let words = briefly(menu.settings.setup(), &past.setup);

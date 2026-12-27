@@ -258,10 +258,10 @@ impl Radio {
             if wasted < 1.0 { told.into() } else { format!("{told}. 늦으면 한 바퀴에 {wasted:.0}초씩 잃습니다") }
         });
         let before = std::mem::replace(&mut self.ordered, own.call);
-        if let (Some(before), Some(after), true) = (before, own.call, race.is_trusting()) {
+        if let (Some(before), Some(after), true) = (before, own.call, race.is_trusting() && working) {
             if before != after {
                 self.armed[Call::Reordered as usize] = true;
-                self.call(Call::Reordered, true, || format!("날씨가 바뀌어 {} 타이어로 준비합니다", after.name()));
+                self.call(Call::Reordered, true, || format!("비 예상이 달라져 {} 타이어로 준비합니다", after.name()));
             }
         }
         let round = race.ladder.lap(1.0);

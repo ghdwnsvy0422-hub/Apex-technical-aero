@@ -2,6 +2,7 @@ use crate::sim::TICK;
 
 pub const WARNINGS: u32 = 3;
 pub const PENALTY: f32 = 5.0;
+pub const MILD: f32 = 20.0;
 pub const ONE_COMPOUND: f32 = 30.0;
 pub const SHOWN: f32 = 4.0;
 pub const CUT: f32 = 1.0;
@@ -24,6 +25,7 @@ const LENIENT: f32 = 0.02;
 pub enum Verdict {
     Warned(u32),
     Penalised(u32),
+    Pardoned,
     WrongWay,
     Gained(u32),
     CausedCollision(u32),
@@ -39,6 +41,7 @@ pub struct Conduct {
     pub penalty: f32,
     pub last: Option<(Verdict, f32)>,
     pub strict: bool,
+    pub mild: bool,
     off: f32,
     counted: bool,
     charged: bool,
@@ -76,10 +79,12 @@ impl Conduct {
         if self.off > BRIEF && !self.counted {
             self.counted = true;
             self.warnings += 1;
-            self.charged = !self.strict && self.warnings > WARNINGS;
+            self.charged = !self.strict && !self.mild && self.warnings > WARNINGS;
             if self.strict {
                 self.penalty += CUT;
                 self.tell(Verdict::Penalised(CUT as u32));
+            } else if self.warnings > WARNINGS && self.mild {
+                self.tell(Verdict::Pardoned);
             } else if self.warnings > WARNINGS {
                 self.penalty += PENALTY;
                 self.tell(Verdict::Penalised(PENALTY as u32));

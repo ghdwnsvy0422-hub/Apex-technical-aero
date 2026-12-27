@@ -27,7 +27,7 @@ use crate::menu::{level_after, noted, Act, Asked, Item, Menu, Mode, Page, Press,
 use crate::profile::{followed, Duel, Outcome, Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{CURVES, Devices, Hold, Signal};
-use crate::pages::{hit, leaf_at, scene, swapped, Standing, View as Pages};
+use crate::pages::{hit, is_reaching, leaf_at, scene, swapped, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::forge::Forge;
 use crate::testing::{lost, Bench};
@@ -245,7 +245,8 @@ struct App {
     again: bool,
     news: Option<Receiver<Word>>,
     dawn: Option<Receiver<Result<(Time, assets::Sky), String>>>,
-    warned: bool,
+    warned: u32,
+    perch: Option<Vec2>,
     called: Option<String>,
     hushed: f32,
     renderer: Option<Renderer>,
@@ -357,7 +358,8 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
         again: false,
         news: None,
         dawn: None,
-        warned: false,
+        warned: 0,
+        perch: None,
         called: None,
         hushed: 0.0,
         renderer: None,
@@ -693,11 +695,9 @@ impl App {
                 }
             }
             self.sound.hear(&self.game);
-            let due = self.game.slowing() > 0.0;
-            if due && !self.warned {
+            if std::mem::replace(&mut self.warned, self.game.cue.rung) != self.game.cue.rung {
                 self.sound.ring(Chime::Brake);
             }
-            self.warned = due;
             push = self.feel.watch(&self.game.car, dt);
             self.count(dt);
         }
@@ -785,9 +785,11 @@ impl App {
 
     fn paint(&mut self) -> Result<(), String> {
         self.game.name_keys(&self.menu.settings.keys, self.devices.has_pad());
-        if self.devices.controls().is_some() {
-            self.game.brake_key = "";
-        }
+        self.game.brake_key = match self.devices.hold() {
+            _ if self.typing => self.menu.settings.keys.name(Action::Brake),
+            Hold::Wheel => "페달",
+            _ => self.game.brake_key,
+        };
         let still: Option<Still> = if let Some((pair, _)) = &self.pair {
             Some(pair.still(&self.game.track))
         } else if let Some(replay) = self.replay.as_mut().filter(|_| !self.menu.is_open()) {
@@ -847,6 +849,7 @@ impl App {
                     board: board.as_ref(),
                     slowing: game.slowing(),
                     helping: game.is_helping(),
+                    said: game.cue.said,
                     brake_key: game.brake_key,
                     seconds: game.time,
                 };
@@ -1489,7 +1492,7 @@ impl App {
             if let Some(summary) = &mut self.summary {
                 summary.duel = self.profile.duel.filter(|duel| outcome.beaten.is_some() && outcome.foe == Some(duel.foe));
                 (summary.grown, summary.moved, summary.trusted) = (grown, moved, trusted);
-                summary.ago = before.iter().position(|known| Some(*known) == past).unwrap_or(0);
+                summary.ago = before.iter().position(|known| Some(*known) == past).unwrap_or(0) + 1;
                 summary.stopped = self.radio.verdict.clone();
                 self.bench.want(&summary.circuit, &summary.wishes(), &summary.day);
                 summary.learn(&self.bench);
@@ -1725,9 +1728,34 @@ impl App {
         }
     }
 
-    fn under_cursor(&self) -> Option<(crate::menu::Item, Option<Press>)> {
-        let screen = self.screen.as_ref()?;
-        hit(Vec2::new(screen.config.width as f32, screen.config.height as f32), &self.menu, self.cursor)
+    fn extent(&self) -> Option<Vec2> {
+        self.screen.as_ref().map(|screen| Vec2::new(screen.config.width as f32, screen.config.height as f32))
+    }
+
+    fn hover(&mut self, size: Vec2, at: Vec2) {
+        self.cursor = at;
+        let Some((item, _)) = hit(size, &self.menu, at) else { return };
+        if item != Item::Past && self.perch.is_some_and(|from| is_reaching(size, &self.menu, from, at)) {
+            return;
+        }
+        self.perch = Some(at).filter(|_| item == Item::Past);
+        self.menu.point(item);
+    }
+
+    fn click(&mut self, size: Vec2) {
+        if let Some(leaf) = leaf_at(size, &self.menu, self.cursor) {
+            let before = self.menu.settings.clone();
+            self.menu.turn_to(leaf);
+            self.sound.ring(if self.menu.settings == before { Chime::Move } else { Chime::Change });
+            self.settle(&before);
+        } else if let Some((item, press)) = hit(size, &self.menu, self.cursor) {
+            self.perch = None;
+            self.menu.point(item);
+            if let Some(press) = press {
+                self.press(press);
+                self.clicked = Some(press);
+            }
+        }
     }
 
     fn shake(&mut self, push: Push) {
@@ -1750,7 +1778,7 @@ impl App {
                 self.say(UNKNOWN);
             } else if (self.devices.was_in_hand() || before && self.devices.controls().is_none() || whole && !self.devices.is_whole()) && self.devices.prompt().is_none() {
                 self.say(UNPLUGGED);
-                if !self.menu.is_open() && self.replay.is_none() && self.pair.is_none() && !self.is_showing() && !self.game.is_driven() {
+                if !self.menu.is_open() && self.replay.is_none() && self.pair.is_none() && !self.is_showing() && !self.game.is_driven() && !self.typing {
                     self.pause();
                     self.menu.tell(UNPLUGGED.into());
                 }
@@ -2036,9 +2064,10 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = Vec2::new(position.x as f32, position.y as f32);
-                if let Some((item, _)) = self.under_cursor().filter(|_| self.clicked.is_none() && !self.flow.is_held()) {
-                    self.menu.point(item);
+                let at = Vec2::new(position.x as f32, position.y as f32);
+                match self.extent() {
+                    Some(size) if self.clicked.is_none() && !self.flow.is_held() => self.hover(size, at),
+                    _ => self.cursor = at,
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.clicked = None,
@@ -2050,15 +2079,8 @@ impl ApplicationHandler for App {
                 if let Some(held) = self.flow.hurry() {
                     self.carry(held);
                 }
-                let size = self.screen.as_ref().map(|screen| Vec2::new(screen.config.width as f32, screen.config.height as f32));
-                if let Some(leaf) = size.and_then(|size| leaf_at(size, &self.menu, self.cursor)) {
-                    self.menu.turn_to(leaf);
-                } else if let Some((item, press)) = self.under_cursor() {
-                    self.menu.point(item);
-                    if let Some(press) = press {
-                        self.press(press);
-                        self.clicked = Some(press);
-                    }
+                if let Some(size) = self.extent() {
+                    self.click(size);
                 }
                 self.leave(events);
             }

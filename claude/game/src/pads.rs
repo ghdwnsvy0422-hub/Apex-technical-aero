@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const CURVES: [f32; 3] = [2.2, 1.7, 1.2];
+const SWAPPED: f32 = 1.0;
 const HELD: f32 = 0.25;
 const TRIGGER_DEADZONE: f32 = 0.05;
 const PEDAL_DEADZONE: f32 = 0.03;
@@ -151,6 +152,7 @@ pub struct Devices {
     pub curve: f32,
     menu: bool,
     held: Option<usize>,
+    idle: f32,
     dropped: bool,
 }
 
@@ -272,7 +274,7 @@ impl Setup {
 
 impl Devices {
     pub fn new(binding: Option<Binding>) -> Devices {
-        Devices { connected: BTreeMap::new(), binding: binding.filter(Binding::usable), setup: None, fresh: false, reach: 1.0, dead: 0.15, curve: CURVES[1], menu: false, held: None, dropped: false }
+        Devices { connected: BTreeMap::new(), binding: binding.filter(Binding::usable), setup: None, fresh: false, reach: 1.0, dead: 0.15, curve: CURVES[1], menu: false, held: None, idle: 0.0, dropped: false }
     }
 
     pub fn in_menu(&mut self, open: bool) {
@@ -305,12 +307,13 @@ impl Devices {
             Signal::Axis { device, code, value, part } => {
                 let found = self.connected.get_mut(&device).filter(|_| value.is_finite())?;
                 found.values.insert(code, value);
-                if part != Part::Other && value.abs() > HELD {
-                    self.held = Some(device);
-                }
                 if (part as usize) < found.parts.len() {
                     found.parts[part as usize] = value;
                 }
+                if part != Part::Other && value.abs() > HELD {
+                    self.grasp(device);
+                }
+                let found = self.connected.get_mut(&device)?;
                 if let Some(setup) = &mut self.setup {
                     setup.observe((device, code), value);
                     return None;
@@ -322,9 +325,17 @@ impl Devices {
         None
     }
 
+    fn grasp(&mut self, device: usize) {
+        if self.held.is_none_or(|held| held == device || self.idle >= SWAPPED) {
+            (self.held, self.idle) = (Some(device), 0.0);
+        }
+    }
+
     fn button(&mut self, device: usize, code: u32, down: bool, part: Part) -> Option<Command> {
+        if self.connected.contains_key(&device) {
+            self.grasp(device);
+        }
         let found = self.connected.get_mut(&device)?;
-        self.held = Some(device);
         if !down {
             found.leaning.remove(&code);
             found.boost.take_if(|held| *held == code);
@@ -386,6 +397,8 @@ impl Devices {
     }
 
     pub fn advance(&mut self, dt: f32) {
+        let busy = self.held.and_then(|held| self.connected.get(&held)).is_some_and(|held| held.parts.iter().any(|value| value.abs() > HELD));
+        self.idle = if busy { 0.0 } else { self.idle + dt };
         let connected = &self.connected;
         let Some(setup) = self.setup.as_mut().filter(|setup| setup.step < FIRST_BUTTON) else { return };
         let source = |device: usize, code: u32| connected.get(&device).map(|c| Source { device: c.key.clone(), code });

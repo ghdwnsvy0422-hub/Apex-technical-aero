@@ -233,16 +233,16 @@ fn the_result_tells_what_the_new_setup_did() {
     let won = lap(&first) - lap(&second);
     assert!(won > 0.5 && said.contains(&format!("한 바퀴 {won:.2}초 빨라졌습니다")), "{said}");
     let raced = apex::pages::kept(&summary).expect("both races have a measured lap");
-    assert!(raced > 0.0 && said.contains(&format!("레이스에서는 {raced:.2}초 빨랐습니다")), "{raced} {said}");
+    assert!(raced > 0.0 && said.contains(&format!("레이스에서는 1번 전 레이스보다 {raced:.2}초 빨랐습니다")), "{raced} {said}");
     let alike = Summary::of(&second, None, 0, false, Some(Past { lap: now.lap + 0.5, ..now })).unwrap();
-    assert_eq!(effect(&alike).unwrap()[1], "지난 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
-    assert_eq!(effect(&Summary { ago: 2, ..alike.clone() }).unwrap()[1], "3번 전 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
+    assert_eq!(effect(&alike).unwrap()[1], "1번 전 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
+    assert_eq!(effect(&Summary { ago: 3, ..alike.clone() }).unwrap()[1], "3번 전 레이스와 같은 세팅으로 0.50초 빨랐습니다.");
     let other = now.tyre.map(|tyre| (tyre + 1) % 3);
     assert!(other.is_some(), "the fastest lap knows its tyre");
     summary.past = Some(Past { tyre: other, ..past });
     assert!(apex::pages::kept(&summary).is_none() && effect(&summary).unwrap()[1].contains("타이어가 달라"));
     let swapped = Summary::of(&second, None, 0, false, Some(Past { lap: now.lap + 0.5, tyre: other, ..now })).unwrap();
-    assert_eq!(effect(&swapped).unwrap()[1], "지난 레이스와 같은 세팅으로 0.50초 빨랐습니다. 타이어는 달랐습니다.");
+    assert_eq!(effect(&swapped).unwrap()[1], "1번 전 레이스와 같은 세팅으로 0.50초 빨랐습니다. 타이어는 달랐습니다.");
     let harder = Summary::of(&second, None, 0, false, Some(Past { level: 90.0, ..past })).unwrap();
     assert!(!harder.alike);
     assert!(effect(&harder).unwrap()[0].contains("→"));
@@ -826,4 +826,20 @@ fn the_engineer_gives_no_verdict_while_the_neighbours_are_still_tested() {
         menu.advance(0.0);
     }
     assert!(waited > 0, "the page tells what is going on");
+}
+
+#[test]
+fn a_race_without_a_clean_lap_is_noted_and_judged_too() {
+    let mut game = driven_against("monza", Setup::default(), 60.0, 20.0);
+    let clean = Past::of(&game).unwrap();
+    assert!(!clean.strayed);
+    let race = game.race.as_mut().unwrap();
+    let own = race.player.unwrap();
+    race.racers[own].best = None;
+    let quickest = race.racers[own].turns.iter().map(|turn| turn.time).min_by(f32::total_cmp).unwrap();
+    let strayed = Past::of(&game).expect("the race is noted");
+    assert!(strayed.strayed && strayed.lap == quickest);
+    assert_eq!(strayed.unlike(&clean), Some("트랙 이탈 여부가"));
+    let summary = Summary { testing: false, ..Summary::of(&game, None, 0, false, None).unwrap() };
+    assert!(effect(&summary).unwrap()[1].contains("(트랙 이탈 포함)"), "{:?}", effect(&summary));
 }

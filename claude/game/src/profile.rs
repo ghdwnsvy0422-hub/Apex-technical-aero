@@ -120,13 +120,15 @@ pub struct Past {
     pub aids: Option<Aids>,
     pub growth: [u32; POWERS],
     pub place: usize,
+    pub strayed: bool,
 }
 
 impl Past {
     pub fn of(game: &Game) -> Option<Past> {
         let race = game.race.as_ref()?;
         let own = &race.racers[race.player?];
-        Some(Past { setup: game.raced_setup(), lap: own.best?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest(), tyre: own.quickest_on().map(|compound| compound.index()), aids: Some(game.aids).filter(|_| !game.is_carried()), growth: game.growth.powers(), place: race.order().iter().position(|k| Some(*k) == race.player).map_or(0, |at| at + 1) })
+        let driven = own.turns.iter().map(|turn| turn.time).min_by(f32::total_cmp);
+        Some(Past { strayed: own.best.is_none(), setup: game.raced_setup(), lap: own.best.or(driven)?, level: game.level, carried: game.is_carried(), laps: race.laps, cars: race.racers.len(), water: race.mean_water(), measured: own.trace.fastest(), tyre: own.quickest_on().map(|compound| compound.index()), aids: Some(game.aids).filter(|_| !game.is_carried()), growth: game.growth.powers(), place: race.order().iter().position(|k| Some(*k) == race.player).map_or(0, |at| at + 1) })
     }
 
     pub fn is_like(&self, other: &Past) -> bool {
@@ -136,6 +138,7 @@ impl Past {
     pub fn unlike(&self, other: &Past) -> Option<&'static str> {
         [
             (self.carried != other.carried, "운전한 사람이"),
+            (self.strayed != other.strayed, "트랙 이탈 여부가"),
             (self.carried && (self.level - other.level).abs() >= ALIKE, "상대 실력이"),
             (self.laps != other.laps, "바퀴 수가"),
             (self.cars != other.cars, "차 대수가"),
@@ -298,7 +301,7 @@ impl Summary {
         let lap = |setup: &Setup| course.forecast(&game.tuned(setup), level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, trusted: None, stopped: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), level), told, now, past, ago: 0, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, trusted: None, stopped: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), level), told, now, past, ago: 1, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {

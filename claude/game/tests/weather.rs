@@ -503,3 +503,45 @@ fn a_tyre_ordered_with_one_press_follows_the_weather_and_a_chosen_one_stays() {
     let (chosen, kept) = ordered(2);
     assert!(chosen.is_some() && chosen != Some(Compound::Wet) && kept == chosen, "{chosen:?} {kept:?}");
 }
+
+#[test]
+fn a_trusted_tyre_is_changed_at_most_once_before_the_stop() {
+    let mut ordered = 0;
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = ["spa", "suzuka", "spielberg"].map(|circuit| scope.spawn(move || {
+            let mut counted = 0;
+            for seed in 1..9 {
+                let mut game = Game::on(Track::named(circuit).unwrap(), None);
+                game.autopilot = true;
+                game.sky = Sky::Changing;
+                game.begin(2, 40.0, 7, seed, false);
+                let (mut last, mut changes, mut clock) = (None, 0, 0.0);
+                while clock < 420.0 {
+                    if game.race.as_ref().unwrap().waiting().is_some() {
+                        game.proceed();
+                    }
+                    game.advance(Controls::default(), 0.1);
+                    clock += 0.1;
+                    let race = game.race.as_ref().unwrap();
+                    let own = &race.racers[race.player.unwrap()];
+                    if own.service.is_some() || own.stops > 0 || race.is_done() {
+                        break;
+                    }
+                    if race.phase() == Phase::Green && race.green() > 12.0 && own.call.is_none() && last.is_none() {
+                        last = game.call_pit();
+                        counted += 1;
+                    } else if own.call.is_some() && own.call != last {
+                        (last, changes) = (own.call, changes + 1);
+                    }
+                }
+                println!("{circuit} {seed}: {changes} changes, {last:?} after {clock:.0} s");
+                assert!(changes <= 1, "{circuit} {seed}: {changes} changes");
+            }
+            counted
+        })).into_iter().collect();
+        for job in jobs {
+            ordered += job.join().unwrap();
+        }
+    });
+    assert!(ordered > 12, "{ordered}");
+}

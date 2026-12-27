@@ -1,6 +1,6 @@
 use crate::input::{Action, Keys};
 use crate::broadcast;
-use crate::assist::{guide, help_beside, slowing, trusted, Aids, FREE};
+use crate::assist::{guide, help_beside, slowing, trusted, Aids, Cue, FREE, PRESSED};
 use crate::cockpit;
 use crate::crew::{self, Visit, Works};
 use crate::driver::{autopilot, LapTimer, Smoother};
@@ -10,6 +10,7 @@ use crate::mesh::{update_particles, Particle};
 use crate::profile::{Duel, Outcome};
 use crate::phantom::{Phantom, Reference};
 use crate::replay::Tape;
+use crate::rules::MILD;
 use crate::race::{Kind, Phase, Race, Racer, TANK};
 use crate::setup::{tested, Setup, Tune};
 use crate::testing::lost;
@@ -143,6 +144,7 @@ pub struct Game {
     pub order_keys: [&'static str; 2],
     pub reset_key: &'static str,
     pub brake_key: &'static str,
+    pub cue: Cue,
     helped: f32,
     pub free: bool,
     pub strict: bool,
@@ -232,6 +234,7 @@ impl Game {
             order_keys: ["Q", "E"],
             reset_key: "R",
             brake_key: "S",
+            cue: Cue::default(),
             helped: 0.0,
             free: true,
             strict: false,
@@ -287,6 +290,13 @@ impl Game {
             race.prepare(CHOOSING);
             race.tempt_fate();
             self.enter(race);
+        }
+    }
+
+    fn go_easy(&mut self) {
+        let mild = !self.strict && self.level <= MILD;
+        if let Some(race) = self.race.as_mut().filter(|race| race.kind == Kind::Race) {
+            race.racers[race.player.unwrap_or(0)].conduct.mild = mild;
         }
     }
 
@@ -486,6 +496,7 @@ impl Game {
         if let Some(race) = &mut self.race {
             race.set_difficulty(level);
         }
+        self.go_easy();
     }
 
     pub fn set_setup(&mut self, setup: Setup) {
@@ -532,14 +543,19 @@ impl Game {
     pub fn set_aids(&mut self, aids: Aids) {
         self.aids = aids;
         (self.car.aided, self.car.manual) = (aids.grip, !aids.gears);
-        if (aids.brake || aids.steer || aids.line || aids.keys) && self.ladder.is_none() {
-            self.ladder = Some(self.race.as_ref().map_or_else(|| Arc::new(Ladder::new(&self.track)), |race| race.ladder.clone()));
-        }
+        self.study();
         if let Some(race) = &mut self.race {
             let racer = &mut race.racers[race.player.unwrap_or(0)];
             (racer.car.aided, racer.car.manual) = (aids.grip, !aids.gears && racer.finish.is_none());
         }
         self.hand_over();
+    }
+
+    fn study(&mut self) {
+        let aids = &self.aids;
+        if (aids.brake || aids.steer || aids.line || aids.keys) && self.ladder.as_ref().is_none_or(|ladder| ladder.tune != self.car.tune) {
+            self.ladder = Some(plan(&mut self.planned, &self.track, &self.car.tune));
+        }
     }
 
     fn hand_over(&mut self) {
@@ -672,6 +688,8 @@ impl Game {
         self.tape = Tape::default();
         self.race = Some(race);
         (self.carried, self.late) = (false, false);
+        self.go_easy();
+        self.study();
         self.hand_over();
         self.stand();
     }
@@ -768,7 +786,7 @@ impl Game {
     pub fn name_keys(&mut self, keys: &Keys, pad: bool) {
         let name = |action: Action, button: &'static str| if pad { button } else { keys.name(action) };
         self.order_keys = [name(Action::GearDown, "LB"), name(Action::GearUp, "RB")];
-        (self.pit_key, self.reset_key, self.brake_key) = (name(Action::Pit, "X"), name(Action::Reset, "BACK"), name(Action::Brake, ""));
+        (self.pit_key, self.reset_key, self.brake_key) = (name(Action::Pit, "X"), name(Action::Reset, "BACK"), name(Action::Brake, "왼쪽 트리거"));
         self.go_key = if pad { "A" } else { "Enter" };
     }
 
@@ -819,6 +837,9 @@ impl Game {
                 self.car = race.racers[race.player.unwrap_or(0)].car.clone();
             }
         }
+        self.study();
+        let due = self.slowing() > 0.0;
+        self.cue.follow(due, wanted.brake > PRESSED, dt);
         self.leftover += dt;
         let mut before = None;
         while self.leftover >= TICK {

@@ -25,17 +25,25 @@ const EASING: f32 = 0.35;
 const FOLLOWING: f32 = 0.8;
 const SETTLED: (f32, f32) = (6.0, 14.0);
 const TYPED_TURN: f32 = 0.6;
-const TYPED_PULL: f32 = 8.0;
+const TYPED_PULL: f32 = 14.0;
+const TYPED_ACROSS: (f32, f32) = (6.0, 0.3);
+const TYPED_LAG: f32 = 0.2;
+const TYPED_ROOM: f32 = 0.6;
+const CARRIED: f32 = 0.8;
+const SWINGING: (f32, f32) = (0.08, 0.2);
+const MERGING: f32 = 150.0;
 const CALMING: f32 = 0.35;
 const THUMBED: f32 = 1.0;
 const GENTLE: (f32, f32, f32) = (0.6, 20.0, 60.0);
 const CATCHING: (f32, f32) = (0.07, 4.0);
 const SLIPPING: (f32, f32) = (0.05, 0.16);
-const EARLY: f32 = 1.2;
-const CALLED: (f32, f32) = (7.0, 22.0);
+const EARLY: f32 = 1.7;
+const CALLED: (f32, f32) = (2.0, 22.0);
+const RELEASED: f32 = 0.9;
+const APART: f32 = 1.5;
 const CREEPING: f32 = 12.0;
 const OPEN: (f32, f32) = (50.0, 0.002);
-const PRESSED: f32 = 0.08;
+pub const PRESSED: f32 = 0.08;
 pub const GUIDES: usize = 96;
 pub const FREE: (f32, f32) = (f32::MIN, f32::MAX);
 const DASH: f32 = 2.6;
@@ -92,6 +100,46 @@ impl Aids {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Said {
+    #[default]
+    Quiet,
+    Press,
+    Hold,
+    Release,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Cue {
+    pub said: Said,
+    pub rung: u32,
+    since: f32,
+    dark: f32,
+}
+
+impl Default for Cue {
+    fn default() -> Cue {
+        Cue { said: Said::Quiet, rung: 0, since: 0.0, dark: APART }
+    }
+}
+
+impl Cue {
+    pub fn follow(&mut self, due: bool, pressed: bool, dt: f32) {
+        let said = match (due, pressed) {
+            (true, true) => Said::Hold,
+            (true, false) => Said::Press,
+            (false, true) if self.said == Said::Hold || self.said == Said::Release && self.since < RELEASED => Said::Release,
+            _ => Said::Quiet,
+        };
+        self.since = if said == self.said { self.since + dt } else { 0.0 };
+        self.said = said;
+        if due && self.dark >= APART {
+            self.rung += 1;
+        }
+        self.dark = if due { 0.0 } else { self.dark + dt };
+    }
+}
+
 pub fn trusted(car: &Car, ladder: &Ladder, aids: &Aids) -> f32 {
     let share = if aids.brake { ladder.grip(aids.trust.clamp(TRUSTED.0, TRUSTED.1) as f32) * mix(SPARE.0, SPARE.1, smoothstep(15.0, 60.0, car.velocity.length())) } else { crate::rival::LIMIT * MARKED };
     car.pace() * share
@@ -108,7 +156,7 @@ fn bound(track: &Track, ladder: &Ladder, s: f32, speed: f32, grip: f32) -> f32 {
 
 pub fn slowing(car: &Car, ladder: &Ladder, track: &Track, s: f32, grip: f32, limit: impl Fn(f32) -> f32) -> f32 {
     let speed = car.velocity.length();
-    if speed < CREEPING || car.controls.brake > PRESSED || car.velocity.dot(track.at(s).tangent) < 0.0 {
+    if speed < CREEPING || car.velocity.dot(track.at(s).tangent) < 0.0 {
         return 0.0;
     }
     let over = [0.0, 0.5, 1.0].map(|share| {
@@ -132,12 +180,21 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
     let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
     let speed = car.velocity.length();
     if typed && speed > SETTLED.0 {
-        let along = steer_towards(car, track, &place, 0.0, |_| place.d.clamp(-track.half_width, track.half_width)).steer;
+        let here = track.at(place.s);
+        let along = steer_towards(car, track, &place, 0.0, |s| {
+            let moved = track.at(s).line - here.line;
+            let carried = CARRIED * smoothstep(SWINGING.0, SWINGING.1, (moved / (s - place.s).max(1.0)).abs());
+            (place.d + moved * carried).clamp(-track.half_width, track.half_width).clamp(free.0.min(place.d), free.1.max(place.d))
+        }).steer;
         let (left, right) = useful_steer(car);
-        let bend = (TYPED_TURN / speed).min(TYPED_PULL / (speed * speed));
         let sample = track.at(place.s + speed * 0.1);
-        let turning = -car.spin.y - (sample.curvature + wanted.steer * bend) * speed;
-        let eased = (along * FOLLOWING + wanted.steer * steer_for(bend, speed) - turning * CALMING).clamp(left.min(0.0), right.max(0.0)).clamp(-1.0, 1.0);
+        let leaving = !aids.pits && track.lane.is_some_and(|lane| lane.sign() * wanted.steer > 0.0 && (-MERGING..lane.end).contains(&lane.along(place.s)));
+        let room = if leaving { f32::MAX } else { (track.half_width - place.d * wanted.steer.signum()).max(0.0) / TYPED_ROOM };
+        let across = wanted.steer * TYPED_ACROSS.0.min(speed * TYPED_ACROSS.1).min(room);
+        let pull = ((across - car.velocity.dot(here.right)) / TYPED_LAG).clamp(-TYPED_PULL, TYPED_PULL);
+        let bend = (pull / speed).clamp(-TYPED_TURN, TYPED_TURN) / speed;
+        let turning = -car.spin.y - (sample.curvature + bend) * speed;
+        let eased = (along * FOLLOWING + steer_for(bend, speed) - turning * CALMING).clamp(left.min(0.0), right.max(0.0)).clamp(-1.0, 1.0);
         let facing = car.forward().dot(track.at(place.s).right.cross(Vec3::NEG_Y));
         let sliding = car.wheels[2].slip_angle.abs().max(car.wheels[3].slip_angle.abs());
         given.brake *= 1.0 - 0.8 * smoothstep(SLIPPING.0, SLIPPING.1, sliding);

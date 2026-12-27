@@ -102,7 +102,7 @@ fn the_screen_shows_the_order_and_its_keys() {
             game.shift(by.signum());
         }
         let board = game.board().unwrap();
-        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: false, televised: false, slowing: 0.0, helping: false, brake_key: "S", board: Some(&board), seconds: 1.0 };
+        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: false, televised: false, slowing: 0.0, helping: false, said: Default::default(), brake_key: "S", board: Some(&board), seconds: 1.0 };
         hud.build(glam::Vec2::new(1600.0, 900.0), &status);
         assert!(hud.written.iter().any(|(_, text)| text.contains(word)), "{word}");
     }

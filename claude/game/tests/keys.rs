@@ -197,3 +197,68 @@ fn a_full_stick_still_turns_as_hard_as_the_tyres_allow() {
         assert!(turned[0] > turned[1] * 0.9, "{turned:?}");
     }
 }
+
+#[test]
+fn a_car_hardly_drifts_on_after_the_key_is_let_go() {
+    let track = Track::named("monza").unwrap();
+    let ladder = Ladder::new(&track);
+    for speed in [25.0, 50.0, 80.0] {
+        for held in [0.1, 0.15, 0.3, 0.6, 1.0] {
+            let mut car = Car::on_grid(&track, 150.0, 0.0);
+            car.aided = true;
+            car.velocity = car.forward() * speed;
+            let mut smoother = Smoother::default();
+            let at = |car: &Car| track.locate(car.position.x, car.position.z, Some(car.track_index())).d;
+            let before = at(&car);
+            let mut drive = |car: &mut Car, steer: f32, seconds: f32| {
+                for _ in 0..(seconds / TICK) as usize {
+                    let wanted = smoother.advance(Controls { throttle: 0.5, steer, ..Default::default() }, TICK);
+                    car.controls = help(car, &track, &ladder, &Aids::default(), wanted, None);
+                    car.step(&track);
+                }
+            };
+            drive(&mut car, 1.0, held);
+            let released = at(&car) - before;
+            drive(&mut car, 0.0, 1.5);
+            let whole = at(&car) - before;
+            println!("{speed} m/s, {held} s: {released:.2} m and {:.2} m more", whole - released);
+            assert!(whole > held && whole - released < 1.0, "{speed} m/s, {held} s: {released:.2} m and {:.2} m more", whole - released);
+        }
+    }
+}
+
+#[test]
+fn a_held_key_leaves_the_car_at_the_edge_of_the_road() {
+    let track = Track::named("monza").unwrap();
+    let ladder = Ladder::new(&track);
+    for key in [-1.0, 1.0] {
+        let mut car = Car::on_grid(&track, 150.0, 0.0);
+        car.aided = true;
+        car.velocity = car.forward() * 60.0;
+        let mut smoother = Smoother::default();
+        for _ in 0..(5.0 / TICK) as usize {
+            let wanted = smoother.advance(Controls { throttle: 0.4, steer: key, ..Default::default() }, TICK);
+            car.controls = help(&car, &track, &ladder, &Aids::default(), wanted, None);
+            car.step(&track);
+            let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+            assert!(!track.is_outside(&place), "{key}: {:.1} m at {:.0} m", place.d, place.s);
+        }
+        let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
+        assert!(place.d * key > track.half_width - 1.5, "{key}: {:.1}", place.d);
+    }
+}
+
+#[test]
+fn a_slow_typist_keeps_every_circuit_clean_as_the_game_is_set_up() {
+    let names = ["monaco", "suzuka", "spa", "austin", "silverstone", "barcelona", "singapore", "monza"];
+    let runs: Vec<_> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = names.iter().map(|name| scope.spawn(move || typist(name, Aids::default(), None))).collect();
+        jobs.into_iter().map(|job| job.join().unwrap()).collect()
+    });
+    for (name, run) in names.iter().zip(&runs) {
+        println!("{name} {:?} outside {:.1} hardest {:.1}", run.lap, run.outside, run.hardest);
+    }
+    for (name, run) in names.iter().zip(&runs) {
+        assert!(run.lap.is_some() && run.hardest < 1.0 && run.outside < 0.1, "{name} outside {:.1} hardest {:.1}", run.outside, run.hardest);
+    }
+}

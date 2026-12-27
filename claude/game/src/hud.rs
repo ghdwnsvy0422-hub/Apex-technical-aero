@@ -1,3 +1,4 @@
+use crate::assist::Said;
 use crate::probe::STAGES;
 use crate::radio::Message;
 use crate::canvas::{Area, Canvas, Face};
@@ -155,6 +156,7 @@ pub struct Status<'a> {
     pub board: Option<&'a Board>,
     pub slowing: f32,
     pub helping: bool,
+    pub said: Said,
     pub brake_key: &'a str,
     pub seconds: f32,
 }
@@ -433,7 +435,7 @@ impl Hud {
             if !status.inside && status.board.is_none_or(|board| board.pit.service.is_none()) {
                 self.dash(status.car);
             }
-            self.brake(status.slowing, status.helping, status.brake_key);
+            self.brake(status.slowing, status.helping, status.said, status.brake_key);
         }
         self.map(status);
         if let Some(board) = status.board {
@@ -926,6 +928,7 @@ impl Hud {
     fn verdict(&mut self, board: &Board, top: f32) {
         let text = match board.verdict {
             Some(Verdict::Warned(count)) => format!("트랙 이탈 경고 {count} / {WARNINGS}"),
+            Some(Verdict::Pardoned) => "트랙 이탈  이득이 없어 벌칙 없음".to_string(),
             Some(Verdict::Penalised(seconds)) => format!("트랙 이탈  +{seconds}초"),
             Some(Verdict::WrongWay) => "역주행".to_string(),
             Some(Verdict::JumpStart) => "부정 출발  +5초".to_string(),
@@ -936,7 +939,7 @@ impl Hud {
             Some(Verdict::OneCompound) => "타이어 한 종류만 사용  +30초".to_string(),
             None => return,
         };
-        let colour = if matches!(board.verdict, Some(Verdict::Warned(_))) { AMBER } else { SIGNAL };
+        let colour = if matches!(board.verdict, Some(Verdict::Warned(_) | Verdict::Pardoned)) { AMBER } else { SIGNAL };
         self.banner("verdict", top, colour, &text, None);
     }
 
@@ -1135,18 +1138,28 @@ impl Hud {
         }
     }
 
-    fn brake(&mut self, due: f32, helping: bool, key: &str) {
-        if due <= 0.0 && !helping {
+    fn brake(&mut self, due: f32, helping: bool, said: Said, key: &str) {
+        if due <= 0.0 && !helping && said != Said::Release {
             return;
         }
         let u = self.unit;
         let share = self.arrive("brake");
-        let (w, h) = (270.0 * u, 52.0 * u);
+        let words = match said {
+            _ if helping => "자동 제동 중".to_string(),
+            Said::Hold => "브레이크 유지".to_string(),
+            Said::Release => "브레이크 놓기".to_string(),
+            _ => format!("브레이크  {key}").trim_end().to_string(),
+        };
+        let (w, h) = ((self.width(&words, 1, 32.0 * u) + 70.0 * u).max(270.0 * u), 52.0 * u);
         let (x, y) = (self.size.x * 0.5 - w * 0.5, self.size.y * CALL_HEIGHT);
-        let words = if helping { "자동 제동 중".to_string() } else { format!("브레이크  {key}").trim_end().to_string() };
+        let (share_lit, colour) = match said {
+            _ if helping => (1.0, BRAKED),
+            Said::Release => (1.0, GREEN),
+            _ => (0.3 + 0.7 * due, SIGNAL),
+        };
         self.seen = share;
         self.slant(x, y, w, h, PANEL);
-        self.slant(x, y, w * if helping { 1.0 } else { 0.3 + 0.7 * due }, h, if helping { BRAKED } else { SIGNAL });
+        self.slant(x, y, w * share_lit, h, colour);
         self.text(&words, self.size.x * 0.5, y + 37.0 * u, 1, 32.0 * u, 0.5, WHITE);
         self.seen = 1.0;
     }

@@ -62,6 +62,7 @@ const SEEN_OUT: f32 = 12.0;
 const CALLED: f32 = 190.0;
 const WANDERED: f32 = 1.0;
 const COMMITTED: f32 = 120.0;
+const SURE: f32 = 2.0;
 const AWAY: f32 = 30.0;
 const TURNING_IN: f32 = 12.0;
 const CARELESS: f32 = 0.9;
@@ -981,6 +982,31 @@ impl Race {
         self.weathered(k, later).filter(|(_, due)| *due && !racer.pitting && !racer.broken).map(|(best, _)| best)
     }
 
+    fn stint(&self, compound: Compound, worn: f32, water: &[f32]) -> f32 {
+        let mut worn = worn;
+        let lap = |water: &f32| {
+            let grip = compound.hold(*water) * self.law.grip(compound, worn);
+            let taken = self.ladder.lap(grip) + (SAFE_GRIP - compound.hold(*water)).max(0.0) * DANGER;
+            worn += compound.chewed(*water);
+            taken
+        };
+        water.iter().map(lap).sum()
+    }
+
+    fn water_ahead(&self, k: usize, later: u32) -> Vec<f32> {
+        let left = self.laps.saturating_sub(self.racers[k].lap(self.ladder.length) + later);
+        let lap = self.ladder.lap(1.0);
+        let now = self.green().max(0.0) + later as f32 * lap;
+        (1..=left).map(|j| self.weather.water(now + (j as f32 * lap).min(OUTLOOK))).collect()
+    }
+
+    fn second_thoughts(&self, k: usize) -> Option<Compound> {
+        let racer = &self.racers[k];
+        let called = racer.call.filter(|_| racer.service.is_none() && !racer.pitting)?;
+        let (better, water) = (self.advised(k), self.water_ahead(k, 0));
+        (better != called && self.stint(called, 0.0, &water) - self.stint(better, 0.0, &water) > SURE).then_some(better)
+    }
+
     fn weathered(&self, k: usize, later: u32) -> Option<(Compound, bool)> {
         let racer = &self.racers[k];
         let left = self.laps.saturating_sub(racer.lap(self.ladder.length) + later);
@@ -988,20 +1014,10 @@ impl Race {
             return None;
         }
         let lap = self.ladder.lap(1.0);
-        let now = self.green().max(0.0) + later as f32 * lap;
-        let ahead: Vec<f32> = (1..=left).map(|j| self.weather.water(now + (j as f32 * lap).min(OUTLOOK))).collect();
+        let ahead = self.water_ahead(k, later);
         let used = racer.car.tyres.used.iter().sum::<f32>() / 4.0 + later as f32 * racer.wears();
         let current = racer.car.tyres.compound;
-        let cost = |compound: Compound, worn: f32, from: usize, to: usize| {
-            let mut worn = worn;
-            let mut lap = |water: &f32| {
-                let grip = compound.hold(*water) * self.law.grip(compound, worn);
-                let taken = self.ladder.lap(grip) + (SAFE_GRIP - compound.hold(*water)).max(0.0) * DANGER;
-                worn += compound.chewed(*water);
-                taken
-            };
-            ahead[from..to].iter().map(&mut lap).sum::<f32>()
-        };
+        let cost = |compound: Compound, worn: f32, from: usize, to: usize| self.stint(compound, worn, &ahead[from..to]);
         let tired = racer.car.tyres.worn(used) > TIRED;
         let slick = if current.is_grooved() || tired { self.dry(k) } else { current };
         let all = ahead.len();
@@ -1519,8 +1535,10 @@ impl Race {
                 }
             }
         }
-        if let Some(player) = self.player.filter(|k| self.trusting && racing && !self.weather.is_dry() && (self.clock / THINKING) as u32 != ((self.clock - TICK) / THINKING) as u32 && self.racers[*k].call.is_some() && self.racers[*k].service.is_none()) {
-            self.racers[player].call = Some(self.advised(player));
+        if let Some(player) = self.player.filter(|_| self.trusting && racing && !self.weather.is_dry() && (self.clock / THINKING) as u32 != ((self.clock - TICK) / THINKING) as u32) {
+            if let Some(better) = self.second_thoughts(player) {
+                self.racers[player].call = Some(better);
+            }
         }
         let weathered: Vec<Option<Compound>> = (0..self.racers.len()).map(|k| (!self.weather.is_dry() && self.racers[k].service.is_some()).then(|| self.advised(k))).collect();
         let mut leaving: Vec<bool> = self.racers.iter().map(|racer| track.lane.as_ref().is_some_and(|lane| racer.is_leaving(lane))).collect();

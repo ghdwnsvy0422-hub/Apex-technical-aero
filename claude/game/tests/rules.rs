@@ -638,3 +638,41 @@ fn a_car_on_its_way_into_the_pits_is_not_warned_for_leaving_the_track() {
     }
     assert!(stopped > 12);
 }
+
+#[test]
+fn a_beginners_strength_forgives_leaving_the_track_without_a_gain() {
+    let penalty = |level: f32, strict: bool| {
+        let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+        game.strict = strict;
+        game.begin(2, level, 5, 3, false);
+        while game.race.as_ref().unwrap().phase() == Phase::Grid {
+            game.advance(Controls::default(), 0.1);
+        }
+        let track = game.track.clone();
+        let race = game.race.as_mut().unwrap();
+        let own = race.player.unwrap();
+        for k in 0..8 {
+            for (d, ticks) in [(track.half_width + 3.2, 120), (0.0, 240)] {
+                let s = 900.0 + k as f32 * 40.0;
+                race.racers[own].put(&track, s, d);
+                race.racers[own].s = s;
+                race.racers[own].car.velocity = race.racers[own].car.forward() * 20.0;
+                (0..ticks).for_each(|_| race.step(&track, Controls::default()));
+            }
+        }
+        (race.racers[own].conduct.penalty, race.racers[own].conduct.last)
+    };
+    let (forgiven, last) = penalty(10.0, false);
+    assert_eq!(forgiven, 0.0);
+    assert!(matches!(last, Some((Verdict::Pardoned, _))), "{last:?}");
+    assert!(penalty(40.0, false).0 >= PENALTY && penalty(10.0, true).0 >= PENALTY);
+}
+
+#[test]
+fn cutting_a_corner_is_punished_at_every_strength() {
+    let mut conduct = apex::rules::Conduct::default();
+    conduct.mild = true;
+    (0..240).for_each(|_| { conduct.advance(true, 40.0, 40.0, TICK * 3.0); });
+    conduct.advance(false, 40.0, 40.0, TICK);
+    assert!(conduct.penalty >= PENALTY && matches!(conduct.last, Some((Verdict::Gained(_), _))));
+}
