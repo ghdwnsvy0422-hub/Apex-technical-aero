@@ -68,6 +68,8 @@ const TURNING_IN: f32 = 12.0;
 const CARELESS: f32 = 0.9;
 const ASTRAY: f32 = 1.9;
 const SLOW: f32 = 4.0;
+const STANDING: f32 = 1.0;
+const MISSED: f32 = 12.0;
 const PATIENCE: f32 = 1.2;
 const PULLING_OUT: f32 = 2.2;
 const HURRYING_OUT: f32 = 1.7;
@@ -185,6 +187,14 @@ pub enum Cause {
     Neutral,
     Mishap,
     Stop,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Aside {
+    Left,
+    Right,
+    Ahead,
+    Behind,
 }
 
 pub struct Racer {
@@ -869,11 +879,19 @@ impl Race {
         Some((self.ladder.fastest(s) * (1.0 - (1.0 - SLOWED) * smoothstep(0.0, NOTICE, since))).max(SLOWEST))
     }
 
-    pub fn beside(&self, lane: &Lane) -> Option<f32> {
+    pub fn beside(&self, lane: &Lane) -> Option<Aside> {
         let own = &self.racers[self.player?];
         let (place, d) = lane.stall(own.stall);
-        let near = (lane.along(own.s) - place).abs() < REACH && own.car.velocity.length() < SLOW;
-        (near && lane.holds(own.s, own.d) && !own.served && own.service.is_none()).then_some(d - own.d).filter(|side| side.abs() >= ASTRAY)
+        let (past, aside, speed) = (lane.along(own.s) - place, d - own.d, own.car.velocity.length());
+        if speed > SLOW || own.pitting && self.is_guided() || !lane.holds(own.s, own.d) || own.served || own.service.is_some() {
+            return None;
+        }
+        match past {
+            past if past.abs() < REACH => (aside.abs() >= ASTRAY).then_some(if aside > 0.0 { Aside::Right } else { Aside::Left }),
+            past if past.abs() > MISSED || speed > STANDING => None,
+            past if past > 0.0 => Some(Aside::Behind),
+            _ => Some(Aside::Ahead),
+        }
     }
 
     pub fn held_up(&self, track: &Track) -> Option<f32> {

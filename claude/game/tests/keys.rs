@@ -343,3 +343,44 @@ fn a_pad_in_slow_hands_is_held_at_the_edge_at_speed_but_does_not_steer_itself() 
         game.track.is_outside(&place)
     }), "nobody steered");
 }
+
+#[test]
+fn tapping_keys_in_the_rain_neither_cooks_the_rear_tyres_nor_spins_the_car() {
+    use apex::driver::steer_along;
+    use apex::weather::Sky;
+    std::thread::scope(|scope| {
+        for name in ["monza", "spa", "lusail"] {
+            scope.spawn(move || {
+                let mut game = apex::game::Game::on(Track::named(name).unwrap(), None);
+                game.set_aids(Aids { trust: 36, ..Aids::default() });
+                game.sky = Sky::Rain;
+                game.begin(2, 0.0, 7, 5, false);
+                let mut late = std::collections::VecDeque::from(vec![0.0f32; 16]);
+                let (mut hottest, mut spins, mut key) = (0.0f32, 0, 0.0);
+                while game.time < 1500.0 {
+                    let race = game.race.as_ref().unwrap();
+                    let own = &race.racers[race.player.unwrap()];
+                    if own.finish.is_some() {
+                        break;
+                    }
+                    let green = race.phase() == apex::race::Phase::Green;
+                    if race.waiting().is_some() {
+                        game.proceed();
+                    }
+                    let place = game.track.locate(game.car.position.x, game.car.position.z, Some(game.car.track_index()));
+                    let wanted = steer_along(&game.car, &game.track, &place, 1.2 * (game.time * 1.3).sin()).steer;
+                    late.push_back(if wanted.abs() > if key == 0.0 { 0.05 } else { 0.015 } { wanted.signum() } else { 0.0 });
+                    key = late.pop_front().unwrap();
+                    game.advance(Controls { throttle: 1.0, steer: key, device: Device::Keys, ..Default::default() }, 1.0 / 60.0);
+                    if !green {
+                        continue;
+                    }
+                    hottest = hottest.max(game.car.tyres.heat[2]).max(game.car.tyres.heat[3]);
+                    spins += (game.car.forward().dot(game.track.at(place.s).tangent) < 0.3) as usize;
+                }
+                println!("{name} rear {hottest:.0} spinning {spins} life {:.2}", game.car.tyres.life());
+                assert!(hottest < 135.0 && spins == 0, "{name}: rear {hottest}, {spins} frames sideways");
+            });
+        }
+    });
+}

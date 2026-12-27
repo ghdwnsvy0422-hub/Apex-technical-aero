@@ -184,7 +184,7 @@ pub struct PitCall {
     pub call: Option<Compound>,
     pub away: Option<f32>,
     pub service: Option<f32>,
-    pub beside: Option<f32>,
+    pub beside: Option<crate::race::Aside>,
     pub inside: bool,
     pub limited: bool,
 }
@@ -969,7 +969,12 @@ impl Hud {
             self.text(compound.letter(), middle.x, middle.y + 8.0 * u, 1, 23.0 * u, 0.5, WHITE);
         }
         if let (None, Some(side)) = (pit.service, pit.beside) {
-            let words = if side > 0.0 { "오른쪽 상자로 더 붙이세요" } else { "왼쪽 상자로 더 붙이세요" };
+            let words = match side {
+                crate::race::Aside::Right => "오른쪽 상자로 더 붙이세요",
+                crate::race::Aside::Left => "왼쪽 상자로 더 붙이세요",
+                crate::race::Aside::Ahead => "상자까지 조금 더 앞으로",
+                crate::race::Aside::Behind => "상자를 지나쳤습니다",
+            };
             self.text(words, x + 24.0 * u, y + 71.0 * u, 1, 25.0 * u, 0.0, AMBER);
             self.seen = 1.0;
             return top + h + 10.0 * u;

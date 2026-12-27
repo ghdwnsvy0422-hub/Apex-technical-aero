@@ -764,6 +764,7 @@ fn the_names_of_the_keys_follow_the_hands_and_not_the_plugs() {
     for (pad, typing, wanted) in [(true, false, "X"), (true, true, key), (false, false, key)] {
         app.typing = typing;
         assert_eq!(app.named(pad), wanted != key);
+        assert_eq!(app.hand_of(if pad { Hold::Pad } else { Hold::Keys }), if wanted == key { Hold::Keys } else { Hold::Pad });
     }
     app.typing = false;
     app.key(KeyCode::ArrowDown, false);

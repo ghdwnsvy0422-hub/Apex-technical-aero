@@ -783,11 +783,16 @@ impl App {
         }
     }
 
+    fn hand_of(&self, plugged: Hold) -> Hold {
+        if self.typing { Hold::Keys } else { plugged }
+    }
+
     fn named(&self, pad: bool) -> bool {
         pad && !self.typing
     }
 
     fn paint(&mut self) -> Result<(), String> {
+        let hand = self.hand_of(self.devices.hold());
         self.game.name_keys(&self.menu.settings.keys, self.named(self.devices.has_pad()));
         self.game.brake_key = match self.devices.hold() {
             _ if self.typing => self.menu.settings.keys.name(Action::Brake),
@@ -831,8 +836,7 @@ impl App {
             renderer.hud.miles = self.menu.settings.miles;
             if self.launch.hud && !open && still.is_none() {
                 let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
-                let help = match self.devices.hold() {
-                    _ if self.typing => help(&self.keyboard.keys),
+                let help = match hand {
                     Hold::Pad => PAD_HELP.to_string(),
                     Hold::Wheel => WHEEL_HELP[self.devices.has_look_back() as usize].to_string(),
                     Hold::Keys => help(&self.keyboard.keys),
@@ -909,7 +913,7 @@ impl App {
         }
         self.canvas.begin();
         let standing = Standing::of(game);
-        let pages = Pages { size: room, pad: self.devices.hold() == Hold::Pad, standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
+        let pages = Pages { size: room, pad: hand == Hold::Pad, standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
         if open {
             pages.draw(&mut self.canvas, &self.menu);
             pages.ruler(&mut self.canvas, &self.menu, game, self.waited, self.flow.look());
@@ -937,7 +941,7 @@ impl App {
         if let Some(renderer) = self.renderer.as_ref().filter(|_| worded) {
             renderer.hud.caption(&mut self.canvas);
         }
-        let taught = self.lesson.as_ref().filter(|_| !open && self.renderer.is_some()).and_then(|lesson| lesson.words(game, &self.keyboard.keys, self.devices.hold()));
+        let taught = self.lesson.as_ref().filter(|_| !open && self.renderer.is_some()).and_then(|lesson| lesson.words(game, &self.keyboard.keys, hand));
         let tryout = self.lesson.as_ref().and_then(|lesson| lesson.tryout.as_ref()).filter(|_| !open && self.renderer.is_some());
         if let Some(tryout) = tryout {
             pages.tryout(&mut self.canvas, tryout, self.season.teams[game.team].tint());
@@ -1491,7 +1495,7 @@ impl App {
             }
             let moved = self.follow(&outcome);
             self.keep_profile();
-            let eased = self.profile.is_struggling(outcome.level) && !self.game.aids.steer && !self.game.aids.auto && !outcome.carried && !taught;
+            let eased = self.profile.is_struggling(outcome.level) && !(self.game.aids.steer && self.game.aids.brake) && !self.game.aids.auto && !outcome.carried && !taught;
             self.menu.settings.know(&noted(&self.game.track.id, self.menu.mode() == Mode::Season), self.game.raced_setup());
             self.kept = self.menu.settings.clone();
             self.keep();
