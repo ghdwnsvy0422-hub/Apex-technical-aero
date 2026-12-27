@@ -33,6 +33,8 @@ const EDGE: f32 = 3.0;
 const EASIER: (f32, f32) = (2.0, 6.0);
 const HARDER: (f32, f32) = (1.0, 3.0);
 const TAKEN: f32 = 0.4;
+const CHASED: (f32, f32) = (0.5, 12.0);
+const RUN: u32 = 2;
 const OLDER: usize = 5;
 const UNKNOWN: f32 = 4.0;
 const NARROW: [&str; 1] = ["monaco"];
@@ -80,6 +82,18 @@ pub fn followed(level: f32, outcome: &Outcome) -> f32 {
     };
     next.round().clamp(0.0, HARDEST)
 }
+
+pub fn chased(level: f32, outcome: &Outcome, run: u32) -> f32 {
+    let next = followed(level, outcome);
+    match outcome.pace {
+        Some(pace) if run >= RUN && next > level => {
+            let away = pace + SPREAD * (outcome.of - 1) as f32 * 0.5 - EDGE - level;
+            next.max((level + (away * CHASED.0).min(CHASED.1)).round()).min(HARDEST)
+        }
+        _ => next,
+    }
+}
+
 const DUEL: u32 = 150;
 pub const DECIDING: u32 = 3;
 const USUAL_LAPS: f32 = 5.0;
@@ -177,6 +191,7 @@ pub struct Profile {
     pub greeted: bool,
     pub duel: Option<Duel>,
     pub duels: u32,
+    pub run: u32,
     #[serde(skip)]
     pub prize: u32,
     #[serde(skip)]
@@ -449,6 +464,13 @@ impl Profile {
         self.prize = self.fight(outcome);
         self.wallet.earn(Profile::reward(outcome, ranked) + self.prize);
         self.count(outcome, ranked)
+    }
+
+    pub fn streak(&mut self, outcome: &Outcome) -> u32 {
+        if !outcome.carried && outcome.of > 1 {
+            self.run = if outcome.place == 1 { self.run + 1 } else { 0 };
+        }
+        self.run
     }
 
     pub fn opponent(&self) -> Option<usize> {

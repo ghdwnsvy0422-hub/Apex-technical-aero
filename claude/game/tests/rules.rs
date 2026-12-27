@@ -676,3 +676,22 @@ fn cutting_a_corner_is_punished_at_every_strength() {
     conduct.advance(false, 40.0, 40.0, TICK);
     assert!(conduct.penalty >= PENALTY && matches!(conduct.last, Some((Verdict::Gained(_), _))));
 }
+
+#[test]
+fn nothing_is_promised_before_the_car_is_back_on_the_road() {
+    let mut conduct = apex::rules::Conduct::default();
+    conduct.mild = true;
+    let mut leave = |gain: f32| {
+        (0..240).for_each(|_| { conduct.advance(true, 40.0, 40.0, TICK * gain); });
+        let during = conduct.last;
+        conduct.advance(false, 40.0, 40.0, TICK);
+        let after = conduct.last;
+        (0..2400).for_each(|_| { conduct.advance(false, 40.0, 40.0, TICK); });
+        (during, after)
+    };
+    (0..3).for_each(|_| { leave(0.5); });
+    let (during, after) = leave(3.0);
+    assert!(during.is_none() && matches!(after, Some((Verdict::Gained(_), _))), "{during:?} {after:?}");
+    let (during, after) = leave(0.5);
+    assert!(during.is_none() && matches!(after, Some((Verdict::Pardoned, _))), "{during:?} {after:?}");
+}

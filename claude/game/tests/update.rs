@@ -256,3 +256,18 @@ fn a_newer_version_arriving_before_the_last_was_proved_goes_back_in_a_way_a_powe
     assert_eq!(update::begin(&folder), Begin::Again);
     assert_eq!((text(&folder, "Apex.exe").as_str(), text(&folder, "assets/a").as_str()), ("old game", "old a"));
 }
+
+#[test]
+fn a_download_that_broke_off_goes_on_with_what_is_already_there() {
+    let folder = home("goes on");
+    install(&folder, 1, &[("Apex.exe", b"old game")]);
+    let (news, mut feed) = publish(2, &[("assets/songs/monza.ogg", b"song", true), ("Apex.exe", b"new game", true)]);
+    let (song, game) = (news.parts[0].pack.clone().unwrap(), news.parts[1].pack.clone().unwrap());
+    let late = feed.remove(&game).unwrap();
+    assert!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()).is_err());
+    feed.insert(game, late);
+    feed.remove(&song);
+    assert_eq!(update::fetch(&folder, &news, &reach(&feed), &mut |_| ()), Ok(true), "the song was already here");
+    assert_eq!(update::begin(&folder), Begin::Again);
+    assert_eq!((text(&folder, "Apex.exe"), text(&folder, "assets/songs/monza.ogg")), ("new game".into(), "song".into()));
+}

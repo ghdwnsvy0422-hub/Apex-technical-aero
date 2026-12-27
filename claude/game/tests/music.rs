@@ -152,3 +152,17 @@ fn the_grid_after_an_opening_keeps_its_song_instead_of_the_theme() {
 fn opening_score(song: Option<Tune>, phase: Option<Phase>) -> Option<Tune> {
     score(None, phase, song)
 }
+
+#[test]
+fn two_chimes_asked_for_at_once_are_both_heard() {
+    let heard = |chimes: &[Chime]| {
+        let shared = Arc::new(Shared::default());
+        let mut player = Player::new(48_000.0, shared.clone());
+        chimes.iter().for_each(|chime| shared.ring(*chime));
+        let mut frames = vec![[0.0; 2]; 4800];
+        player.fill(&mut frames);
+        frames
+    };
+    let (radio, brake, both) = (heard(&[Chime::Radio]), heard(&[Chime::Brake]), heard(&[Chime::Radio, Chime::Brake]));
+    assert!(both != radio && both != brake);
+}

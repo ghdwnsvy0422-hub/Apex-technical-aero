@@ -262,3 +262,55 @@ fn a_slow_typist_keeps_every_circuit_clean_as_the_game_is_set_up() {
         assert!(run.lap.is_some() && run.hardest < 1.0 && run.outside < 0.1, "{name} outside {:.1} hardest {:.1}", run.outside, run.hardest);
     }
 }
+
+#[test]
+fn a_keyboard_car_needs_its_driver_in_the_corners_unless_asked_to_steer_itself() {
+    let gone = |name: &str, lead: u32| {
+        let mut game = apex::game::Game::on(Track::named(name).unwrap(), None);
+        game.set_aids(Aids { lead, ..Aids::default() });
+        (0..60 * 100).any(|_| {
+            game.advance(Controls { throttle: 1.0, ..Default::default() }, 1.0 / 60.0);
+            let place = game.track.locate(game.car.position.x, game.car.position.z, Some(game.car.track_index()));
+            game.track.is_outside(&place)
+        })
+    };
+    std::thread::scope(|scope| {
+        for name in ["monza", "silverstone", "spa", "suzuka", "zandvoort", "melbourne"] {
+            scope.spawn(move || {
+                assert!(gone(name, 0) && gone(name, 1), "{name} drives itself");
+                assert!(!gone(name, 2), "{name} leaves the road although asked to follow it");
+            });
+        }
+    });
+}
+
+#[test]
+fn the_pits_can_be_entered_with_the_keys_alone() {
+    std::thread::scope(|scope| {
+        for name in ["monza", "budapest", "suzuka", "melbourne", "austin", "interlagos"] {
+            scope.spawn(move || {
+                let mut game = apex::game::Game::on(Track::named(name).unwrap(), None);
+                game.set_aids(Aids { pits: false, ..Aids::default() });
+                game.begin(2, 15.0, 10, 5, false);
+                while game.race.as_ref().unwrap().phase() != apex::race::Phase::Green {
+                    if game.race.as_ref().unwrap().waiting().is_some() {
+                        game.proceed();
+                    }
+                    game.advance(Controls { throttle: 1.0, ..Default::default() }, 1.0 / 60.0);
+                }
+                let lane = game.track.lane.unwrap();
+                let from = lane.at(-200.0);
+                game.put(from, game.track.at(from).line, 45.0);
+                let entered = (0..60 * 30).any(|_| {
+                    let place = game.track.locate(game.car.position.x, game.car.position.z, Some(game.car.track_index()));
+                    let (along, speed) = (lane.along(place.s), game.car.velocity.length());
+                    let wanted = if along > -150.0 { lane.speed(along, None) } else { 60.0 };
+                    let steer = if along > -120.0 { lane.sign() } else { 0.0 };
+                    game.advance(Controls { throttle: (speed < wanted) as u8 as f32, brake: (speed > wanted + 0.5) as u8 as f32, steer, ..Default::default() }, 1.0 / 60.0);
+                    lane.encloses(place.s, place.d)
+                });
+                assert!(entered, "{name} cannot be entered");
+            });
+        }
+    });
+}

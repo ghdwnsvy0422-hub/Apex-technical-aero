@@ -25,7 +25,7 @@ use crate::track::Track;
 use chime::Bell;
 use music::Band;
 use scene::FIELDS;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::{AcqRel, Relaxed}};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::{AcqRel, Acquire, Relaxed, Release}};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use tone::Ease;
@@ -70,12 +70,15 @@ impl Post {
     }
 }
 
+const WAITING: usize = 4;
+
 pub struct Shared {
     post: Post,
     mix: [AtomicU32; 6],
     muted: AtomicBool,
     away: AtomicBool,
     rung: AtomicUsize,
+    chimes: [AtomicUsize; WAITING],
     tune: AtomicUsize,
 }
 
@@ -87,6 +90,7 @@ impl Default for Shared {
             muted: AtomicBool::new(false),
             away: AtomicBool::new(false),
             rung: AtomicUsize::new(0),
+            chimes: Default::default(),
             tune: AtomicUsize::new(0),
         }
     }
@@ -102,8 +106,9 @@ impl Shared {
     }
 
     pub fn ring(&self, chime: Chime) {
-        let count = self.rung.load(Relaxed) / Chime::ALL.len() + 1;
-        self.rung.store(count * Chime::ALL.len() + chime as usize, Relaxed);
+        let turn = self.rung.load(Relaxed);
+        self.chimes[turn % WAITING].store(chime as usize, Relaxed);
+        self.rung.store(turn.wrapping_add(1), Release);
     }
 
     pub fn score(&self, tune: Option<Tune>) {
@@ -161,14 +166,15 @@ impl Player {
 
     pub fn fill(&mut self, frames: &mut [[f32; 2]]) {
         self.world(frames);
-        let rung = self.shared.rung.load(Relaxed);
+        let rung = self.shared.rung.load(Acquire);
         let mix = self.shared.mix();
         let open = if self.shared.is_muted() || self.shared.away.load(Relaxed) { 0.0 } else { mix.master };
         let tune = self.shared.tune.load(Relaxed).checked_sub(1).and_then(Tune::at);
         self.band.add(tune, open * mix.music, frames);
         let loud = open * mix.effects;
-        if std::mem::replace(&mut self.rung, rung) != rung {
-            self.bell.ring(Chime::ALL[rung % Chime::ALL.len()]);
+        let waiting = rung.wrapping_sub(std::mem::replace(&mut self.rung, rung)).min(WAITING);
+        for turn in (1..=waiting).rev().map(|back| rung.wrapping_sub(back)) {
+            self.bell.ring(Chime::ALL[self.shared.chimes[turn % WAITING].load(Relaxed)]);
         }
         for frame in frames {
             if self.bell.is_quiet() {

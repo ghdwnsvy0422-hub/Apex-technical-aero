@@ -104,3 +104,22 @@ fn the_goal_lies_a_little_ahead_of_the_place_on_the_grid_and_pays() {
 fn the_words_about_a_narrow_circuit_promise_no_more_than_the_goal() {
     assert!(!apex::profile::passing("monaco").unwrap().contains("지키면"));
 }
+
+#[test]
+fn a_driver_who_keeps_winning_meets_their_match_within_a_few_races() {
+    use apex::profile::chased;
+    assert_eq!(chased(15.0, &outcome(1, 45.0), 1), followed(15.0, &outcome(1, 45.0)), "one win may be a good setup");
+    let mut profile = Profile::default();
+    let (mut level, mut lonely) = (15.0, 0);
+    for _ in 0..8 {
+        let place = if level < 45.0 { 1 } else { 3 };
+        lonely += (level < 38.0) as usize;
+        let done = outcome(place, 45.0);
+        let run = profile.streak(&done);
+        let next = chased(level, &done, run);
+        assert!(next - level <= 12.0, "{level} to {next}");
+        level = next;
+    }
+    assert!(lonely <= 4 && (40.0..60.0).contains(&level), "{lonely} lonely wins, {level}");
+    assert_eq!(profile.streak(&outcome(2, 45.0)), 0);
+}

@@ -118,16 +118,17 @@ impl Parts {
     }
 
     fn found(folder: &Path, news: &News) -> Parts {
-        let whole = |part: &&Part| {
-            let place = folder.join(&part.path);
-            inside(&part.path) && fs::metadata(&place).is_ok_and(|about| about.len() == part.size) && File::open(&place).and_then(|file| print_of(file, &mut |_| Ok(()))).is_ok_and(|print| print == part.sha)
-        };
+        let whole = |part: &&Part| inside(&part.path) && is_whole(&folder.join(&part.path), part);
         Parts { number: 0, refused: 0, parts: news.parts.iter().filter(whole).cloned().collect() }
     }
 
     fn has(&self, wanted: &Part) -> bool {
         self.parts.iter().any(|part| part.path == wanted.path && part.sha == wanted.sha)
     }
+}
+
+fn is_whole(place: &Path, part: &Part) -> bool {
+    fs::metadata(place).is_ok_and(|about| about.len() == part.size) && File::open(place).and_then(|file| print_of(file, &mut |_| Ok(()))).is_ok_and(|print| print == part.sha)
 }
 
 pub fn fetch(folder: &Path, news: &News, reach: Reach, told: &mut dyn FnMut(f32)) -> Result<bool, String> {
@@ -154,12 +155,16 @@ pub fn fetch(folder: &Path, news: &News, reach: Reach, told: &mut dyn FnMut(f32)
         return Err(format!("이번 업데이트는 새 파일을 통째로 받아야 합니다. {}", news.whole));
     }
     let _ = fs::remove_file(folder.join(READY));
-    let _ = fs::remove_dir_all(folder.join(FRESH));
     let total = wanted.iter().map(|part| part.size).sum::<u64>().max(1);
     let mut done = 0;
     for part in &wanted {
         let pack = part.pack.as_deref().unwrap_or_default();
         let target = folder.join(FRESH).join(&part.path);
+        if is_whole(&target, part) {
+            done += part.size;
+            told(done as f32 / total as f32);
+            continue;
+        }
         let failed = |error: std::io::Error| format!("{}: {error}", part.path);
         fs::create_dir_all(target.parent().unwrap_or(folder)).map_err(failed)?;
         let source = GzDecoder::new(reach(pack)?).take(part.size + 1);
@@ -198,6 +203,7 @@ fn apply(folder: &Path, news: &News, own: Parts) -> Result<(), String> {
         shift(&folder.join(FRESH).join(&part.path), &place)
     });
     let list = Parts { number: news.number, refused: 0, parts: news.parts.iter().map(|part| Part { pack: None, ..part.clone() }).collect() };
+    let _ = moved.is_ok().then(|| fs::remove_dir_all(folder.join(FRESH)));
     moved.and_then(|_| list.keep(folder)).inspect_err(|_| {
         restore(folder, &trial, trial.before.refused);
     })

@@ -2,6 +2,7 @@ use crate::assist::Aids;
 use crate::game::Game;
 use crate::input::{Action, Keys};
 use crate::pads::Hold;
+use crate::sim::Device;
 use crate::weather::Sky;
 use crate::race::{Kind, Phase};
 use crate::track::Surface;
@@ -18,6 +19,7 @@ const FAST: f32 = 45.0;
 const SLOWED: f32 = 0.65;
 const TURNED: f32 = 0.8;
 const BOOSTED: f32 = 1.0;
+const TOUCHED: f32 = 0.05;
 const OPENING: f32 = 18.0;
 const CHASING: f32 = 45.0;
 
@@ -47,6 +49,7 @@ pub struct Lesson {
     step: Step,
     amount: f32,
     lap: u32,
+    steered: bool,
     pub tryout: Option<Tryout>,
 }
 
@@ -64,7 +67,7 @@ pub fn with(word: &str) -> String {
 
 impl Lesson {
     pub fn new(number: usize) -> Lesson {
-        Lesson { number, step: Step::Go, amount: 0.0, lap: 0, tryout: (number == TRYOUT).then(Tryout::default) }
+        Lesson { number, step: Step::Go, amount: 0.0, lap: 0, steered: false, tryout: (number == TRYOUT).then(Tryout::default) }
     }
 
     pub fn plan(&self) -> Plan {
@@ -102,11 +105,12 @@ impl Lesson {
         let car = &game.car;
         let speed = car.velocity.length();
         let off = car.wheels.iter().filter(|wheel| matches!(wheel.surface, Surface::Grass | Surface::Gravel)).count() > 1;
+        self.steered |= if car.controls.device == Device::Keys { car.controls.idle == 0.0 } else { car.controls.steer.abs() > TOUCHED };
         let next = match self.step {
             Step::Go => (speed > MOVING).then_some(Step::Follow),
             Step::Follow => {
                 self.amount = if off { 0.0 } else { self.amount + speed * dt };
-                (self.amount > FOLLOWED).then_some(Step::Slow)
+                (self.amount > FOLLOWED && self.steered).then_some(Step::Slow)
             }
             Step::Slow => {
                 self.amount = self.amount.max(speed);
@@ -114,7 +118,7 @@ impl Lesson {
             }
             Step::Corner => {
                 self.amount = if off { 0.0 } else { self.amount + car.spin.y * dt };
-                (self.amount.abs() > TURNED).then_some(Step::Boost)
+                (self.amount.abs() > TURNED && self.steered).then_some(Step::Boost)
             }
             Step::Boost => {
                 self.amount += if car.controls.boost && car.controls.throttle > 0.5 { dt } else { 0.0 };
@@ -125,7 +129,7 @@ impl Lesson {
             Step::Done => None,
         };
         if let Some(next) = next {
-            (self.step, self.amount) = (next, 0.0);
+            (self.step, self.amount, self.steered) = (next, 0.0, false);
         }
     }
 
@@ -154,7 +158,7 @@ impl Lesson {
             Step::Follow if wheel => "핸들을 돌려 도로 위의 초록 줄을 따라가세요.".into(),
             Step::Follow if pad => "왼쪽 스틱으로 도로 위의 초록 줄을 따라가세요.".into(),
             Step::Follow => format!("{} 키와 {} 키로 도로 위의 초록 줄을 따라가세요.", keys.name(Action::Left), keys.name(Action::Right)),
-            Step::Slow => format!("줄이 빨갛게 바뀌면 {} 속도를 줄이세요.", with(&key(Action::Brake))),
+            Step::Slow => format!("화면에 \"브레이크\"가 뜨면 {} 속도를 줄이고, \"브레이크 놓기\"가 뜨면 떼세요.", with(&key(Action::Brake))),
             Step::Corner => "코너 안쪽을 스치듯 지나 도로 밖으로 나가지 말고 도세요.".into(),
             Step::Boost => format!("곧은 길에서 가속하면서 {} 눌러 부스트를 쓰세요.", object(&key(Action::Boost))),
             Step::Lap => "이제 배운 대로 출발선까지 한 바퀴를 달리세요.".into(),

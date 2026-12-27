@@ -73,6 +73,8 @@ impl Conduct {
                 let cost = if self.strict { (self.saved + CUT).ceil() } else { PENALTY.max((self.saved + CUT).ceil()) };
                 self.penalty += cost;
                 self.tell(Verdict::Gained(cost as u32));
+            } else if self.saved <= SAVED && self.mild && !self.strict && self.counted && self.warnings > WARNINGS {
+                self.tell(Verdict::Pardoned);
             }
             (self.off, self.saved, self.counted, self.charged) = (0.0, 0.0, false, false);
         }
@@ -83,12 +85,10 @@ impl Conduct {
             if self.strict {
                 self.penalty += CUT;
                 self.tell(Verdict::Penalised(CUT as u32));
-            } else if self.warnings > WARNINGS && self.mild {
-                self.tell(Verdict::Pardoned);
-            } else if self.warnings > WARNINGS {
+            } else if self.warnings > WARNINGS && !self.mild {
                 self.penalty += PENALTY;
                 self.tell(Verdict::Penalised(PENALTY as u32));
-            } else {
+            } else if self.warnings <= WARNINGS {
                 self.tell(Verdict::Warned(self.warnings));
             }
         }

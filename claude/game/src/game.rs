@@ -1,6 +1,6 @@
 use crate::input::{Action, Keys};
 use crate::broadcast;
-use crate::assist::{guide, help_beside, slowing, trusted, Aids, Cue, FREE, PRESSED};
+use crate::assist::{call, guide, help_beside, slowing, trusted, Aids, Call, Cue, FREE, PRESSED};
 use crate::cockpit;
 use crate::crew::{self, Visit, Works};
 use crate::driver::{autopilot, LapTimer, Smoother};
@@ -397,8 +397,18 @@ impl Game {
         self.race.as_ref().and_then(|race| race.allowed(s)).unwrap_or(f32::MAX)
     }
 
+    fn guided(&self) -> Option<&Ladder> {
+        self.ladder.as_deref().filter(|_| self.is_steered() && self.aids.line && !self.autopilot && !self.back && !self.is_driven())
+    }
+
+    fn called(&self) -> Call {
+        let Some(ladder) = self.guided() else { return Call::default() };
+        let place = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
+        call(&self.car, ladder, &self.track, place.s, &self.aids, |s| self.allowed(s))
+    }
+
     pub fn slowing(&self) -> f32 {
-        let Some(ladder) = self.ladder.as_ref().filter(|_| self.is_steered() && self.aids.line && !self.autopilot && !self.back && !self.is_driven()) else { return 0.0 };
+        let Some(ladder) = self.guided() else { return 0.0 };
         let place = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
         slowing(&self.car, ladder, &self.track, place.s, trusted(&self.car, ladder, &self.aids), |s| self.allowed(s))
     }
@@ -844,8 +854,7 @@ impl Game {
             }
         }
         self.study_again();
-        let due = self.slowing() > 0.0;
-        self.cue.follow(due, wanted.brake > PRESSED, dt);
+        self.cue.follow(self.called(), wanted.brake > PRESSED, dt);
         self.leftover += dt;
         let mut before = None;
         while self.leftover >= TICK {

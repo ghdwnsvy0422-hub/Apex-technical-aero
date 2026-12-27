@@ -145,6 +145,7 @@ impl Smoother {
             boost: target.boost,
             back: target.back,
             held: held(self.current.held, target.steer, dt),
+            idle: if target.steer.abs() < 0.01 { self.current.idle + dt } else { 0.0 },
         };
         self.current
     }

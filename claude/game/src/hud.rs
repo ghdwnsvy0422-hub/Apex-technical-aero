@@ -1139,13 +1139,15 @@ impl Hud {
     }
 
     fn brake(&mut self, due: f32, helping: bool, said: Said, key: &str) {
-        if due <= 0.0 && !helping && said != Said::Release {
+        if said == Said::Quiet && !helping {
             return;
         }
         let u = self.unit;
         let share = self.arrive("brake");
         let words = match said {
             _ if helping => "자동 제동 중".to_string(),
+            Said::Ready => "브레이크 준비".to_string(),
+            Said::Soon => "곧 자동 제동".to_string(),
             Said::Hold => "브레이크 유지".to_string(),
             Said::Release => "브레이크 놓기".to_string(),
             _ => format!("브레이크  {key}").trim_end().to_string(),
@@ -1155,7 +1157,9 @@ impl Hud {
         let (share_lit, colour) = match said {
             _ if helping => (1.0, BRAKED),
             Said::Release => (1.0, GREEN),
-            _ => (0.3 + 0.7 * due, SIGNAL),
+            Said::Ready => (0.3 + 0.7 * due, AMBER),
+            Said::Soon => (0.3 + 0.7 * due, BRAKED),
+            _ => (1.0, SIGNAL),
         };
         self.seen = share;
         self.slant(x, y, w, h, PANEL);

@@ -458,6 +458,7 @@ impl Devices {
                     boost: self.connected.values().any(|c| binding.uses(&c.key) && c.boost.is_some()),
                     back: false,
                     held: 0.0,
+                    idle: 0.0,
                 });
             }
         }

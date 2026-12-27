@@ -111,3 +111,22 @@ fn a_wheel_is_not_told_to_use_triggers_and_buttons_it_does_not_have() {
     let words = Lesson::new(0).words(&game, &Keys::default(), devices.hold()).unwrap();
     assert_eq!((devices.hold(), words.as_str()), (Hold::Wheel, "가속 페달을 밟아 출발하세요."));
 }
+
+#[test]
+fn the_first_lesson_waits_until_the_steering_keys_are_used() {
+    let mut game = Game::on(Track::named(CIRCUIT).unwrap(), None);
+    game.set_aids(apex::assist::Aids { lead: 2, ..Lesson::new(0).plan().aids });
+    let mut lesson = Lesson::new(0);
+    let mut told = |game: &mut Game, steer: f32, seconds: f32| {
+        for _ in 0..(seconds / FRAME) as usize {
+            let throttle = (game.car.velocity.length() < 32.0) as u8 as f32;
+            game.advance(Controls { throttle, steer, ..Default::default() }, FRAME);
+            lesson.watch(game, FRAME);
+        }
+        words(&lesson, game)
+    };
+    let waiting = told(&mut game, 0.0, 14.0);
+    assert!(waiting.contains("초록 줄"), "{waiting}");
+    let next = told(&mut game, 0.3, 0.2);
+    assert!(next.contains("브레이크 놓기"), "{next}");
+}

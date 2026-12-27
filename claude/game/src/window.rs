@@ -24,7 +24,7 @@ use crate::opening::{Look, Opening, Still};
 use crate::pair::Pair;
 use crate::replay::Replay;
 use crate::menu::{level_after, noted, Act, Asked, Item, Menu, Mode, Page, Press, Repeat, Settings, PILLARS, QUALITIES};
-use crate::profile::{followed, Duel, Outcome, Past, Profile, Summary};
+use crate::profile::{chased, Duel, Outcome, Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{CURVES, Devices, Hold, Signal};
 use crate::pages::{hit, is_reaching, leaf_at, scene, swapped, Standing, View as Pages};
@@ -695,7 +695,7 @@ impl App {
                 }
             }
             self.sound.hear(&self.game);
-            if std::mem::replace(&mut self.warned, self.game.cue.rung) != self.game.cue.rung {
+            if std::mem::replace(&mut self.warned, self.game.cue.rung) < self.game.cue.rung {
                 self.sound.ring(Chime::Brake);
             }
             push = self.feel.watch(&self.game.car, dt);
@@ -1372,6 +1372,16 @@ impl App {
         }
     }
 
+    fn scout(&mut self, circuit: &str) {
+        if self.working.as_ref().is_none_or(|work| work.is_finished()) {
+            let chosen = self.raced();
+            let (circuit, setup, level) = (circuit.to_string(), *chosen.setup(), tested(chosen.level, false));
+            self.working = Some(thread::spawn(move || {
+                lost(&circuit, &setup, level);
+            }));
+        }
+    }
+
     fn show_choice(&mut self) {
         if !self.menu.is_paused() && self.changed.elapsed().as_secs_f32() > CALM_SECONDS {
             let chosen = &self.menu.settings;
@@ -1502,13 +1512,14 @@ impl App {
     }
 
     fn follow(&mut self, outcome: &Outcome) -> Option<[f32; 2]> {
+        let run = self.profile.streak(outcome);
         let level = match (self.menu.mode(), &mut self.profile.championship) {
             _ if !self.menu.settings.follow => return None,
             (Mode::Race, _) if self.menu.settings.level == self.game.level => &mut self.menu.settings.level,
             (Mode::Season, Some(season)) if season.is_at(&outcome.circuit) => &mut season.terms.level,
             _ => return None,
         };
-        let was = std::mem::replace(level, followed(*level, outcome));
+        let was = std::mem::replace(level, chased(*level, outcome, run));
         (was != *level).then_some([was, *level])
     }
 
@@ -1705,6 +1716,9 @@ impl App {
     }
 
     fn strike(&mut self, code: KeyCode) -> bool {
+        if self.is_showing() {
+            return self.pass_over();
+        }
         match menu_key(code) {
             Some(Press::Accept | Press::Back) => self.pass_over(),
             Some(press) => self.leaf(press),
@@ -1872,6 +1886,9 @@ impl App {
             Command::NextTrack | Command::NewRace | Command::NextTime | Command::Easier | Command::Harder if self.menu.mode() == Mode::Season && self.game.race.is_some() => self.say("시즌에서는 쓸 수 없습니다"),
             Command::NextTrack | Command::NewRace | Command::NextTime | Command::Easier | Command::Harder if self.lesson.is_some() => self.say("연습 중에는 쓸 수 없습니다"),
             Command::NextTrack | Command::NewRace if self.is_racing() && !self.confirm.agrees(command, self.waited) => {
+                if command == Command::NextTrack {
+                    self.scout(self.following());
+                }
                 self.say(if command == Command::NewRace { "한 번 더 누르면 이 레이스를 버리고 새로 시작합니다" } else { "한 번 더 누르면 이 레이스를 버리고 서킷을 바꿉니다" });
             }
             Command::Press(Press::Accept) if self.devices.prompt().is_none() => self.go_on(),

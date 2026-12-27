@@ -27,17 +27,23 @@ const SETTLED: (f32, f32) = (6.0, 14.0);
 const TYPED_TURN: f32 = 0.6;
 const TYPED_PULL: f32 = 14.0;
 const TYPED_ACROSS: (f32, f32) = (6.0, 0.3);
+const TYPED_ASIDE: (f32, f32, f32) = (7.0, 0.45, 1.6);
 const TYPED_LAG: f32 = 0.2;
 const TYPED_ROOM: f32 = 0.6;
 const CARRIED: f32 = 0.8;
 const SWINGING: (f32, f32) = (0.08, 0.2);
 const MERGING: f32 = 150.0;
+const NEARLY: f32 = 0.5;
 const CALMING: f32 = 0.35;
 const THUMBED: f32 = 1.0;
 const GENTLE: (f32, f32, f32) = (0.6, 20.0, 60.0);
 const CATCHING: (f32, f32) = (0.07, 4.0);
 const SLIPPING: (f32, f32) = (0.05, 0.16);
+const LOOSE: [(f32, f32, f32); 3] = [(0.8, 0.1, 0.4), (0.7, 0.4, 1.0), (0.0, 0.5, 1.2)];
 const EARLY: f32 = 1.7;
+const SOON: f32 = 0.45;
+const SLOWED: (f32, f32, f32) = (0.9, 5.0, 0.22);
+const STOPPING: (f32, f32, f32) = (20.0, 0.0052, 50.0);
 const CALLED: (f32, f32) = (2.0, 22.0);
 const RELEASED: f32 = 0.9;
 const APART: f32 = 1.5;
@@ -62,6 +68,7 @@ pub struct Aids {
     pub line: bool,
     pub gears: bool,
     pub keys: bool,
+    pub lead: u32,
     pub pits: bool,
     pub auto: bool,
     pub trust: u32,
@@ -69,7 +76,7 @@ pub struct Aids {
 
 impl Default for Aids {
     fn default() -> Aids {
-        Aids { brake: true, steer: false, grip: true, line: true, gears: true, keys: true, pits: true, auto: false, trust: TRUSTED.0 }
+        Aids { brake: true, steer: false, grip: true, line: true, gears: true, keys: true, lead: 1, pits: true, auto: false, trust: TRUSTED.0 }
     }
 }
 
@@ -92,11 +99,15 @@ impl Aids {
     }
 
     pub fn all() -> Aids {
-        Aids { brake: true, steer: true, grip: true, line: true, gears: true, keys: true, pits: true, auto: false, trust: TRUSTED.0 }
+        Aids { brake: true, steer: true, grip: true, line: true, gears: true, keys: true, lead: 1, pits: true, auto: false, trust: TRUSTED.0 }
+    }
+
+    pub fn expert() -> Aids {
+        Aids { keys: true, lead: 0, ..Aids::none() }
     }
 
     pub fn none() -> Aids {
-        Aids { brake: false, steer: false, grip: false, line: false, gears: false, keys: false, pits: false, auto: false, trust: TRUSTED.0 }
+        Aids { brake: false, steer: false, grip: false, line: false, gears: false, keys: false, lead: 1, pits: false, auto: false, trust: TRUSTED.0 }
     }
 }
 
@@ -104,39 +115,53 @@ impl Aids {
 pub enum Said {
     #[default]
     Quiet,
+    Ready,
+    Soon,
     Press,
     Hold,
     Release,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Call {
+    pub soon: bool,
+    pub now: bool,
+    pub still: bool,
+    pub spared: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Cue {
     pub said: Said,
     pub rung: u32,
+    calling: bool,
     since: f32,
     dark: f32,
 }
 
 impl Default for Cue {
     fn default() -> Cue {
-        Cue { said: Said::Quiet, rung: 0, since: 0.0, dark: APART }
+        Cue { said: Said::Quiet, rung: 0, calling: false, since: 0.0, dark: APART }
     }
 }
 
 impl Cue {
-    pub fn follow(&mut self, due: bool, pressed: bool, dt: f32) {
-        let said = match (due, pressed) {
+    pub fn follow(&mut self, call: Call, pressed: bool, dt: f32) {
+        self.calling = !call.spared && if self.calling { call.still } else { call.now };
+        let said = match (self.calling, pressed) {
             (true, true) => Said::Hold,
             (true, false) => Said::Press,
             (false, true) if self.said == Said::Hold || self.said == Said::Release && self.since < RELEASED => Said::Release,
+            _ if call.spared && call.soon && !call.now => Said::Soon,
+            _ if !call.spared && call.soon && self.dark >= APART => Said::Ready,
             _ => Said::Quiet,
         };
         self.since = if said == self.said { self.since + dt } else { 0.0 };
         self.said = said;
-        if due && self.dark >= APART {
+        if self.calling && self.dark >= APART {
             self.rung += 1;
         }
-        self.dark = if due { 0.0 } else { self.dark + dt };
+        self.dark = if self.calling { 0.0 } else { self.dark + dt };
     }
 }
 
@@ -154,16 +179,27 @@ fn bound(track: &Track, ladder: &Ladder, s: f32, speed: f32, grip: f32) -> f32 {
     }
 }
 
-pub fn slowing(car: &Car, ladder: &Ladder, track: &Track, s: f32, grip: f32, limit: impl Fn(f32) -> f32) -> f32 {
+fn excess(car: &Car, ladder: &Ladder, track: &Track, s: f32, grip: f32, limit: &impl Fn(f32) -> f32, reach: f32) -> f32 {
     let speed = car.velocity.length();
     if speed < CREEPING || car.velocity.dot(track.at(s).tangent) < 0.0 {
-        return 0.0;
+        return f32::MIN;
     }
-    let over = [0.0, 0.5, 1.0].map(|share| {
-        let ahead = s + speed * share * EARLY;
+    [0.0, 0.5, 1.0].map(|share| {
+        let ahead = s + speed * share * reach;
         speed - bound(track, ladder, ahead, speed, grip).min(limit(ahead))
-    }).into_iter().fold(0.0, f32::max);
-    smoothstep(CALLED.0, CALLED.1, over)
+    }).into_iter().fold(f32::MIN, f32::max)
+}
+
+pub fn slowing(car: &Car, ladder: &Ladder, track: &Track, s: f32, grip: f32, limit: impl Fn(f32) -> f32) -> f32 {
+    smoothstep(CALLED.0, CALLED.1, excess(car, ladder, track, s, grip, &limit, EARLY))
+}
+
+pub fn call(car: &Car, ladder: &Ladder, track: &Track, s: f32, aids: &Aids, limit: impl Fn(f32) -> f32) -> Call {
+    let grip = trusted(car, ladder, aids);
+    let over = |reach: f32| excess(car, ladder, track, s, grip, &limit, reach);
+    let speed = car.velocity.length();
+    let shed = if car.controls.brake > PRESSED { (STOPPING.0 + speed * speed * STOPPING.1).min(STOPPING.2) * car.pace() * SLOWED.2 } else { 0.0 };
+    Call { soon: over(EARLY) > CALLED.0, now: over(SOON) > CALLED.0, still: over(SLOWED.0) - shed > -SLOWED.1, spared: aids.brake }
 }
 
 pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Controls, limit: Option<f32>) -> Controls {
@@ -181,18 +217,24 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
     let speed = car.velocity.length();
     if typed && speed > SETTLED.0 {
         let here = track.at(place.s);
+        let beside = track.lane.filter(|lane| !aids.pits && (-MERGING..lane.end).contains(&lane.along(place.s))).map(|lane| lane.sign());
+        let leaving = beside.is_some_and(|side| side * wanted.steer > 0.0 || side * place.d > track.half_width - NEARLY);
         let along = steer_towards(car, track, &place, 0.0, |s| {
+            if leaving {
+                return place.d;
+            }
             let moved = track.at(s).line - here.line;
             let carried = CARRIED * smoothstep(SWINGING.0, SWINGING.1, (moved / (s - place.s).max(1.0)).abs());
             (place.d + moved * carried).clamp(-track.half_width, track.half_width).clamp(free.0.min(place.d), free.1.max(place.d))
         }).steer;
         let (left, right) = useful_steer(car);
         let sample = track.at(place.s + speed * 0.1);
-        let leaving = !aids.pits && track.lane.is_some_and(|lane| lane.sign() * wanted.steer > 0.0 && (-MERGING..lane.end).contains(&lane.along(place.s)));
         let room = if leaving { f32::MAX } else { (track.half_width - place.d * wanted.steer.signum()).max(0.0) / TYPED_ROOM };
-        let across = wanted.steer * TYPED_ACROSS.0.min(speed * TYPED_ACROSS.1).min(room);
+        let (most, share, turn) = if leaving { TYPED_ASIDE } else { (TYPED_ACROSS.0, TYPED_ACROSS.1, TYPED_TURN) };
+        let across = wanted.steer * most.min(speed * share).min(room);
         let pull = ((across - car.velocity.dot(here.right)) / TYPED_LAG).clamp(-TYPED_PULL, TYPED_PULL);
-        let bend = (pull / speed).clamp(-TYPED_TURN, TYPED_TURN) / speed;
+        let (loose, soon, late) = LOOSE[(aids.lead as usize).min(LOOSE.len() - 1)];
+        let bend = (pull / speed).clamp(-turn, turn) / speed - sample.curvature * loose * smoothstep(soon, late, wanted.idle);
         let turning = -car.spin.y - (sample.curvature + bend) * speed;
         let eased = (along * FOLLOWING + steer_for(bend, speed) - turning * CALMING).clamp(left.min(0.0), right.max(0.0)).clamp(-1.0, 1.0);
         let facing = car.forward().dot(track.at(place.s).right.cross(Vec3::NEG_Y));

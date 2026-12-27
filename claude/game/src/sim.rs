@@ -119,6 +119,7 @@ pub struct Controls {
     pub boost: bool,
     pub back: bool,
     pub held: f32,
+    pub idle: f32,
 }
 
 #[derive(Clone, Copy, Debug)]

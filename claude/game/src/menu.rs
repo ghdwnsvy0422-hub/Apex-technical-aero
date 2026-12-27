@@ -701,7 +701,7 @@ struct Match {
     day: Option<Day>,
 }
 
-pub const PRESETS: [(&str, fn() -> Aids); 3] = [("입문", Aids::all), ("일반", Aids::default), ("숙련", Aids::none)];
+pub const PRESETS: [(&str, fn() -> Aids); 3] = [("입문", Aids::all), ("일반", Aids::default), ("숙련", Aids::expert)];
 
 pub fn level_after(level: f32, by: i32) -> f32 {
     ((if by > 0 { (level / STEP).floor() } else { (level / STEP).ceil() } + by as f32) * STEP).clamp(0.0, HARDEST)
@@ -1669,7 +1669,11 @@ impl Menu {
             Item::Shake => chosen.shake = !chosen.shake,
             Item::Blur => chosen.blur = turned(chosen.blur as usize, BLURS.len(), by) as u32,
             Item::Pits => chosen.aids.pits = !chosen.aids.pits,
-            Item::Typed => chosen.aids.keys = !chosen.aids.keys,
+            Item::Typed => {
+                let next = turned(if chosen.aids.keys { chosen.aids.lead.min(2) as usize + 1 } else { 0 }, 4, by);
+                chosen.aids.keys = next > 0;
+                chosen.aids.lead = if next > 0 { next as u32 - 1 } else { 1 };
+            }
             Item::Auto => chosen.aids.auto = !chosen.aids.auto,
             Item::Opening => chosen.opening = !chosen.opening,
             Item::Pillar => chosen.pillar = turned(chosen.pillar, PILLARS.len(), by),

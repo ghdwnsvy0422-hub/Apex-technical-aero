@@ -524,3 +524,38 @@ fn a_better_setup_is_faster_with_the_braking_aid_too() {
         }
     });
 }
+
+#[test]
+fn a_driver_who_does_what_the_brake_call_says_loses_little_and_brakes_once_or_twice_a_corner() {
+    use apex::assist::Said;
+    use apex::driver::autopilot;
+    let lap = |name: &str, brake: bool| {
+        let mut game = apex::game::Game::on(Track::named(name).unwrap(), None);
+        game.set_aids(Aids { brake, ..Aids::default() });
+        let mut late = std::collections::VecDeque::from(vec![false; 12]);
+        let (mut presses, mut was, mut outside) = (0, false, 0.0);
+        for _ in 0..60 * 260 {
+            late.push_back(!brake && matches!(game.cue.said, Said::Press | Said::Hold));
+            let foot = late.pop_front().unwrap();
+            presses += (foot && !was && game.timer.lap == 2) as usize;
+            was = foot;
+            let steer = autopilot(&game.car, &game.track).steer;
+            game.advance(Controls { throttle: !foot as u8 as f32, brake: foot as u8 as f32, steer, device: Device::Wheel, ..Default::default() }, 1.0 / 60.0);
+            let place = game.track.locate(game.car.position.x, game.car.position.z, Some(game.car.track_index()));
+            outside += game.track.is_outside(&place) as u8 as f32 / 60.0;
+            if game.timer.lap > 2 {
+                break;
+            }
+        }
+        (game.timer.last.unwrap_or(f32::MAX), presses, outside)
+    };
+    std::thread::scope(|scope| {
+        for (name, corners) in [("monza", 11), ("silverstone", 18), ("budapest", 14), ("spa", 19)] {
+            scope.spawn(move || {
+                let ((aided, _, _), (obeyed, presses, outside)) = (lap(name, true), lap(name, false));
+                println!("{name} aided {aided:.1} obeyed {obeyed:.1} presses {presses} outside {outside:.1}");
+                assert!(obeyed < aided + 2.0 && presses <= corners * 2 && outside < 0.5, "{name} {aided} {obeyed} {presses} {outside}");
+            });
+        }
+    });
+}

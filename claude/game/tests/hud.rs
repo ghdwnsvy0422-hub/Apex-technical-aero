@@ -248,9 +248,10 @@ fn start_lights_come_on_in_columns_and_go_out_together() {
 #[test]
 fn the_brake_call_names_the_key_and_says_when_the_game_brakes() {
     let game = Game::on(Track::aurora(), None);
+    use apex::assist::Said;
     let said = |slowing: f32, helping: bool, wanted: &str| {
         let mut hud = hud();
-        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: false, televised: false, slowing, helping, said: Default::default(), brake_key: "S", board: None, seconds: 1.0 };
+        let status = Status { car: &game.car, track: &game.track, timer: &game.timer, fps: None, costs: None, note: None, radio: None, prompt: None, inside: false, televised: false, slowing, helping, said: if slowing > 0.0 { Said::Press } else { Said::Quiet }, brake_key: "S", board: None, seconds: 1.0 };
         hud.build(Vec2::new(1920.0, 1080.0), &status);
         says(&hud, wanted)
     };
@@ -388,15 +389,15 @@ fn the_hints_name_the_buttons_of_the_pad_in_use() {
 
 #[test]
 fn the_brake_call_stays_while_braking_and_says_when_to_let_go() {
-    use apex::assist::{Cue, Said};
+    use apex::assist::{Call, Cue, Said};
     let mut cue = Cue::default();
     let mut said = Vec::new();
     for (due, pressed, seconds) in [(false, false, 2.0), (true, false, 0.4), (true, true, 1.5), (false, true, 0.3), (false, false, 0.4), (true, false, 0.2), (false, false, 3.0), (true, false, 0.1)] {
-        (0..(seconds * 60.0) as usize).for_each(|_| cue.follow(due, pressed, 1.0 / 60.0));
+        (0..(seconds * 60.0) as usize).for_each(|_| cue.follow(Call { now: due, still: due, ..Call::default() }, pressed, 1.0 / 60.0));
         said.push((cue.said, cue.rung));
     }
     assert_eq!(said, [(Said::Quiet, 0), (Said::Press, 1), (Said::Hold, 1), (Said::Release, 1), (Said::Quiet, 1), (Said::Press, 1), (Said::Quiet, 1), (Said::Press, 2)]);
-    (0..200).for_each(|_| cue.follow(false, true, 1.0 / 60.0));
+    (0..200).for_each(|_| cue.follow(Call::default(), true, 1.0 / 60.0));
     assert_eq!(cue.said, Said::Quiet, "braking on without a call is the driver's own choice");
     let game = Game::on(Track::aurora(), None);
     let shown = |slowing: f32, said: Said, wanted: &str| {
@@ -406,4 +407,19 @@ fn the_brake_call_stays_while_braking_and_says_when_to_let_go() {
         says(&hud, wanted)
     };
     assert!(shown(0.6, Said::Press, "브레이크  왼쪽 트리거") && shown(0.6, Said::Hold, "브레이크 유지") && shown(0.0, Said::Release, "브레이크 놓기"));
+    assert!(shown(0.2, Said::Ready, "브레이크 준비") && shown(0.2, Said::Soon, "곧 자동 제동"));
+}
+
+#[test]
+fn the_brake_call_gives_a_warning_first_and_no_orders_when_the_game_brakes_itself() {
+    use apex::assist::{Call, Cue, Said};
+    let told = |spared: bool| {
+        let mut cue = Cue::default();
+        [(true, false, false, 0.5), (true, true, true, 0.3), (true, false, true, 0.3), (true, false, false, 0.3)].map(|(soon, now, still, seconds)| {
+            (0..(seconds * 60.0) as usize).for_each(|_| cue.follow(Call { soon, now, still, spared }, false, 1.0 / 60.0));
+            (cue.said, cue.rung)
+        })
+    };
+    assert_eq!(told(false), [(Said::Ready, 0), (Said::Press, 1), (Said::Press, 1), (Said::Quiet, 1)]);
+    assert_eq!(told(true), [(Said::Soon, 0), (Said::Quiet, 0), (Said::Soon, 0), (Said::Soon, 0)]);
 }
