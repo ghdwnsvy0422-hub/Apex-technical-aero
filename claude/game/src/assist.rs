@@ -2,7 +2,7 @@ use crate::driver::{bend_for, steer_aside, steer_back, steer_for, steer_towards}
 use crate::rival::{Ladder, TOP_SPEED};
 use crate::sim::{useful_steer, Car, Controls, Device};
 use crate::skids::{Mark, Print};
-use crate::track::{mix, smoothstep, Track};
+use crate::track::{mix, smoothstep, Located, Track};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,9 @@ const SPARE: (f32, f32) = (0.924, 1.06);
 const MARKED: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
 const HELD: (f32, f32) = (0.3, 0.6);
+const MINDED: (f32, f32, f32) = (2.2, 0.6, 1.0);
+const ASTRAY: (f32, f32) = (3.5, 7.0);
+const TURNING: (f32, f32) = (0.002, 0.006);
 const CROSSING: f32 = 2.4;
 const PULLING: (f32, f32) = (30.0, 60.0);
 const BENT: (f32, f32) = (0.0006, 0.0025);
@@ -36,6 +39,9 @@ const MERGING: f32 = 150.0;
 const NEARLY: f32 = 0.5;
 const CALMING: f32 = 0.35;
 const THUMBED: f32 = 1.0;
+const KEPT: (f32, f32, f32) = (0.7, 0.25, 12.0);
+const KERB: f32 = 0.4;
+const QUICK: (f32, f32) = (25.0, 45.0);
 const GENTLE: (f32, f32, f32) = (0.6, 20.0, 60.0);
 const CATCHING: (f32, f32) = (0.07, 4.0);
 const SLIPPING: (f32, f32) = (0.05, 0.16);
@@ -202,6 +208,18 @@ pub fn call(car: &Car, ladder: &Ladder, track: &Track, s: f32, aids: &Aids, limi
     Call { soon: over(EARLY) > CALLED.0, now: over(SOON) > CALLED.0, still: over(SLOWED.0) - shed > -SLOWED.1, spared: aids.brake }
 }
 
+fn turned_in(car: &Car, track: &Track, place: &Located, leaving: bool) -> f32 {
+    let speed = car.velocity.length();
+    let across = car.velocity.dot(track.at(place.s).right);
+    let there = place.d + across * KEPT.0;
+    if leaving || speed < QUICK.0 || there * across <= 0.0 {
+        return 0.0;
+    }
+    let beyond = (there.abs() - track.half_width + KERB).max(0.0) * there.signum();
+    let back = (beyond / (KEPT.0 * KEPT.1)).clamp(-KEPT.2, KEPT.2);
+    steer_for(back / (speed * speed), speed) * smoothstep(QUICK.0, QUICK.1, speed)
+}
+
 pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Controls, limit: Option<f32>) -> Controls {
     help_beside(car, track, ladder, aids, wanted, limit, FREE)
 }
@@ -215,10 +233,10 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
     }
     let place = track.locate(car.position.x, car.position.z, Some(car.track_index()));
     let speed = car.velocity.length();
+    let beside = track.lane.filter(|lane| !aids.pits && (-MERGING..lane.end).contains(&lane.along(place.s))).map(|lane| lane.sign());
+    let leaving = beside.is_some_and(|side| side * wanted.steer > 0.0 || side * place.d > track.half_width - NEARLY);
     if typed && speed > SETTLED.0 {
         let here = track.at(place.s);
-        let beside = track.lane.filter(|lane| !aids.pits && (-MERGING..lane.end).contains(&lane.along(place.s))).map(|lane| lane.sign());
-        let leaving = beside.is_some_and(|side| side * wanted.steer > 0.0 || side * place.d > track.half_width - NEARLY);
         let along = steer_towards(car, track, &place, 0.0, |s| {
             if leaving {
                 return place.d;
@@ -248,6 +266,7 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
         let (left, right) = useful_steer(car);
         let gentle = mix(GENTLE.0, 1.0, wanted.steer.abs().powi(3));
         let own = wanted.steer * mix(1.0, gentle, smoothstep(GENTLE.1, GENTLE.2, speed));
+        let own = (own - turned_in(car, track, &place, leaving)).clamp(-1.0, 1.0);
         let expected = bend_for(own, speed) * speed;
         let turning = -car.spin.y - expected;
         let tail = (car.wheels[2].slip_angle + car.wheels[3].slip_angle) * 0.5;
@@ -257,14 +276,18 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
         given.brake *= 1.0 - 0.8 * smoothstep(SLIPPING.0, SLIPPING.1, car.wheels[2].slip_angle.abs().max(car.wheels[3].slip_angle.abs()));
     }
     if aids.steer && speed > 3.0 {
+        let near = (0..5).map(|k| track.at(place.s + speed * 0.25 * k as f32).curvature.abs()).fold(0.0, f32::max);
+        let minded = mix(MINDED.0, MINDED.1, smoothstep(ASTRAY.0, ASTRAY.1, (place.d - track.at(place.s).line).abs()));
+        let recent = if wanted.steer.abs() > 0.01 { 1.0 } else if wanted.idle > 0.0 { 1.0 - smoothstep(minded, minded + MINDED.2, wanted.idle) } else { 0.0 };
+        let kept = recent * (1.0 - smoothstep(TURNING.0, TURNING.1, near));
         let guidance = mix(1.0, GUIDANCE, wanted.steer.abs().min(1.0));
-        let led = mix(wanted.steer, steer_back(car, track, &place, free).steer, guidance);
+        let led = mix(wanted.steer, steer_back(car, track, &place, free, kept).steer, guidance);
         let bend = (0..14).map(|k| track.at(place.s + speed * 0.25 * k as f32).curvature.abs()).fold(0.0, f32::max);
         let facing = car.forward().dot(track.at(place.s).right.cross(Vec3::NEG_Y));
         let chosen = (1.0 - smoothstep(BENT.0, BENT.1, bend)) * smoothstep(0.15, 0.8, wanted.steer.abs()) * smoothstep(0.6, 0.9, facing) * smoothstep(HELD.0, HELD.1, wanted.held.abs()) * smoothstep(PULLING.0, PULLING.1, speed);
         let aside = if chosen > 0.0 { steer_aside(car, track, &place, free, wanted.steer.clamp(-1.0, 1.0)).steer } else { led };
         let most = steer_for((TYPED_TURN / speed).min(CROSSING / (speed * speed)), speed);
-        given.steer = (led + ((aside - led) * chosen).clamp(-most, most)).clamp(-1.0, 1.0);
+        given.steer = (led + ((aside - led) * chosen).clamp(-most, most) - turned_in(car, track, &place, leaving)).clamp(-1.0, 1.0);
     }
     if aids.brake {
         let grip = trusted(car, ladder, aids);

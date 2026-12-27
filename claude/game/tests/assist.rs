@@ -559,3 +559,30 @@ fn a_driver_who_does_what_the_brake_call_says_loses_little_and_brakes_once_or_tw
         }
     });
 }
+
+#[test]
+fn the_steering_aid_keeps_the_side_a_short_press_has_chosen() {
+    for name in ["monza", "baku"] {
+        let track = Track::named(name).unwrap();
+        let s = longest_straight(&track) + 100.0;
+        let line = track.at(s).line;
+        let side = -line.signum();
+        for device in [Device::Keys, Device::Stick] {
+            for press in [0.1, 0.2, 0.4] {
+                let mut game = apex::game::Game::on(track.clone(), None);
+                game.set_aids(Aids::all());
+                game.car = game.car.placed(&track, s, line + side * 2.0);
+                game.car.roll(55.0);
+                let moved: Vec<f32> = (0..150).map(|frame| {
+                    let steer = if (frame as f32) < press * 60.0 { side } else { 0.0 };
+                    game.advance(Controls { throttle: 1.0, steer, device, ..Default::default() }, 1.0 / 60.0);
+                    let place = track.locate(game.car.position.x, game.car.position.z, Some(game.car.track_index()));
+                    (place.d - track.at(place.s).line) * side - 2.0
+                }).collect();
+                let (least, last) = (moved.iter().copied().fold(f32::MAX, f32::min), moved[149]);
+                println!("{name} {device:?} {press} least {least:.2} last {last:.2}");
+                assert!(least > -0.2 && last > -0.2, "{name} {device:?} {press} s: {least} then {last}");
+            }
+        }
+    }
+}

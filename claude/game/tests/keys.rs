@@ -314,3 +314,32 @@ fn the_pits_can_be_entered_with_the_keys_alone() {
         }
     });
 }
+
+#[test]
+fn a_pad_in_slow_hands_is_held_at_the_edge_at_speed_but_does_not_steer_itself() {
+    let track = Track::named("spa").unwrap();
+    let ladder = Ladder::new(&track);
+    let widest = |keys: bool| {
+        let mut car = Car::on_grid(&track, 1500.0, 0.0);
+        car.aided = true;
+        car.roll(80.0);
+        let mut widest = 0.0f32;
+        for tick in 0..(3.0 / TICK) as usize {
+            let steer = if (tick as f32) * TICK < 0.35 { 0.25 } else { 0.0 };
+            let wanted = Controls { throttle: 0.6, steer, device: Device::Stick, ..Default::default() };
+            car.controls = help(&car, &track, &ladder, &Aids { keys, ..Aids::default() }, wanted, None);
+            car.step(&track);
+            widest = widest.max(track.locate(car.position.x, car.position.z, Some(car.track_index())).d.abs());
+        }
+        widest
+    };
+    let (helped, alone) = (widest(true), widest(false));
+    println!("helped {helped:.1} alone {alone:.1} of {:.1}", track.half_width);
+    assert!(helped < track.half_width + 0.9 && alone > track.half_width + 1.5, "{helped} against {alone}");
+    let mut game = apex::game::Game::on(Track::named("monza").unwrap(), None);
+    assert!((0..60 * 60).any(|_| {
+        game.advance(Controls { throttle: 1.0, device: Device::Stick, ..Default::default() }, 1.0 / 60.0);
+        let place = game.track.locate(game.car.position.x, game.car.position.z, Some(game.car.track_index()));
+        game.track.is_outside(&place)
+    }), "nobody steered");
+}

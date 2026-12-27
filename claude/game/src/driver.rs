@@ -57,10 +57,11 @@ pub fn steer_along(car: &Car, track: &Track, place: &Located, shift: f32) -> Con
     })
 }
 
-pub fn steer_back(car: &Car, track: &Track, place: &Located, free: (f32, f32)) -> Controls {
+pub fn steer_back(car: &Car, track: &Track, place: &Located, free: (f32, f32), kept: f32) -> Controls {
     let off = place.d - track.at(place.s).line;
     let far = smoothstep(ASTRAY, ASTRAY + 1.5, off.abs()) * smoothstep(FLOWING.0, FLOWING.1, car.velocity.length());
     let shift = mix(off.clamp(-ASTRAY, ASTRAY) * 0.8, off - REJOINING.0 * off.signum(), far);
+    let shift = mix(shift, off, kept * (1.0 - smoothstep(track.half_width - 1.0, track.half_width, place.d.abs())));
     let calm = mix(ASTRAY, REJOINING.1, far);
     steer_towards(car, track, place, 0.0, |s| {
         let line = track.at(s).line;
