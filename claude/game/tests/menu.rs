@@ -88,7 +88,7 @@ fn races_are_compared_although_the_rivals_changed_and_the_page_says_what_else_di
     };
     let before = Past { lap: 119.9, setup: Setup { aero: 2, ..own.setup }, measured: Some(Measured { top: 90.0, bends: 59.5, straights: 60.4 }), ..own };
     let (alike, text) = said(Past { level: 54.0, ..before });
-    assert!(alike && text.contains("레이스에서는 1.02초 빨랐습니다") && !text.contains("보조"), "{text}");
+    assert!(alike && text.contains("레이스에서는 1번 전 레이스보다 1.02초 빨랐습니다") && !text.contains("보조"), "{text}");
     let (alike, text) = said(Past { aids: aids(12), ..before });
     assert!(alike && text.contains("레이스에서는") && text.contains("제동 보조도 더 늦게 밟았습니다"), "{text}");
     let (_, text) = said(Past { aids: Some(Aids { grip: false, ..Aids::default() }), ..before });
@@ -162,7 +162,7 @@ fn summary() -> Summary {
         told: 118.888,
         now: Some(past(118.888, 0)),
         past: Some(past(128.888, 2)),
-        ago: 0,
+        ago: 1,
         hoped: -0.88,
         sides: [0.10, -0.98, 0.02],
         aided: true,

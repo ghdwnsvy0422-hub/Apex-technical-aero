@@ -558,6 +558,12 @@ impl Game {
         }
     }
 
+    fn study_again(&mut self) {
+        if self.ladder.is_some() {
+            self.study();
+        }
+    }
+
     fn hand_over(&mut self) {
         let auto = self.aids.auto;
         if auto != self.chauffeur.is_some() {
@@ -689,7 +695,7 @@ impl Game {
         self.race = Some(race);
         (self.carried, self.late) = (false, false);
         self.go_easy();
-        self.study();
+        self.study_again();
         self.hand_over();
         self.stand();
     }
@@ -837,7 +843,7 @@ impl Game {
                 self.car = race.racers[race.player.unwrap_or(0)].car.clone();
             }
         }
-        self.study();
+        self.study_again();
         let due = self.slowing() > 0.0;
         self.cue.follow(due, wanted.brake > PRESSED, dt);
         self.leftover += dt;
