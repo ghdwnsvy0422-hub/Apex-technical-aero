@@ -115,13 +115,16 @@ fn repairs_in_the_pits_take_longer_than_tyres_alone() {
 #[test]
 fn a_badly_damaged_rival_comes_in_for_repairs() {
     let track = Track::named("monza").unwrap();
-    let mut race = green(&track, 1, None, 3);
-    race.racers[0].plan.clear();
-    race.racers[0].car.damage = Damage { wing: 2, ..Default::default() };
-    while race.racers[0].stops == 0 && race.clock < 200.0 {
-        race.step(&track, Controls::default());
-    }
-    assert_eq!(race.racers[0].stops, 1);
+    let stops = |laps: u32| {
+        let mut race = green(&track, 1, None, laps);
+        race.racers[0].plan.clear();
+        race.racers[0].car.damage = Damage { wing: 2, ..Default::default() };
+        while race.racers[0].stops == 0 && race.clock < 200.0 {
+            race.step(&track, Controls::default());
+        }
+        race.racers[0].stops
+    };
+    assert_eq!((stops(30), stops(3)), (1, 0), "worth it with a long way to go, but not two laps from the end");
     assert!(pits::loss(&track, &Ladder::new(&track)) < 27.0);
 }
 

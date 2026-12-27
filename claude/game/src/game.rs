@@ -404,7 +404,9 @@ impl Game {
     fn called(&self) -> Call {
         let Some(ladder) = self.guided() else { return Call::default() };
         let place = self.track.locate(self.car.position.x, self.car.position.z, Some(self.car.track_index()));
-        call(&self.car, ladder, &self.track, place.s, &self.aids, |s| self.allowed(s))
+        let speed = self.car.velocity.length().max(1.0);
+        let held = |s: f32| self.race.as_ref().filter(|race| race.phase() == Phase::Green).and_then(|race| race.held_up_after(&self.track, (s - place.s) / speed)).unwrap_or(f32::MAX);
+        call(&self.car, ladder, &self.track, place.s, &self.aids, |s| self.allowed(s).min(held(s)))
     }
 
     pub fn slowing(&self) -> f32 {

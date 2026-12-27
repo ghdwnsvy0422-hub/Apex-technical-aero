@@ -240,7 +240,7 @@ impl Radio {
         self.call(Call::Racing, !slowed, || "재개됐습니다. 전력으로 달리세요".into());
         self.call(Call::Neutral, slowed, || if owing { "가상 세이프티카입니다. 지금 멈추면 피트 손해가 적습니다" } else { "가상 세이프티카입니다. 속도를 줄이세요" }.into());
         let damage = own.car.damage;
-        self.call(Call::Damaged, damage.is_serious(), || "차가 파손됐습니다. 피트에서 고치세요".into());
+        self.call(Call::Damaged, damage.is_serious(), || if race.pays(player) { "차가 파손됐습니다. 피트에서 고치세요" } else { "차가 파손됐지만 끝까지 버티는 편이 빠릅니다" }.into());
         let left = race.laps.saturating_sub(lap);
         let (sky, now) = (&race.weather, race.green().max(0.0));
         let fitted = own.call.unwrap_or(own.car.tyres.compound);
@@ -269,7 +269,7 @@ impl Radio {
         let (coming, ending) = (sky.starts(now).filter(|_| sky.rain(now) <= 0.05), sky.stops(now).filter(|_| sky.rain(now) > 0.05));
         self.call(Call::RainAhead, coming.is_some_and(|seconds| seconds < WARNING), || format!("{} 비가 옵니다", minutes(coming.unwrap_or(0.0))));
         self.call(Call::RainEnding, ending.is_some_and(|seconds| seconds < WARNING), || format!("{} 비가 그칩니다", minutes(ending.unwrap_or(0.0))));
-        self.call(Call::WornTyres, own.car.tyres.life() < WORN && left > 0, || "타이어가 다 닳았습니다. 피트로 들어오세요".into());
+        self.call(Call::WornTyres, own.car.tyres.life() < WORN && left > 0, || if race.pays(player) { "타이어가 다 닳았습니다. 피트로 들어오세요" } else { "타이어가 닳았지만 끝까지 버티는 편이 빠릅니다" }.into());
         let (told, life) = (race.takes_orders().then(|| race.order_given()), own.car.tyres.life());
         self.call(Call::Wasting, told == Some(Order::Push) && life < TIRED && life > WORN && left > 1, || "타이어가 빨리 닳고 있습니다. 아낄지 정하세요".into());
         let flat = own.car.charge < EMPTY;

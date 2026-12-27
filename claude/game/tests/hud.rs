@@ -450,7 +450,7 @@ fn a_driver_stopped_beside_the_box_is_told_which_way_it_is() {
         racer.car.velocity = glam::Vec3::ZERO;
         let mut hud = hud();
         draw(&mut hud, Vec2::new(1600.0, 900.0), &game, game.board().as_ref(), 0.0, None);
-        (says(&hud, "상자까지 조금 더 앞으로"), says(&hud, "상자를 지나쳤습니다"))
+        (says(&hud, "상자까지 조금 더 앞으로"), says(&hud, "지나쳤습니다. 브레이크로 후진"))
     };
     assert_eq!([along_it(-5.0), along_it(0.0), along_it(5.0), along_it(-40.0)], [(true, false), (false, false), (false, true), (false, false)]);
 }

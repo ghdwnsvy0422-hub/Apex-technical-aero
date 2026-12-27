@@ -895,6 +895,10 @@ impl Race {
     }
 
     pub fn held_up(&self, track: &Track) -> Option<f32> {
+        self.held_up_after(track, 0.0)
+    }
+
+    pub fn held_up_after(&self, track: &Track, seconds: f32) -> Option<f32> {
         let own = &self.racers[self.player?];
         if own.ghost > 0.0 || own.pitting {
             return None;
@@ -911,7 +915,8 @@ impl Race {
                 let aside = |after: f32| (other.d - own.d + (other.drift - own.drift) * after).abs() < ABREAST;
                 *gap > CAR * 0.8 && *gap < WATCHED && (aside(0.0) || aside(meeting))
             })
-            .map(|(gap, other)| (other.car.velocity.length_squared() + 2.0 * CALM_BRAKING * (gap - CAR - SPACE).max(0.0)).sqrt())
+            .map(|(gap, other)| (other.car.velocity.length(), gap))
+            .map(|(other, gap)| (other * other + 2.0 * CALM_BRAKING * (gap - (speed - other).max(0.0) * seconds - CAR - SPACE).max(0.0)).sqrt())
             .min_by(f32::total_cmp)
     }
 
@@ -1008,10 +1013,27 @@ impl Race {
         self.weathered(k, later).filter(|(_, due)| *due && !racer.pitting && !racer.broken).map(|(best, _)| best)
     }
 
+    pub fn pays(&self, k: usize) -> bool {
+        let racer = &self.racers[k];
+        let water = self.water_ahead(k, 0);
+        if water.is_empty() || racer.finish.is_some() || !self.stops {
+            return false;
+        }
+        let (tyres, damage) = (&racer.car.tyres, racer.car.damage);
+        let used = tyres.used.iter().sum::<f32>() / 4.0;
+        let fresh = [self.advised(k), tyres.compound].into_iter().map(|next| self.stint(next, 0.0, &water)).fold(f32::MAX, f32::min);
+        let owing = self.needs_two_compounds() && racer.used.iter().all(|compound| *compound == racer.used[0]);
+        owing || !racer.plan.is_empty() || self.limped(tyres.compound, used, &water, damage.pace()) - fresh > self.toll + damage.repair()
+    }
+
     fn stint(&self, compound: Compound, worn: f32, water: &[f32]) -> f32 {
+        self.limped(compound, worn, water, 1.0)
+    }
+
+    fn limped(&self, compound: Compound, worn: f32, water: &[f32], share: f32) -> f32 {
         let mut worn = worn;
         let lap = |water: &f32| {
-            let grip = compound.hold(*water) * self.law.grip(compound, worn);
+            let grip = compound.hold(*water) * self.law.grip(compound, worn) * share;
             let taken = self.ladder.lap(grip) + (SAFE_GRIP - compound.hold(*water)).max(0.0) * DANGER;
             worn += compound.chewed(*water);
             taken
@@ -1567,6 +1589,7 @@ impl Race {
             }
         }
         let weathered: Vec<Option<Compound>> = (0..self.racers.len()).map(|k| (!self.weather.is_dry() && self.racers[k].service.is_some()).then(|| self.advised(k))).collect();
+        let mends: Vec<bool> = (0..self.racers.len()).map(|k| self.racers[k].car.damage.is_serious() && self.pays(k)).collect();
         let mut leaving: Vec<bool> = self.racers.iter().map(|racer| track.lane.as_ref().is_some_and(|lane| racer.is_leaving(lane))).collect();
         let halting: Vec<Option<f32>> = self.racers.iter().map(|racer| track.lane.as_ref().filter(|_| racer.pitting && !racer.served).map(|lane| lane.stall(racer.stall).0)).collect();
         let boxed = track.lane.as_ref().map_or_else(|| vec![false; self.racers.len()], |lane| self.boxed_in(lane));
@@ -1594,7 +1617,7 @@ impl Race {
             if let (Some(lane), true, false) = (&track.lane, racer.rival.is_some() || own && usher.is_some(), qualifying) {
                 let along = lane.along(racer.s);
                 let aided = !own || racer.rival.is_some() || self.led;
-                let due = aided && racer.car.damage.is_serious() && racer.lap(length) < self.laps || racer.plan.first().is_some_and(|(lap, _)| racer.lap(length) + if slowing { EARLIER } else { 0 } >= *lap) || own && racer.call.is_some();
+                let due = aided && mends[k] || racer.plan.first().is_some_and(|(lap, _)| racer.lap(length) + if slowing { EARLIER } else { 0 } >= *lap) || own && racer.call.is_some();
                 if let Some(rival) = &mut racer.rival {
                     rival.turning_in = due.then(|| (-CALLED - along).rem_euclid(length));
                 }

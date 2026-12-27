@@ -284,3 +284,86 @@ fn the_engineer_says_when_the_braking_aid_changes() {
     let told = heard(&mut radio, &game, 30.0);
     assert_eq!(told.iter().filter(|text| text.contains("앞당기겠습니다")).count(), 1, "{told:?}");
 }
+
+fn told_at(laps: u32, lap: u32, sky: apex::weather::Sky, harm: impl Fn(&mut apex::race::Racer)) -> Vec<String> {
+    let mut game = Game::on(Track::named("spielberg").unwrap(), None);
+    game.sky = sky;
+    game.autopilot = true;
+    game.begin(4, 40.0, laps, 3, false);
+    game.proceed();
+    (0..900).for_each(|_| game.advance(Default::default(), FRAME));
+    let (length, player) = (game.track.length, game.race.as_ref().unwrap().player.unwrap());
+    let mut radio = Radio::default();
+    heard(&mut radio, &game, 1.0);
+    let race = game.race.as_mut().unwrap();
+    race.racers.iter_mut().enumerate().for_each(|(k, racer)| racer.distance = length * (lap as f32 - 0.5) - k as f32 * 400.0);
+    race.racers[player].plan.retain(|(at, _)| *at >= lap);
+    harm(&mut race.racers[player]);
+    heard(&mut radio, &game, 12.0)
+}
+
+fn orders_a_stop(words: &[String]) -> bool {
+    words.iter().any(|words| words.contains("들어오세요") || words.contains("고치세요"))
+}
+
+#[test]
+fn the_engineer_orders_a_stop_only_when_it_pays_back() {
+    use apex::weather::Sky;
+    let worn = |used: f32| move |racer: &mut apex::race::Racer| racer.car.tyres.used = [used; 4];
+    let bent = |racer: &mut apex::race::Racer| racer.car.damage.wing = 2;
+    let short = told_at(3, 2, Sky::Dry, |racer| {
+        while racer.car.tyres.life() > 0.2 {
+            racer.car.tyres.used.iter_mut().for_each(|used| *used += 0.1);
+        }
+    });
+    assert!(short.iter().any(|words| words.contains("닳")) && !orders_a_stop(&short), "three laps: {short:?}");
+    let late = told_at(10, 9, Sky::Rain, worn(30.0));
+    assert!(late.iter().any(|words| words.contains("닳")) && !orders_a_stop(&late), "a lap from the end in the rain: {late:?}");
+    let nearly = told_at(5, 4, Sky::Rain, bent);
+    assert!(nearly.iter().any(|words| words.contains("파손")) && !orders_a_stop(&nearly), "a broken wing near the end: {nearly:?}");
+    let last = told_at(5, 5, Sky::Dry, bent);
+    assert!(!orders_a_stop(&last), "a broken wing on the last lap: {last:?}");
+    let long = told_at(40, 12, Sky::Rain, worn(60.0));
+    assert!(orders_a_stop(&long), "many laps to go in the rain: {long:?}");
+    let broken = told_at(40, 6, Sky::Rain, bent);
+    assert!(orders_a_stop(&broken), "a broken wing with a long way to go: {broken:?}");
+}
+
+#[test]
+fn a_planned_stop_is_still_called_for_on_worn_tyres() {
+    let words = told_at(5, 2, apex::weather::Sky::Dry, |racer| {
+        while racer.car.tyres.life() > 0.2 {
+            racer.car.tyres.used.iter_mut().for_each(|used| *used += 0.1);
+        }
+    });
+    assert!(orders_a_stop(&words), "{words:?}");
+}
+
+#[test]
+fn the_brake_sign_sees_a_slower_car_ahead() {
+    use apex::assist::{Aids, Said};
+    use apex::sim::Controls;
+    let shown = |slow: bool| {
+        let mut game = Game::on(Track::named("monza").unwrap(), None);
+        game.set_aids(Aids { brake: false, ..Aids::default() });
+        game.begin(2, 40.0, 5, 3, false);
+        game.proceed();
+        while game.race.as_ref().unwrap().green() < 12.0 {
+            game.advance(Default::default(), FRAME);
+        }
+        let track = Track::named("monza").unwrap();
+        let race = game.race.as_mut().unwrap();
+        let player = race.player.unwrap();
+        for (k, s, speed) in [(player, 250.0, 70.0), (1 - player, 330.0, if slow { 25.0 } else { 80.0 })] {
+            race.racers[k].put(&track, s, 0.0);
+            race.racers[k].car.velocity = track.at(s).tangent * speed;
+            race.racers[k].distance = s;
+        }
+        game.car = race.racers[player].car.clone();
+        (0..20).any(|_| {
+            game.advance(Controls { throttle: 1.0, ..Default::default() }, FRAME);
+            game.cue.said == Said::Press
+        })
+    };
+    assert_eq!((shown(true), shown(false)), (true, false));
+}

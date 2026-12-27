@@ -973,7 +973,7 @@ impl Hud {
                 crate::race::Aside::Right => "오른쪽 상자로 더 붙이세요",
                 crate::race::Aside::Left => "왼쪽 상자로 더 붙이세요",
                 crate::race::Aside::Ahead => "상자까지 조금 더 앞으로",
-                crate::race::Aside::Behind => "상자를 지나쳤습니다",
+                crate::race::Aside::Behind => "지나쳤습니다. 브레이크로 후진",
             };
             self.text(words, x + 24.0 * u, y + 71.0 * u, 1, 25.0 * u, 0.0, AMBER);
             self.seen = 1.0;
