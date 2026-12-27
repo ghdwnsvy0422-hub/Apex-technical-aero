@@ -980,6 +980,10 @@ impl Menu {
         Day { level: self.tested(), laps, water, growth }
     }
 
+    pub fn proving(&self) -> &'static str {
+        if self.day().water > 0.0 { "비에 젖은 빈 트랙" } else { "빈 트랙" }
+    }
+
     pub fn odds(&self) -> f32 {
         match self.settings.weather {
             _ if self.ranked().is_some() => chance(&self.circuit().id),
@@ -1133,7 +1137,7 @@ impl Menu {
         let notes = self.notes();
         self.settings.know(&notes, setup);
         self.trying = true;
-        self.tell("빈 트랙에서 시험 주행하고 있습니다.".into());
+        self.tell(format!("{}에서 시험 주행하고 있습니다.", self.proving()));
         self.consult();
         self.tests_left().map(|_| Act::Trial)
     }
@@ -1323,7 +1327,7 @@ impl Menu {
         }
         self.since = Some(self.since.unwrap_or(was));
         if self.bench.is_some() {
-            self.tell("빈 트랙에서 시험 주행하고 있습니다.".into());
+            self.tell(format!("{}에서 시험 주행하고 있습니다.", self.proving()));
         }
         self.consult();
     }
@@ -1431,12 +1435,16 @@ impl Menu {
     }
 
     fn is_costly(&self, item: Item) -> bool {
+        if self.page() == Some(Page::Founding) {
+            return item == Item::Go && self.season.is_some();
+        }
         self.page() == Some(Page::Pause) && !self.finished && matches!(self.mode, Mode::Season | Mode::Ranked) && matches!(item, Item::Leave | Item::Restart)
     }
 
     fn warn(&mut self, item: Item) {
         self.sure = Some(item);
         self.tell(match (self.mode, item) {
+            (_, Item::Go) => "한 번 더 누르면 진행 중인 시즌을 버리고 새로 시작합니다.",
             (Mode::Ranked, _) => "한 번 더 누르면 꼴찌로 기록하고 나갑니다.",
             (_, Item::Restart) => "한 번 더 누르면 처음부터 다시 시작합니다. 남은 횟수가 하나 줄어듭니다.",
             _ => "한 번 더 누르면 나갑니다. 다시 시작한 것으로 셉니다.",

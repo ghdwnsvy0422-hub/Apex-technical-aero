@@ -1432,3 +1432,34 @@ fn hints_name_the_button_of_the_device_in_use() {
     assert_eq!(called("Enter로 개발합니다", false), "Enter로 개발합니다");
     assert_eq!(called("Enter로 개발합니다", true), "A로 개발합니다");
 }
+
+#[test]
+fn the_card_about_a_changed_part_says_when_the_numbers_are_for_the_rain() {
+    use apex::pages::effect;
+    let mut summary = summary();
+    summary.alike = false;
+    let dry = effect(&summary).unwrap()[1].clone();
+    summary.day.water = 0.6;
+    let wet = effect(&summary).unwrap()[1].clone();
+    assert!(!dry.contains("젖은") && wet.starts_with("젖은 노면 기준"), "{dry} {wet}");
+    summary.day.water = 0.0;
+    (summary.hoped, summary.sides) = (-0.01, [-0.004, -0.004, 0.0]);
+    let tiny = effect(&summary).unwrap()[1].clone();
+    assert!(tiny.starts_with("빈 트랙에서는"), "{tiny:?}");
+}
+
+#[test]
+fn two_places_are_joined_with_the_right_particle() {
+    use apex::pages::hint;
+    let step = Step { change: Change::Part(2, 0), gain: 0.4, bends: 0.1, straights: 0.3, tyres: 0.0 };
+    assert!(hint(&step, &Setup::default())[1].contains("직선과 코너에서"));
+    assert!(hint(&Step { bends: 0.3, straights: 0.1, ..step }, &Setup::default())[1].contains("코너와 직선에서"));
+}
+
+#[test]
+fn the_garage_says_when_it_tests_in_the_rain() {
+    let mut menu = menu();
+    assert_eq!(menu.proving(), "빈 트랙");
+    menu.settings.weather = Sky::Rain;
+    assert!(menu.day().water > 0.0 && menu.proving().contains("비에 젖은"));
+}

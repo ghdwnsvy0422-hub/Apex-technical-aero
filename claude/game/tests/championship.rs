@@ -362,3 +362,14 @@ fn a_race_that_is_already_scored_costs_the_next_one_nothing() {
     assert!(!season.is_at(&first));
     assert_eq!((season.done(), season.retries()), (1, 2));
 }
+
+#[test]
+fn a_running_season_is_replaced_only_after_asking() {
+    let mut menu = Menu::new(Settings::default());
+    menu.follow(Some(&Championship::new(0, 0, 8, 5, Terms::default())));
+    menu.open(Page::Founding);
+    to(&mut menu, Item::Go);
+    assert_eq!(menu.press(Press::Accept), None);
+    assert!(menu.said().unwrap().contains("한 번 더") && menu.page() == Some(Page::Founding));
+    assert_eq!(menu.press(Press::Accept), Some(Act::Found));
+}

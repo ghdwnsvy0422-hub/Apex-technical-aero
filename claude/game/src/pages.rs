@@ -614,7 +614,7 @@ pub fn counsel(menu: &Menu) -> (String, Vec<String>) {
 
 fn advised(menu: &Menu) -> (String, Vec<String>) {
     if menu.is_trying() {
-        return ("엔지니어: 시험 주행 중".into(), vec!["지금 세팅으로 빈 트랙을 달리고 있습니다.".into()]);
+        return ("엔지니어: 시험 주행 중".into(), vec![format!("지금 세팅으로 {}을 달리고 있습니다.", menu.proving())]);
     }
     if menu.advice().is_none() {
         return ("엔지니어: 서킷을 살펴보는 중".into(), Vec::new());
@@ -628,7 +628,7 @@ fn advised(menu: &Menu) -> (String, Vec<String>) {
     };
     let felt = ailment(symptom(&own, &right)).to_string();
     if let Some((done, all)) = menu.progress() {
-        return (format!("엔지니어: 시험 주행 중 {done}/{all}"), vec![felt, "하나씩 바꾼 세팅으로 빈 트랙을 달리고 있습니다.".into()]);
+        return (format!("엔지니어: 시험 주행 중 {done}/{all}"), vec![felt, format!("하나씩 바꾼 세팅으로 {}을 달리고 있습니다.", menu.proving())]);
     }
     match advice.step {
         Some(step) => {
@@ -782,10 +782,13 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
         let won = (summary.hoped * -100.0).round() / 100.0;
         let whole = (summary.hoped + summary.sides[2]) * -(summary.day.laps as f32);
         let race = if whole.abs() < 0.05 { String::new() } else { format!("{}바퀴에 {:.1}초 {}", summary.day.laps, whole.abs(), if whole > 0.0 { "이득" } else { "손해" }) };
+        let empty = if summary.day.water > 0.0 { "젖은 노면에서는" } else { "빈 트랙에서는" };
+        let sides = summary.sides.map(|side| -side);
+        let hidden = !helped.is_empty() || sides.iter().all(|side| side.abs() < 0.005);
         let said = match won {
-            0.0 => "빈 트랙에서는 기록이 같습니다.".into(),
-            won if !helped.is_empty() => format!("빈 트랙에서는 한 바퀴 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
-            won => format!("{} 한 바퀴 {:.2}초 {}.", balance(summary.sides.map(|side| -side)).0, won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
+            0.0 => format!("{empty} 기록이 같습니다."),
+            won if hidden => format!("{empty} 한 바퀴 {:.2}초 {}.", won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
+            won => format!("{}{} 한 바퀴 {:.2}초 {}.", if summary.day.water > 0.0 { "젖은 노면 기준, " } else { "" }, balance(sides).0, won.abs(), if won > 0.0 { "빨라졌습니다" } else { "느려졌습니다" }),
         };
         let said = match kept(summary) {
             Some(real) if real.abs() < 0.005 => format!("{said} 레이스에서는 {}와 같았습니다.{helped}", that_race(summary.ago)),
@@ -850,7 +853,7 @@ pub fn hint(step: &Step, own: &Setup) -> [String; 2] {
     };
     let mut parts = [("코너", step.bends), ("직선", step.straights), ("타이어", step.tyres)];
     parts.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let side = |sign: f32| parts.iter().filter(|(_, won)| won * sign >= 0.02).map(|(name, _)| *name).collect::<Vec<_>>().join("와 ");
+    let side = |sign: f32| parts.iter().filter(|(_, won)| won * sign >= 0.02).map(|(name, _)| *name).fold(String::new(), |said, name| if said.is_empty() { name.into() } else { format!("{said}{} {name}", if said.ends_with("직선") { "과" } else { "와" }) });
     let sides = match [side(1.0), side(-1.0)].map(|names| Some(names).filter(|names| !names.is_empty())) {
         [Some(won), Some(lost)] => format!(" {won}에서 벌고 {lost}에서 잃습니다."),
         [Some(won), None] => format!(" {won}에서 법니다."),
@@ -2241,9 +2244,9 @@ impl View<'_> {
             }
             y += 240.0;
         }
-        let floor = if effect(summary).is_some() { 942.0 } else { 1056.0 };
+        let floor = if effect(summary).is_some() { 930.0 } else { 1056.0 };
         let map = (floor - y - 200.0).min(136.0);
-        self.card(canvas, grid.area(x, y, w, if report.worst.is_some() && map >= 70.0 { map + 210.0 } else { 196.0 }));
+        self.card(canvas, grid.area(x, y, w, if report.worst.is_some() && map >= 70.0 { map + 210.0 } else { (floor - y).clamp(176.0, 196.0) }));
         let ahead = summary.ahead.as_deref().unwrap_or("-");
         let lines = match &report.worst {
             Some(loss) => {
@@ -2262,12 +2265,20 @@ impl View<'_> {
         }
         if let Some([title, said, race]) = effect(summary) {
             let wide = w + 20.0 + table;
-            self.card(canvas, grid.area(x, 956.0, wide, 100.0));
+            self.card(canvas, grid.area(x, 944.0, wide, 114.0));
             let won = hex(if race.ends_with("이득") { GOOD } else { BAD }, 1.0);
-            let taken = canvas.text(&race, grid.at(x + wide - 32.0, 1000.0), Face::Title, 29.0 * u, 1.0, won) / u;
-            for (words, face, y, room, colour) in [(title, Face::Title, 998.0, wide - 94.0 - taken, clear(tint)), (said, Face::Text, 1036.0, wide - 64.0, white)] {
-                let size = canvas.fit(&words, face, 25.0 * u, room * u);
-                canvas.text(&words, grid.at(inset, y), face, size, 0.0, colour);
+            let taken = canvas.text(&race, grid.at(x + wide - 32.0, 985.0), Face::Title, 29.0 * u, 1.0, won) / u;
+            let size = canvas.fit(&title, Face::Title, 25.0 * u, (wide - 94.0 - taken) * u);
+            canvas.text(&title, grid.at(inset, 983.0), Face::Title, size, 0.0, clear(tint));
+            let mut size = 24.0;
+            let mut lines = folded(canvas, &said, size * u, (wide - 64.0) * u);
+            while lines.len() > 2 && size > 12.0 {
+                size -= 1.0;
+                lines = folded(canvas, &said, size * u, (wide - 64.0) * u);
+            }
+            let start = if lines.len() > 1 { 1015.0 } else { 1029.0 };
+            for (k, line) in lines.iter().enumerate() {
+                canvas.text(line, grid.at(inset, start + k as f32 * 30.0), Face::Text, size * u, 0.0, white);
             }
         }
     }
@@ -2423,7 +2434,7 @@ impl View<'_> {
         }
 
         let (top, tall) = (674.0, 112.0);
-        let ends = own.iter().map(|turn| turn.heat).fold((60.0_f32, 120.0_f32), |(low, high), heat| (low.min(heat), high.max(heat)));
+        let ends = own.iter().map(|turn| turn.heat).chain(seen.iter().flat_map(|turn| turn.compound.comfort())).fold((60.0_f32, 120.0_f32), |(low, high), heat| (low.min(heat), high.max(heat)));
         let level = |heat: f32| top + tall * (1.0 - (heat - ends.0) / (ends.1 - ends.0));
         canvas.text("내 타이어 온도 °C", grid.at(inset, top - 14.0), Face::Text, 20.0 * u, 0.0, soft);
         let each = wide / count as f32;
