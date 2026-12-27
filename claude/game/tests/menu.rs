@@ -1411,3 +1411,24 @@ fn the_notebook_opens_at_the_newest_race() {
     menu.open(Page::Garage);
     assert_eq!(menu.leaf(), 0);
 }
+
+#[test]
+fn advice_after_a_wet_race_says_that_it_is_for_the_rain() {
+    use apex::pages::onward;
+    let mut summary = summary();
+    summary.testing = false;
+    summary.day.water = 0.0;
+    let dry = onward(&summary);
+    summary.day.water = 0.6;
+    let wet = onward(&summary);
+    assert!(summary.step.is_some() && dry[0].starts_with("다음에는") && wet[0].starts_with("또 비가 오면"), "{dry:?} {wet:?}");
+    summary.step = None;
+    assert!(onward(&summary)[0].contains("비"));
+}
+
+#[test]
+fn hints_name_the_button_of_the_device_in_use() {
+    use apex::pages::called;
+    assert_eq!(called("Enter로 개발합니다", false), "Enter로 개발합니다");
+    assert_eq!(called("Enter로 개발합니다", true), "A로 개발합니다");
+}

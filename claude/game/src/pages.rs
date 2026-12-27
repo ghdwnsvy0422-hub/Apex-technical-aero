@@ -797,7 +797,7 @@ pub fn effect(summary: &Summary) -> Option<[String; 3]> {
         };
         return Some([title, said, race]);
     }
-    let Some(past) = summary.past.filter(|_| summary.alike) else { return Some([title, format!("빈 트랙에서 {}, 이번 레이스에서는 {}{}입니다.", clock(summary.told), clock(now.lap), if now.strayed { "(트랙 이탈 포함)" } else { "" }), String::new()]) };
+    let Some(past) = summary.past.filter(|_| summary.alike) else { return Some([title, format!("{}에서 {}, 이번 레이스에서는 {}{}입니다.", if summary.day.water > 0.0 { "평균만큼 젖은 빈 트랙" } else { "빈 트랙" }, clock(summary.told), clock(now.lap), if now.strayed { "(트랙 이탈 포함)" } else { "" }), String::new()]) };
     let won = ((past.lap - now.lap) * 100.0).round() / 100.0;
     let tyres = if has_changed_tyres(summary, &past) { " 타이어는 달랐습니다." } else { "" };
     let said = match won {
@@ -815,6 +815,27 @@ pub fn lesson(summary: &Summary) -> Option<String> {
         Tip::BrakeLater if summary.aided => "제동 보조가 일찍 줄인 곳입니다.".into(),
         tip => tip.text().into(),
     })
+}
+
+pub fn called(words: &str, pad: bool) -> String {
+    if pad { words.replace("Enter", "A") } else { words.to_string() }
+}
+
+pub fn onward(summary: &Summary) -> [String; 2] {
+    if summary.testing {
+        return ["엔지니어가 더 빠른 세팅을 찾고 있습니다.".into(), "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".into()];
+    }
+    let wet = summary.day.water > 0.0;
+    let Some(step) = summary.step else {
+        let first = if wet { "이런 비에는 한 가지만 바꿔서 더 빨라지지 않습니다." } else { "한 가지만 바꿔서는 더 빨라지지 않습니다." };
+        return [first.into(), "이대로 달리거나 차고에서 두 가지를 함께 바꿔 보세요.".into()];
+    };
+    let [change, reason] = hint(&step, &summary.now.map_or(Setup::default(), |now| now.setup));
+    let reason = match summary.lost() {
+        Some(lost) if lost.won_by(&step) < 0.02 => format!("{} 손해보다 여기서 벌 시간이 더 큽니다. 한 바퀴에 {}.", if lost == Lost::Bends { "코너" } else { "직선" }, about(step.gain)),
+        _ => reason,
+    };
+    [format!("{} {change}.", if wet { "또 비가 오면" } else { "다음에는" }), reason]
 }
 
 pub fn hint(step: &Step, own: &Setup) -> [String; 2] {
@@ -1022,6 +1043,8 @@ impl View<'_> {
             Item::Compare if menu.watchable => RIVALS,
             _ => advice(focus, menu.mode(), page),
         });
+        let advice = called(advice, self.pad);
+        let advice = advice.as_str();
         let mut lines = folded(canvas, advice, 24.0 * u, 690.0 * u);
         let mut size = 24.0 * u;
         let taken = slots.last().map_or(0.0, |slot| slot.area.y + slot.area.h);
@@ -1150,7 +1173,7 @@ impl View<'_> {
             self.card(canvas, area);
             let words = format!("{} 부품으로 한 바퀴를 달립니다", PARTS[0][tryout.chosen]);
             canvas.text(&words, Vec2::new(middle, area.y + 52.0 * u), Face::Title, 36.0 * u, 0.5, white);
-            canvas.text("운전은 자동, 화면은 4배 빠르게     Enter 결과 바로 보기", Vec2::new(middle, area.y + 92.0 * u), Face::Text, 24.0 * u, 0.5, soft);
+            canvas.text(&called("운전은 자동, 화면은 4배 빠르게     Enter 결과 바로 보기", self.pad), Vec2::new(middle, area.y + 92.0 * u), Face::Text, 24.0 * u, 0.5, soft);
             return;
         }
         let (w, h) = (1240.0 * u, 560.0 * u);
@@ -1189,7 +1212,7 @@ impl View<'_> {
             (true, true) => "Enter 마치고 메인 화면으로",
             (true, false) => "다른 부품을 고르세요",
         };
-        canvas.text(&format!("←→ 고르기     {go}"), Vec2::new(left, panel.y + 494.0 * u), Face::Title, 32.0 * u, 0.0, white);
+        canvas.text(&called(&format!("←→ 고르기     {go}"), self.pad), Vec2::new(left, panel.y + 494.0 * u), Face::Title, 32.0 * u, 0.0, white);
     }
 
     fn slot(&self, canvas: &mut Canvas, menu: &Menu, slot: &Slot, near: f32, [tint, on]: [Colour; 2], page: Page) {
@@ -2212,7 +2235,7 @@ impl View<'_> {
                 let line = y + 90.0 + k as f32 * 37.0;
                 let main = lost == worst;
                 canvas.text(name, grid.at(inset, line), Face::Text, 23.0 * u, 0.0, if main { white } else { soft });
-                canvas.fill(grid.area(inset + 138.0, line - 14.0, (w - 292.0) * (lost.abs() / most), 12.0), if lost < 0.0 { good } else if main { bad } else { hex(WHITE, 0.4) });
+                canvas.fill(grid.area(inset + 138.0, line - 14.0, (w - 312.0) * (lost.abs() / most), 12.0), if lost < 0.0 { good } else if main { bad } else { hex(WHITE, 0.4) });
                 let words = if lost.abs() < 0.05 { "0.0초".to_string() } else { format!("{:+.1}초", lost) };
                 canvas.text(&words, grid.at(x + w - 32.0, line), Face::Title, 25.0 * u, 1.0, if lost < -0.05 { good } else if main { bad } else { white });
             }
@@ -2482,19 +2505,7 @@ impl View<'_> {
                 }
             }
         }
-        let next = match summary.step {
-            _ if summary.testing => ["엔지니어가 더 빠른 세팅을 찾고 있습니다.".to_string(), "부품을 하나씩 바꿔 빈 트랙을 달려 봅니다.".to_string()],
-            Some(step) => {
-                let [change, reason] = hint(&step, &summary.now.map_or(Setup::default(), |now| now.setup));
-                let reason = match summary.lost() {
-                    Some(lost) if lost.won_by(&step) < 0.02 => format!("{} 손해보다 여기서 벌 시간이 더 큽니다. 한 바퀴에 {}.", if lost == Lost::Bends { "코너" } else { "직선" }, about(step.gain)),
-                    _ => reason,
-                };
-                [format!("다음에는 {change}."), reason]
-            }
-            None => ["한 가지만 바꿔서는 더 빨라지지 않습니다.".to_string(), "이대로 달리거나 차고에서 두 가지를 함께 바꿔 보세요.".to_string()],
-        };
-        for (words, y) in next.into_iter().zip([878.0, 916.0]) {
+        for (words, y) in onward(summary).into_iter().zip([878.0, 916.0]) {
             let size = canvas.fit(&words, Face::Title, 27.0 * u, 640.0 * u);
             canvas.text(&words, grid.at(MARGIN, y), Face::Title, size, 0.0, white);
         }

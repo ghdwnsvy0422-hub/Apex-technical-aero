@@ -80,7 +80,7 @@ const NOTICE_SECONDS: f32 = 6.0;
 const CALM_SECONDS: f32 = 0.35;
 const OUTING: f32 = 1200.0;
 const HELP_SECONDS: f32 = 6.0;
-const DRIVEN: &str = "자동 운전으로 달립니다. Esc를 누르면 끌 수 있습니다.";
+const DRIVEN: [&str; 2] = ["자동 운전으로 달립니다. Esc를 누르면 끌 수 있습니다.", "자동 운전으로 달립니다. Start를 누르면 끌 수 있습니다."];
 const RIVALS: usize = 7;
 const LONGEST_HUSH: f32 = 12.0;
 const RESULT_SECONDS: f32 = 6.0;
@@ -841,7 +841,7 @@ impl App {
                     Hold::Wheel => WHEEL_HELP[self.devices.has_look_back() as usize].to_string(),
                     Hold::Keys => help(&self.keyboard.keys),
                 };
-                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && self.lesson.is_none()).then_some(if game.is_driven() { DRIVEN } else { help.as_str() }));
+                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && self.lesson.is_none()).then_some(if game.is_driven() { DRIVEN[(hand == Hold::Pad) as usize] } else { help.as_str() }));
                 let prompt = self.devices.prompt();
                 let board = game.board().map(|board| Board { speed: self.haste.shown(game), ..board });
                 let status = Status {

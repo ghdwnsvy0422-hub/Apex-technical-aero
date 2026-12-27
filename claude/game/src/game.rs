@@ -630,6 +630,7 @@ impl Game {
             let optional = !self.strict;
             if let Some((laps, seed, _)) = self.opening.filter(|_| optional) {
                 let count = race.racers.len();
+                self.redraw = Some(self.fate);
                 self.begin(count, self.level, laps, seed, false);
                 self.opening = Some((laps, seed, true));
             }

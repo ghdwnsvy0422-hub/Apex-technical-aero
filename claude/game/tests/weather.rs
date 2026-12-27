@@ -345,6 +345,20 @@ fn a_restart_keeps_the_weather_of_the_day() {
 }
 
 #[test]
+fn skipping_the_qualifying_keeps_the_weather_of_the_day() {
+    let mut game = Game::on(Track::named("spa").unwrap(), None);
+    game.sky = Sky::Forecast;
+    for seed in 0..12 {
+        game.foretell(seed + 100);
+        game.begin(4, 60.0, 10, seed, true);
+        let sky = |game: &Game| (0..40).map(|k| game.weather.water(k as f32 * 20.0) > 0.0).collect::<Vec<_>>();
+        let before = sky(&game);
+        assert!(game.call_pit().is_none() && game.race.as_ref().unwrap().kind == apex::race::Kind::Race);
+        assert_eq!(sky(&game).contains(&true), before.contains(&true), "{seed}");
+    }
+}
+
+#[test]
 fn a_new_race_after_the_finish_draws_new_weather_but_a_season_round_keeps_its_own() {
     use apex::assist::Aids;
     use apex::game::Game;
