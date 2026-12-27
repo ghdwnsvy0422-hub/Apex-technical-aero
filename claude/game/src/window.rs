@@ -315,7 +315,7 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
         due: false,
         showed: false,
         turned: false,
-        typing: true,
+        typing: false,
         spared: false,
         lower: None,
         governor: Governor::default(),
@@ -783,8 +783,12 @@ impl App {
         }
     }
 
+    fn named(&self, pad: bool) -> bool {
+        pad && !self.typing
+    }
+
     fn paint(&mut self) -> Result<(), String> {
-        self.game.name_keys(&self.menu.settings.keys, self.devices.has_pad());
+        self.game.name_keys(&self.menu.settings.keys, self.named(self.devices.has_pad()));
         self.game.brake_key = match self.devices.hold() {
             _ if self.typing => self.menu.settings.keys.name(Action::Brake),
             Hold::Wheel => "페달",
@@ -828,6 +832,7 @@ impl App {
             if self.launch.hud && !open && still.is_none() {
                 let notice = self.notice.as_ref().filter(|(_, since)| since.elapsed().as_secs_f32() < NOTICE_SECONDS);
                 let help = match self.devices.hold() {
+                    _ if self.typing => help(&self.keyboard.keys),
                     Hold::Pad => PAD_HELP.to_string(),
                     Hold::Wheel => WHEEL_HELP[self.devices.has_look_back() as usize].to_string(),
                     Hold::Keys => help(&self.keyboard.keys),
@@ -1485,6 +1490,8 @@ impl App {
                 }
             }
             let moved = self.follow(&outcome);
+            self.keep_profile();
+            let eased = self.profile.is_struggling(outcome.level) && !self.game.aids.steer && !self.game.aids.auto && !outcome.carried && !taught;
             self.menu.settings.know(&noted(&self.game.track.id, self.menu.mode() == Mode::Season), self.game.raced_setup());
             self.kept = self.menu.settings.clone();
             self.keep();
@@ -1501,7 +1508,7 @@ impl App {
             self.summary = Summary::of(&self.game, gained, Profile::reward(&outcome, ranked) + self.profile.prize, self.record, past);
             if let Some(summary) = &mut self.summary {
                 summary.duel = self.profile.duel.filter(|duel| outcome.beaten.is_some() && outcome.foe == Some(duel.foe));
-                (summary.grown, summary.moved, summary.trusted) = (grown, moved, trusted);
+                (summary.grown, summary.moved, summary.trusted, summary.eased) = (grown, moved, trusted, eased);
                 summary.ago = before.iter().position(|known| Some(*known) == past).unwrap_or(0) + 1;
                 summary.stopped = self.radio.verdict.clone();
                 self.bench.want(&summary.circuit, &summary.wishes(), &summary.day);
@@ -1798,6 +1805,7 @@ impl App {
                 }
             }
             if let Some(command) = command.filter(|_| self.focused) {
+                self.typing &= !self.menu.is_open();
                 self.obey(command);
             }
             self.keep_binding();
@@ -1827,6 +1835,7 @@ impl App {
             }
             return;
         }
+        self.typing |= self.menu.is_open();
         let command = self.keyboard.press(code);
         if let Some(press @ (Press::Left | Press::Right)) = menu_key(code).filter(|_| !repeat && !self.menu.is_open() && (self.trying_out().is_some() || self.haste.shown(&self.game).is_some())) {
             return self.obey(Command::Press(press));

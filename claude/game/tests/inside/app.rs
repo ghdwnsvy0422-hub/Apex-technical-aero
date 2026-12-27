@@ -745,3 +745,27 @@ fn a_race_is_counted_the_same_on_the_result_page_and_in_the_notebook() {
     assert_eq!(app.profile.notebook()[&circuit][summary.ago], first);
     assert_eq!(summary.past, Some(first));
 }
+
+#[test]
+fn the_wins_in_a_row_are_on_the_disk_when_the_result_is_shown() {
+    let settings = Settings { laps: 1, aids: Aids::default(), ..automatic() };
+    let mut app = app_with("row", settings, Profile { greeted: true, races: 5, run: 5, ..Default::default() });
+    app.go_to(Mode::Race);
+    app.menu.shut();
+    app.race_out();
+    assert_ne!(app.profile.run, 5);
+    assert_eq!(Profile::load(&app.store).run, app.profile.run);
+}
+
+#[test]
+fn the_names_of_the_keys_follow_the_hands_and_not_the_plugs() {
+    let mut app = app_with("hands", automatic(), Profile { greeted: true, ..Default::default() });
+    let key = app.menu.settings.keys.name(Action::Pit);
+    for (pad, typing, wanted) in [(true, false, "X"), (true, true, key), (false, false, key)] {
+        app.typing = typing;
+        assert_eq!(app.named(pad), wanted != key);
+    }
+    app.typing = false;
+    app.key(KeyCode::ArrowDown, false);
+    assert!(app.typing, "a key in the menu");
+}

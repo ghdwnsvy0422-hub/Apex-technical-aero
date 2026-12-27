@@ -586,3 +586,51 @@ fn the_steering_aid_keeps_the_side_a_short_press_has_chosen() {
         }
     }
 }
+
+#[test]
+fn the_word_about_automatic_braking_stays_until_the_braking_begins() {
+    use apex::assist::Said;
+    use apex::driver::steer_along;
+    let mut game = apex::game::Game::on(Track::named("silverstone").unwrap(), None);
+    game.set_aids(Aids::default());
+    let (mut soon, mut empty, mut gaps, mut stops) = (false, 0, 0, 0);
+    while game.timer.lap < 2 && game.time < 200.0 {
+        let place = game.track.locate(game.car.position.x, game.car.position.z, Some(game.car.track_index()));
+        game.advance(Controls { throttle: 1.0, device: Device::Stick, ..steer_along(&game.car, &game.track, &place, 0.0) }, 1.0 / 60.0);
+        if game.is_helping() {
+            stops += (soon || empty > 0) as usize;
+            gaps += (0 < empty && empty < 15) as usize;
+        }
+        empty = if game.is_helping() || game.cue.said == Said::Soon { 0 } else if soon { 1 } else if empty > 0 { empty + 1 } else { 0 };
+        soon = game.cue.said == Said::Soon && !game.is_helping();
+    }
+    println!("{stops} announced, {gaps} with a gap");
+    assert!(stops > 6 && gaps == 0, "{gaps} of {stops}");
+}
+
+#[test]
+fn braking_with_a_key_does_not_cook_the_front_tyres() {
+    use apex::assist::Said;
+    use apex::driver::autopilot;
+    let fourth = |name: &str, brake: bool| {
+        let mut game = apex::game::Game::on(Track::named(name).unwrap(), None);
+        game.set_aids(Aids { brake, ..Aids::default() });
+        let mut late = std::collections::VecDeque::from(vec![false; 14]);
+        while game.timer.lap < 5 && game.time < 600.0 {
+            late.push_back(!brake && matches!(game.cue.said, Said::Press | Said::Hold));
+            let foot = late.pop_front().unwrap();
+            let steer = autopilot(&game.car, &game.track).steer;
+            game.advance(Controls { throttle: !foot as u8 as f32, brake: foot as u8 as f32, steer, device: Device::Keys, ..Default::default() }, 1.0 / 60.0);
+        }
+        (game.timer.last.unwrap_or(f32::MAX), game.car.tyres.heat[0].max(game.car.tyres.heat[1]))
+    };
+    std::thread::scope(|scope| {
+        for name in ["shanghai", "madrid"] {
+            scope.spawn(move || {
+                let ((aided, _), (obeyed, heat)) = (fourth(name, true), fourth(name, false));
+                println!("{name} aided {aided:.1} obeyed {obeyed:.1} front {heat:.0}");
+                assert!(obeyed < aided + 2.0 && heat < 116.0, "{name} {aided} {obeyed} {heat}");
+            });
+        }
+    });
+}

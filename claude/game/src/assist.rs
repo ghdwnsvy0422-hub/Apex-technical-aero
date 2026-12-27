@@ -17,6 +17,7 @@ const KEEPING_UP: f32 = 1.08;
 const SPARE: (f32, f32) = (0.924, 1.06);
 const MARKED: f32 = 0.78;
 const GUIDANCE: f32 = 0.78;
+const WAITING: f32 = 0.25;
 const HELD: (f32, f32) = (0.3, 0.6);
 const MINDED: (f32, f32, f32) = (2.2, 0.6, 1.0);
 const ASTRAY: (f32, f32) = (3.5, 7.0);
@@ -143,22 +144,24 @@ pub struct Cue {
     calling: bool,
     since: f32,
     dark: f32,
+    begun: f32,
 }
 
 impl Default for Cue {
     fn default() -> Cue {
-        Cue { said: Said::Quiet, rung: 0, calling: false, since: 0.0, dark: APART }
+        Cue { said: Said::Quiet, rung: 0, calling: false, since: 0.0, dark: APART, begun: 0.0 }
     }
 }
 
 impl Cue {
     pub fn follow(&mut self, call: Call, pressed: bool, dt: f32) {
+        self.begun = if call.now { self.begun + dt } else { 0.0 };
         self.calling = !call.spared && if self.calling { call.still } else { call.now };
         let said = match (self.calling, pressed) {
             (true, true) => Said::Hold,
             (true, false) => Said::Press,
             (false, true) if self.said == Said::Hold || self.said == Said::Release && self.since < RELEASED => Said::Release,
-            _ if call.spared && call.soon && !call.now => Said::Soon,
+            _ if call.spared && call.soon && (!call.now || self.said == Said::Soon && self.begun < WAITING) => Said::Soon,
             _ if !call.spared && call.soon && self.dark >= APART => Said::Ready,
             _ => Said::Quiet,
         };

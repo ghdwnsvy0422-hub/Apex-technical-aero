@@ -153,7 +153,7 @@ fn summary() -> Summary {
         style: apex::style::Style::Straights,
         gained: Some(-28.4),
         credits: 180,
-        grown: 9, moved: Some([88.0, 82.0]), trusted: Some([2, 3]), stopped: Some(apex::radio::Verdict { code: "HAM".into(), ahead: true, apart: 18.8 }),
+        grown: 9, moved: Some([88.0, 82.0]), trusted: Some([2, 3]), eased: true, stopped: Some(apex::radio::Verdict { code: "HAM".into(), ahead: true, apart: 18.8 }),
         beaten: Some(false),
         duel: Some(apex::profile::Duel { foe: 9, won: 1, lost: 3 }),
         record: true,

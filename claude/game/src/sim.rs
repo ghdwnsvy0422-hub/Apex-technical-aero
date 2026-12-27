@@ -628,7 +628,11 @@ impl Car {
         let distance = (mount.y - height) * normal.y / up.dot(normal).max(0.2);
         let bias = BRAKE_BALANCE + self.tune.balance;
         let share = if front { bias } else { 1.0 - bias };
-        let eased = if self.aided || self.controls.device == Device::Keys { 1.0 - smoothstep(HOLD_SLIP * 0.7, HOLD_SLIP * 1.6, -self.wheels[index].slip_ratio) } else { 1.0 };
+        let eased = match self.controls.device {
+            Device::Keys => 1.0 - smoothstep(HOLD_SLIP * 0.25, HOLD_SLIP * 0.7, -self.wheels[index].slip_ratio),
+            _ if self.aided => 1.0 - smoothstep(HOLD_SLIP * 0.7, HOLD_SLIP * 1.6, -self.wheels[index].slip_ratio),
+            _ => 1.0,
+        };
         let brake = MAX_BRAKE * share * 0.5 * self.controls.brake.clamp(0.0, 1.0) * eased;
         let ratio = RATIOS[self.gear] * FINAL_DRIVE * self.tune.gearing;
         let inertia = if front {

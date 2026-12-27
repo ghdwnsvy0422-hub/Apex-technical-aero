@@ -123,3 +123,15 @@ fn a_driver_who_keeps_winning_meets_their_match_within_a_few_races() {
     assert!(lonely <= 4 && (40.0..60.0).contains(&level), "{lonely} lonely wins, {level}");
     assert_eq!(profile.streak(&outcome(2, 45.0)), 0);
 }
+
+#[test]
+fn someone_who_keeps_finishing_low_against_easy_rivals_is_told_about_the_steering_aid() {
+    let mut profile = Profile::default();
+    let told: Vec<bool> = [(5, 15.0), (7, 9.0), (6, 3.0), (3, 0.0), (8, 0.0), (8, 0.0)].into_iter().map(|(place, level)| {
+        let done = outcome(place, 0.0);
+        profile.streak(&done);
+        profile.is_struggling(level)
+    }).collect();
+    assert_eq!(told, [false, true, true, false, false, true]);
+    assert!(!profile.is_struggling(40.0), "strong rivals are a reason of their own");
+}

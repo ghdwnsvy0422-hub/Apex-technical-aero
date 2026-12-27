@@ -2182,6 +2182,9 @@ impl View<'_> {
         if summary.grown > 0 {
             told.push(("받은 개발 점수", format!("+{}", summary.grown), good));
         }
+        if summary.eased && told.len() < 4 {
+            told.push(("추천", "조향 보조 켜기".into(), white));
+        }
         if let Some([was, now]) = summary.trusted.filter(|_| told.len() < 4) {
             told.push(("제동 보조", format!("{was} → {now}단계, {}", if now > was { "더 늦게" } else { "더 일찍" }), white));
         }

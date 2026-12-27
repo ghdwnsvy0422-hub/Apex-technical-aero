@@ -423,3 +423,25 @@ fn the_brake_call_gives_a_warning_first_and_no_orders_when_the_game_brakes_itsel
     assert_eq!(told(false), [(Said::Ready, 0), (Said::Press, 1), (Said::Press, 1), (Said::Quiet, 1)]);
     assert_eq!(told(true), [(Said::Soon, 0), (Said::Quiet, 0), (Said::Soon, 0), (Said::Soon, 0)]);
 }
+
+#[test]
+fn a_driver_stopped_beside_the_box_is_told_which_way_it_is() {
+    let mut game = Game::on(Track::named("monza").unwrap(), None);
+    game.line_up(4, 60.0, 3, 1);
+    let lane = game.track.lane.unwrap();
+    let race = game.race.as_mut().unwrap();
+    let player = race.player.unwrap();
+    let (along, d) = lane.stall(race.racers[player].stall);
+    let mut told = |aside: f32, speed: f32| {
+        let racer = &mut game.race.as_mut().unwrap().racers[player];
+        (racer.s, racer.d) = (lane.at(along), d - lane.sign() * aside);
+        racer.car.velocity = glam::Vec3::X * speed;
+        let mut hud = hud();
+        draw(&mut hud, Vec2::new(1600.0, 900.0), &game, game.board().as_ref(), 0.0, None);
+        (says(&hud, "오른쪽 상자로 더 붙이세요"), says(&hud, "왼쪽 상자로 더 붙이세요"))
+    };
+    let right = lane.sign() > 0.0;
+    assert_eq!(told(3.0, 0.0), (right, !right));
+    assert_eq!(told(0.5, 0.0), (false, false), "in the box");
+    assert_eq!(told(3.0, 15.0), (false, false), "still driving in");
+}

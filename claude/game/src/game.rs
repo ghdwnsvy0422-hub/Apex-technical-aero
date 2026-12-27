@@ -787,6 +787,7 @@ impl Game {
                 call: racer.call.or(racer.plan.first().map(|(_, compound)| *compound).filter(|_| racer.pitting && !racer.served)),
                 away: (racer.call.is_some() || racer.pitting || inside).then(|| lane.stall(racer.stall).0 - lane.along(racer.s)).filter(|away| *away > -6.0 && *away < 1500.0),
                 service: racer.service,
+                beside: race.beside(&lane),
                 inside,
                 limited: lane.is_limited(racer.s, racer.d),
             }

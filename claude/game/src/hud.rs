@@ -184,6 +184,7 @@ pub struct PitCall {
     pub call: Option<Compound>,
     pub away: Option<f32>,
     pub service: Option<f32>,
+    pub beside: Option<f32>,
     pub inside: bool,
     pub limited: bool,
 }
@@ -966,6 +967,12 @@ impl Hud {
             self.disc(middle, 19.0 * u, DARK);
             self.arc(middle, 16.0 * u, 4.5 * u, 0.0, TAU, rubber(compound));
             self.text(compound.letter(), middle.x, middle.y + 8.0 * u, 1, 23.0 * u, 0.5, WHITE);
+        }
+        if let (None, Some(side)) = (pit.service, pit.beside) {
+            let words = if side > 0.0 { "오른쪽 상자로 더 붙이세요" } else { "왼쪽 상자로 더 붙이세요" };
+            self.text(words, x + 24.0 * u, y + 71.0 * u, 1, 25.0 * u, 0.0, AMBER);
+            self.seen = 1.0;
+            return top + h + 10.0 * u;
         }
         match (pit.service, pit.away) {
             (Some(left), _) => self.text(&format!("{:.1}", left.max(0.0)), x + 24.0 * u, y + 73.0 * u, 1, 32.0 * u, 0.0, GREEN),

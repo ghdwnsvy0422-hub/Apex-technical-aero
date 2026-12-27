@@ -67,6 +67,7 @@ const AWAY: f32 = 30.0;
 const TURNING_IN: f32 = 12.0;
 const CARELESS: f32 = 0.9;
 const ASTRAY: f32 = 1.9;
+const SLOW: f32 = 4.0;
 const PATIENCE: f32 = 1.2;
 const PULLING_OUT: f32 = 2.2;
 const HURRYING_OUT: f32 = 1.7;
@@ -866,6 +867,13 @@ impl Race {
     pub fn allowed(&self, s: f32) -> Option<f32> {
         let since = self.clock - self.slowed?;
         Some((self.ladder.fastest(s) * (1.0 - (1.0 - SLOWED) * smoothstep(0.0, NOTICE, since))).max(SLOWEST))
+    }
+
+    pub fn beside(&self, lane: &Lane) -> Option<f32> {
+        let own = &self.racers[self.player?];
+        let (place, d) = lane.stall(own.stall);
+        let near = (lane.along(own.s) - place).abs() < REACH && own.car.velocity.length() < SLOW;
+        (near && lane.holds(own.s, own.d) && !own.served && own.service.is_none()).then_some(d - own.d).filter(|side| side.abs() >= ASTRAY)
     }
 
     pub fn held_up(&self, track: &Track) -> Option<f32> {

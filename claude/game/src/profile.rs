@@ -83,6 +83,8 @@ pub fn followed(level: f32, outcome: &Outcome) -> f32 {
     next.round().clamp(0.0, HARDEST)
 }
 
+const EASY: f32 = 15.0;
+
 pub fn chased(level: f32, outcome: &Outcome, run: u32) -> f32 {
     let next = followed(level, outcome);
     match outcome.pace {
@@ -192,6 +194,7 @@ pub struct Profile {
     pub duel: Option<Duel>,
     pub duels: u32,
     pub run: u32,
+    pub low: u32,
     #[serde(skip)]
     pub prize: u32,
     #[serde(skip)]
@@ -262,6 +265,7 @@ pub struct Summary {
     pub credits: u32,
     pub grown: u32,
     pub moved: Option<[f32; 2]>,
+    pub eased: bool,
     pub trusted: Option<[u32; 2]>,
     pub stopped: Option<Verdict>,
     pub beaten: Option<bool>,
@@ -316,7 +320,7 @@ impl Summary {
         let lap = |setup: &Setup| course.forecast(&game.tuned(setup), level).lap;
         let told = lap(&game.raced_setup());
         let hoped = past.map_or(0.0, |past| told - lap(&past.setup));
-        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, trusted: None, stopped: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), level), told, now, past, ago: 1, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
+        Some(Summary { circuit: game.track.id.clone(), report, rows: board.rows.iter().enumerate().map(shown).collect(), ahead, style, gained, credits, grown: 0, moved: None, eased: false, trusted: None, stopped: None, beaten: race.beaten(), duel: None, record, carried: game.is_carried(), step: step(&course, &game.raced_setup(), level), told, now, past, ago: 1, hoped, sides: [hoped, 0.0, 0.0], aided: game.aids.brake, level: game.level, day, alike, testing: false })
     }
 
     pub fn wishes(&self) -> Vec<Setup> {
@@ -469,8 +473,13 @@ impl Profile {
     pub fn streak(&mut self, outcome: &Outcome) -> u32 {
         if !outcome.carried && outcome.of > 1 {
             self.run = if outcome.place == 1 { self.run + 1 } else { 0 };
+            self.low = if outcome.place * 2 > outcome.of { self.low + 1 } else { 0 };
         }
         self.run
+    }
+
+    pub fn is_struggling(&self, level: f32) -> bool {
+        self.low >= RUN && level <= EASY
     }
 
     pub fn opponent(&self) -> Option<usize> {
