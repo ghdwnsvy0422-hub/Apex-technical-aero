@@ -877,8 +877,10 @@ impl Game {
                 let wanted = self.smoother.advance(wanted, TICK);
                 let guided = self.race.as_ref().is_some_and(Race::is_guided);
                 self.choose_direction(&wanted);
+                let halted = !self.back && wanted.throttle < PRESSED && self.track.lane.as_ref().zip(self.race.as_ref()).is_some_and(|(lane, race)| race.is_rolling_back_into_its_box(lane));
                 match &self.ladder {
                     _ if guided => wanted,
+                    _ if halted => Controls { throttle: 0.0, brake: 1.0, ..wanted },
                     _ if self.back => Controls { throttle: wanted.brake, brake: wanted.throttle, back: true, ..wanted },
                     Some(ladder) => {
                         let free = self.race.as_ref().map_or(FREE, |race| race.free(&self.track));

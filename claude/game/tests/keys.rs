@@ -384,3 +384,58 @@ fn tapping_keys_in_the_rain_neither_cooks_the_rear_tyres_nor_spins_the_car() {
         }
     });
 }
+
+#[test]
+fn a_long_dry_race_on_keys_or_a_pad_does_not_end_in_spins_on_overheated_rear_tyres() {
+    use apex::driver::steer_along;
+    use apex::weather::Sky;
+    std::thread::scope(|scope| {
+        for (name, device, seed, delay) in [("austin", Device::Keys, 5, 16), ("lusail", Device::Keys, 5, 16), ("lusail", Device::Stick, 6, 10)] {
+            scope.spawn(move || {
+                let mut game = apex::game::Game::on(Track::named(name).unwrap(), None);
+                game.set_aids(Aids { trust: 36, ..Aids::default() });
+                game.sky = Sky::Dry;
+                game.begin(2, 0.0, 14, seed, false);
+                let mut late = std::collections::VecDeque::from(vec![0.0f32; delay]);
+                let (mut hottest, mut spins, mut key) = (0.0f32, 0, 0.0);
+                while game.time < 2600.0 {
+                    let race = game.race.as_ref().unwrap();
+                    let own = &race.racers[race.player.unwrap()];
+                    if own.finish.is_some() {
+                        break;
+                    }
+                    let green = race.phase() == apex::race::Phase::Green;
+                    let due = own.lap(game.track.length) == 6 && own.stops == 0 && own.call.is_none() && !own.pitting && own.service.is_none();
+                    if race.waiting().is_some() {
+                        game.proceed();
+                    }
+                    if due {
+                        game.call_pit();
+                    }
+                    let place = game.track.locate(game.car.position.x, game.car.position.z, Some(game.car.track_index()));
+                    let wanted = steer_along(&game.car, &game.track, &place, 1.2 * ((game.time + seed as f32) * 1.3).sin()).steer;
+                    let pressed = if device == Device::Stick {
+                        (wanted * 1.5).clamp(-1.0, 1.0)
+                    } else if wanted.abs() > if key == 0.0 { 0.05 } else { 0.015 } {
+                        wanted.signum()
+                    } else {
+                        0.0
+                    };
+                    late.push_back(pressed);
+                    key = late.pop_front().unwrap();
+                    game.advance(Controls { throttle: 1.0, steer: key, device, ..Default::default() }, 1.0 / 60.0);
+                    if !green {
+                        continue;
+                    }
+                    hottest = hottest.max(game.car.tyres.heat[2]).max(game.car.tyres.heat[3]);
+                    spins += (game.car.forward().dot(game.track.at(place.s).tangent) < 0.3) as usize;
+                }
+                let race = game.race.as_ref().unwrap();
+                let own = &race.racers[race.player.unwrap()];
+                println!("{name} {device:?} rear {hottest:.0} sideways {spins} stops {} finish {:?}", own.stops, own.finish);
+                assert!(own.finish.is_some() && own.stops > 0, "{name}: finish {:?} stops {}", own.finish, own.stops);
+                assert!(hottest < 145.0 && spins == 0, "{name}: rear {hottest}, {spins} frames sideways");
+            });
+        }
+    });
+}

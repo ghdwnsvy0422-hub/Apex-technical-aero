@@ -29,7 +29,7 @@ const EASING: f32 = 0.35;
 const FOLLOWING: f32 = 0.8;
 const SETTLED: (f32, f32) = (6.0, 14.0);
 const TYPED_TURN: f32 = 0.6;
-const TYPED_PULL: (f32, f32) = (14.0, 0.5);
+const TYPED_PULL: (f32, f32, f32) = (14.0, 0.5, 0.35);
 const HELD_ROAD: (f32, f32) = (0.55, 0.85);
 const TYPED_ACROSS: (f32, f32) = (6.0, 0.3);
 const TYPED_ASIDE: (f32, f32, f32) = (7.0, 0.45, 1.6);
@@ -40,13 +40,15 @@ const CARRIED: f32 = 0.8;
 const SWINGING: (f32, f32) = (0.08, 0.2);
 const MERGING: f32 = 150.0;
 const NEARLY: f32 = 0.5;
-const CALMING: f32 = 0.35;
+const CALMING: (f32, f32) = (0.35, 0.7);
 const THUMBED: f32 = 1.0;
+const THUMBED_HOT: (f32, f32) = (0.8, 1.6);
 const KEPT: (f32, f32, f32) = (0.7, 0.25, 12.0);
 const KERB: f32 = 0.4;
 const QUICK: (f32, f32) = (25.0, 45.0);
 const GENTLE: (f32, f32, f32) = (0.6, 20.0, 60.0);
 const CATCHING: (f32, f32) = (0.07, 4.0);
+const CATCHING_HOT: f32 = 2.0;
 const SLIPPING: (f32, f32) = (0.05, 0.16);
 const LOOSE: [(f32, f32, f32); 3] = [(0.8, 0.1, 0.4), (0.7, 0.4, 1.0), (0.0, 0.5, 1.2)];
 const EARLY: f32 = 1.7;
@@ -225,6 +227,10 @@ fn turned_in(car: &Car, track: &Track, place: &Located, leaving: bool) -> f32 {
     steer_for(back / (speed * speed), speed) * smoothstep(QUICK.0, QUICK.1, speed)
 }
 
+fn hot_rear(car: &Car) -> f32 {
+    smoothstep(HOT_REAR.0, HOT_REAR.1, car.tyres.heat[2].max(car.tyres.heat[3]))
+}
+
 pub fn help(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wanted: Controls, limit: Option<f32>) -> Controls {
     help_beside(car, track, ladder, aids, wanted, limit, FREE)
 }
@@ -255,29 +261,30 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
         let room = if leaving { f32::MAX } else { (track.half_width - place.d * wanted.steer.signum()).max(0.0) / TYPED_ROOM };
         let (most, share, turn) = if leaving { TYPED_ASIDE } else { (TYPED_ACROSS.0, TYPED_ACROSS.1, TYPED_TURN) };
         let across = wanted.steer * most.min(speed * share).min(room);
-        let cool = 1.0 - smoothstep(HOT_REAR.0, HOT_REAR.1, car.tyres.heat[2].max(car.tyres.heat[3]));
-        let hardest = TYPED_PULL.0 * mix(TYPED_PULL.1, 1.0, smoothstep(HELD_ROAD.0, HELD_ROAD.1, car.pace()).min(cool));
+        let hot = hot_rear(car);
+        let hardest = TYPED_PULL.0 * mix(mix(TYPED_PULL.1, 1.0, smoothstep(HELD_ROAD.0, HELD_ROAD.1, car.pace())), TYPED_PULL.2, hot);
         let pull = ((across - car.velocity.dot(here.right)) / TYPED_LAG).clamp(-hardest, hardest);
         let (loose, soon, late) = LOOSE[(aids.lead as usize).min(LOOSE.len() - 1)];
         let bend = (pull / speed).clamp(-turn, turn) / speed - sample.curvature * loose * smoothstep(soon, late, wanted.idle);
         let turning = -car.spin.y - (sample.curvature + bend) * speed;
-        let eased = (along * FOLLOWING + steer_for(bend, speed) - turning * CALMING).clamp(left.min(0.0), right.max(0.0)).clamp(-1.0, 1.0);
+        let eased = (along * FOLLOWING + steer_for(bend, speed) - turning * mix(CALMING.0, CALMING.1, hot)).clamp(left.min(0.0), right.max(0.0)).clamp(-1.0, 1.0);
         let facing = car.forward().dot(track.at(place.s).right.cross(Vec3::NEG_Y));
         let sliding = car.wheels[2].slip_angle.abs().max(car.wheels[3].slip_angle.abs());
         given.brake *= 1.0 - 0.8 * smoothstep(SLIPPING.0, SLIPPING.1, sliding);
         let tail = (car.wheels[2].slip_angle + car.wheels[3].slip_angle) * 0.5;
-        let eased = (eased - (tail - tail.clamp(-CATCHING.0, CATCHING.0)) * CATCHING.1).clamp(-1.0, 1.0);
+        let eased = (eased - (tail - tail.clamp(-CATCHING.0, CATCHING.0)) * CATCHING.1 * mix(1.0, CATCHING_HOT, hot)).clamp(-1.0, 1.0);
         given.steer = mix(wanted.steer, eased, smoothstep(SETTLED.0, SETTLED.1, speed) * smoothstep(0.35, 0.7, facing));
     }
     if thumbed && speed > SETTLED.0 {
         let (left, right) = useful_steer(car);
         let gentle = mix(GENTLE.0, 1.0, wanted.steer.abs().powi(3));
-        let own = wanted.steer * mix(1.0, gentle, smoothstep(GENTLE.1, GENTLE.2, speed));
+        let hot = hot_rear(car);
+        let own = wanted.steer * mix(1.0, gentle * mix(1.0, THUMBED_HOT.0, hot), smoothstep(GENTLE.1, GENTLE.2, speed));
         let own = (own - turned_in(car, track, &place, leaving)).clamp(-1.0, 1.0);
         let expected = bend_for(own, speed) * speed;
         let turning = -car.spin.y - expected;
         let tail = (car.wheels[2].slip_angle + car.wheels[3].slip_angle) * 0.5;
-        let calm = (own - turning * THUMBED).clamp(left.min(0.0), right.max(0.0));
+        let calm = (own - turning * THUMBED * mix(1.0, THUMBED_HOT.1, hot)).clamp(left.min(0.0), right.max(0.0));
         let calm = (calm - (tail - tail.clamp(-CATCHING.0, CATCHING.0)) * CATCHING.1).clamp(-1.0, 1.0);
         given.steer = mix(wanted.steer, calm, smoothstep(SETTLED.0, SETTLED.1, speed));
         given.brake *= 1.0 - 0.8 * smoothstep(SLIPPING.0, SLIPPING.1, car.wheels[2].slip_angle.abs().max(car.wheels[3].slip_angle.abs()));

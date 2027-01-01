@@ -551,3 +551,39 @@ fn cars_stay_on_the_road_on_their_way_into_the_pits() {
     let wide = wide.into_inner().unwrap();
     assert!(wide.is_empty(), "{wide:?}");
 }
+
+#[test]
+fn letting_go_of_the_brake_while_reversing_stops_the_car_in_its_box() {
+    use apex::sim::Controls;
+    for past in [5.0, 9.0] {
+        let mut game = apex::game::Game::on(Track::named("monza").unwrap(), None);
+        game.set_aids(Aids { pits: false, ..Aids::default() });
+        game.begin(2, 40.0, 5, 3, false);
+        game.proceed();
+        while game.race.as_ref().unwrap().green() < 12.0 {
+            game.advance(Default::default(), 1.0 / 60.0);
+        }
+        let track = Track::named("monza").unwrap();
+        let lane = track.lane.as_ref().unwrap();
+        let race = game.race.as_mut().unwrap();
+        let player = race.player.unwrap();
+        let (place, d) = lane.stall(race.racers[player].stall);
+        let s = lane.at(place + past);
+        race.racers[player].put(&track, s, d);
+        race.racers[player].car.roll(0.0);
+        (race.racers[player].s, race.racers[player].d, race.racers[player].pitting) = (s, d, true);
+        game.advance(Default::default(), 1.0 / 60.0);
+        let miss = |game: &apex::game::Game| lane.along(game.race.as_ref().unwrap().racers[player].s) - place;
+        let mut waited = 0.0;
+        while miss(&game) > 2.0 && waited < 12.0 {
+            game.advance(Controls { brake: 1.0, ..Default::default() }, 1.0 / 60.0);
+            waited += 1.0 / 60.0;
+        }
+        assert!(miss(&game) <= 2.0, "{past} m past: still {:.1} m away", miss(&game));
+        let served = (0..180).any(|_| {
+            game.advance(Controls::default(), 1.0 / 60.0);
+            game.race.as_ref().unwrap().racers[player].service.is_some()
+        });
+        assert!(served, "{past} m past: rolled to {:.1} m", miss(&game));
+    }
+}

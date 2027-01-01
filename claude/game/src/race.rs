@@ -894,6 +894,13 @@ impl Race {
         }
     }
 
+    pub fn is_rolling_back_into_its_box(&self, lane: &Lane) -> bool {
+        let Some(own) = self.player.map(|player| &self.racers[player]) else { return false };
+        let (place, d) = lane.stall(own.stall);
+        let within = (lane.along(own.s) - place).abs() < REACH && (d - own.d).abs() < ASTRAY;
+        within && lane.holds(own.s, own.d) && !own.served && own.service.is_none() && own.car.velocity.dot(own.car.forward()) < 0.0
+    }
+
     pub fn held_up(&self, track: &Track) -> Option<f32> {
         self.held_up_after(track, 0.0)
     }
