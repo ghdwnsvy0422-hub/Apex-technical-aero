@@ -648,7 +648,7 @@ pub fn outcome(guess: &Guess) -> String {
 }
 
 fn spent(seconds: f32) -> String {
-    format!("{seconds:.2}s")
+    if seconds == 0.0 { "없음".into() } else { format!("{seconds:.2}s") }
 }
 
 fn compared(own: &Forecast, right: &Forecast) -> [(&'static str, [String; 2], Option<bool>); 5] {
@@ -1999,7 +1999,7 @@ impl View<'_> {
                 canvas.text("개발 끝", grid.at(end, top + 88.0), Face::Title, 34.0 * u, 1.0, good);
                 continue;
             };
-            if growth.fresh[area] > 0 {
+            if growth.fresh[area] > 0 && growth.coming[area].is_none() {
                 let luck = growth.fresh[area];
                 canvas.text(&format!("새 부품 도착, 기대의 {luck}%"), grid.at(x + 480.0, top + 120.0), Face::Text, 22.0 * u, 0.0, if luck >= 100 { good } else if luck >= 85 { soft } else { hex(BAD, 1.0) });
             }
@@ -2224,8 +2224,10 @@ impl View<'_> {
         self.card(canvas, grid.area(x, y, w, tall));
         for (k, (name, value, colour)) in told.into_iter().enumerate() {
             let line = y + 2.0 + (k + 1) as f32 * pitch;
-            canvas.text(name, grid.at(inset, line), Face::Text, (pitch * 0.7).min(23.0) * u, 0.0, soft);
-            canvas.text(&value, grid.at(x + w - 32.0, line), Face::Title, (pitch * 0.8).min(27.0) * u, 1.0, colour);
+            let named = canvas.text(name, grid.at(inset, line), Face::Text, (pitch * 0.7).min(23.0) * u, 0.0, soft);
+            let end = grid.at(x + w - 32.0, line);
+            let size = canvas.fit(&value, Face::Title, (pitch * 0.8).min(27.0) * u, end.x - grid.at(inset, line).x - named - 14.0 * u);
+            canvas.text(&value, end, Face::Title, size, 1.0, colour);
         }
         y += tall + 14.0;
         if let Some(behind) = &report.behind {

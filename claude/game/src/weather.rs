@@ -185,7 +185,7 @@ impl Weather {
         if wanted(self.rain(t)) {
             return None;
         }
-        let from = (t / STEP).max(0.0) as usize;
+        let from = (t / STEP).max(0.0) as usize + 1;
         (from..self.rain.len()).find(|k| wanted(self.rain[*k])).map(|k| (k as f32 * STEP - t).max(0.0))
     }
 }

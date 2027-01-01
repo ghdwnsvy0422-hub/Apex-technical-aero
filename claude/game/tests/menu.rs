@@ -521,6 +521,31 @@ fn nothing_overlaps_or_leaves_the_screen() {
 }
 
 #[test]
+fn a_second_step_of_a_part_and_a_wide_pit_duel_fit_every_screen() {
+    let season = Season::load().unwrap();
+    let mut canvas = Canvas::new().unwrap();
+    let mut profile = Profile::default();
+    let mut running = Championship::new(3, 1, 22, 24, Default::default());
+    (running.growth.levels, running.growth.fresh) = ([1; 4], [100; 4]);
+    running.growth.coming[0] = Some(apex::growth::Project { left: 1, bold: false, kind: 0 });
+    profile.championship = Some(running);
+    let mut close = summary();
+    (close.grown, close.eased, close.trusted, close.beaten) = (0, false, None, None);
+    close.stopped = Some(apex::radio::Verdict { code: "LAW".into(), ahead: true, apart: 11.5 });
+    for (w, h) in SIZES {
+        let size = Vec2::new(w, h);
+        for (page, wanted) in [(Page::Develop, "새 부품 도착"), (Page::Result, "LAW보다 11.5초 앞")] {
+            let mut menu = menu();
+            menu.open(page);
+            canvas.begin();
+            View { size, pad: false, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&close), flow: &Flow::settled() }.draw(&mut canvas, &menu);
+            assert!(canvas.written.iter().any(|(_, text)| text.contains(wanted)), "{wanted}: {:?}", canvas.written);
+            inspect(&canvas, size, &format!("{page:?}"));
+        }
+    }
+}
+
+#[test]
 fn the_table_of_tyres_fits_every_screen_and_tells_what_happened() {
     let season = Season::load().unwrap();
     let mut canvas = Canvas::new().unwrap();

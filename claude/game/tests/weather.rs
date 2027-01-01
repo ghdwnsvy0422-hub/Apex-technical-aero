@@ -559,3 +559,19 @@ fn a_trusted_tyre_is_changed_at_most_once_before_the_stop() {
     });
     assert!(ordered > 12, "{ordered}");
 }
+
+#[test]
+fn a_change_of_weather_is_only_foretold_when_it_comes() {
+    let mut told = 0;
+    for seed in 0..120 {
+        let sky = Weather::new(Sky::Changing, 1500.0, seed);
+        for now in (0..3000).map(|k| k as f32 * 0.5) {
+            for (found, raining) in [(sky.starts(now), true), (sky.stops(now), false)] {
+                let Some(wait) = found else { continue };
+                told += 1;
+                assert_eq!(sky.rain(now + wait + 0.01) > 0.05, raining, "seed {seed} at {now}: a change in {wait} s");
+            }
+        }
+    }
+    assert!(told > 1000);
+}

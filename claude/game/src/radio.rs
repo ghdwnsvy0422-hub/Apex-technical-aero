@@ -287,7 +287,7 @@ impl Radio {
         if lap > 1 && fighting {
             for (call, near) in [(Call::Attack, ahead), (Call::Defend, behind)] {
                 match near {
-                    Some((at, seconds)) if seconds < CLOSE => self.call(call, true, || match call {
+                    Some((at, seconds)) if (0.0..CLOSE).contains(&seconds) => self.call(call, true, || match call {
                         Call::Attack if told == Some(Order::Save) || told == Some(Order::Keep) => format!("앞차 {} {seconds:.1}초. 밀어붙이면 잡을 수 있습니다", name(at)),
                         Call::Defend if told == Some(Order::Save) => format!("뒤차 {} {seconds:.1}초. 아끼다가 따라잡힙니다", name(at)),
                         Call::Attack => format!("앞차 {} {seconds:.1}초. {}", name(at), race.style(order[at]).chased()),
