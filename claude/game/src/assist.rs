@@ -277,9 +277,9 @@ pub fn help_beside(car: &Car, track: &Track, ladder: &Ladder, aids: &Aids, wante
     }
     if thumbed && speed > SETTLED.0 {
         let (left, right) = useful_steer(car);
-        let gentle = mix(GENTLE.0, 1.0, wanted.steer.abs().powi(3));
         let hot = hot_rear(car);
-        let own = wanted.steer * mix(1.0, gentle * mix(1.0, THUMBED_HOT.0, hot), smoothstep(GENTLE.1, GENTLE.2, speed));
+        let gentle = mix(GENTLE.0 * mix(1.0, THUMBED_HOT.0, hot), 1.0, wanted.steer.abs().powi(3));
+        let own = wanted.steer * mix(1.0, gentle, smoothstep(GENTLE.1, GENTLE.2, speed));
         let own = (own - turned_in(car, track, &place, leaving)).clamp(-1.0, 1.0);
         let expected = bend_for(own, speed) * speed;
         let turning = -car.spin.y - expected;

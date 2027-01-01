@@ -634,3 +634,23 @@ fn braking_with_a_key_does_not_cook_the_front_tyres() {
         }
     });
 }
+
+#[test]
+fn a_stick_pushed_all_the_way_still_turns_the_car_fully_on_hot_rear_tyres() {
+    let track = Track::named("monza").unwrap();
+    let ladder = Ladder::new(&track);
+    let wanted = Controls { throttle: 0.5, steer: 1.0, device: Device::Stick, ..Default::default() };
+    for speed in [35.0, 50.0, 65.0] {
+        let given = |heat: f32, turning: f32| {
+            let mut car = Car::on_grid(&track, 200.0, 0.0);
+            car.roll(speed);
+            car.spin.y = -turning;
+            car.tyres.heat = [90.0, 90.0, heat, heat];
+            help_beside(&car, &track, &ladder, &Aids { brake: false, ..Aids::default() }, wanted, None, apex::assist::FREE).steer
+        };
+        let turning = apex::driver::bend_for(1.0, speed) * speed;
+        let (cool, hot) = (given(90.0, turning), given(135.0, turning));
+        println!("{speed} m/s turning {turning:.2}: cool {cool:.3} hot {hot:.3}");
+        assert!(hot > cool * 0.95, "{speed} m/s: {hot} on hot tyres, {cool} on cool ones");
+    }
+}
