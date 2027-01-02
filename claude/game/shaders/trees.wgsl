@@ -55,7 +55,7 @@ fn swayed(p: vec3f, flex: f32, root: vec3f, time: f32) -> vec3f {
 
 fn dyed(packed: f32) -> vec3f {
   let bits = u32(packed);
-  return select(vec3f(vec3u(bits & 63u, bits >> 6u & 63u, bits >> 12u & 63u)) * (1.6 / 63.0), vec3f(1.0), bits == 0u);
+  return select(vec3f(vec3u(bits & 63u, (bits >> 6u) & 63u, (bits >> 12u) & 63u)) * (1.6 / 63.0), vec3f(1.0), bits == 0u);
 }
 
 fn season(look: vec4f) -> vec3f {

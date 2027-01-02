@@ -4,6 +4,7 @@ fn main() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn main() {
-    eprintln!("this program is for the browser: python3 tools/web.py");
+fn main() -> Result<(), String> {
+    print!("{}", apex::render::scene_source()?);
+    Ok(())
 }

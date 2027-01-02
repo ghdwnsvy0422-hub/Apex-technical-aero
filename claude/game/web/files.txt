@@ -11,3 +11,4 @@ assets/cache/surface_*_packed.bin
 assets/cache/plates_4.bin
 assets/cache/people_*_packed.bin
 assets/*.ttf
+assets/cache/body_944e235ceebbce4e_7.5_5c454de250881cac.bin

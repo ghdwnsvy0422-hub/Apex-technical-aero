@@ -75,11 +75,11 @@ fn posed_person(in: PersonIn, part: i32) -> Stance {
     let left = turned_by(turn_at(in.act, 29u), vec4f(0.02, 0.0, 0.02, 1.0));
     let right = turned_by(turn_at(in.act, 30u), vec4f(0.02, 0.0, 0.02, 1.0));
     let face = turned_by(turn_at(in.act, 28u), vec4f(-0.05, -0.03, 0.0, 1.0));
-    let across = left - right;
-    let two = length(across) < 0.42;
+    let apart = left - right;
+    let two = length(apart) < 0.42;
     let held = select(turned_by(turn_at(in.act, 30u), vec4f(0.03, 0.0, 0.045, 1.0)), mix(right, left, 0.5), two);
     let back = normalize(face - held);
-    let line = select(vec3f(0.0, 1.0, 0.0), across, two);
+    let line = select(vec3f(0.0, 1.0, 0.0), apart, two);
     let long = heading(line - back * dot(line, back), across(back));
     let short = cross(back, long);
     let facing = mat3x3f(long, short, back);

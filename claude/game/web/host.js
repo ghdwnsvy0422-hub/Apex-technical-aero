@@ -19,7 +19,10 @@ globalThis.apexFiles = {
       return text === null ? undefined : unpacked(text);
     }
     const data = held.get(name);
-    if (!data) apexFiles.missing.push(name);
+    if (!data) {
+      apexFiles.missing.push(name);
+      console.warn(`no file ${name}`);
+    }
     return data;
   },
   write: (name, data) => {
@@ -102,6 +105,8 @@ globalThis.apexPage = {
   },
   fail: (reason) => {
     console.error(reason);
+    if (apexPage.failed) return;
+    apexPage.failed = true;
     const box = document.getElementById("trouble");
     box.textContent = `게임을 계속할 수 없습니다.\n\n${reason}`;
     box.hidden = false;

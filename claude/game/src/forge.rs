@@ -75,7 +75,7 @@ impl Forge {
 
     pub fn enter(&self, name: &'static str) {
         let mut stage = self.stage.lock().unwrap_or_else(|e| e.into_inner());
-        if cfg!(windows) {
+        if cfg!(any(windows, target_arch = "wasm32")) {
             println!("stage {name} after {:.1} s", stage.1.elapsed().as_secs_f32());
         }
         *stage = (name, Instant::now());
@@ -93,7 +93,7 @@ impl Forge {
             return pipeline;
         }
         let _alone = (self.careful || recipe.alone).then(|| self.turn.lock().unwrap_or_else(|e| e.into_inner()));
-        if cfg!(windows) {
+        if cfg!(any(windows, target_arch = "wasm32")) {
             println!("shader {vertex} {} x{samples}", fragment.unwrap_or("-"));
         }
         let made = shape(&self.device, recipe);

@@ -1056,7 +1056,9 @@ pub fn scene_source() -> Result<String, String> {
 }
 
 fn moulds(device: &Device) -> Result<Moulds, String> {
+    let allowed = if cfg!(target_arch = "wasm32") { "diagnostic(off, derivative_uniformity);\n" } else { "" };
     let compile = |label: &str, source: &str| {
+        let source = format!("{allowed}{source}");
         let checks = ShaderRuntimeChecks { force_loop_bounding: false, ..ShaderRuntimeChecks::checked() };
         unsafe { device.create_shader_module_trusted(ShaderModuleDescriptor { label: Some(label), source: ShaderSource::Wgsl(source.into()) }, checks) }
     };
