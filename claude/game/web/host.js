@@ -119,6 +119,7 @@ globalThis.apexSound = {
 const asked = new URLSearchParams(location.search);
 globalThis.apexPage = {
   said: [],
+  touch: () => navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches,
   option: (name) => asked.get(name) ?? undefined,
   say: (line) => {
     apexPage.said.push(line);

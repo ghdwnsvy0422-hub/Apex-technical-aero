@@ -43,6 +43,7 @@ use crate::sound::{score, Chime, Mix, Sound, Tune};
 use crate::shop::{catalogue, TestTill, Till};
 use crate::store::Store;
 use crate::teams::Season;
+use crate::touch::Touch;
 use crate::track::Track;
 use crate::tryout::{Stage, Tryout};
 use crate::world::World;
@@ -56,7 +57,7 @@ use crate::host::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wgpu::*;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
@@ -210,6 +211,8 @@ struct App {
     over: bool,
     game: Game,
     keyboard: Keyboard,
+    touch: Touch,
+    touched: bool,
     sound: Sound,
     focused: bool,
     plugs: Plugs,
@@ -364,6 +367,8 @@ fn make(mut launch: Launch, store: Store) -> Result<App, String> {
         over: false,
         game,
         keyboard: Keyboard::default(),
+        touch: Touch::default(),
+        touched: crate::host::has_touch(),
         sound: Sound::open(),
         window: None,
         screen: None,
@@ -692,7 +697,7 @@ impl App {
             if let Some(opening) = &mut self.opening {
                 opening.advance(dt);
             }
-            let controller = self.devices.controls().filter(|_| self.focused);
+            let controller = self.devices.controls().or_else(|| Some(self.touch.controls(self.extent()?)).filter(|_| self.touched)).filter(|_| self.focused);
             let wanted = choose(self.keyboard.controls(), controller, &mut self.typing);
             let watched = self.trying_out().map_or(1, Tryout::pace);
             for _ in 0..watched {
@@ -979,6 +984,10 @@ impl App {
         if let Some(words) = &taught {
             pages.teach(&mut self.canvas, words);
         }
+        let steered = self.touched && !open && self.renderer.is_some() && still.is_none() && !game.race.as_ref().is_some_and(|race| race.is_done());
+        if steered {
+            self.touch.draw(&mut self.canvas, room);
+        }
         let lifting = self.renderer.is_some() && self.lifted < CURTAIN_SECONDS;
         if lifting {
             pages.wipe(&mut self.canvas, &self.menu, 1.0 + self.lifted / CURTAIN_SECONDS, 1.0);
@@ -987,7 +996,7 @@ impl App {
         if let Some((phase, side)) = wiping {
             pages.wipe(&mut self.canvas, &self.menu, phase, side);
         }
-        if open || self.renderer.is_none() || worded || still.is_some() || taught.is_some() || tryout.is_some() || lifting || wiping.is_some() {
+        if open || self.renderer.is_none() || worded || still.is_some() || taught.is_some() || tryout.is_some() || steered || lifting || wiping.is_some() {
             screen.overlay.draw(&target, size, &mut self.canvas, self.renderer.is_none());
         }
         self.window.as_ref().expect("window").pre_present_notify();
@@ -1756,6 +1765,52 @@ impl App {
         true
     }
 
+    fn tap(&mut self) {
+        if self.pass_over() {
+            return;
+        }
+        if let Some(held) = self.flow.hurry() {
+            self.carry(held);
+        }
+        if let Some(size) = self.extent() {
+            self.click(size);
+        }
+    }
+
+    fn is_steered_by_touch(&self) -> bool {
+        self.touched && !self.menu.is_open() && !self.is_showing() && self.renderer.is_some() && self.replay.is_none() && self.pair.is_none()
+    }
+
+    fn feel(&mut self, finger: winit::event::Touch) {
+        let Some(size) = self.extent() else { return };
+        let at = Vec2::new(finger.location.x as f32, finger.location.y as f32);
+        self.touched = true;
+        match finger.phase {
+            TouchPhase::Started if self.is_steered_by_touch() && self.game.race.as_ref().is_some_and(|race| race.is_done()) => self.obey(Command::Press(Press::Accept)),
+            TouchPhase::Started if self.is_steered_by_touch() => {
+                self.typing = false;
+                if let Some(command) = self.touch.press(finger.id, at, size) {
+                    self.obey(command);
+                    if self.menu.is_open() {
+                        self.touch.release_all();
+                    }
+                }
+            }
+            TouchPhase::Started => {
+                self.touch.release_all();
+                self.clicked = None;
+                self.hover(size, at);
+                self.cursor = at;
+                self.tap();
+            }
+            TouchPhase::Moved => self.touch.slide(finger.id, at),
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.touch.lift(finger.id);
+                self.clicked = None;
+            }
+        }
+    }
+
     fn strike(&mut self, code: KeyCode) -> bool {
         if self.is_showing() {
             return self.pass_over();
@@ -2104,6 +2159,7 @@ impl ApplicationHandler for App {
                 self.focused = focused;
                 self.sound.focus(focused);
                 self.keyboard.release_all();
+                self.touch.release_all();
                 self.clicked = None;
                 self.returned = focused.then(Instant::now);
                 if !focused {
@@ -2138,15 +2194,13 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.clicked = None,
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 let woken = self.returned.is_some_and(|since| since.elapsed().as_secs_f32() < WAKING);
-                if woken || self.pass_over() {
-                    return;
+                if !woken {
+                    self.tap();
                 }
-                if let Some(held) = self.flow.hurry() {
-                    self.carry(held);
-                }
-                if let Some(size) = self.extent() {
-                    self.click(size);
-                }
+                self.leave(events);
+            }
+            WindowEvent::Touch(finger) => {
+                self.feel(finger);
                 self.leave(events);
             }
             WindowEvent::RedrawRequested => {

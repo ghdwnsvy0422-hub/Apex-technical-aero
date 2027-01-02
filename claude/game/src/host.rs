@@ -4,8 +4,13 @@ pub use std::{fs, thread, time};
 #[cfg(not(target_arch = "wasm32"))]
 pub fn ask(_: &[String]) {}
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn has_touch() -> bool {
+    false
+}
+
 #[cfg(target_arch = "wasm32")]
-pub use browser::{ask, fs, pending, thread, time, turn};
+pub use browser::{ask, fs, has_touch, pending, thread, time, turn};
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
@@ -22,6 +27,12 @@ mod browser {
         fn fetch(name: &str);
         #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = apexFiles, js_name = waiting)]
         fn waiting() -> bool;
+        #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = apexPage, js_name = touch)]
+        fn touch() -> bool;
+    }
+
+    pub fn has_touch() -> bool {
+        touch()
     }
 
     pub fn ask(names: &[String]) {

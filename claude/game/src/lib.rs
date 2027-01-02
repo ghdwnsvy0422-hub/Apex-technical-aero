@@ -96,6 +96,7 @@ pub mod store;
 pub mod street;
 pub mod style;
 pub mod teams;
+pub mod touch;
 pub mod track;
 pub mod troupe;
 pub mod fans;
