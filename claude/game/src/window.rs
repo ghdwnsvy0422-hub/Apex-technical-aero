@@ -475,6 +475,43 @@ impl Screen {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
+fn in_steps(forge: Arc<Forge>, kit: Option<Kit>, format: TextureFormat, track: Track, quality: Quality, time: Time, cars: Vec<crate::render::CarView>, send: std::sync::mpsc::Sender<Result<Renderer, String>>) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let held = Rc::new(RefCell::new((kit.map(Ok), None::<World>, None::<Result<Renderer, String>>)));
+    let step = |name: &'static str, job: Box<dyn FnOnce(&Forge)>| {
+        let (first, then) = (forge.clone(), forge.clone());
+        thread::spawn(move || first.enter(name));
+        thread::spawn(move || job(&then));
+    };
+    let own = held.clone();
+    step("그림", Box::new(move |forge| {
+        let kit = own.borrow_mut().0.take().transpose();
+        let made = kit.and_then(|kit| Kit::ready(forge, kit, &quality));
+        own.borrow_mut().0 = Some(made);
+    }));
+    let (own, place) = (held.clone(), track.clone());
+    step("풍경", Box::new(move |_| own.borrow_mut().1 = Some(World::ready(&place))));
+    let own = held.clone();
+    step("셰이더", Box::new(move |forge| {
+        let kit = own.borrow_mut().0.take().expect("kit");
+        let world = own.borrow_mut().1.take().expect("world");
+        let made = kit.and_then(|kit| Renderer::new(forge, Some(kit), format, &world, &track, quality, &time));
+        own.borrow_mut().2 = Some(made);
+    }));
+    for car in cars {
+        let own = held.clone();
+        step("출전 차", Box::new(move |_| {
+            if let Some(Ok(renderer)) = &mut own.borrow_mut().2 {
+                renderer.load_bodies(&[car]);
+            }
+        }));
+    }
+    step("마무리", Box::new(move |_| drop(send.send(held.borrow_mut().2.take().expect("renderer")))));
+}
+
 fn easier([was, now]: [f32; 2]) -> String {
     format!("상대 실력을 낮췄습니다 ({was:.0} → {now:.0})")
 }
@@ -513,6 +550,9 @@ impl App {
 
     fn lighten(&mut self, reason: String) -> Result<(), String> {
         eprintln!("{:?} failed: {reason}", self.care.step());
+        if cfg!(target_arch = "wasm32") {
+            return Err(reason);
+        }
         let mut last = reason;
         while self.care.next(&self.store) {
             println!("start {:?}", self.care.step());
@@ -547,7 +587,11 @@ impl App {
         println!("loading {} {}", track.id, self.quality);
         let cars = parade(&self.game, self.launch.grid);
         crate::host::ask(&[format!("assets/circuits/{}.bin", track.id), format!("assets/{}", time.sky), format!("assets/songs/{}.ogg", track.id)]);
+        crate::host::again(kit.is_none());
         let (send, receive) = channel();
+        #[cfg(target_arch = "wasm32")]
+        in_steps(forge, kit, format, track, quality, time, cars, send);
+        #[cfg(not(target_arch = "wasm32"))]
         thread::spawn(move || {
             forge.enter("풍경");
             let (world, kit) = thread::scope(|both| {

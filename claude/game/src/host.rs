@@ -5,12 +5,15 @@ pub use std::{fs, thread, time};
 pub fn ask(_: &[String]) {}
 
 #[cfg(not(target_arch = "wasm32"))]
+pub fn again(_: bool) {}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn has_touch() -> bool {
     false
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use browser::{ask, fs, has_touch, pending, thread, time, turn};
+pub use browser::{again, ask, fs, has_touch, pending, thread, time, turn};
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
@@ -27,6 +30,10 @@ mod browser {
         fn fetch(name: &str);
         #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = apexFiles, js_name = waiting)]
         fn waiting() -> bool;
+        #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = apexFiles, js_name = settle)]
+        fn settle();
+        #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = apexFiles, js_name = again)]
+        fn refetch(whole: bool);
         #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = apexPage, js_name = touch)]
         fn touch() -> bool;
     }
@@ -39,12 +46,20 @@ mod browser {
         names.iter().for_each(|name| fetch(name));
     }
 
+    pub fn again(whole: bool) {
+        refetch(whole);
+    }
+
     pub fn turn() -> bool {
         if waiting() {
             return false;
         }
         let next = QUEUE.with(|queue| queue.borrow_mut().pop_front());
-        next.map(|job| job()).is_some()
+        next.map(|job| {
+            job();
+            settle();
+        })
+        .is_some()
     }
 
     pub fn pending() -> usize {
