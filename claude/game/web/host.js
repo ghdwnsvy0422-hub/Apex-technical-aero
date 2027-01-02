@@ -9,9 +9,29 @@ const packed = (data) => {
 };
 const unpacked = (text) => Uint8Array.from(atob(text), (letter) => letter.charCodeAt(0));
 
+const sizes = new Map();
+const coming = new Set();
+const ONCE = "assets/circuits/";
+
+const fetched = async (name) => {
+  const answer = await fetch(`${name}.gz`);
+  if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
+  const body = answer.headers.get("content-encoding") === "gzip" ? answer.body : answer.body.pipeThrough(new DecompressionStream("gzip"));
+  held.set(name, new Uint8Array(await new Response(body).arrayBuffer()));
+};
+
 globalThis.apexFiles = {
+  known: (list) => list.forEach(([name, size]) => sizes.set(name, size)),
+  fetched,
+  ask: (name) => {
+    if (!sizes.has(name) || held.has(name) || coming.has(name)) return;
+    coming.add(name);
+    fetched(name)
+      .catch((reason) => console.error(String(reason)))
+      .finally(() => coming.delete(name));
+  },
+  waiting: () => coming.size > 0,
   missing: [],
-  put: (name, data) => held.set(name, data),
   has: (name) => (name.startsWith(SAVED) ? localStorage.getItem(KEPT + name) !== null : held.has(name)),
   read: (name) => {
     if (name.startsWith(SAVED)) {
@@ -23,6 +43,7 @@ globalThis.apexFiles = {
       apexFiles.missing.push(name);
       console.warn(`no file ${name}`);
     }
+    if (name.startsWith(ONCE)) held.delete(name);
     return data;
   },
   write: (name, data) => {

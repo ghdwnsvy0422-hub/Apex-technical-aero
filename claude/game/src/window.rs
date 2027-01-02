@@ -540,6 +540,7 @@ impl App {
         let (quality, track, time) = (Quality::named(&self.quality), self.game.track.clone(), self.time.clone());
         println!("loading {} {}", track.id, self.quality);
         let cars = parade(&self.game, self.launch.grid);
+        crate::host::ask(&[format!("assets/circuits/{}.bin", track.id), format!("assets/{}", time.sky), format!("assets/songs/{}.ogg", track.id)]);
         let (send, receive) = channel();
         thread::spawn(move || {
             forge.enter("풍경");

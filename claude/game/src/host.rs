@@ -1,8 +1,11 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub use std::{fs, thread, time};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn ask(_: &[String]) {}
+
 #[cfg(target_arch = "wasm32")]
-pub use browser::{fs, pending, thread, time, turn};
+pub use browser::{ask, fs, pending, thread, time, turn};
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
@@ -13,7 +16,22 @@ mod browser {
         static QUEUE: RefCell<VecDeque<Box<dyn FnOnce()>>> = const { RefCell::new(VecDeque::new()) };
     }
 
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = apexFiles, js_name = ask)]
+        fn fetch(name: &str);
+        #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = apexFiles, js_name = waiting)]
+        fn waiting() -> bool;
+    }
+
+    pub fn ask(names: &[String]) {
+        names.iter().for_each(|name| fetch(name));
+    }
+
     pub fn turn() -> bool {
+        if waiting() {
+            return false;
+        }
         let next = QUEUE.with(|queue| queue.borrow_mut().pop_front());
         next.map(|job| job()).is_some()
     }

@@ -28,15 +28,15 @@ const wait = document.getElementById("wait");
 const bar = wait.querySelector("i");
 try {
   const list = await (await fetch("files.json")).json();
-  const whole = list.reduce((sum, [, size]) => sum + size, 0);
+  apexFiles.known(list);
+  const first = list.filter(([, , later]) => !later);
+  const whole = first.reduce((sum, [, size]) => sum + size, 0);
   let got = 0;
-  const queue = [...list];
+  const queue = [...first];
   const fetching = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [name, size] = next;
-      const answer = await fetch(name);
-      if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
-      apexFiles.put(name, new Uint8Array(await answer.arrayBuffer()));
+      await apexFiles.fetched(name);
       got += size;
       bar.style.width = `${(got / whole) * 100}%`;
     }
