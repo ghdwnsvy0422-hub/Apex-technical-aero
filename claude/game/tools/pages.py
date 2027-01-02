@@ -6,6 +6,7 @@ from pathlib import Path
 HOME = Path(__file__).resolve().parent.parent
 OUT = HOME / "dist/web"
 BRANCH = "refs/heads/gh-pages"
+HOST = "https://github.com/aircloud09/apex"
 MOST_FILE, MOST = 100e6, 1e9
 
 
@@ -25,7 +26,7 @@ def main():
         subprocess.run(["git", "add", "-A", "-f", "."], cwd=OUT, env=env, check=True)
         tree = subprocess.run(["git", "write-tree"], cwd=OUT, env=env, check=True, capture_output=True, text=True).stdout.strip()
     commit = git("commit-tree", tree, "-m", f"The phone version built from {git('rev-parse', '--short', 'HEAD')}")
-    git("push", "--force", "origin", f"{commit}:{BRANCH}")
+    git("push", "--force", HOST, f"{commit}:{BRANCH}")
     print(f"pushed {commit[:9]}, {len(sizes)} files, {sum(sizes.values()) / 1e6:.0f} MB")
 
 
