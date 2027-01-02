@@ -544,7 +544,7 @@ impl App {
         thread::spawn(move || {
             forge.enter("풍경");
             let (world, kit) = thread::scope(|both| {
-                let world = both.spawn(|| World::build(&track));
+                let world = both.spawn(|| World::ready(&track));
                 let kit = Kit::ready(&forge, kit, &quality);
                 (world.join().unwrap_or_else(|broken| std::panic::resume_unwind(broken)), kit)
             });

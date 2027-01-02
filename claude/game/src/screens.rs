@@ -62,6 +62,16 @@ impl Screens {
         Screens { cells }
     }
 
+    pub fn of(cells: Vec<[i16; 3]>) -> Screens {
+        Screens { cells: cells.into_iter().collect() }
+    }
+
+    pub fn cells(&self) -> Vec<[i16; 3]> {
+        let mut cells: Vec<_> = self.cells.iter().copied().collect();
+        cells.sort_unstable();
+        cells
+    }
+
     pub fn len(&self) -> usize {
         self.cells.len()
     }

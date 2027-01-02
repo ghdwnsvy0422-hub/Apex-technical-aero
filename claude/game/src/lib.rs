@@ -41,6 +41,7 @@ pub mod haste;
 pub mod host;
 pub mod hud;
 pub mod input;
+pub mod keep;
 pub mod landmarks;
 pub mod lesson;
 pub mod lids;
