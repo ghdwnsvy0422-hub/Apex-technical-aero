@@ -10,7 +10,7 @@ HOME = Path(__file__).resolve().parent.parent
 OUT = HOME / "dist/web"
 HALF = HOME / "dist/phone"
 CIRCUITS = ["spielberg", "monza", "monaco"]
-SHELL = ["index.html", "host.js", "system.js"]
+SHELL = ["index.html", "host.js", "system.js", "manifest.json"]
 
 
 def build():

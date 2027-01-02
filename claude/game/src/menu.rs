@@ -178,7 +178,7 @@ impl Default for Settings {
             distance: SHARES[0],
             time: "day".into(),
             weather: Sky::Dry,
-            quality: "high".into(),
+            quality: if cfg!(target_arch = "wasm32") { "low" } else { "high" }.into(),
             fitted: false,
             qualifying: true,
             kit: Kit::default(),

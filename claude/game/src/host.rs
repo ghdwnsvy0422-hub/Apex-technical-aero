@@ -153,7 +153,14 @@ mod browser {
         }
 
         pub fn read(path: impl AsRef<Path>) -> Result<Vec<u8>> {
-            given(&name(path.as_ref())).ok_or_else(|| Error::from(ErrorKind::NotFound))
+            let data = given(&name(path.as_ref())).ok_or_else(|| Error::from(ErrorKind::NotFound))?;
+            if !data.starts_with(&[0x1f, 0x8b]) {
+                return Ok(data);
+            }
+            let size = data.last_chunk::<4>().map_or(0, |end| u32::from_le_bytes(*end) as usize);
+            let mut whole = Vec::with_capacity(size);
+            std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&data[..]), &mut whole)?;
+            Ok(whole)
         }
 
         pub fn read_to_string(path: impl AsRef<Path>) -> Result<String> {

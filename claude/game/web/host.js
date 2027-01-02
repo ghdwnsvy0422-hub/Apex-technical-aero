@@ -16,8 +16,7 @@ const ONCE = "assets/circuits/";
 const fetched = async (name) => {
   const answer = await fetch(`${name}.gz`);
   if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
-  const body = answer.headers.get("content-encoding") === "gzip" ? answer.body : answer.body.pipeThrough(new DecompressionStream("gzip"));
-  held.set(name, new Uint8Array(await new Response(body).arrayBuffer()));
+  held.set(name, new Uint8Array(await answer.arrayBuffer()));
 };
 
 globalThis.apexFiles = {
