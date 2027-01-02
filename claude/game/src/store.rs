@@ -1,11 +1,16 @@
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
-use std::fs::{self, File, TryLockError};
+use crate::host::fs;
+#[cfg(not(target_arch = "wasm32"))]
+use std::fs::{File, TryLockError};
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant};
+use crate::host::thread;
+use crate::host::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::host::time::Instant;
 
 const PATIENCE: u32 = 5;
 const PAUSE: Duration = Duration::from_millis(60);
@@ -40,6 +45,7 @@ impl Store {
         Store::at(folder)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn claim(&self, patience: Duration) -> Result<Option<File>, String> {
         let path = self.folder.join("running.lock");
         let told = |error: std::io::Error| format!("{}: {error}", path.display());
@@ -79,7 +85,7 @@ impl Store {
 
     fn aside(&self, name: &str) -> PathBuf {
         let place = |k: u32| self.folder.join(if k == 1 { format!("{name}.broken") } else { format!("{name}.broken{k}") });
-        (1..9).map(place).find(|path| !path.exists()).unwrap_or_else(|| place(9))
+        (1..9).map(place).find(|path| !fs::exists(path).unwrap_or(false)).unwrap_or_else(|| place(9))
     }
 
     pub fn mended<T: DeserializeOwned + Default + Serialize>(&self, name: &str) -> Result<(Option<T>, bool), String> {
@@ -118,11 +124,21 @@ impl Store {
         let text = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
         let fresh = self.folder.join(format!("{name}.new"));
         fs::create_dir_all(&self.folder)
-            .and_then(|_| fs::File::create(&fresh))
-            .and_then(|mut file| file.write_all(&text).and_then(|_| file.sync_all()))
+            .and_then(|_| put(&fresh, &text))
             .and_then(|_| fs::rename(&fresh, self.folder.join(name)))
             .map_err(|error| format!("{}: {error}", self.folder.join(name).display()))
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn put(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    let mut file = File::create(path)?;
+    file.write_all(text).and_then(|_| file.sync_all())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn put(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    fs::write(path, text)
 }
 
 fn readable<T: DeserializeOwned + Serialize>(value: &Value) -> Option<T> {

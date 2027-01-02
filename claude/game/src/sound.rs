@@ -1,7 +1,12 @@
 mod chime;
 mod contact;
-#[cfg(feature = "sound")]
+#[cfg(all(feature = "sound", not(target_arch = "wasm32")))]
 mod device;
+#[cfg(target_arch = "wasm32")]
+#[path = "browser/device.rs"]
+mod device;
+#[cfg(target_arch = "wasm32")]
+pub use device::pump;
 mod engine;
 mod music;
 mod recording;
@@ -225,10 +230,10 @@ impl Sound {
     pub fn open() -> Sound {
         let shared = Arc::new(Shared::default());
         let (playing, ended) = channel();
-        std::thread::spawn(|| Tune::ALL.map(|tune| tune.load().inspect_err(|error| eprintln!("{error}"))));
-        #[cfg(feature = "sound")]
+        crate::host::thread::spawn(|| Tune::ALL.map(|tune| tune.load().inspect_err(|error| eprintln!("{error}"))));
+        #[cfg(any(feature = "sound", target_arch = "wasm32"))]
         device::start(shared.clone(), ended);
-        #[cfg(not(feature = "sound"))]
+        #[cfg(not(any(feature = "sound", target_arch = "wasm32")))]
         drop(ended);
         Sound { shared, stage: Stage::default(), _playing: playing }
     }

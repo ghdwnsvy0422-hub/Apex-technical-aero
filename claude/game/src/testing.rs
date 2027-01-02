@@ -12,12 +12,13 @@ use crate::tyres::{Compound, Law, Tyres};
 use crate::weather::{Sky, Turns, Weather};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock};
-use std::thread;
+use crate::host::thread;
 
 const LAPS: usize = 3;
 const LONGEST: f32 = 200.0;
 const LAUNCH: f32 = 30.0;
 const SEED: u32 = 1;
+#[cfg(not(target_arch = "wasm32"))]
 const DRIVERS: usize = 4;
 const REMEMBERED: usize = 64;
 const WORTH: f32 = 0.05;
@@ -270,6 +271,7 @@ fn ground(circuit: &str) -> Option<Arc<Ground>> {
     Some(ground)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn work(shared: &Shared) {
     loop {
         let (wish, setup) = {
@@ -287,21 +289,25 @@ fn work(shared: &Shared) {
             board.driving.insert(next.0.clone());
             next
         };
-        let found = std::panic::catch_unwind(|| ground(&wish.circuit).map(|ground| (ground.traced(grown(&setup, wish.growth), wish.level as f32, wish.water as f32 / 100.0, false).map(|(told, road, _)| (told, road)), ground))).ok().flatten();
-        let mut board = locked(shared);
-        board.driving.remove(&wish);
-        let told = found.and_then(|(told, ground)| {
-            board.fades.insert(wish.circuit.clone(), ground.fades.clone());
-            board.corners.entry(wish.circuit.clone()).or_insert_with(|| (ground.corners.clone(), ground.track.length));
-            told
-        });
-        board.done.insert(wish, told);
+        try_one(shared, wish, setup);
     }
+}
+
+fn try_one(shared: &Shared, wish: Wish, setup: Setup) {
+    let found = std::panic::catch_unwind(|| ground(&wish.circuit).map(|ground| (ground.traced(grown(&setup, wish.growth), wish.level as f32, wish.water as f32 / 100.0, false).map(|(told, road, _)| (told, road)), ground))).ok().flatten();
+    let mut board = locked(shared);
+    board.driving.remove(&wish);
+    let told = found.and_then(|(told, ground)| {
+        board.fades.insert(wish.circuit.clone(), ground.fades.clone());
+        board.corners.entry(wish.circuit.clone()).or_insert_with(|| (ground.corners.clone(), ground.track.length));
+        told
+    });
+    board.done.insert(wish, told);
 }
 
 pub fn watched(circuit: &str, setups: [Setup; 2], day: &Day) -> Option<(Place, [Vec<Moment>; 2])> {
     let ground = ground(circuit)?;
-    let [own, before] = std::thread::scope(|both| {
+    let [own, before] = crate::host::thread::scope(|both| {
         let ground = &ground;
         setups.map(|setup| both.spawn(move || ground.traced(grown(&setup, day.growth), day.level.round(), day.water, true))).map(|run| run.join().ok().flatten())
     });
@@ -375,6 +381,7 @@ fn worked_out(circuit: &str, setup: &Setup, right: &Setup, level: f32) -> Option
 impl Default for Bench {
     fn default() -> Bench {
         let shared: Arc<Shared> = Default::default();
+        #[cfg(not(target_arch = "wasm32"))]
         for _ in 0..(thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(1, DRIVERS) {
             let shared = shared.clone();
             thread::spawn(move || work(&shared));
@@ -406,6 +413,17 @@ impl Bench {
             }
         }
         self.0 .1.notify_all();
+    }
+
+    pub fn turn(&self) {
+        let mut board = locked(&self.0);
+        if board.waiting.is_empty() {
+            return;
+        }
+        let (wish, setup) = board.waiting.remove(0);
+        board.driving.insert(wish.clone());
+        drop(board);
+        try_one(&self.0, wish, setup);
     }
 
     pub fn rest(&self) {

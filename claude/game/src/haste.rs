@@ -2,7 +2,7 @@ use crate::game::Game;
 use crate::race::Phase;
 use crate::radio::Radio;
 use crate::sim::Controls;
-use std::time::{Duration, Instant};
+use crate::host::time::{Duration, Instant};
 
 pub const PACES: [usize; 4] = [1, 2, 4, 8];
 const SEEKING: usize = 90;

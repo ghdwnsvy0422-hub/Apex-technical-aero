@@ -1,0 +1,13 @@
+assets/*.jpg
+assets/*.hdr
+assets/*.png
+assets/*.bin
+assets/livery/*.png
+assets/people/*
+assets/cache/wheels_5c454de250881cac.bin
+assets/cache/cockpit_*_5c454de250881cac.bin
+assets/cache/simpler_*_29a1307e28f7cca2_5c454de250881cac.bin
+assets/cache/surface_*_packed.bin
+assets/cache/plates_4.bin
+assets/cache/people_*_packed.bin
+assets/*.ttf

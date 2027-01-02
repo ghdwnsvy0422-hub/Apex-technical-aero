@@ -1,11 +1,18 @@
 use crate::gpu::Gpu;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use crate::host::time::Instant;
 use wgpu::*;
 
 pub const HDR: TextureFormat = TextureFormat::Rgba16Float;
 pub const DEPTH: TextureFormat = TextureFormat::Depth32Float;
+
+#[derive(Clone)]
+pub struct Parts<T> {
+    pub things: T,
+    pub nature: T,
+    pub people: T,
+}
 
 #[derive(Clone)]
 pub struct Moulds {
@@ -13,11 +20,10 @@ pub struct Moulds {
     pub post: ShaderModule,
     pub cube: ShaderModule,
     pub overlay: ShaderModule,
-    pub shared: BindGroupLayout,
+    pub shared: Parts<BindGroupLayout>,
     pub object: BindGroupLayout,
     pub people: BindGroupLayout,
-    pub usual: PipelineLayout,
-    pub staged: PipelineLayout,
+    pub staged: Parts<PipelineLayout>,
 }
 
 pub struct Recipe<'a> {

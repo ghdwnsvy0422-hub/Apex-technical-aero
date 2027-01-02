@@ -1,7 +1,18 @@
+#[cfg(target_arch = "wasm32")]
+macro_rules! println {
+    ($($part:tt)*) => { crate::browser::log(&format!($($part)*)) };
+}
+#[cfg(target_arch = "wasm32")]
+macro_rules! eprintln {
+    ($($part:tt)*) => { crate::browser::log(&format!($($part)*)) };
+}
+
 pub mod assets;
 pub mod assist;
 pub mod badges;
 pub mod broadcast;
+#[cfg(target_arch = "wasm32")]
+pub mod browser;
 pub mod bustle;
 pub mod canvas;
 pub mod care;
@@ -27,6 +38,7 @@ pub mod growth;
 pub mod guess;
 pub mod hall;
 pub mod haste;
+pub mod host;
 pub mod hud;
 pub mod input;
 pub mod landmarks;
@@ -50,6 +62,7 @@ pub mod people;
 pub mod phantom;
 pub mod pits;
 pub mod plates;
+#[cfg_attr(target_arch = "wasm32", path = "browser/plugs.rs")]
 pub mod plugs;
 pub mod podium;
 pub mod probe;
@@ -88,6 +101,7 @@ pub mod tarmac;
 pub mod testing;
 pub mod tryout;
 pub mod tyres;
+#[cfg_attr(target_arch = "wasm32", path = "browser/update.rs")]
 pub mod update;
 pub mod wear;
 pub mod weather;

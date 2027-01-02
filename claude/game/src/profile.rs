@@ -376,7 +376,7 @@ impl Profile {
             }
             Err(error) => {
                 eprintln!("기록을 읽을 수 없어 새로 시작합니다: {error}");
-                let unread = store.folder().join(FILE).exists();
+                let unread = crate::host::fs::exists(store.folder().join(FILE)).unwrap_or(false);
                 Profile { unread, damaged: !unread, ..Default::default() }
             }
         }

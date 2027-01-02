@@ -190,9 +190,9 @@ impl Course {
     }
 
     pub fn ladder(&self, tune: &Tune) -> Ladder {
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, RUNGS);
+        let threads = crate::host::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, RUNGS);
         let rung = |k: usize| self.plan(mix(LOWEST, LIMIT, k as f32 / (RUNGS - 1) as f32), tune, FRESH_MOTOR);
-        let rungs = std::thread::scope(|scope| {
+        let rungs = crate::host::thread::scope(|scope| {
             let share = RUNGS.div_ceil(threads);
             let jobs: Vec<_> = (0..RUNGS).step_by(share).map(|from| scope.spawn(move || (from..(from + share).min(RUNGS)).map(rung).collect::<Vec<_>>())).collect();
             jobs.into_iter().flat_map(|job| job.join().unwrap()).collect()

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>Apex</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+canvas { position: fixed; inset: 0; width: 100% !important; height: 100% !important; outline: none; touch-action: none; }
+#wait, #trouble { position: fixed; inset: 0; display: grid; place-content: center; color: #fff; font: 500 17px/1.6 system-ui, sans-serif; text-align: center; }
+#trouble { background: #000; white-space: pre-wrap; padding: 24px; z-index: 2; user-select: text; -webkit-user-select: text; }
+#wait[hidden], #trouble[hidden] { display: none; }
+#wait div { width: min(60vw, 320px); height: 3px; margin-top: 14px; background: #333; }
+#wait i { display: block; width: 0; height: 100%; background: #e10600; }
+</style>
+</head>
+<body>
+<div id="wait"><span>게임 자료를 받는 중</span><div><i></i></div></div>
+<div id="trouble" hidden></div>
+<script type="importmap">{ "imports": { "wasi_snapshot_preview1": "./system.js" } }</script>
+<script src="host.js"></script>
+<script type="module">
+import start from "./web.js";
+const wait = document.getElementById("wait");
+const bar = wait.querySelector("i");
+try {
+  const list = await (await fetch("files.json")).json();
+  const whole = list.reduce((sum, [, size]) => sum + size, 0);
+  let got = 0;
+  const queue = [...list];
+  const fetching = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [name, size] = next;
+      const answer = await fetch(name);
+      if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
+      apexFiles.put(name, new Uint8Array(await answer.arrayBuffer()));
+      got += size;
+      bar.style.width = `${(got / whole) * 100}%`;
+    }
+  };
+  await Promise.all([...Array(6)].map(fetching));
+  await start();
+  wait.hidden = true;
+} catch (reason) {
+  apexPage.fail(String(reason?.message ?? reason));
+}
+</script>
+</body>
+</html>

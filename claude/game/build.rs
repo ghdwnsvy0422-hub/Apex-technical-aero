@@ -1,7 +1,8 @@
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
-const SHIPPED: (u64, u64) = (0xe6d782c83149d2ac, 0x5c454de250881cac);
+const SHIPPED: (u64, u64) = (0x1526a7202e5fc118, 0x5c454de250881cac);
+const THINNED: (u64, u64) = (0x9eeaa4b5db62afeb, 0x29a1307e28f7cca2);
 
 fn key(variable: &str, names: &[PathBuf], known: Option<(u64, u64)>) {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -15,7 +16,7 @@ fn key(variable: &str, names: &[PathBuf], known: Option<(u64, u64)>) {
 }
 
 fn main() {
-    key("THIN_KEY", &["src/detail.rs".into()], None);
+    key("THIN_KEY", &["src/detail.rs".into()], Some(THINNED));
     let mut names: Vec<_> = std::fs::read_dir("cpp").unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_file()).collect();
     names.sort();
     names.push("src/mesh.rs".into());
@@ -39,6 +40,15 @@ fn main() {
             println!("cargo:rustc-link-arg={part}");
         }
         dress();
+    }
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
+        build.compiler("clang++").archiver("llvm-ar-18").cpp_link_stdlib(None).define("__wasi__", None).flag("-isystem/usr/include/wasm32-wasi/c++/v1").flag("-isystem/usr/include/wasm32-wasi").file("web/memory.cpp");
+        println!("cargo:rerun-if-changed=web/memory.cpp");
+        build.compile("apex_native");
+        println!("cargo:rustc-link-search=native=/usr/lib/wasm32-wasi");
+        println!("cargo:rustc-link-lib=static=c");
+        println!("cargo:rustc-link-lib=static=c++");
+        return;
     }
     build.compile("apex_native");
 }

@@ -97,7 +97,7 @@ pub struct Cast {
 impl Cast {
     pub fn load() -> Result<Cast, String> {
         let path = assets::folder().join(FILE);
-        let data = std::fs::read(&path).map_err(|error| format!("{}: {error} (run tools/bake_people.py)", path.display()))?;
+        let data = crate::host::fs::read(&path).map_err(|error| format!("{}: {error} (run tools/bake_people.py)", path.display()))?;
         let broken = || format!("{} is damaged", path.display());
         let mut rest = &data[..];
         let mut take = |bytes: usize| -> Result<&[u8], String> {
@@ -129,7 +129,7 @@ impl Cast {
 pub fn stamp() -> Result<u64, String> {
     let path = assets::folder().join(FILE);
     let mut bytes = [0; 8];
-    std::fs::File::open(&path).and_then(|mut file| std::io::Read::read_exact(&mut file, &mut bytes)).map_err(|error| format!("{}: {error}", path.display()))?;
+    crate::host::fs::File::open(&path).and_then(|mut file| std::io::Read::read_exact(&mut file, &mut bytes)).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(u64::from_le_bytes(bytes))
 }
 
@@ -161,23 +161,23 @@ pub fn clothes(stamp: u64, packed: bool) -> Result<Vec<u8>, String> {
     let count = table().figures.len();
     let each = unsafe { apex_clothes_size(SHEET.0, SHEET.1, SHEET_LEVELS, packed as u32) } as usize * 2;
     let kept = assets::folder().join(clothes_name(stamp, packed));
-    if let Some(all) = std::fs::read(&kept).ok().filter(|all| all.len() == each * count) {
+    if let Some(all) = crate::host::fs::read(&kept).ok().filter(|all| all.len() == each * count) {
         return Ok(all);
     }
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let workers = crate::host::thread::available_parallelism().map_or(4, |n| n.get());
     let numbers: Vec<usize> = (0..count).collect();
     let mut all = vec![0u8; each * count];
     for (group, room) in numbers.chunks(workers).zip(all.chunks_mut(each * workers)) {
-        std::thread::scope(|scope| {
+        crate::host::thread::scope(|scope| {
             let jobs: Vec<_> = group.iter().zip(room.chunks_mut(each)).map(|(number, room)| scope.spawn(move || dress_sheets(*number, packed).map(|made| room.copy_from_slice(&made)))).collect();
             jobs.into_iter().try_for_each(|job| job.join().unwrap())
         })?;
     }
     let folder = kept.parent().unwrap();
-    for old in std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with(KEPT)) {
-        let _ = std::fs::remove_file(old.path());
+    for old in crate::host::fs::read_dir(folder).into_iter().flatten().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with(KEPT)) {
+        let _ = crate::host::fs::remove_file(old.path());
     }
-    if let Err(error) = std::fs::create_dir_all(folder).and_then(|_| std::fs::write(&kept, &all)) {
+    if let Err(error) = crate::host::fs::create_dir_all(folder).and_then(|_| crate::host::fs::write(&kept, &all)) {
         eprintln!("{}: {error}", kept.display());
     }
     Ok(all)

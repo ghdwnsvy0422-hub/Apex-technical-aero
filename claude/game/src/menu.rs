@@ -237,7 +237,7 @@ impl Settings {
             Ok(kept) => kept.map_or_else(Settings::default, |kept| Settings::read(&Value::Object(kept))),
             Err(error) => {
                 eprintln!("설정을 읽을 수 없어 기본값으로 시작합니다: {error}");
-                Settings { unread: store.folder().join(FILE).exists(), ..Settings::default() }
+                Settings { unread: crate::host::fs::exists(store.folder().join(FILE)).unwrap_or(false), ..Settings::default() }
             }
         }
     }
@@ -733,7 +733,7 @@ fn studied(circuit: &str, fitted: bool) -> bool {
         return *done;
     }
     known().insert(study.clone(), false);
-    std::thread::spawn(move || {
+    crate::host::thread::spawn(move || {
         let _ = std::panic::catch_unwind(|| {
             let Some(course) = survey(&study.0) else { return };
             if !fitted {

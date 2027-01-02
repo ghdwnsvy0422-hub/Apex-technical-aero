@@ -309,9 +309,9 @@ fn terrain(track: &Track, strips: &[Chunk<GroundVertex>]) -> Vec<Chunk<GroundVer
         t * 900.0 + t.abs().powi(5) * t.signum() * 2400.0
     };
     let side = cells + 1;
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let threads = crate::host::thread::available_parallelism().map_or(4, |n| n.get());
     let mut grid = vec![(Vec3::ZERO, 0.0f32, false); side * side];
-    std::thread::scope(|scope| {
+    crate::host::thread::scope(|scope| {
         for (band, slice) in grid.chunks_mut(side * side.div_ceil(threads)).enumerate() {
             scope.spawn(move || {
                 let first = band * side.div_ceil(threads);

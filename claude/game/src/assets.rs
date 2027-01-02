@@ -31,11 +31,11 @@ pub struct Sky {
 pub fn folder() -> PathBuf {
     let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("assets")));
     let places = [beside.clone(), Some("assets".into()), (!cfg!(windows)).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"))];
-    places.into_iter().flatten().find(|p| p.join("sky.hdr").exists()).or(beside).unwrap_or_else(|| "assets".into())
+    places.into_iter().flatten().find(|p| crate::host::fs::exists(p.join("sky.hdr")).unwrap_or(false)).or(beside).unwrap_or_else(|| "assets".into())
 }
 
 pub fn check(folder: &Path) -> Result<(), String> {
-    if folder.join("sky.hdr").is_file() {
+    if crate::host::fs::exists(folder.join("sky.hdr")).unwrap_or(false) {
         return Ok(());
     }
     Err(format!("게임 자료를 찾지 못했습니다: {}\n압축 파일을 모두 푼 다음, 푼 폴더 안에서 실행해 주세요.", folder.display()))
@@ -43,8 +43,8 @@ pub fn check(folder: &Path) -> Result<(), String> {
 
 pub fn open(name: &str) -> Result<image::DynamicImage, String> {
     let path = folder().join(name);
-    let mut reader = image::ImageReader::open(&path)
-        .map_err(|error| format!("{}: {error}", path.display()))?
+    let data = crate::host::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
         .with_guessed_format()
         .map_err(|error| error.to_string())?;
     reader.no_limits();
@@ -139,7 +139,7 @@ pub fn surface(name: &str, packed: bool) -> Result<Covering, String> {
     let bytes = unsafe { apex_surface_size(SURFACE_SIZE, SURFACE_LEVELS, packed as u32) } as usize;
     let whole = |data| Sheet { width: SURFACE_SIZE, height: SURFACE_SIZE, levels: SURFACE_LEVELS, data };
     let kept = folder().join("cache").join(format!("surface_{name}_{}.bin", if packed { "packed" } else { "plain" }));
-    if let Some(mut colour) = std::fs::read(&kept).ok().filter(|data| data.len() == bytes * 2) {
+    if let Some(mut colour) = crate::host::fs::read(&kept).ok().filter(|data| data.len() == bytes * 2) {
         let normal = colour.split_off(bytes);
         return Ok(Covering { colour: whole(colour), normal: whole(normal) });
     }
@@ -157,7 +157,7 @@ pub fn surface(name: &str, packed: bool) -> Result<Covering, String> {
     let mut made = vec![0u8; bytes * 2];
     let (first, second) = made.split_at_mut(bytes);
     unsafe { apex_surface(colour.as_ptr(), normal.as_ptr(), SURFACE_SIZE, SURFACE_LEVELS, packed as u32, first.as_mut_ptr(), second.as_mut_ptr()) };
-    let stored = std::fs::create_dir_all(kept.parent().unwrap()).and_then(|_| std::fs::write(&kept, &made));
+    let stored = crate::host::fs::create_dir_all(kept.parent().unwrap()).and_then(|_| crate::host::fs::write(&kept, &made));
     if let Err(error) = stored {
         eprintln!("{}: {error}", kept.display());
     }
@@ -221,7 +221,7 @@ fn rooted(mut shape: TreeShape) -> TreeShape {
 
 pub fn tree_shapes() -> Result<Vec<TreeShape>, String> {
     let path = folder().join("trees.bin");
-    let data = std::fs::read(&path).map_err(|e| format!("{}: {e} (run the bake_trees tool)", path.display()))?;
+    let data = crate::host::fs::read(&path).map_err(|e| format!("{}: {e} (run the bake_trees tool)", path.display()))?;
     let broken = || format!("{} is damaged", path.display());
     let mut rest = &data[..];
     let mut take = |bytes: usize| -> Result<Vec<u8>, String> {
@@ -425,7 +425,7 @@ impl Ink {
 
 pub fn font(name: &str) -> Result<fontdue::Font, String> {
     let path = folder().join(name);
-    let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let bytes = crate::host::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     fontdue::Font::from_bytes(bytes, fontdue::FontSettings { scale: 100.0, ..Default::default() }).map_err(str::to_string)
 }
 

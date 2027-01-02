@@ -39,9 +39,9 @@ impl Marks {
         let rows = layers * INNER;
         let bytes = COLUMNS * 2;
         let mut lap = vec![0u8; rows * bytes];
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let threads = crate::host::thread::available_parallelism().map_or(4, |n| n.get());
         let share = rows.div_ceil(threads);
-        std::thread::scope(|scope| {
+        crate::host::thread::scope(|scope| {
             for (k, part) in lap.chunks_mut(share * bytes).enumerate() {
                 let stations = &stations;
                 scope.spawn(move || {

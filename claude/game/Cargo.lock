@@ -107,6 +107,7 @@ dependencies = [
  "glam",
  "gltf",
  "image",
+ "js-sys",
  "lewton",
  "pollster",
  "serde",
@@ -114,6 +115,10 @@ dependencies = [
  "sha2",
  "symphonia",
  "ureq",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "wgpu",
  "winit",
 ]

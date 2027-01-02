@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::sync::mpsc::{channel, Receiver};
-use std::thread;
+use crate::host::thread;
 
 const NOTICED: f32 = 0.02;
 

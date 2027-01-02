@@ -151,12 +151,13 @@ impl Troupe {
         }
     }
 
-    pub fn draw<'a>(&'a self, pass: &mut RenderPass<'a>, pipeline: &'a RenderPipeline, watched: Watched) {
+    pub fn draw<'a>(&'a self, pass: &mut RenderPass<'a>, pipeline: &'a RenderPipeline, shared: &'a BindGroup, watched: Watched) {
         let list = &self.lists[watched as usize];
         if list.runs.is_empty() {
             return;
         }
         pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, shared, &[]);
         pass.set_bind_group(2, &self.group, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_vertex_buffer(1, list.buffer.slice(..));

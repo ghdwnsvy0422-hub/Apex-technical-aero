@@ -46,8 +46,8 @@ fn bundled(name: &str) -> Result<Vec<u8>, String> {
     if !cfg!(windows) {
         places.extend([source.join("anthems"), source]);
     }
-    let path = places.iter().map(|place| place.join(format!("{name}.ogg"))).find(|path| path.is_file()).ok_or(format!("{name} 음악을 찾지 못했습니다"))?;
-    std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
+    let path = places.iter().map(|place| place.join(format!("{name}.ogg"))).find(|path| crate::host::fs::exists(path).unwrap_or(false)).ok_or(format!("{name} 음악을 찾지 못했습니다"))?;
+    crate::host::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn read(bytes: &[u8]) -> Result<Song, String> {

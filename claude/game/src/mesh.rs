@@ -177,7 +177,7 @@ impl Mesh {
         static FORMING: Mutex<()> = Mutex::new(());
         let _held = FORMING.lock().unwrap_or_else(|e| e.into_inner());
         unsafe { apex_form(shape) };
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) as u32;
+        let threads = crate::host::thread::available_parallelism().map_or(4, |n| n.get()) as u32;
         let pieces = unsafe { apex_piece_count() };
         let slabs = threads * 3;
         let next = AtomicU32::new(0);
@@ -200,7 +200,7 @@ impl Mesh {
             }
         };
         let mut mesh = Mesh::default();
-        std::thread::scope(|scope| {
+        crate::host::thread::scope(|scope| {
             let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
             jobs.into_iter().for_each(|job| mesh.append(&job.join().unwrap()));
         });
@@ -224,9 +224,9 @@ impl Mesh {
         let tree = unsafe {
             SharedTree(apex_occlusion_tree(scene.vertices.as_ptr(), scene.indices.as_ptr(), scene.indices.len() as u32))
         };
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let threads = crate::host::thread::available_parallelism().map_or(4, |n| n.get());
         let share = self.vertices.len().div_ceil(threads).max(1);
-        std::thread::scope(|scope| {
+        crate::host::thread::scope(|scope| {
             for part in self.vertices.chunks_mut(share) {
                 let tree = &tree;
                 scope.spawn(move || unsafe { apex_occlusion_bake(tree.0, part.as_mut_ptr(), part.len() as u32, grounded) });
@@ -237,12 +237,12 @@ impl Mesh {
 
     pub fn cached(folder: &Path, name: &str, make: impl FnOnce() -> Vec<Mesh>) -> Vec<Mesh> {
         let path = folder.join(format!("{name}_{}.bin", env!("SHAPE_KEY")));
-        if let Some(parts) = std::fs::read(&path).ok().and_then(|bytes| Mesh::unpack(&bytes)) {
+        if let Some(parts) = crate::host::fs::read(&path).ok().and_then(|bytes| Mesh::unpack(&bytes)) {
             return parts;
         }
         let parts = make();
-        if std::fs::create_dir_all(folder).is_ok() {
-            if let Err(error) = std::fs::write(&path, Mesh::pack(&parts)) {
+        if crate::host::fs::create_dir_all(folder).is_ok() {
+            if let Err(error) = crate::host::fs::write(&path, Mesh::pack(&parts)) {
                 eprintln!("{}: {error}", path.display());
             }
         }
@@ -264,7 +264,7 @@ impl Mesh {
                 let length = if job == 8 { FORE_ARM } else { UPPER_ARM };
                 Mesh::adopt(unsafe { apex_cockpit(job, fittings.as_ptr(), fittings.len() as u32, length) })
             };
-            let pieces: Vec<Mesh> = std::thread::scope(|scope| {
+            let pieces: Vec<Mesh> = crate::host::thread::scope(|scope| {
                 let jobs: Vec<_> = (0..9).map(|job| scope.spawn(move || build(job))).collect();
                 jobs.into_iter().map(|job| job.join().unwrap()).collect()
             });

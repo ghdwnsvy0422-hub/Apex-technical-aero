@@ -9,7 +9,7 @@ use crate::troupe::{Troupe, Watched};
 use crate::cockpit::{self, Layout};
 use crate::crew::{self, Works};
 use crate::detail;
-use crate::forge::{Forge, Moulds, Recipe, DEPTH, HDR};
+use crate::forge::{Forge, Moulds, Parts, Recipe, DEPTH, HDR};
 use crate::light::{jitter, Effects, LampGrid, Time};
 use crate::livery::{dressed, Paintwork, HEADER};
 use crate::probe::{Probe, STAGES};
@@ -276,7 +276,7 @@ struct Targets {
     ao: TextureView,
     blurred: TextureView,
     bloom: Vec<TextureView>,
-    main_group: BindGroup,
+    main_group: Parts<BindGroup>,
     ao_group: [BindGroup; 2],
     puddle_group: [BindGroup; 2],
     puddle: TextureView,
@@ -320,16 +320,16 @@ pub struct Renderer {
     device: Device,
     queue: Queue,
     quality: Quality,
-    layout: BindGroupLayout,
+    layout: Parts<BindGroupLayout>,
     shared: Shared,
     sky: Sky,
     frame_buffer: Buffer,
     cascade_buffers: Vec<Buffer>,
-    cascade_groups: Vec<BindGroup>,
+    cascade_groups: Vec<Parts<BindGroup>>,
     cascade_views: Vec<TextureView>,
     face_buffers: Vec<Buffer>,
-    face_groups: Vec<BindGroup>,
-    thin_group: BindGroup,
+    face_groups: Vec<Parts<BindGroup>>,
+    thin_group: Parts<BindGroup>,
     object_buffer: Buffer,
     object_group: BindGroup,
     main: Pipelines,
@@ -415,7 +415,7 @@ pub struct Renderer {
     overlay_uniform: Buffer,
     overlay_group: BindGroup,
     mirror_buffers: Vec<Buffer>,
-    mirror_groups: Vec<BindGroup>,
+    mirror_groups: Vec<Parts<BindGroup>>,
     mirror_depth: TextureView,
     panel_pipeline: RenderPipeline,
     panel_buffer: Buffer,
@@ -708,7 +708,14 @@ fn vertex_layout<T>(attributes: &[VertexAttribute], step_mode: VertexStepMode) -
     VertexBufferLayout { array_stride: std::mem::size_of::<T>() as u64, step_mode, attributes }
 }
 
-fn shared_layout(device: &Device) -> BindGroupLayout {
+const AIR: [u32; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 22, 25, 26, 27];
+const USED: Parts<&[u32]> = Parts { things: &[10, 15, 17, 18, 19, 20, 21], nature: &[11, 12, 13, 14, 23, 24], people: &[] };
+
+fn is_used(own: &[u32], binding: u32) -> bool {
+    AIR.contains(&binding) || own.contains(&binding)
+}
+
+fn shared_layout(device: &Device, own: &[u32]) -> BindGroupLayout {
     let sampled = |dimension: TextureViewDimension, sample_type: TextureSampleType| BindingType::Texture {
         sample_type,
         view_dimension: dimension,
@@ -748,6 +755,7 @@ fn shared_layout(device: &Device) -> BindGroupLayout {
     let entries: Vec<BindGroupLayoutEntry> = kinds
         .into_iter()
         .enumerate()
+        .filter(|(binding, _)| is_used(own, *binding as u32))
         .map(|(binding, ty)| BindGroupLayoutEntry {
             binding: binding as u32,
             visibility: ShaderStages::VERTEX_FRAGMENT,
@@ -768,7 +776,7 @@ struct Variable<'a> {
     mirrors: &'a TextureView,
 }
 
-fn shared_group(device: &Device, layout: &BindGroupLayout, shared: &Shared, v: Variable) -> BindGroup {
+fn shared_group(device: &Device, layouts: &Parts<BindGroupLayout>, shared: &Shared, v: Variable) -> Parts<BindGroup> {
     let view = |view| BindingResource::TextureView(view);
     let resources = [
         v.frame.as_entire_binding(),
@@ -805,7 +813,11 @@ fn shared_group(device: &Device, layout: &BindGroupLayout, shared: &Shared, v: V
         .enumerate()
         .map(|(binding, resource)| BindGroupEntry { binding: binding as u32, resource })
         .collect();
-    device.create_bind_group(&BindGroupDescriptor { label: None, layout, entries: &entries })
+    let part = |layout, own: &[u32]| {
+        let entries: Vec<BindGroupEntry> = entries.iter().filter(|entry| is_used(own, entry.binding)).cloned().collect();
+        device.create_bind_group(&BindGroupDescriptor { label: None, layout, entries: &entries })
+    };
+    Parts { things: part(&layouts.things, USED.things), nature: part(&layouts.nature, USED.nature), people: part(&layouts.people, USED.people) }
 }
 
 fn group(device: &Device, pipeline: &RenderPipeline, entries: &[(u32, BindingResource)]) -> BindGroup {
@@ -869,8 +881,8 @@ fn load_cloth(device: &Device, queue: &Queue, skip: u32) -> Result<Vec<TextureVi
             settle(device, queue);
         }
     };
-    std::thread::scope(|scope| {
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    crate::host::thread::scope(|scope| {
+        let threads = crate::host::thread::available_parallelism().map_or(4, |n| n.get());
         let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(&work)).collect();
         let tree_job = scope.spawn(|| {
             let spans: Vec<f32> = serde_json::from_str(include_str!("../data/trees.json")).map_err(|error| error.to_string())?;
@@ -954,7 +966,7 @@ pub(crate) fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &as
 
 fn load_coat(device: &Device, queue: &Queue, coats: &[Texture; 2], team: usize, name: &str) -> Result<(), String> {
     let packed = coat_packed(device);
-    std::thread::scope(|scope| {
+    crate::host::thread::scope(|scope| {
         let jobs: Vec<_> = COATS
             .iter()
             .enumerate()
@@ -998,13 +1010,13 @@ fn body_workshop(device: Device, queue: Queue, coats: [Texture; 2], teams: Vec<T
     })
 }
 
-fn joined<T>(handle: std::thread::ScopedJoinHandle<T>) -> T {
+fn joined<T>(handle: crate::host::thread::ScopedJoinHandle<T>) -> T {
     handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 pub fn scene_source() -> Result<String, String> {
     if let Ok(path) = std::env::var("APEX_SCENE_SHADER") {
-        return std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"));
+        return crate::host::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"));
     }
     let pair = |back: &str, ink: &str| -> Result<String, String> {
         let show = |c: [f32; 3]| format!("vec3f({:.4}, {:.4}, {:.4})", c[0], c[1], c[2]);
@@ -1053,7 +1065,7 @@ fn moulds(device: &Device) -> Result<Moulds, String> {
     let cube_module = compile("cube", include_str!("../shaders/cube.wgsl"));
     let overlay_module = compile("overlay", include_str!("../shaders/overlay.wgsl"));
 
-    let layout = shared_layout(device);
+    let shared = Parts { things: shared_layout(device, USED.things), nature: shared_layout(device, USED.nature), people: shared_layout(device, USED.people) };
     let object_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("object"),
         entries: &[BindGroupLayoutEntry {
@@ -1067,18 +1079,14 @@ fn moulds(device: &Device) -> Result<Moulds, String> {
             count: None,
         }],
     });
-    let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-        label: None,
-        bind_group_layouts: &[&layout, &object_layout],
-        push_constant_ranges: &[],
-    });
     let people_layout = crate::troupe::layout(device);
-    let staged = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-        label: Some("people"),
-        bind_group_layouts: &[&layout, &object_layout, &people_layout],
-        push_constant_ranges: &[],
-    });
-    Ok(Moulds { scene: scene_module, post: post_module, cube: cube_module, overlay: overlay_module, shared: layout, object: object_layout, people: people_layout, usual: pipeline_layout, staged })
+    let staged = |groups: &[&BindGroupLayout]| device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, push_constant_ranges: &[] });
+    let staged = Parts {
+        things: staged(&[&shared.things, &object_layout]),
+        nature: staged(&[&shared.nature, &object_layout]),
+        people: staged(&[&shared.people, &object_layout, &people_layout]),
+    };
+    Ok(Moulds { scene: scene_module, post: post_module, cube: cube_module, overlay: overlay_module, shared, object: object_layout, people: people_layout, staged })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1244,7 +1252,7 @@ impl Renderer {
             blank_shadow: blank.create_view(&array_view),
         };
 
-        let Moulds { scene: scene_module, post: post_module, cube: cube_module, overlay: overlay_module, shared: layout, object: object_layout, people: people_layout, usual: pipeline_layout, staged } = forge.moulds(moulds)?;
+        let Moulds { scene: scene_module, post: post_module, cube: cube_module, overlay: overlay_module, shared: layout, object: object_layout, people: people_layout, staged } = forge.moulds(moulds)?;
         forge.enter("셰이더");
         let person_buffers = [
             vertex_layout::<Skinned>(&crate::troupe::SKINNED, VertexStepMode::Vertex),
@@ -1261,7 +1269,7 @@ impl Renderer {
         let skid_buffers = [vertex_layout::<Mark>(&SKID_ATTRIBUTES, VertexStepMode::Instance)];
         let hud_buffers = [vertex_layout::<HudVertex>(&HUD_ATTRIBUTES, VertexStepMode::Vertex)];
         let base = || Recipe {
-            layout: Some(&pipeline_layout),
+            layout: Some(&staged.nature),
             module: &scene_module,
             vertex: "ground_vertex",
             fragment: Some("ground_fragment"),
@@ -1276,21 +1284,22 @@ impl Renderer {
             alone: quality.sparing,
         };
         let family = |samples: u32, mirrored: bool| {
-            std::thread::scope(|scope| {
+            crate::host::thread::scope(|scope| {
                 let ground = scope.spawn(|| forge.pipeline(Recipe { samples, mirrored, ..base() }));
-                let object = scope.spawn(|| forge.pipeline(Recipe { samples, mirrored, cutout: samples > 1, vertex: "object_vertex", fragment: Some(if samples > 1 { "object_fragment" } else { "object_captured" }), buffers: &object_buffers, ..base() }));
+                let object = scope.spawn(|| forge.pipeline(Recipe { layout: Some(&staged.things), samples, mirrored, cutout: samples > 1, vertex: "object_vertex", fragment: Some(if samples > 1 { "object_fragment" } else { "object_captured" }), buffers: &object_buffers, ..base() }));
                 let tree = scope.spawn(|| forge.pipeline(Recipe { samples, mirrored, cutout: samples > 1, vertex: "tree_vertex", fragment: Some("tree_fragment"), buffers: &plant_buffers, ..base() }));
                 let sky = forge.pipeline(Recipe { samples, vertex: "sky_vertex", fragment: Some("sky_fragment"), buffers: &[], depth: Some((CompareFunction::GreaterEqual, false)), ..base() });
                 Pipelines { ground: joined(ground), object: joined(object), tree: joined(tree), sky }
             })
         };
         let premultiplied = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
-        let person = |samples: u32, mirrored: bool| Recipe { layout: Some(&staged), samples, mirrored, cutout: samples > 1, vertex: "person_vertex", fragment: Some("person_fragment"), buffers: &person_buffers, ..base() };
-        let (main, capture, near_tree, blended, grass, people, people_captured) = std::thread::scope(|scope| {
+        let person = |samples: u32, mirrored: bool| Recipe { layout: Some(&staged.people), samples, mirrored, cutout: samples > 1, vertex: "person_vertex", fragment: Some("person_fragment"), buffers: &person_buffers, ..base() };
+        let (main, capture, near_tree, blended, grass, people, people_captured) = crate::host::thread::scope(|scope| {
             let main = scope.spawn(|| family(4, false));
             let capture = scope.spawn(|| family(1, true));
             let near_tree = scope.spawn(|| forge.pipeline(Recipe { cutout: true, vertex: "near_tree_vertex", fragment: Some("near_tree_fragment"), buffers: &leaf_buffers, ..base() }));
             let blended = scope.spawn(|| forge.pipeline(Recipe {
+                layout: Some(&staged.things),
                 vertex: "object_vertex",
                 fragment: Some("object_blended"),
                 buffers: &object_buffers,
@@ -1303,9 +1312,10 @@ impl Renderer {
             let grass = forge.pipeline(Recipe { vertex: "grass_vertex", fragment: Some("grass_fragment"), buffers: &plant_buffers, ..base() });
             (joined(main), joined(capture), joined(near_tree), joined(blended), grass, joined(people), joined(captured))
         });
-        let thin = |vertex, fragment, buffers| forge.pipeline(Recipe { samples: 1, vertex, fragment: Some(fragment), buffers, ..base() });
-        let shadow_recipe = |vertex, fragment, buffers| {
+        let thin = |layout, vertex, fragment, buffers| forge.pipeline(Recipe { layout: Some(layout), samples: 1, vertex, fragment: Some(fragment), buffers, ..base() });
+        let shadow_recipe = |layout, vertex, fragment, buffers| {
             forge.pipeline(Recipe {
+                layout: Some(layout),
                 samples: 1,
                 vertex,
                 fragment,
@@ -1419,12 +1429,12 @@ impl Renderer {
             .collect();
         let capture_depth = texture(&device, quality.capture_size, quality.capture_size, 1, 1, 1, DEPTH, drawn);
         settle(&device, &queue);
-        let staged = std::cell::Cell::new(0);
+        let carried = std::cell::Cell::new(0);
         let eased = |span: Span| {
-            staged.set(staged.get() + span.vertices.size() + span.indices.size());
-            if staged.get() > STAGED {
+            carried.set(carried.get() + span.vertices.size() + span.indices.size());
+            if carried.get() > STAGED {
                 settle(&device, &queue);
-                staged.set(0);
+                carried.set(0);
             }
             span
         };
@@ -1432,18 +1442,18 @@ impl Renderer {
         let prop_spans = world.props.iter().chain([&world.hall.0]).filter(|_| !quality.bare).map(|c| eased(Span { from: c.from, reach: c.reach, after_dark: c.after_dark, ..object_span(&device, &c.vertices, &c.indices, c.bounds) })).collect();
         settle(&device, &queue);
         let renderer = Renderer {
-            thin_ground: thin("ground_vertex", "ground_thin", &ground_buffers),
-            thin_object: thin("object_vertex", "object_thin", &object_buffers),
-            thin_tree: thin("tree_vertex", "tree_thin", &plant_buffers),
-            thin_near_tree: thin("near_tree_vertex", "near_tree_thin", &leaf_buffers),
+            thin_ground: thin(&staged.nature, "ground_vertex", "ground_thin", &ground_buffers),
+            thin_object: thin(&staged.things, "object_vertex", "object_thin", &object_buffers),
+            thin_tree: thin(&staged.nature, "tree_vertex", "tree_thin", &plant_buffers),
+            thin_near_tree: thin(&staged.nature, "near_tree_vertex", "near_tree_thin", &leaf_buffers),
             thin_people: forge.pipeline(Recipe { fragment: Some("person_thin"), ..person(1, false) }),
             shadow_people: forge.pipeline(Recipe { vertex: "person_shadow_vertex", fragment: None, target: None, depth: Some((CompareFunction::LessEqual, true)), bias: (2, 1.6), ..person(1, false) }),
             troupe: Troupe::new(&device, &queue, &people_layout, if quality.bare { &[] } else { &world.people }, quality.skip)?,
             people,
             people_captured,
             near_tree,
-            shadow_object: shadow_recipe("object_shadow_vertex", None, &object_buffers),
-            shadow_tree: shadow_recipe("tree_shadow_vertex", Some("tree_shadow_fragment"), &plant_buffers),
+            shadow_object: shadow_recipe(&staged.things, "object_shadow_vertex", None, &object_buffers),
+            shadow_tree: shadow_recipe(&staged.nature, "tree_shadow_vertex", Some("tree_shadow_fragment"), &plant_buffers),
             blended,
             grass,
             puff: forge.pipeline(Recipe {
@@ -2159,16 +2169,17 @@ impl Renderer {
                 depth_stencil_attachment: Some(depth_attachment(&self.cascade_views[k], 1.0)),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.cascade_groups[k], &[]);
+            pass.set_bind_group(0, &self.cascade_groups[k].things, &[]);
             pass.set_bind_group(1, &self.object_group, &[0]);
             pass.set_pipeline(&self.shadow_object);
             self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, false);
             let texel = 2.0 / matrix.row(0).truncate().length() / self.quality.shadow_size as f32;
             self.draw_cars(&mut pass, draws, matrix, false, Some(texel));
+            pass.set_bind_group(0, &self.cascade_groups[k].nature, &[]);
             pass.set_pipeline(&self.shadow_tree);
             self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 700.0);
             if k < 3 {
-                self.troupe.draw(&mut pass, &self.shadow_people, Watched::Shaded);
+                self.troupe.draw(&mut pass, &self.shadow_people, &self.cascade_groups[k].people, Watched::Shaded);
             }
         }
     }
@@ -2200,10 +2211,11 @@ impl Renderer {
                 depth_stencil_attachment: Some(depth_attachment(&self.capture_depth, 0.0)),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.face_groups[face], &[]);
+            let shared = &self.face_groups[face];
             pass.set_bind_group(1, &self.object_group, &[0]);
-            self.draw_world(&mut pass, &self.capture, &matrix, eye);
-            self.troupe.draw(&mut pass, &self.people_captured, Watched::Around);
+            self.draw_world(&mut pass, &self.capture, shared, &matrix, eye);
+            self.troupe.draw(&mut pass, &self.people_captured, &shared.people, Watched::Around);
+            pass.set_bind_group(0, &shared.nature, &[]);
             pass.set_pipeline(&self.capture.sky);
             pass.draw(0..3, 0..1);
         }
@@ -2264,20 +2276,24 @@ impl Renderer {
         let (width, height) = (self.quality.mirror_size as f32, (self.quality.mirror_size / 3) as f32);
         for (k, (matrix, eye)) in views.iter().enumerate() {
             pass.set_viewport(width * k as f32, 0.0, width, height, 0.0, 1.0);
-            pass.set_bind_group(0, &self.mirror_groups[k], &[]);
+            let shared = &self.mirror_groups[k];
+            pass.set_bind_group(0, &shared.things, &[]);
             pass.set_bind_group(1, &self.object_group, &[0]);
             pass.set_pipeline(&self.capture.object);
             self.draw_cars(&mut pass, draws, matrix, false, None);
-            self.draw_world(&mut pass, &self.capture, matrix, *eye);
-            self.troupe.draw(&mut pass, &self.people_captured, Watched::Around);
+            self.draw_world(&mut pass, &self.capture, shared, matrix, *eye);
+            self.troupe.draw(&mut pass, &self.people_captured, &shared.people, Watched::Around);
+            pass.set_bind_group(0, &shared.nature, &[]);
             pass.set_pipeline(&self.capture.sky);
             pass.draw(0..3, 0..1);
         }
     }
 
-    fn draw_world<'a>(&'a self, pass: &mut RenderPass<'a>, pipelines: &'a Pipelines, matrix: &Mat4, eye: Vec3) {
+    fn draw_world<'a>(&'a self, pass: &mut RenderPass<'a>, pipelines: &'a Pipelines, shared: &'a Parts<BindGroup>, matrix: &Mat4, eye: Vec3) {
+        pass.set_bind_group(0, &shared.things, &[]);
         pass.set_pipeline(&pipelines.object);
         self.draw_spans(pass, &self.prop_spans, matrix, eye, false);
+        pass.set_bind_group(0, &shared.nature, &[]);
         pass.set_pipeline(&pipelines.ground);
         self.draw_spans(pass, &self.ground_spans, matrix, eye, false);
         pass.set_pipeline(&pipelines.tree);
@@ -2297,11 +2313,12 @@ impl Renderer {
                 depth_stencil_attachment: Some(depth_attachment(&targets.thin_depth, 0.0)),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.thin_group, &[]);
+            pass.set_bind_group(0, &self.thin_group.things, &[]);
             pass.set_bind_group(1, &self.object_group, &[0]);
             pass.set_pipeline(&self.thin_object);
             self.draw_cars(&mut pass, draws, matrix, true, None);
             self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, false);
+            pass.set_bind_group(0, &self.thin_group.nature, &[]);
             if !self.quality.bare {
                 pass.set_pipeline(&self.thin_ground);
                 self.draw_spans(&mut pass, &self.ground_spans, matrix, eye, false);
@@ -2310,7 +2327,7 @@ impl Renderer {
             self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 4000.0);
             pass.set_pipeline(&self.thin_near_tree);
             self.draw_near_trees(&mut pass);
-            self.troupe.draw(&mut pass, &self.thin_people, Watched::Seen);
+            self.troupe.draw(&mut pass, &self.thin_people, &self.thin_group.people, Watched::Seen);
         }
         draw_to(encoder, &targets.ao_raw, &self.ao_pipeline, &targets.ao_group[self.frames % 2]);
         draw_to(encoder, &targets.ao, &self.ao_blur_pipeline, &targets.ao_blur_group);
@@ -2328,14 +2345,16 @@ impl Renderer {
             depth_stencil_attachment: Some(depth_attachment(&targets.depth, 0.0)),
             ..Default::default()
         });
-        pass.set_bind_group(0, &targets.main_group, &[]);
+        let shared = &targets.main_group;
+        pass.set_bind_group(0, &shared.things, &[]);
         pass.set_bind_group(1, &self.object_group, &[0]);
         pass.set_pipeline(&self.main.object);
         self.draw_cars(&mut pass, draws, matrix, true, None);
-        self.draw_world(&mut pass, &self.main, matrix, eye);
+        self.draw_world(&mut pass, &self.main, shared, matrix, eye);
         pass.set_pipeline(&self.near_tree);
         self.draw_near_trees(&mut pass);
-        self.troupe.draw(&mut pass, &self.people, Watched::Seen);
+        self.troupe.draw(&mut pass, &self.people, &shared.people, Watched::Seen);
+        pass.set_bind_group(0, &shared.nature, &[]);
         if self.skid_count > 0 {
             pass.set_pipeline(&self.skid);
             pass.set_vertex_buffer(0, self.skid_buffer.slice(..));
@@ -2350,9 +2369,11 @@ impl Renderer {
         self.draw_plants(&mut pass, &self.grass_plants, 27, matrix, eye, self.quality.grass_distance);
         pass.set_pipeline(&self.main.sky);
         pass.draw(0..3, 0..1);
+        pass.set_bind_group(0, &shared.things, &[]);
         pass.set_pipeline(&self.blended);
         self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, true);
         if particles > 0 {
+            pass.set_bind_group(0, &shared.nature, &[]);
             pass.set_pipeline(&self.puff);
             pass.set_vertex_buffer(0, self.particle_buffer.slice(..));
             pass.draw(0..6, 0..particles);

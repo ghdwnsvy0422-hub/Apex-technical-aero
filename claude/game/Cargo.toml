@@ -20,14 +20,24 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 fontdue = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-gilrs = "0.11"
-cpal = { version = "0.18", optional = true }
 gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_texture_transform", "import"], optional = true }
 lewton = "0.10.2"
 flate2 = "1"
 sha2 = "0.10"
-ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 symphonia = { version = "0.5.4", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+gilrs = "0.11"
+cpal = { version = "0.18", optional = true }
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"
+wasm-bindgen = "0.2"
+wgpu = { version = "26", features = ["fragile-send-sync-non-atomic-wasm"] }
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "Response", "Storage", "Navigator", "Location", "console"] }
 
 [build-dependencies]
 cc = "1"
@@ -36,6 +46,7 @@ cc = "1"
 default = ["sound"]
 sound = ["dep:cpal"]
 bake = ["dep:gltf"]
+web = []
 
 [profile.dev]
 opt-level = 2
@@ -47,7 +58,18 @@ opt-level = 3
 lto = "thin"
 strip = true
 
+[profile.web]
+inherits = "release"
+lto = "thin"
+strip = false
+panic = "abort"
+
 [[bin]]
 name = "bake_trees"
 path = "src/bin/bake_trees.rs"
 required-features = ["bake"]
+
+[[bin]]
+name = "web"
+path = "web/main.rs"
+required-features = ["web"]

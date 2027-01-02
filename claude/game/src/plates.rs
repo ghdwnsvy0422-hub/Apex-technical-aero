@@ -121,8 +121,8 @@ fn bake(shapes: &[TreeShape], spans: &[f32], leaves: &Pixels) -> (Vec<u8>, Vec<u
         let turn = || next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         std::iter::from_fn(|| Some(turn()).filter(|k| *k < shapes.len() * VIEWS)).map(|k| (k, plate(&shapes[k / VIEWS], spans[k / VIEWS], k % VIEWS, leaves))).collect::<Vec<_>>()
     };
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let made: Vec<(usize, Vec<Spot>)> = std::thread::scope(|scope| {
+    let threads = crate::host::thread::available_parallelism().map_or(4, |n| n.get());
+    let made: Vec<(usize, Vec<Spot>)> = crate::host::thread::scope(|scope| {
         let jobs: Vec<_> = (0..threads).map(|_| scope.spawn(&work)).collect();
         jobs.into_iter().flat_map(|job| job.join().unwrap()).collect()
     });
@@ -161,7 +161,7 @@ pub fn trees(shapes: &[TreeShape], spans: &[f32]) -> Result<(Pixels, Pixels), St
     let (wide, high) = ((TILE * VIEWS) as u32, (TILE * shapes.len()) as u32);
     let bytes = (wide * high * 4) as usize;
     let kept = assets::folder().join("cache").join(format!("plates_{EDITION}.bin"));
-    let stored = std::fs::read(&kept).ok().filter(|data| data.len() == bytes * 2);
+    let stored = crate::host::fs::read(&kept).ok().filter(|data| data.len() == bytes * 2);
     let (colour, normal) = match stored {
         Some(mut colour) => {
             let normal = colour.split_off(bytes);
@@ -170,8 +170,8 @@ pub fn trees(shapes: &[TreeShape], spans: &[f32]) -> Result<(Pixels, Pixels), St
         None => {
             let (leaves, _) = assets::atlas("leaves")?;
             let (colour, normal) = bake(shapes, spans, &leaves);
-            (0..EDITION).for_each(|old| drop(std::fs::remove_file(kept.with_file_name(format!("plates_{old}.bin")))));
-            let saved = std::fs::create_dir_all(kept.parent().unwrap()).and_then(|_| std::fs::write(&kept, [&colour[..], &normal[..]].concat()));
+            (0..EDITION).for_each(|old| drop(crate::host::fs::remove_file(kept.with_file_name(format!("plates_{old}.bin")))));
+            let saved = crate::host::fs::create_dir_all(kept.parent().unwrap()).and_then(|_| crate::host::fs::write(&kept, [&colour[..], &normal[..]].concat()));
             if let Err(error) = saved {
                 eprintln!("{}: {error}", kept.display());
             }

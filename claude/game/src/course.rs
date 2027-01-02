@@ -358,7 +358,7 @@ impl Course {
 
     pub fn named(name: &str) -> Result<Course, String> {
         if name.ends_with(".json") {
-            let text = std::fs::read_to_string(name).map_err(|error| format!("{name}: {error}"))?;
+            let text = crate::host::fs::read_to_string(name).map_err(|error| format!("{name}: {error}"))?;
             return Course::parse(&text).map_err(|reason| format!("{name}\n{reason}"));
         }
         let known = BUNDLED.map(|(id, _)| id).join(", ");

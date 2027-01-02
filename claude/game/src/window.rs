@@ -2,6 +2,7 @@ use crate::canvas::Canvas;
 use crate::care::{fitting, Start};
 use crate::championship::{Left, Championship};
 use crate::course::Course;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::desktop;
 use crate::driver::autopilot;
 use crate::game::{parade, Game, View};
@@ -50,8 +51,8 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use crate::host::thread;
+use crate::host::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wgpu::*;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -266,6 +267,18 @@ pub fn run(launch: Launch) -> Result<(), String> {
     events.set_control_flow(ControlFlow::Wait);
     let mut app = make(launch, Store::open())?;
     app.news = update::watch();
+    #[cfg(target_arch = "wasm32")]
+    {
+        use winit::platform::web::EventLoopExtWebSys;
+        events.spawn_app(app);
+        return Ok(());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    finish(events, app)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn finish(events: EventLoop<()>, mut app: App) -> Result<(), String> {
     events.run_app(&mut app).map_err(|e| e.to_string())?;
     if app.error.is_none() {
         app.care.settle(&app.store);
@@ -398,10 +411,15 @@ impl Rate {
 }
 
 impl Screen {
-    fn open(window: &Arc<Window>, backend: Option<Backend>) -> Result<Screen, String> {
+    fn open(window: &Arc<Window>, #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] backend: Option<Backend>) -> Result<Screen, String> {
+        #[cfg(target_arch = "wasm32")]
+        let (instance, gpu) = Gpu::given()?;
+        #[cfg(not(target_arch = "wasm32"))]
         let usual = InstanceDescriptor::from_env_or_default();
+        #[cfg(not(target_arch = "wasm32"))]
         let instance = Instance::new(&InstanceDescriptor { backends: backend.map_or(usual.backends, Backends::from), ..usual });
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        #[cfg(not(target_arch = "wasm32"))]
         let gpu = Gpu::open(&instance, Some(&surface))?;
         let formats = surface.get_capabilities(&gpu.adapter).formats;
         let format = formats
@@ -409,6 +427,7 @@ impl Screen {
             .copied()
             .find(|f| matches!(f, TextureFormat::Bgra8UnormSrgb | TextureFormat::Rgba8UnormSrgb))
             .or_else(|| formats.iter().copied().find(|f| f.is_srgb()))
+            .or_else(|| formats.iter().copied().find(|f| f.add_srgb_suffix().is_srgb()))
             .ok_or("화면이 sRGB 색 형식을 지원하지 않습니다")?;
         let limit = gpu.device.limits().max_texture_dimension_2d;
         let size = window.inner_size();
@@ -420,10 +439,10 @@ impl Screen {
             present_mode: PresentMode::AutoVsync,
             desired_maximum_frame_latency: 2,
             alpha_mode: CompositeAlphaMode::Auto,
-            view_formats: vec![],
+            view_formats: if format.is_srgb() { vec![] } else { vec![format.add_srgb_suffix()] },
         };
         surface.configure(&gpu.device, &config);
-        let overlay = Overlay::new(&gpu.device, &gpu.queue, format)?;
+        let overlay = Overlay::new(&gpu.device, &gpu.queue, format.add_srgb_suffix())?;
         let forge = Arc::new(Forge::new(&gpu));
         Ok(Screen { surface, config, limit, device: gpu.device, lost: gpu.lost, kind: gpu.kind, overlay, forge })
     }
@@ -516,7 +535,7 @@ impl App {
         self.again = false;
         self.dawn = None;
         self.quality = self.menu.settings.quality.clone();
-        let (forge, format) = (screen.forge.clone(), screen.config.format);
+        let (forge, format) = (screen.forge.clone(), screen.config.format.add_srgb_suffix());
         self.time = self.time.over(&self.game.track.id);
         let (quality, track, time) = (Quality::named(&self.quality), self.game.track.clone(), self.time.clone());
         println!("loading {} {}", track.id, self.quality);
@@ -708,6 +727,8 @@ impl App {
             self.governor.watch(dt);
         }
         self.rate.count();
+        #[cfg(target_arch = "wasm32")]
+        self.chores();
         if let Some(screen) = &self.screen {
             let size = Vec2::new(screen.config.width as f32, screen.config.height as f32);
             if let Some(press) = self.flow.advance(&self.menu, size, dt.min(SLOWEST)) {
@@ -716,6 +737,14 @@ impl App {
         }
         self.lifted = if self.renderer.is_none() { 0.0 } else { self.lifted + dt.min(0.05) };
         self.paint()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn chores(&mut self) {
+        crate::sound::pump();
+        if !crate::host::turn() && self.menu.is_open() {
+            self.bench.turn();
+        }
     }
 
     fn try_out(&mut self) {
@@ -819,7 +848,7 @@ impl App {
             }
         }
         let Some(frame) = screen.frame()? else { return Ok(()) };
-        let target = frame.texture.create_view(&Default::default());
+        let target = frame.texture.create_view(&TextureViewDescriptor { format: Some(screen.config.format.add_srgb_suffix()), ..Default::default() });
         let size = (screen.config.width, screen.config.height);
         let room = Vec2::new(size.0 as f32, size.1 as f32);
         let game = &self.game;
@@ -2034,6 +2063,8 @@ impl App {
         if let Err(error) = result {
             self.profile.staked = None;
             self.keep_profile();
+            #[cfg(target_arch = "wasm32")]
+            crate::browser::stop(&error);
             self.error = Some(error);
             events.exit();
         }
@@ -2045,12 +2076,15 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         let attributes = Window::default_attributes()
             .with_title("Apex")
             .with_window_icon(desktop::icon())
             .with_fullscreen(self.menu.settings.full.then_some(Fullscreen::Borderless(None)))
             .with_inner_size(PhysicalSize::new(self.launch.size.0, self.launch.size.1))
             .with_min_inner_size(PhysicalSize::new(320, 180));
+        #[cfg(target_arch = "wasm32")]
+        let attributes = winit::platform::web::WindowAttributesExtWebSys::with_append(Window::default_attributes().with_title("Apex"), true);
         let result = events.create_window(attributes).map_err(|e| e.to_string()).and_then(|window| {
             self.window = Some(Arc::new(window));
             self.open().or_else(|reason| self.lighten(reason))

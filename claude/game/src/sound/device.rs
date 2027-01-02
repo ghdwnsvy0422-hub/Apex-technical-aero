@@ -4,8 +4,8 @@ use cpal::{Error, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, Stre
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
+use crate::host::thread;
+use crate::host::time::Duration;
 
 const BLOCK: usize = 256;
 const CHECK: Duration = Duration::from_millis(250);

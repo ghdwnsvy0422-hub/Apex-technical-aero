@@ -76,10 +76,10 @@ fn land(track: &Track, city: &City) -> Vec<Chunk<GroundVertex>> {
     let low = city.ground.low;
     let size = ((city.ground.high() - low) / NODE).floor();
     let (columns, rows) = (size.x as usize + 1, size.y as usize + 1);
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let threads = crate::host::thread::available_parallelism().map_or(4, |n| n.get());
     let band = rows.div_ceil(threads);
     let mut grid = vec![(Vec3::ZERO, 0.0f32); columns * rows];
-    std::thread::scope(|scope| {
+    crate::host::thread::scope(|scope| {
         for (k, slice) in grid.chunks_mut(columns * band).enumerate() {
             scope.spawn(move || {
                 for (i, cell) in slice.iter_mut().enumerate() {

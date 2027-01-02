@@ -76,7 +76,7 @@ pub fn levels(full: &Mesh) -> Vec<Mesh> {
 }
 
 fn thinner(full: &Mesh, cells: &[f32]) -> Vec<Mesh> {
-    std::thread::scope(|scope| {
+    crate::host::thread::scope(|scope| {
         let jobs: Vec<_> = cells.iter().map(|cell| scope.spawn(|| thinned(full, *cell))).collect();
         jobs.into_iter().map(|job| job.join().unwrap()).collect()
     })

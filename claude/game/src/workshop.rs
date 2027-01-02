@@ -21,7 +21,7 @@ impl<T: Send + 'static> Workshop<T> {
         }
         let (send, receive) = channel();
         let make = self.make.clone();
-        std::thread::spawn(move || {
+        crate::host::thread::spawn(move || {
             let _ = send.send(make(wanted));
         });
         self.bench = Some((wanted, receive));
