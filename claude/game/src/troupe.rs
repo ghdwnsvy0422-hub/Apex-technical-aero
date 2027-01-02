@@ -1,6 +1,7 @@
 use crate::crowd::{extra, Crowd, Order, View, EXTRAS, LEVELS};
 use crate::people::{self, Cast, Person, Shape, Skinned, FRAMES, SHEET, SHEET_LEVELS, SLOTS};
-use crate::render::{coat_packed, settle, texture, write_coat, write_level, Quality};
+use crate::coat::{Coat, Use};
+use crate::render::{settle, texture, write_coat, write_level, Quality};
 use crate::crew::Works;
 use crate::limbs::{halved, Rig};
 use crate::{assets, crew, detail, wear};
@@ -56,15 +57,16 @@ pub fn layout(device: &Device) -> BindGroupLayout {
 }
 
 fn sheets(device: &Device, queue: &Queue, stamp: u64, skip: u32) -> Result<[TextureView; 2], String> {
-    let packed = coat_packed(device);
-    let data = people::clothes(stamp, packed)?;
-    let formats = if packed { [TextureFormat::Bc3RgbaUnormSrgb, TextureFormat::Bc5RgUnorm] } else { [TextureFormat::Rgba8UnormSrgb, TextureFormat::Rgba8Unorm] };
+    let coat = Coat::of(device);
+    let skip = skip.max(coat.pared());
+    let data = people::clothes(stamp, coat)?;
+    let formats = [coat.format(Use::Cover), coat.format(Use::Relief)];
     let layers = people::table().figures.len() as u32;
     let targets = formats.map(|format| texture(device, SHEET.0 >> skip, SHEET.1 >> skip, layers, SHEET_LEVELS - skip, 1, format, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST));
     let each = data.len() / (layers as usize * 2);
     for (k, part) in data.chunks(each).enumerate() {
-        let sheet = assets::Sheet { width: SHEET.0, height: SHEET.1, levels: SHEET_LEVELS, data: part.to_vec() };
-        write_coat(queue, &targets[k % 2], k as u32 / 2, &sheet, skip);
+        let sheet = assets::Sheet { width: SHEET.0 >> coat.pared(), height: SHEET.1 >> coat.pared(), levels: SHEET_LEVELS - coat.pared(), data: part.to_vec() };
+        write_coat(queue, &targets[k % 2], k as u32 / 2, &sheet, skip - coat.pared());
         if k % 8 == 7 {
             settle(device, queue);
         }

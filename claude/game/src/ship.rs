@@ -76,9 +76,9 @@ pub fn build(cache: &Path, teams: &[Team], cells: &[f32]) -> Result<(), String> 
 
 pub fn prepare(teams: &[Team], cells: &[f32]) -> Result<Vec<String>, String> {
     for name in SURFACES {
-        assets::surface(name, true)?;
+        assets::surface(name, crate::coat::Coat::Desk)?;
     }
-    people::clothes(people::stamp()?, true)?;
+    people::clothes(people::stamp()?, crate::coat::Coat::Desk)?;
     let folder = assets::folder();
     build(&folder.join("cache"), teams, cells)?;
     let names = files(teams, cells)?;

@@ -18,6 +18,7 @@ pub mod canvas;
 pub mod care;
 pub mod championship;
 pub mod city;
+pub mod coat;
 pub mod cockpit;
 pub mod course;
 pub mod crew;

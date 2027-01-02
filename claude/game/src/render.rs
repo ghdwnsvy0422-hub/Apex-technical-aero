@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::coat::{Coat, Use};
 use crate::assets::{self, Ink, Pixels, Sky};
 use crate::opening::Look;
 use crate::outline::{self, Outline};
@@ -862,22 +863,23 @@ fn load_cloth(device: &Device, queue: &Queue, skip: u32) -> Result<Vec<TextureVi
     let mut surfaces: Result<(), String> = Ok(());
     let mut trees: Result<_, String> = Err(String::new());
     let mut logos = Err(String::new());
-    let packed = coat_packed(device);
+    let coat = Coat::of(device);
+    let skip = skip.max(coat.pared());
     let next = AtomicUsize::new(0);
     let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
-    let covering = |wide: TextureFormat, plain: TextureFormat| {
-        let (format, size) = (if packed { wide } else { plain }, assets::SURFACE_SIZE >> skip);
+    let covering = |used: Use| {
+        let (format, size) = (coat.format(used), assets::SURFACE_SIZE >> skip);
         texture(device, size, size, assets::SURFACES.len() as u32, assets::SURFACE_LEVELS - skip, 1, format, usage)
     };
-    let colours = covering(TextureFormat::Bc3RgbaUnormSrgb, TextureFormat::Rgba8UnormSrgb);
-    let normals = covering(TextureFormat::Bc5RgUnorm, TextureFormat::Rgba8Unorm);
+    let colours = covering(Use::Cover);
+    let normals = covering(Use::Relief);
     let work = || -> Result<(), String> {
         loop {
             let layer = next.fetch_add(1, Ordering::Relaxed);
             let Some(name) = assets::SURFACES.get(layer) else { return Ok(()) };
-            let made = assets::surface(name, packed)?;
-            write_coat(queue, &colours, layer as u32, &made.colour, skip);
-            write_coat(queue, &normals, layer as u32, &made.normal, skip);
+            let made = assets::surface(name, coat)?;
+            write_coat(queue, &colours, layer as u32, &made.colour, skip - coat.pared());
+            write_coat(queue, &normals, layer as u32, &made.normal, skip - coat.pared());
             settle(device, queue);
         }
     };
@@ -930,12 +932,8 @@ fn load_textures(device: &Device, queue: &Queue, cloth: &[TextureView], paint_in
     ))
 }
 
-pub(crate) fn coat_packed(device: &Device) -> bool {
-    device.features().contains(Features::TEXTURE_COMPRESSION_BC)
-}
-
 fn coat_array(device: &Device, width: u32, height: u32, layers: u32, levels: u32) -> (Texture, TextureView) {
-    let format = if coat_packed(device) { TextureFormat::Bc1RgbaUnormSrgb } else { TextureFormat::Rgba8UnormSrgb };
+    let format = Coat::of(device).format(Use::Paint);
     let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
     let target = texture(device, width, height, layers, levels, 1, format, usage);
     let view = target.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
@@ -965,14 +963,14 @@ pub(crate) fn write_coat(queue: &Queue, target: &Texture, layer: u32, sheet: &as
 }
 
 fn load_coat(device: &Device, queue: &Queue, coats: &[Texture; 2], team: usize, name: &str) -> Result<(), String> {
-    let packed = coat_packed(device);
+    let packing = Coat::of(device);
     crate::host::thread::scope(|scope| {
         let jobs: Vec<_> = COATS
             .iter()
             .enumerate()
             .flat_map(|(kind, coat)| ["right", "left"].into_iter().enumerate().map(move |(side, hand)| (kind, coat, side, hand)))
             .map(|(kind, &(suffix, width, height, levels), side, hand)| {
-                let job = scope.spawn(move || assets::sheet(&format!("{name}_{hand}{suffix}"), levels, packed));
+                let job = scope.spawn(move || assets::sheet(&format!("{name}_{hand}{suffix}"), (width, height), levels, packing));
                 (job, kind, side, (width, height))
             })
             .collect();

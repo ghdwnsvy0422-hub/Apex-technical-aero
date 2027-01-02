@@ -23,7 +23,7 @@ fn rank(adapter: &Adapter) -> usize {
 pub async fn request(adapter: &Adapter) -> Result<(Device, Queue), RequestDeviceError> {
     adapter
         .request_device(&DeviceDescriptor {
-            required_features: adapter.features() & (Features::TEXTURE_COMPRESSION_BC | probe::NEEDS),
+            required_features: adapter.features() & (Features::TEXTURE_COMPRESSION_BC | if cfg!(target_arch = "wasm32") { Features::TEXTURE_COMPRESSION_ASTC } else { Features::empty() } | probe::NEEDS),
             memory_hints: MemoryHints::MemoryUsage,
             ..Default::default()
         })

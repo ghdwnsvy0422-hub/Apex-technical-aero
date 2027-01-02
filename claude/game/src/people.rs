@@ -1,3 +1,4 @@
+use crate::coat::Coat;
 use crate::assets;
 use crate::mesh::{fingerprint, Frame, Mesh};
 use bytemuck::{Pod, Zeroable};
@@ -142,7 +143,7 @@ pub fn clothes_name(stamp: u64, packed: bool) -> String {
     format!("cache/{KEPT}{stamp:016x}_{}.bin", if packed { "packed" } else { "plain" })
 }
 
-fn dress_sheets(number: usize, packed: bool) -> Result<Vec<u8>, String> {
+pub fn dress_sheets(number: usize, packed: bool) -> Result<Vec<u8>, String> {
     let part = |name: &str| assets::open(&format!("{FOLDER}/{number:02}_{name}"));
     let (mut colour, mut relief, cut) = (part("colour.jpg")?.to_rgba8(), part("relief.jpg")?.to_rgba8(), part("cut.png")?.to_luma8());
     let (corner, below) = (SHEET.0 - cut.width(), SHEET.1 - cut.height());
@@ -157,7 +158,11 @@ fn dress_sheets(number: usize, packed: bool) -> Result<Vec<u8>, String> {
     Ok(made)
 }
 
-pub fn clothes(stamp: u64, packed: bool) -> Result<Vec<u8>, String> {
+pub fn clothes(stamp: u64, coat: Coat) -> Result<Vec<u8>, String> {
+    if coat == Coat::Phone {
+        return coat.kept("people");
+    }
+    let packed = coat.packed();
     let count = table().figures.len();
     let each = unsafe { apex_clothes_size(SHEET.0, SHEET.1, SHEET_LEVELS, packed as u32) } as usize * 2;
     let kept = assets::folder().join(clothes_name(stamp, packed));

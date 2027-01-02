@@ -1,3 +1,4 @@
+use crate::coat::Coat;
 use crate::light::Time;
 use glam::{Vec2, Vec3};
 use std::path::{Path, PathBuf};
@@ -121,7 +122,11 @@ pub struct Sheet {
     pub data: Vec<u8>,
 }
 
-pub fn sheet(name: &str, levels: u32, packed: bool) -> Result<Sheet, String> {
+pub fn sheet(name: &str, size: (u32, u32), levels: u32, coat: Coat) -> Result<Sheet, String> {
+    if coat == Coat::Phone {
+        return Ok(Sheet { width: size.0, height: size.1, levels, data: coat.kept(&format!("livery_{name}"))? });
+    }
+    let packed = coat.packed();
     let image = open(&format!("livery/{name}.png")).map_err(|e| format!("{e} (run tools/livery.py)"))?.to_rgba8();
     let (width, height) = image.dimensions();
     let packed = packed as u32;
@@ -135,7 +140,14 @@ pub struct Covering {
     pub normal: Sheet,
 }
 
-pub fn surface(name: &str, packed: bool) -> Result<Covering, String> {
+pub fn surface(name: &str, coat: Coat) -> Result<Covering, String> {
+    if coat == Coat::Phone {
+        let mut colour = coat.kept(&format!("surface_{name}"))?;
+        let normal = colour.split_off(colour.len() / 2);
+        let whole = |data| Sheet { width: SURFACE_SIZE >> coat.pared(), height: SURFACE_SIZE >> coat.pared(), levels: SURFACE_LEVELS - coat.pared(), data };
+        return Ok(Covering { colour: whole(colour), normal: whole(normal) });
+    }
+    let packed = coat.packed();
     let bytes = unsafe { apex_surface_size(SURFACE_SIZE, SURFACE_LEVELS, packed as u32) } as usize;
     let whole = |data| Sheet { width: SURFACE_SIZE, height: SURFACE_SIZE, levels: SURFACE_LEVELS, data };
     let kept = folder().join("cache").join(format!("surface_{name}_{}.bin", if packed { "packed" } else { "plain" }));
