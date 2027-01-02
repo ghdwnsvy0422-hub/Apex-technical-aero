@@ -63,6 +63,7 @@ pub enum Hold {
     Keys,
     Pad,
     Wheel,
+    Touch,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

@@ -1,3 +1,4 @@
+use crate::pads::Hold;
 use crate::assist::STAGES;
 use crate::championship::Championship;
 use crate::canvas::{hex, Area, Canvas, Colour, Face};
@@ -529,6 +530,10 @@ pub fn slots(size: Vec2, menu: &Menu) -> Vec<Slot> {
     made
 }
 
+pub fn back_area(size: Vec2, page: Page) -> Option<Area> {
+    (page != Page::Main).then(|| Grid::new(size).area(MARGIN, 966.0, 190.0, 72.0))
+}
+
 pub fn hit(size: Vec2, menu: &Menu, at: Vec2) -> Option<(Item, Option<Press>)> {
     let slot = slots(size, menu).into_iter().find(|slot| slot.area.holds(at))?;
     let press = match slot.arrows {
@@ -820,8 +825,12 @@ pub fn lesson(summary: &Summary) -> Option<String> {
     })
 }
 
-pub fn called(words: &str, pad: bool) -> String {
-    if pad { words.replace("Enter", "A") } else { words.to_string() }
+pub fn called(words: &str, hold: Hold) -> String {
+    match hold {
+        Hold::Pad => words.replace("Enter", "A"),
+        Hold::Touch => words.replace("Enter로", "눌러서").replace("Enter를 누른 뒤", "누른 뒤").replace("Enter", "터치").replace("←→", "화살표"),
+        _ => words.to_string(),
+    }
 }
 
 pub fn onward(summary: &Summary) -> [String; 2] {
@@ -945,7 +954,7 @@ fn named<'a>(list: &[(&str, &'a str)], name: &str) -> &'a str {
 
 pub struct View<'a> {
     pub size: Vec2,
-    pub pad: bool,
+    pub hold: Hold,
     pub standing: Option<&'a Standing>,
     pub season: &'a Season,
     pub profile: &'a Profile,
@@ -1046,7 +1055,7 @@ impl View<'_> {
             Item::Compare if menu.watchable => RIVALS,
             _ => advice(focus, menu.mode(), page),
         });
-        let advice = called(advice, self.pad);
+        let advice = called(advice, self.hold);
         let advice = advice.as_str();
         let mut lines = folded(canvas, advice, 24.0 * u, 690.0 * u);
         let mut size = 24.0 * u;
@@ -1131,7 +1140,14 @@ impl View<'_> {
     }
 
     fn hints(&self, canvas: &mut Canvas, page: Page, grid: Grid, colour: Colour) {
-        let keys = if self.pad { ["↑↓", "←→", "A", "B"] } else { ["↑↓", "←→", "Enter", "Esc"] };
+        if self.hold == Hold::Touch {
+            if let Some(area) = back_area(self.size, page) {
+                canvas.slant(area, LEAN, [hex(WHITE, 0.16); 2]);
+                canvas.text(if page == Page::Pause { "계속" } else if page == Page::Result { "닫기" } else { "뒤로" }, Vec2::new(area.middle().x + 4.0 * grid.unit, area.middle().y + 11.0 * grid.unit), Face::Title, 30.0 * grid.unit, 0.5, hex(WHITE, 1.0));
+            }
+            return;
+        }
+        let keys = if self.hold == Hold::Pad { ["↑↓", "←→", "A", "B"] } else { ["↑↓", "←→", "Enter", "Esc"] };
         let change = !matches!(page, Page::Main | Page::Pause | Page::Result | Page::Records | Page::Keys | Page::Confirm | Page::School);
         let back = if page == Page::Pause { "계속" } else if page == Page::Result { "닫기" } else { "뒤로" };
         let u = grid.unit;
@@ -1176,7 +1192,7 @@ impl View<'_> {
             self.card(canvas, area);
             let words = format!("{} 부품으로 한 바퀴를 달립니다", PARTS[0][tryout.chosen]);
             canvas.text(&words, Vec2::new(middle, area.y + 52.0 * u), Face::Title, 36.0 * u, 0.5, white);
-            canvas.text(&called("운전은 자동, 화면은 4배 빠르게     Enter 결과 바로 보기", self.pad), Vec2::new(middle, area.y + 92.0 * u), Face::Text, 24.0 * u, 0.5, soft);
+            canvas.text(&called("운전은 자동, 화면은 4배 빠르게     Enter 결과 바로 보기", self.hold), Vec2::new(middle, area.y + 92.0 * u), Face::Text, 24.0 * u, 0.5, soft);
             return;
         }
         let (w, h) = (1240.0 * u, 560.0 * u);
@@ -1215,7 +1231,7 @@ impl View<'_> {
             (true, true) => "Enter 마치고 메인 화면으로",
             (true, false) => "다른 부품을 고르세요",
         };
-        canvas.text(&called(&format!("←→ 고르기     {go}"), self.pad), Vec2::new(left, panel.y + 494.0 * u), Face::Title, 32.0 * u, 0.0, white);
+        canvas.text(&called(&format!("←→ 고르기     {go}"), self.hold), Vec2::new(left, panel.y + 494.0 * u), Face::Title, 32.0 * u, 0.0, white);
     }
 
     fn slot(&self, canvas: &mut Canvas, menu: &Menu, slot: &Slot, near: f32, [tint, on]: [Colour; 2], page: Page) {
@@ -2617,21 +2633,24 @@ impl View<'_> {
         let shown = smoothstep(0.8, 1.2, clock) * (1.0 - smoothstep(4.0, 4.6, clock));
         if shown > 0.0 {
             let u = Grid::new(self.size).unit;
-            canvas.text(SKIP[self.pad as usize], Vec2::new(self.size.x - 60.0 * u, self.size.y * (1.0 - REEL_BAR * 0.36)), Face::Text, 26.0 * u, 1.0, hex(WHITE, 0.7 * shown));
+            canvas.text(match self.hold { Hold::Pad => SKIP[1], Hold::Touch => "화면 터치 건너뛰기", _ => SKIP[0] }, Vec2::new(self.size.x - 60.0 * u, self.size.y * (1.0 - REEL_BAR * 0.36)), Face::Text, 26.0 * u, 1.0, hex(WHITE, 0.7 * shown));
         }
     }
 
     pub fn repeatable(&self, canvas: &mut Canvas) {
         let u = Grid::new(self.size).unit;
-        let words = format!("< 처음부터     {} 닫기", if self.pad { "A" } else { "Enter" });
+        let words = format!("< 처음부터     {} 닫기", called("Enter", self.hold));
         canvas.text(&words, Vec2::new(self.size.x - 60.0 * u, 60.0 * u), Face::Text, 26.0 * u, 1.0, hex(WHITE, 0.8));
     }
 
     pub fn steered(&self, canvas: &mut Canvas, key: &str, count: Option<(usize, usize)>, paused: bool) {
         let u = Grid::new(self.size).unit;
-        let (halt, close) = if self.pad { ("X", "A") } else { (key, "Enter") };
+        let (halt, close) = match self.hold { Hold::Pad => ("X", "A"), _ => (key, "Enter") };
         let at = count.map_or(String::new(), |(at, all)| format!("{at} / {all}     "));
-        let words = format!("{at}< > 장면     {halt} {}     {close} 닫기", if paused { "이어 보기" } else { "멈춤" });
+        let words = match self.hold {
+            Hold::Touch => format!("{at}왼쪽·오른쪽 터치 장면     가운데 터치 닫기"),
+            _ => format!("{at}< > 장면     {halt} {}     {close} 닫기", if paused { "이어 보기" } else { "멈춤" }),
+        };
         canvas.text(&words, Vec2::new(self.size.x - 60.0 * u, self.size.y * (1.0 - REEL_BAR * 0.36)), Face::Text, 26.0 * u, 1.0, hex(WHITE, if paused { 0.95 } else { 0.62 }));
     }
 

@@ -97,7 +97,7 @@ struct Options {
     turn: i32,
     age: Option<f32>,
     struck: Option<f32>,
-    pad: bool,
+    hold: apex::pads::Hold,
     opening: Option<String>,
     replay: Option<f32>,
     pair: Option<f32>,
@@ -154,7 +154,7 @@ fn defaults() -> Options {
         turn: 0,
         age: None,
         struck: None,
-        pad: false,
+        hold: apex::pads::Hold::Keys,
         opening: None,
         replay: None,
         pair: None,
@@ -246,7 +246,8 @@ fn read(mut options: Options, arguments: impl Iterator<Item = String>) -> Option
             "--replay" => options.replay = value.parse().ok(),
             "--opening" => options.opening = Some(value.into()),
             "--film" => options.film = value.parse().ok(),
-            "--pad-hints" => options.pad = true,
+            "--pad-hints" => options.hold = apex::pads::Hold::Pad,
+            "--touch" => options.hold = apex::pads::Hold::Touch,
             _ => eprintln!("unknown option {key}"),
         }
         match key {
@@ -465,7 +466,7 @@ fn reel(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
     let mut overlay = Overlay::new(renderer.device(), renderer.queue(), FORMAT)?;
     let mut canvas = Canvas::new()?;
     let (season, flow, profile) = (Season::load()?, Flow::settled(), Profile::default());
-    let pages = Pages { size: overlay_size, pad: options.pad, standing: None, season: &season, profile: &profile, summary: None, flow: &flow };
+    let pages = Pages { size: overlay_size, hold: options.hold, standing: None, season: &season, profile: &profile, summary: None, flow: &flow };
     let mut film = Opening::new(&game).ok_or("this circuit has no opening")?;
     for (number, at) in times.iter().enumerate() {
         if options.film.is_none() {
@@ -696,7 +697,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             let (season, profile) = (Season::load()?, Profile::default());
             let mut canvas = Canvas::new()?;
             canvas.begin();
-            let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() };
+            let pages = Pages { size: Vec2::new(width as f32, height as f32), hold: apex::pads::Hold::Keys, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() };
             pages.pair(&mut canvas, pair, game.team, words);
             Overlay::new(renderer.device(), renderer.queue(), FORMAT)?.draw(&view, options.size, &mut canvas, false);
         }
@@ -704,7 +705,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
             let (season, profile) = (Season::load()?, Profile::default());
             let mut canvas = Canvas::new()?;
             canvas.begin();
-            let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() };
+            let pages = Pages { size: Vec2::new(width as f32, height as f32), hold: apex::pads::Hold::Keys, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() };
             pages.recap(&mut canvas, game.seat(told.0), if replay.is_on_podium(&game.tape) { "시상대" } else { "다시보기" }, &told.1, &told.2, replay.since());
             if !replay.is_ceremony() {
                 pages.steered(&mut canvas, "P", replay.count(&game.tape), false);
@@ -743,7 +744,7 @@ fn shot(renderer: &mut Renderer, track: &Track, options: &Options, clock: &Insta
                     summary.learn(&bench);
                 }
             }
-            let pages = Pages { size: Vec2::new(width as f32, height as f32), pad: options.pad, standing: Some(&standing), season, profile: &Profile { championship: Some(sample(options)), duel: Some(Duel { foe: 8, won: 2, lost: 1 }), ..Default::default() }, summary: summary.as_ref(), flow };
+            let pages = Pages { size: Vec2::new(width as f32, height as f32), hold: options.hold, standing: Some(&standing), season, profile: &Profile { championship: Some(sample(options)), duel: Some(Duel { foe: 8, won: 2, lost: 1 }), ..Default::default() }, summary: summary.as_ref(), flow };
             pages.draw(canvas, menu);
             pages.ruler(canvas, menu, &game, options.run, Seat::at(menu.item()));
             if let Some((phase, side)) = flow.wipe() {

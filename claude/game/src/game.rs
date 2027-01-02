@@ -810,6 +810,10 @@ impl Game {
         self.go_key = if pad { "A" } else { "Enter" };
     }
 
+    pub fn name_touches(&mut self) {
+        (self.pit_key, self.reset_key, self.brake_key, self.go_key) = ("피트", "복귀", "제동", "화면 터치");
+    }
+
     pub fn reset(&mut self) {
         if let Some(race) = &mut self.race {
             race.recover(&self.track);

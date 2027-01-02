@@ -28,7 +28,7 @@ use crate::menu::{level_after, noted, Act, Asked, Item, Menu, Mode, Page, Press,
 use crate::profile::{chased, Duel, Outcome, Past, Profile, Summary};
 use crate::overlay::Overlay;
 use crate::pads::{CURVES, Devices, Hold, Signal};
-use crate::pages::{hit, is_reaching, leaf_at, scene, swapped, Standing, View as Pages};
+use crate::pages::{back_area, hit, is_reaching, leaf_at, scene, swapped, Standing, View as Pages};
 use crate::plugs::Plugs;
 use crate::forge::Forge;
 use crate::testing::{lost, Bench};
@@ -43,7 +43,7 @@ use crate::sound::{score, Chime, Mix, Sound, Tune};
 use crate::shop::{catalogue, TestTill, Till};
 use crate::store::Store;
 use crate::teams::Season;
-use crate::touch::Touch;
+use crate::touch::{Pad, Touch};
 use crate::track::Track;
 use crate::tryout::{Stage, Tryout};
 use crate::world::World;
@@ -82,7 +82,8 @@ const NOTICE_SECONDS: f32 = 6.0;
 const CALM_SECONDS: f32 = 0.35;
 const OUTING: f32 = 1200.0;
 const HELP_SECONDS: f32 = 6.0;
-const DRIVEN: [&str; 2] = ["자동 운전으로 달립니다. Esc를 누르면 끌 수 있습니다.", "자동 운전으로 달립니다. Start를 누르면 끌 수 있습니다."];
+const TOUCH_HELP: &str = "왼쪽 화면을 누른 채 좌우로 밀면 핸들이 돌아갑니다. 오른쪽 단추로 가속하고 제동합니다.";
+const DRIVEN: [&str; 3] = ["자동 운전으로 달립니다. Esc를 누르면 끌 수 있습니다.", "자동 운전으로 달립니다. Start를 누르면 끌 수 있습니다.", "자동 운전으로 달립니다. 멈춤을 누르면 끌 수 있습니다."];
 const RIVALS: usize = 7;
 const LONGEST_HUSH: f32 = 12.0;
 const RESULT_SECONDS: f32 = 6.0;
@@ -819,7 +820,11 @@ impl App {
     }
 
     fn hand_of(&self, plugged: Hold) -> Hold {
-        if self.typing { Hold::Keys } else { plugged }
+        match plugged {
+            _ if self.typing => Hold::Keys,
+            Hold::Keys if self.touched => Hold::Touch,
+            _ => plugged,
+        }
     }
 
     fn named(&self, pad: bool) -> bool {
@@ -829,9 +834,13 @@ impl App {
     fn paint(&mut self) -> Result<(), String> {
         let hand = self.hand_of(self.devices.hold());
         self.game.name_keys(&self.menu.settings.keys, self.named(self.devices.has_pad()));
+        if hand == Hold::Touch {
+            self.game.name_touches();
+        }
         self.game.brake_key = match self.devices.hold() {
             _ if self.typing => self.menu.settings.keys.name(Action::Brake),
             Hold::Wheel => "페달",
+            _ if hand == Hold::Touch => self.game.brake_key,
             _ => self.game.brake_key,
         };
         let still: Option<Still> = if let Some((pair, _)) = &self.pair {
@@ -874,9 +883,10 @@ impl App {
                 let help = match hand {
                     Hold::Pad => PAD_HELP.to_string(),
                     Hold::Wheel => WHEEL_HELP[self.devices.has_look_back() as usize].to_string(),
+                    Hold::Touch => TOUCH_HELP.to_string(),
                     Hold::Keys => help(&self.keyboard.keys),
                 };
-                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && self.lesson.is_none()).then_some(if game.is_driven() { DRIVEN[(hand == Hold::Pad) as usize] } else { help.as_str() }));
+                let note = notice.map(|(text, _)| text.as_str()).or((game.time < HELP_SECONDS && self.lesson.is_none()).then_some(if game.is_driven() { match hand { Hold::Pad => DRIVEN[1], Hold::Touch => DRIVEN[2], _ => DRIVEN[0] } } else { help.as_str() }));
                 let prompt = self.devices.prompt();
                 let board = game.board().map(|board| Board { speed: self.haste.shown(game), ..board });
                 let status = Status {
@@ -948,7 +958,7 @@ impl App {
         }
         self.canvas.begin();
         let standing = Standing::of(game);
-        let pages = Pages { size: room, pad: hand == Hold::Pad, standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
+        let pages = Pages { size: room, hold: hand, standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
         if open {
             pages.draw(&mut self.canvas, &self.menu);
             pages.ruler(&mut self.canvas, &self.menu, game, self.waited, self.flow.look());
@@ -1777,6 +1787,11 @@ impl App {
         }
     }
 
+    fn is_held_up(&self) -> bool {
+        let halted = self.game.board().is_some_and(|board| board.waiting.is_some() || board.briefing.is_some() || board.handover.is_some() || board.over || board.done);
+        halted || self.haste.shown(&self.game).is_some() || self.lesson.as_ref().is_some_and(|lesson| lesson.is_over())
+    }
+
     fn is_steered_by_touch(&self) -> bool {
         self.touched && !self.menu.is_open() && !self.is_showing() && self.renderer.is_some() && self.replay.is_none() && self.pair.is_none()
     }
@@ -1785,10 +1800,14 @@ impl App {
         let Some(size) = self.extent() else { return };
         let at = Vec2::new(finger.location.x as f32, finger.location.y as f32);
         self.touched = true;
+        let started = finger.phase == TouchPhase::Started;
+        self.typing &= !started;
+        let choosing = !self.menu.is_open() && self.renderer.is_some() && (self.replay.is_some() || self.pair.is_some() || self.trying_out().is_some());
+        let third = (at.x / size.x * 3.0) as usize;
         match finger.phase {
-            TouchPhase::Started if self.is_steered_by_touch() && self.game.race.as_ref().is_some_and(|race| race.is_done()) => self.obey(Command::Press(Press::Accept)),
+            TouchPhase::Started if choosing => self.obey(Command::Press([Press::Left, Press::Accept, Press::Right][third.min(2)])),
+            TouchPhase::Started if self.is_steered_by_touch() && self.is_held_up() && !Pad::ALL.iter().any(|pad| pad.command().is_some() && pad.area(size).holds(at)) => self.obey(Command::Press(Press::Accept)),
             TouchPhase::Started if self.is_steered_by_touch() => {
-                self.typing = false;
                 if let Some(command) = self.touch.press(finger.id, at, size) {
                     self.obey(command);
                     if self.menu.is_open() {
@@ -1801,7 +1820,11 @@ impl App {
                 self.clicked = None;
                 self.hover(size, at);
                 self.cursor = at;
-                self.tap();
+                let back = self.menu.page().filter(|_| self.menu.is_open()).and_then(|page| back_area(size, page));
+                match back.filter(|area| area.holds(at)) {
+                    Some(_) => self.press(Press::Back),
+                    None => self.tap(),
+                }
             }
             TouchPhase::Moved => self.touch.slide(finger.id, at),
             TouchPhase::Ended | TouchPhase::Cancelled => {

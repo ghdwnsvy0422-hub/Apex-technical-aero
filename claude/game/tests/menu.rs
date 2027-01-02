@@ -7,7 +7,8 @@ use apex::input::{menu_key, Command, Keyboard};
 use apex::lesson::{CIRCUIT, TRYOUT};
 use apex::menu::{circuits, Act, Item, Menu, Mode, Page, Press, Repeat, Settings, Table};
 use apex::pads::{Devices, Part, Signal};
-use apex::pages::{hit, lesson, slots, stage, Standing, View};
+use apex::pads::Hold;
+use apex::pages::{back_area, called, hit, lesson, slots, stage, Standing, View};
 use apex::profile::{Line, Outcome, Past, Profile, Summary};
 use apex::setup::{Change, Step};
 use apex::report::{Behind, Measured, Loss, Report, Tip};
@@ -496,17 +497,17 @@ fn nothing_overlaps_or_leaves_the_screen() {
         let size = Vec2::from(SIZES[k % SIZES.len()]);
         let settings = Settings { circuit: circuit.id.clone(), team: k % 11, driver: k % 2, level: 100.0, cars: 22, laps: circuit.laps, volume: 100, ..Default::default() };
         for page in PAGES {
-            for pad in [false, true] {
+            for hold in [Hold::Keys, Hold::Pad, Hold::Touch] {
                 let mut menu = Menu::new(settings.clone());
                 menu.open(page);
                 for item in menu.items() {
                     menu.point(*item);
                     canvas.begin();
-                    View { size, pad, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
+                    View { size, hold, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
                     assert!(canvas.written.len() > 4);
                     inspect(&canvas, size, &format!("{page:?} {item:?} {}", circuit.id));
                     let before = canvas.vertices.len();
-                    View { size, pad, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.awaiting(&mut canvas, &menu, 1.5, "서킷");
+                    View { size, hold, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.awaiting(&mut canvas, &menu, 1.5, "서킷");
                     inspect(&canvas, size, &format!("{page:?} {item:?} while the garage loads"));
                     if page == Page::Main {
                         assert!(canvas.vertices.len() > before && canvas.written.iter().any(|(_, text)| text.contains("불러오는 중")), "an empty garage says nothing");
@@ -515,7 +516,7 @@ fn nothing_overlaps_or_leaves_the_screen() {
             }
         }
         canvas.begin();
-        View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.loading(&mut canvas, &Menu::new(settings.clone()), 1.5, "서킷");
+        View { size, hold: apex::pads::Hold::Keys, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.loading(&mut canvas, &Menu::new(settings.clone()), 1.5, "서킷");
         inspect(&canvas, size, "loading");
     }
 }
@@ -538,7 +539,7 @@ fn a_second_step_of_a_part_and_a_wide_pit_duel_fit_every_screen() {
             let mut menu = menu();
             menu.open(page);
             canvas.begin();
-            View { size, pad: false, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&close), flow: &Flow::settled() }.draw(&mut canvas, &menu);
+            View { size, hold: apex::pads::Hold::Keys, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&close), flow: &Flow::settled() }.draw(&mut canvas, &menu);
             assert!(canvas.written.iter().any(|(_, text)| text.contains(wanted)), "{wanted}: {:?}", canvas.written);
             inspect(&canvas, size, &format!("{page:?}"));
         }
@@ -563,7 +564,7 @@ fn the_table_of_tyres_fits_every_screen_and_tells_what_happened() {
             menu.press(Press::Left);
             assert_eq!(menu.table(), Table::Tyres);
             canvas.begin();
-            View { size, pad: false, standing: None, season: &season, profile: &profile, summary: Some(summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
+            View { size, hold: apex::pads::Hold::Keys, standing: None, season: &season, profile: &profile, summary: Some(summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
             inspect(&canvas, size, "tyres");
             assert!(canvas.written.iter().any(|(_, text)| text == wanted), "{wanted}: {:?}", canvas.written);
         }
@@ -588,7 +589,7 @@ fn the_comparison_of_two_laps_fits_every_screen_and_says_when_there_is_none() {
                 menu.press(Press::Right);
                 canvas.begin();
                 let summary = Summary { circuit: circuit.into(), ..summary.clone() };
-                View { size, pad: false, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
+                View { size, hold: apex::pads::Hold::Keys, standing: Some(&standing()), season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
                 inspect(&canvas, size, "comparison");
                 for words in wanted {
                     assert!(canvas.written.iter().any(|(_, text)| text == words), "{words}: {:?}", canvas.written);
@@ -613,7 +614,7 @@ fn the_engineer_points_the_way_without_giving_the_answer() {
         menu.settings.know(circuit, setup);
         menu.open(Page::Garage);
         canvas.begin();
-        View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.draw(&mut canvas, &menu);
+        View { size, hold: apex::pads::Hold::Keys, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.draw(&mut canvas, &menu);
         inspect(&canvas, size, "garage");
         let Some(words) = canvas.written.iter().map(|(_, text)| text).find(|text| text.starts_with("엔지니어: ") && text.ends_with("보세요")) else { continue };
         assert!(!words.chars().any(|c| c.is_ascii_digit()), "{words}");
@@ -1045,7 +1046,7 @@ fn a_wipe_hides_the_whole_screen_only_in_the_middle() {
         for side in [1.0, -1.0] {
             let mut share = |phase: f32| {
                 canvas.begin();
-                View { size, pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.wipe(&mut canvas, &menu, phase, side);
+                View { size, hold: apex::pads::Hold::Keys, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.wipe(&mut canvas, &menu, phase, side);
                 let points: Vec<Vec2> = (0..400).map(|k| Vec2::new((k % 20) as f32 + 0.5, (k / 20) as f32 + 0.5) / 20.0 * size).collect();
                 points.iter().filter(|p| covered(&canvas, **p).is_some()).count() as f32 / 400.0
             };
@@ -1065,7 +1066,7 @@ fn a_team_is_shown_by_its_logo() {
     let mut menu = Menu::new(Settings { team: 3, ..Default::default() });
     menu.open(Page::Free);
     canvas.begin();
-    View { size: Vec2::new(1920.0, 1080.0), pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.draw(&mut canvas, &menu);
+    View { size: Vec2::new(1920.0, 1080.0), hold: apex::pads::Hold::Keys, standing: None, season: &season, profile: &profile, summary: None, flow: &Flow::settled() }.draw(&mut canvas, &menu);
     let logo: Vec<_> = canvas.vertices.iter().filter(|v| v.uv[0] >= 2.0).collect();
     assert!(!logo.is_empty());
     assert!(logo.iter().all(|v| (3.0 / 11.0 - 1e-4..=4.0 / 11.0 + 1e-4).contains(&v.uv[1]) && v.uv[0] <= 3.0));
@@ -1286,7 +1287,7 @@ fn a_long_message_leaves_the_result_readable() {
         menu.open(Page::Result);
         menu.tell("새 버전을 다 받았습니다. 게임을 껐다가 다시 켜면 새 버전으로 바뀌고, 그동안의 기록과 설정은 그대로 남습니다.".into());
         canvas.begin();
-        View { size, pad: false, standing: None, season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
+        View { size, hold: apex::pads::Hold::Keys, standing: None, season: &season, profile: &profile, summary: Some(&summary), flow: &Flow::settled() }.draw(&mut canvas, &menu);
         inspect(&canvas, size, "message");
     }
 }
@@ -1453,9 +1454,8 @@ fn advice_after_a_wet_race_says_that_it_is_for_the_rain() {
 
 #[test]
 fn hints_name_the_button_of_the_device_in_use() {
-    use apex::pages::called;
-    assert_eq!(called("Enter로 개발합니다", false), "Enter로 개발합니다");
-    assert_eq!(called("Enter로 개발합니다", true), "A로 개발합니다");
+    assert_eq!(called("Enter로 개발합니다", Hold::Keys), "Enter로 개발합니다");
+    assert_eq!(called("Enter로 개발합니다", Hold::Pad), "A로 개발합니다");
 }
 
 #[test]
@@ -1487,4 +1487,29 @@ fn the_garage_says_when_it_tests_in_the_rain() {
     assert_eq!(menu.proving(), "빈 트랙");
     menu.settings.weather = Sky::Rain;
     assert!(menu.day().water > 0.0 && menu.proving().contains("비에 젖은"));
+}
+
+#[test]
+fn a_finger_can_leave_every_page_but_the_first() {
+    for size in [Vec2::new(2532.0, 1170.0), Vec2::new(2340.0, 1080.0), Vec2::new(1334.0, 750.0)] {
+        for page in PAGES {
+            let mut menu = Menu::new(Settings::default());
+            menu.open(page);
+            let back = back_area(size, page);
+            assert_eq!(back.is_none(), page == Page::Main);
+            let Some(back) = back else { continue };
+            assert!(back.h >= size.y * 0.06 && back.y + back.h <= size.y, "{page:?}");
+            for slot in slots(size, &menu) {
+                assert!(!slot.area.meets(&back), "{page:?} {:?} lies under the way back", slot.item);
+            }
+        }
+    }
+}
+
+#[test]
+fn nothing_told_to_a_finger_names_a_key() {
+    for words in ["Enter로 개발합니다", "Enter를 누른 뒤 새 키", "←→ 고르기     Enter 이 부품으로 달리기"] {
+        let told = called(words, Hold::Touch);
+        assert!(!told.contains("Enter") && !told.contains('←'), "{told}");
+    }
 }

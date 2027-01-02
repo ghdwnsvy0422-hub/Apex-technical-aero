@@ -136,7 +136,7 @@ fn every_frame_of_a_page_change_draws_inside_reach() {
         for _ in 0..40 {
             flow.advance(&menu, SIZE, FRAME);
             canvas.begin();
-            View { size: SIZE, pad: false, standing: None, season: &season, profile: &profile, summary: None, flow: &flow }.draw(&mut canvas, &menu);
+            View { size: SIZE, hold: apex::pads::Hold::Keys, standing: None, season: &season, profile: &profile, summary: None, flow: &flow }.draw(&mut canvas, &menu);
             for vertex in &canvas.vertices {
                 assert!(vertex.pos.iter().all(|p| p.is_finite() && p.abs() < 6000.0));
                 assert!((0.0..=1.0).contains(&vertex.colour[3]), "{:?}", vertex.colour);

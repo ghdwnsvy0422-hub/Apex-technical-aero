@@ -15,10 +15,11 @@ pub enum Pad {
     Pit,
     View,
     Pause,
+    Reset,
 }
 
 impl Pad {
-    pub const ALL: [Pad; 6] = [Pad::Throttle, Pad::Brake, Pad::Boost, Pad::Pit, Pad::View, Pad::Pause];
+    pub const ALL: [Pad; 7] = [Pad::Throttle, Pad::Brake, Pad::Boost, Pad::Pit, Pad::View, Pad::Pause, Pad::Reset];
 
     pub fn area(self, size: Vec2) -> Area {
         let (left, top, side) = match self {
@@ -28,6 +29,7 @@ impl Pad {
             Pad::Pit => (0.46, 0.15, 0.125),
             Pad::View => (0.31, 0.15, 0.125),
             Pad::Pause => (0.16, 0.15, 0.125),
+            Pad::Reset => (0.61, 0.15, 0.125),
         };
         Area::new(size.x - left * size.y, top * size.y, side * size.y, side * size.y)
     }
@@ -40,14 +42,16 @@ impl Pad {
             Pad::Pit => "피트",
             Pad::View => "시점",
             Pad::Pause => "멈춤",
+            Pad::Reset => "복귀",
         }
     }
 
-    fn command(self) -> Option<Command> {
+    pub fn command(self) -> Option<Command> {
         match self {
             Pad::Pit => Some(Command::Pit),
             Pad::View => Some(Command::NextView),
             Pad::Pause => Some(Command::Pause),
+            Pad::Reset => Some(Command::Reset),
             _ => None,
         }
     }

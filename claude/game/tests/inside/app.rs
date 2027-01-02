@@ -213,7 +213,7 @@ impl App {
             summary.learn(&self.bench);
         }
         let standing = Standing::of(&self.game);
-        let pages = Pages { size, pad: false, standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
+        let pages = Pages { size, hold: Hold::Keys, standing: Some(&standing), season: &self.season, profile: &self.profile, summary: self.summary.as_ref(), flow: &self.flow };
         if self.menu.is_open() {
             pages.draw(&mut self.canvas, &self.menu);
         } else if let Some(replay) = &mut self.replay {

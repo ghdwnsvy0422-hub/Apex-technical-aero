@@ -134,7 +134,7 @@ impl Lesson {
     }
 
     pub fn words(&self, game: &Game, keys: &Keys, hold: Hold) -> Option<String> {
-        let (pad, wheel) = (hold == Hold::Pad, hold == Hold::Wheel);
+        let (pad, wheel, touch) = (hold == Hold::Pad, hold == Hold::Wheel, hold == Hold::Touch);
         let key = |action: Action| match action {
             Action::Throttle if wheel => "가속 페달".to_string(),
             Action::Brake if wheel => "브레이크 페달".to_string(),
@@ -144,6 +144,10 @@ impl Lesson {
             Action::Brake if pad => "왼쪽 트리거".to_string(),
             Action::Boost if pad => "A 버튼".to_string(),
             Action::Pit if pad => "X 버튼".to_string(),
+            Action::Throttle if touch => "가속 단추".to_string(),
+            Action::Brake if touch => "제동 단추".to_string(),
+            Action::Boost if touch => "부스트 단추".to_string(),
+            Action::Pit if touch => "피트 단추".to_string(),
             _ => format!("{} 키", keys.name(action)),
         };
         if self.tryout.is_some() {
@@ -157,12 +161,14 @@ impl Lesson {
             Step::Go => format!("{} 길게 눌러 출발하세요.", object(&key(Action::Throttle))),
             Step::Follow if wheel => "핸들을 돌려 도로 위의 초록 줄을 따라가세요.".into(),
             Step::Follow if pad => "왼쪽 스틱으로 도로 위의 초록 줄을 따라가세요.".into(),
+            Step::Follow if touch => "왼쪽 화면을 누른 채 좌우로 밀어 도로 위의 초록 줄을 따라가세요.".into(),
             Step::Follow => format!("{} 키와 {} 키로 도로 위의 초록 줄을 따라가세요.", keys.name(Action::Left), keys.name(Action::Right)),
             Step::Slow => format!("화면에 \"브레이크\"가 뜨면 {} 속도를 줄이고, \"브레이크 놓기\"가 뜨면 떼세요.", with(&key(Action::Brake))),
             Step::Corner => "코너 안쪽을 스치듯 지나 도로 밖으로 나가지 말고 도세요.".into(),
             Step::Boost => format!("곧은 길에서 가속하면서 {} 눌러 부스트를 쓰세요.", object(&key(Action::Boost))),
             Step::Lap => "이제 배운 대로 출발선까지 한 바퀴를 달리세요.".into(),
             Step::Done if pad => "첫 연습을 마쳤습니다. A 버튼을 누르면 부품을 바꿔 보러 갑니다.".into(),
+            Step::Done if touch => "첫 연습을 마쳤습니다. 화면을 누르면 부품을 바꿔 보러 갑니다.".into(),
             Step::Done => "첫 연습을 마쳤습니다. Enter를 누르면 부품을 바꿔 보러 갑니다.".into(),
         })
     }
