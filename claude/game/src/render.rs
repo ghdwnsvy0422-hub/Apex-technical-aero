@@ -61,6 +61,9 @@ const MAX_PANEL: u64 = 2000;
 const NEAR: f32 = 0.1;
 const MAX_NEAR_TREES: usize = 2048;
 const SHADED_CARS: usize = 6;
+const PHONE_COCKPIT: f32 = 12.0;
+const PHONE_PAUSE: usize = 4;
+const NOWHERE: Mat4 = Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, Vec4::new(9.0, 9.0, 9.0, 1.0));
 const TOP_SPEED: f32 = 90.0;
 const NIGHT_GRADE: f32 = 0.3;
 const INDOOR_EXPOSURE: f32 = 0.52;
@@ -82,16 +85,19 @@ pub struct Quality {
     pub plainness: f32,
     pub skip: u32,
     pub sparing: bool,
+    pub phone: bool,
+    pub pixels: f32,
 }
 
 impl Quality {
     pub fn named(name: &str) -> Quality {
         match name {
-            "draft" => Quality { shadow_size: 256, mirror_size: 96, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, tree_distance: 0.0, bare: true, body_cell: 0.05, plainness: 1.0, skip: 0, sparing: false },
-            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, tree_distance: 35.0, bare: false, body_cell: 0.0075, plainness: 2.8, skip: 1, sparing: true },
-            "medium" => Quality { shadow_size: 2048, mirror_size: 360, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, tree_distance: 70.0, bare: false, body_cell: 0.0075, plainness: 1.5, skip: 0, sparing: false },
-            "ultra" => Quality { shadow_size: 4096, mirror_size: 800, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 150.0, bare: false, body_cell: 0.0075, plainness: 0.7, skip: 0, sparing: false },
-            _ => Quality { shadow_size: 2048, mirror_size: 560, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 110.0, bare: false, body_cell: 0.0075, plainness: 1.0, skip: 0, sparing: false },
+            "draft" => Quality { shadow_size: 256, mirror_size: 96, scale: 0.5, capture_size: 64, capture_faces: 1, grass_distance: 0.0, view_distance: 260.0, tree_distance: 0.0, bare: true, body_cell: 0.05, plainness: 1.0, skip: 0, sparing: false, phone: false, pixels: f32::MAX },
+            "phone" => Quality { grass_distance: 20.0, tree_distance: 0.0, plainness: 6.0, phone: true, pixels: 0.7e6, ..Quality::named("low") },
+            "low" => Quality { shadow_size: 1024, mirror_size: 240, scale: 0.7, capture_size: 64, capture_faces: 1, grass_distance: 30.0, view_distance: 6000.0, tree_distance: 35.0, bare: false, body_cell: 0.0075, plainness: 2.8, skip: 1, sparing: true, phone: false, pixels: f32::MAX },
+            "medium" => Quality { shadow_size: 2048, mirror_size: 360, scale: 0.85, capture_size: 128, capture_faces: 1, grass_distance: 55.0, view_distance: 6000.0, tree_distance: 70.0, bare: false, body_cell: 0.0075, plainness: 1.5, skip: 0, sparing: false, phone: false, pixels: f32::MAX },
+            "ultra" => Quality { shadow_size: 4096, mirror_size: 800, scale: 1.25, capture_size: 256, capture_faces: 6, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 150.0, bare: false, body_cell: 0.0075, plainness: 0.7, skip: 0, sparing: false, phone: false, pixels: f32::MAX },
+            _ => Quality { shadow_size: 2048, mirror_size: 560, scale: 1.0, capture_size: 192, capture_faces: 2, grass_distance: 85.0, view_distance: 6000.0, tree_distance: 110.0, bare: false, body_cell: 0.0075, plainness: 1.0, skip: 0, sparing: false, phone: false, pixels: f32::MAX },
         }
     }
 }
@@ -382,6 +388,7 @@ pub struct Renderer {
     time: Time,
     pub effects: Effects,
     settled: usize,
+    middle: Distant,
     distant: Distant,
     frames: usize,
     clock: f32,
@@ -985,7 +992,7 @@ fn load_coat(device: &Device, queue: &Queue, coats: &[Texture; 2], team: usize, 
     })
 }
 
-fn body_workshop(device: Device, queue: Queue, coats: [Texture; 2], teams: Vec<Team>, wheels: Vec<Mesh>, cell: f32, sparing: bool) -> Workshop<Vec<(usize, Span)>> {
+fn body_workshop(device: Device, queue: Queue, coats: [Texture; 2], teams: Vec<Team>, wheels: Vec<Mesh>, cell: f32, sparing: bool, phone: bool) -> Workshop<Vec<(usize, Span)>> {
     Workshop::new(move |wanted| {
         let folder = assets::folder().join("cache");
         let team = wanted % FULL;
@@ -997,7 +1004,11 @@ fn body_workshop(device: Device, queue: Queue, coats: [Texture; 2], teams: Vec<T
             return made;
         }
         let body = (!sparing).then(whole);
-        let simpler = detail::cached_from(&folder, &detail::name(shape, cell), || body.clone().unwrap_or_else(whole));
+        let simpler = if phone {
+            crate::phone::car(&folder, shape, cell, whole)
+        } else {
+            detail::cached_from(&folder, &detail::name(shape, cell), || body.clone().unwrap_or_else(whole))
+        };
         if let Err(error) = load_coat(&device, &queue, &coats, team, &teams[team].sheet) {
             eprintln!("{error}");
         }
@@ -1152,7 +1163,7 @@ impl Kit {
         car_spans.extend(crew::tools().iter().map(|(part, mesh)| (*part, mesh_span(device, mesh))));
         let wheels = wheels.iter().enumerate().map(|(k, wheel)| wheel.moved(wheel_centre(k))).collect();
         let sheets = [coats[0].0.clone(), coats[1].0.clone()];
-        let workshop = body_workshop(device.clone(), queue.clone(), sheets, season.teams.clone(), wheels, quality.body_cell, quality.sparing);
+        let workshop = body_workshop(device.clone(), queue.clone(), sheets, season.teams.clone(), wheels, quality.body_cell, quality.sparing, quality.phone);
         Ok(Kit { cut: Cut::of(quality), cloth, coats, car_spans, workshop, spoiled: Vec::new(), whole: Vec::new() })
     }
 }
@@ -1571,6 +1582,7 @@ impl Renderer {
             time: time.clone(),
             effects: Effects::default(),
             settled: 0,
+            middle: Distant::after(2),
             distant: Distant::default(),
             frames: 0,
             clock: 0.0,
@@ -1661,12 +1673,13 @@ impl Renderer {
         self.near_ready = false;
         self.next_face = 0;
         self.settled = 0;
-        self.distant = Distant::default();
+        (self.middle, self.distant) = (Distant::after(2), Distant::default());
         self.skid_seen = 0;
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        let scale = self.quality.scale * self.share;
+        let most = (self.quality.pixels / (width * height).max(1) as f32).sqrt();
+        let scale = self.quality.scale.min(most) * self.share;
         let w = ((width as f32 * scale) as u32).max(16);
         let h = ((height as f32 * scale) as u32).max(16);
         let device = &self.device;
@@ -1738,7 +1751,7 @@ impl Renderer {
             bloom,
         });
         self.settled = 0;
-        self.distant = Distant::default();
+        (self.middle, self.distant) = (Distant::after(2), Distant::default());
     }
 
     fn shadow_depth(&self) -> f32 {
@@ -1762,7 +1775,7 @@ impl Renderer {
             } else {
                 ((wide * wide + (end - middle).powi(2)).sqrt().min(end * 1.25).ceil(), camera.eye + forward * middle)
             };
-            let radius = if k == 3 { radius + SLACK } else { radius };
+            let radius = if k == 3 || k == 2 && self.quality.phone { radius + SLACK } else { radius };
             last = centre;
             let texel = radius * 2.0 / self.quality.shadow_size as f32;
             let view = Mat4::look_to_rh(Vec3::ZERO, -sun, Vec3::Y);
@@ -1814,7 +1827,7 @@ impl Renderer {
     }
 
     fn lacking(&self, cars: &[CarView]) -> Option<usize> {
-        let first = cars.first().filter(|car| self.quality.sparing && !self.car_spans.contains_key(&(4 + car.team)))?;
+        let first = cars.first().filter(|car| self.quality.sparing && !self.quality.phone && !self.car_spans.contains_key(&(4 + car.team)))?;
         Some(FULL + first.team).filter(|wanted| !self.spoiled.contains(wanted))
     }
 
@@ -1876,7 +1889,7 @@ impl Renderer {
             let soil = Vec4::new(car.soil.dust, car.soil.mud, (car.team * 2 + car.driver) as f32, car.ghost as u8 as f32);
             let pose = [Vec4::new(car.wing, car.broken, car.lean.x, car.lean.z), Vec4::new((car.speed / TOP_SPEED).powi(2), car.lean.y, 1.0, if own { scene.glass.pillar } else { 0.0 })];
             let back = old_body * car.body.inverse();
-            let level = if first && !self.quality.sparing { 0 } else { detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness * if first { OWN_PLAINNESS } else { 1.0 }, scene.camera.fov) * SIMPLER };
+            let level = if first && !self.quality.sparing { 0 } else if first && self.quality.phone { SIMPLER } else if self.quality.phone && centre.distance(scene.camera.eye) > crate::phone::FAR { 3 * SIMPLER } else { detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness * if first { OWN_PLAINNESS } else { 1.0 }, scene.camera.fov) * SIMPLER };
             let mut place = |part: usize, model: Mat4, params: Vec4, pose: [Vec4; 2], shown: bool| {
                 let slot = matrices.len();
                 write(slot, model, back * model, params, soil, pose);
@@ -1891,11 +1904,12 @@ impl Renderer {
                 let spin = if car.spin > 45.0 { 1.0 } else { 0.0 };
                 let hand = wheel.x_axis.dot(car.body.x_axis).signum();
                 let pressed = [car.body.y_axis.truncate().extend(car.squash[k]), Vec4::new(car.shear[k] * hand, car.worn, 2.0, 0.0)];
-                place(k + level, *wheel, Vec4::new(spin, car.heat, car.compound, paint), pressed, true);
+                place(k + level.min(detail::LEVELS.len() * SIMPLER), *wheel, Vec4::new(spin, car.heat, car.compound, paint), pressed, true);
             }
             let away = centre.distance(scene.camera.eye);
-            let near = away < COCKPIT_DISTANCE;
-            let inner = COCKPIT + detail::choose_inner(away * self.quality.plainness, scene.camera.fov) * SIMPLER;
+            let near = away < if self.quality.phone { PHONE_COCKPIT } else { COCKPIT_DISTANCE };
+            let plainness = if self.quality.phone && own { 1.0 } else { self.quality.plainness };
+            let inner = COCKPIT + detail::choose_inner(away * plainness, scene.camera.fov) * SIMPLER;
             let pose = cockpit::pose(car.turn);
             place(inner, car.body * pose.wheel, Vec4::new(car.lights, if first { 1.0 } else { 0.0 }, 0.0, paint), [Vec4::ZERO; 2], near);
             for (k, arm) in pose.arms.iter().enumerate().filter(|_| !car.left) {
@@ -1921,7 +1935,7 @@ impl Renderer {
     fn draw_spans<'a>(&'a self, pass: &mut RenderPass<'a>, spans: &'a [Span], matrix: &Mat4, eye: Vec3, blended: bool) {
         let near = |span: &Span| {
             let away = eye.clamp(span.bounds.low, span.bounds.high).distance(eye);
-            (!span.after_dark || self.time.lamps > 0.0) && away < self.quality.view_distance && (span.from..span.reach).contains(&detail::apparent(away, self.lens))
+            (span.bounds.high.y <= hall::ROOF) == (eye.y < hall::ROOF) && (!span.after_dark || self.time.lamps > 0.0) && away < self.quality.view_distance && (span.from..span.reach).contains(&detail::apparent(away, self.lens))
         };
         for span in spans.iter().filter(|span| near(span) && span.bounds.touches(matrix)) {
             let range = if blended { span.solid..span.count } else { 0..span.solid };
@@ -1937,8 +1951,8 @@ impl Renderer {
     fn shading_part(&self, part: usize, texel: f32) -> usize {
         let (kind, shown) = (part % SIMPLER, part / SIMPLER);
         let enough = if kind >= COCKPIT { detail::choose_inner_shaded(texel) } else { detail::choose_shaded(texel) };
-        let found = kind + shown.max(enough).max(self.quality.sparing as usize) * SIMPLER;
-        if self.car_spans.contains_key(&found) { found } else { part }
+        let found = kind + shown.max(enough).max(if self.quality.phone { 3 } else { self.quality.sparing as usize }) * SIMPLER;
+        (part..=found).rev().step_by(SIMPLER).find(|part| self.car_spans.contains_key(part)).unwrap_or(part)
     }
 
     fn draw_cars<'a>(&'a self, pass: &mut RenderPass<'a>, draws: &[Draw], matrix: &Mat4, inside: bool, texel: Option<f32>) {
@@ -2039,7 +2053,12 @@ impl Renderer {
         }
         let car = scene.cars.first().map_or(camera.target, |car| car.body.transform_point3(Vec3::new(0.0, 0.45, -0.3)));
         let (mut cascades, texels, far) = self.cascades(&camera, aspect, car);
-        let stale = self.distant.settle(far, self.sky.sun_direction, &mut cascades[3]);
+        let phone = self.quality.phone;
+        let mut due = [!phone, true, true, self.distant.settle(far, self.sky.sun_direction, &mut cascades[3])];
+        if phone {
+            cascades[0] = NOWHERE;
+            due[2] = self.middle.settle(camera.eye, self.sky.sun_direction, &mut cascades[2]);
+        }
         let indoors = camera.eye.y < hall::ROOF;
         let exposure = if indoors { INDOOR_EXPOSURE } else { self.time.exposure };
         let lit = if indoors { 1.0 } else { USUAL_EXPOSURE / self.time.exposure };
@@ -2128,15 +2147,16 @@ impl Renderer {
             probe.begin(&mut encoder);
         }
         let mut mark = |encoder: &mut CommandEncoder| if let Some(probe) = &mut gauge { probe.mark(encoder) };
-        self.shadow_passes(&mut encoder, &cascades[..if stale { 4 } else { 3 }], &draws, camera.eye);
+        self.shadow_passes(&mut encoder, &cascades, due, &draws, camera.eye);
         mark(&mut encoder);
-        if scene.refresh_reflections && !scene.cars.is_empty() && !(self.quality.bare && self.near_ready) {
+        let rests = self.quality.bare || phone && self.frames % PHONE_PAUSE != 0;
+        if scene.refresh_reflections && !scene.cars.is_empty() && !(rests && self.near_ready) {
             self.reflection_passes(&mut encoder, &data, scene.cars[0].body);
         }
         mark(&mut encoder);
         self.panel_passes(&mut encoder, panel_count as u32);
         mark(&mut encoder);
-        if scene.mirrors && !draws.is_empty() {
+        if scene.mirrors && !draws.is_empty() && !(phone && self.frames % PHONE_PAUSE != 2) {
             self.mirror_pass(&mut encoder, &data, scene.cars[0].body, &draws);
         }
         mark(&mut encoder);
@@ -2163,8 +2183,8 @@ impl Renderer {
         self.frames += 1;
     }
 
-    fn shadow_passes(&self, encoder: &mut CommandEncoder, cascades: &[Mat4], draws: &[Draw], eye: Vec3) {
-        for (k, matrix) in cascades.iter().enumerate() {
+    fn shadow_passes(&self, encoder: &mut CommandEncoder, cascades: &[Mat4; 4], due: [bool; 4], draws: &[Draw], eye: Vec3) {
+        for (k, matrix) in cascades.iter().enumerate().filter(|(k, _)| due[*k]) {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 depth_stencil_attachment: Some(depth_attachment(&self.cascade_views[k], 1.0)),
                 ..Default::default()
@@ -2174,11 +2194,13 @@ impl Renderer {
             pass.set_pipeline(&self.shadow_object);
             self.draw_spans(&mut pass, &self.prop_spans, matrix, eye, false);
             let texel = 2.0 / matrix.row(0).truncate().length() / self.quality.shadow_size as f32;
-            self.draw_cars(&mut pass, draws, matrix, false, Some(texel));
+            if !self.quality.phone || k < 2 {
+                self.draw_cars(&mut pass, draws, matrix, false, Some(texel));
+            }
             pass.set_bind_group(0, &self.cascade_groups[k].nature, &[]);
             pass.set_pipeline(&self.shadow_tree);
             self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 700.0);
-            if k < 3 {
+            if k < 3 && !self.quality.phone {
                 self.troupe.draw(&mut pass, &self.shadow_people, &self.cascade_groups[k].people, Watched::Shaded);
             }
         }
@@ -2327,7 +2349,9 @@ impl Renderer {
             self.draw_plants(&mut pass, &self.trees, 6, matrix, eye, 4000.0);
             pass.set_pipeline(&self.thin_near_tree);
             self.draw_near_trees(&mut pass);
-            self.troupe.draw(&mut pass, &self.thin_people, &self.thin_group.people, Watched::Seen);
+            if !self.quality.phone {
+                self.troupe.draw(&mut pass, &self.thin_people, &self.thin_group.people, Watched::Seen);
+            }
         }
         draw_to(encoder, &targets.ao_raw, &self.ao_pipeline, &targets.ao_group[self.frames % 2]);
         draw_to(encoder, &targets.ao, &self.ao_blur_pipeline, &targets.ao_blur_group);

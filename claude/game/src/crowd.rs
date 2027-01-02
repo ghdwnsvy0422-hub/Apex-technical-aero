@@ -8,6 +8,7 @@ pub const LEVELS: usize = 6;
 pub const EXTRAS: usize = 6;
 const CELL: f32 = 24.0;
 const CLOSE: f32 = 40.0;
+const SPARED: u32 = 3;
 const ROOM: Vec3 = Vec3::new(1.0, 2.4, 1.0);
 const PLAIN_EXTRA: usize = 2;
 const LAST_EXTRA: usize = 3;
@@ -24,6 +25,7 @@ pub struct View {
     pub zoom: f32,
     pub finest: usize,
     pub reach: f32,
+    pub sparse: f32,
 }
 
 pub struct Order {
@@ -71,7 +73,7 @@ impl Crowd {
         let seen = |bounds: &Bounds, away: f32| away < CLOSE || view.matrix.is_none_or(|matrix| bounds.touches(&matrix));
         let mut place = |person: &Person| {
             let away = person.spot().distance(view.eye);
-            if away >= last || !seen(&around(person), away) {
+            if away >= last || away > view.sparse && person.place[0].to_bits() % SPARED != 0 || !seen(&around(person), away) {
                 return;
             }
             let level = reach.iter().position(|far| away < far * view.zoom).unwrap_or(LEVELS - 1).max(view.finest);

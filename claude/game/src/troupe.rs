@@ -15,6 +15,8 @@ pub const PERSON: [VertexAttribute; 3] = vertex_attr_array![6 => Float32x4, 7 =>
 const EACH: usize = 3;
 const AROUND: f32 = 150.0;
 const SHADED: f32 = 190.0;
+const SPARSE: f32 = 90.0;
+const PHONE_ZOOM: f32 = 0.3;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Watched {
@@ -127,12 +129,14 @@ impl Troupe {
         self.lead(queue, works);
         let guests = &works.people;
         let zoom = 1.0 / (detail::apparent(1.0, fov) * quality.plainness);
+        let sparse = if quality.phone { SPARSE } else { f32::MAX };
+        let zoom = if quality.phone { PHONE_ZOOM / detail::apparent(1.0, fov) } else { zoom };
         let views = [
-            View { eye, matrix: Some(*matrix), zoom, finest: 0, reach: quality.view_distance },
-            View { eye, matrix: None, zoom: 1.0, finest: 3, reach: AROUND },
-            View { eye, matrix: None, zoom: 1.0, finest: 2, reach: SHADED },
+            View { eye, matrix: Some(*matrix), zoom, finest: 0, reach: quality.view_distance, sparse },
+            View { eye, matrix: None, zoom: 1.0, finest: 3, reach: AROUND, sparse },
+            View { eye, matrix: None, zoom: 1.0, finest: 2, reach: SHADED, sparse },
         ];
-        for (list, view) in self.lists.iter_mut().zip(&views) {
+        for (list, view) in self.lists.iter_mut().zip(&views).take(if quality.phone { 1 } else { views.len() }) {
             let Order { instances, runs } = self.crowd.order(view, guests);
             queue.write_buffer(&list.buffer, 0, bytemuck::cast_slice(&instances));
             list.runs = runs;

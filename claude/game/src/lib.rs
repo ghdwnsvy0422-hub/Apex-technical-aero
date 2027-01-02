@@ -60,6 +60,7 @@ pub mod overpass;
 pub mod pads;
 pub mod pair;
 pub mod pages;
+pub mod phone;
 pub mod people;
 pub mod phantom;
 pub mod pits;

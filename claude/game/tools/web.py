@@ -44,7 +44,8 @@ def squeeze(job):
 def made_for_phones():
     HALF.mkdir(parents=True, exist_ok=True)
     examples = HOME / "target/release/examples"
-    subprocess.run(["cargo", "build", "--release", "--example", "keep_circuits", "--example", "small_skies", "-j4"], cwd=HOME, check=True)
+    subprocess.run(["cargo", "build", "--release", "--example", "keep_circuits", "--example", "small_skies", "--example", "phone_cars", "-j4"], cwd=HOME, check=True)
+    subprocess.run([examples / "phone_cars"], cwd=HOME, check=True)
     missing = [sky for sky in sorted((HOME / "assets").glob("sky*.hdr")) if newer(sky, HALF / sky.name)]
     if missing:
         subprocess.run([examples / "small_skies", HALF, *missing], cwd=HOME, check=True)
@@ -64,6 +65,10 @@ def gather():
     later += [(sound / f"anthems/{name}.ogg", f"assets/songs/{name}.ogg") for name in CIRCUITS]
     with ThreadPoolExecutor(4) as pool:
         first, rest = list(pool.map(squeeze, now)), list(pool.map(squeeze, later))
+    listed = {OUT / f"{name}.gz" for name, *_ in first + rest}
+    for old in OUT.rglob("*.gz"):
+        if old not in listed:
+            old.unlink()
     (OUT / "files.json").write_text(json.dumps([*first, *[[*part, 1] for part in rest]]))
     for told, parts in (("first", first), ("later", rest)):
         print(f"{told}: {len(parts)} files, {sum(size for _, size in parts) / 1e6:.1f} MB")

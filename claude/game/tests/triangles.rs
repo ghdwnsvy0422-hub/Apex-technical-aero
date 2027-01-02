@@ -62,3 +62,9 @@ fn a_full_grid_from_the_cockpit_fits_a_laptop() {
     let most = counted("low", View::Cockpit);
     assert!(most < 11_000_000, "{most}");
 }
+
+#[test]
+fn a_full_grid_fits_a_phone() {
+    let most = counted("phone", View::Chase).max(counted("phone", View::Cockpit));
+    assert!(most < 1_000_000, "{most}");
+}

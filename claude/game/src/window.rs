@@ -543,7 +543,7 @@ impl App {
         self.quality = self.menu.settings.quality.clone();
         let (forge, format) = (screen.forge.clone(), screen.config.format.add_srgb_suffix());
         self.time = self.time.over(&self.game.track.id);
-        let (quality, track, time) = (Quality::named(&self.quality), self.game.track.clone(), self.time.clone());
+        let (quality, track, time) = (if cfg!(target_arch = "wasm32") { crate::phone::fitted(&self.quality) } else { Quality::named(&self.quality) }, self.game.track.clone(), self.time.clone());
         println!("loading {} {}", track.id, self.quality);
         let cars = parade(&self.game, self.launch.grid);
         crate::host::ask(&[format!("assets/circuits/{}.bin", track.id), format!("assets/{}", time.sky), format!("assets/songs/{}.ogg", track.id)]);

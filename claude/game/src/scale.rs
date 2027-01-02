@@ -81,9 +81,14 @@ const KEPT: u32 = 3;
 pub struct Distant {
     kept: Option<(Vec3, Vec3, Mat4)>,
     age: u32,
+    lead: u32,
 }
 
 impl Distant {
+    pub fn after(lead: u32) -> Distant {
+        Distant { lead, ..Distant::default() }
+    }
+
     pub fn settle(&mut self, centre: Vec3, sun: Vec3, matrix: &mut Mat4) -> bool {
         match self.kept {
             Some((at, lit, drawn)) if self.age < KEPT && lit == sun && at.distance(centre) < SLACK => {
@@ -92,7 +97,7 @@ impl Distant {
                 false
             }
             _ => {
-                (self.kept, self.age) = (Some((centre, sun, *matrix)), 0);
+                (self.kept, self.age) = (Some((centre, sun, *matrix)), std::mem::take(&mut self.lead));
                 true
             }
         }
