@@ -66,10 +66,6 @@ impl Marks {
         Marks { layers, data, length: track.length }
     }
 
-    pub fn kept(layers: usize, data: Vec<u8>, track: &Track) -> Option<Marks> {
-        (layers > 0 && data.len() == layers * ROWS * COLUMNS * 2).then_some(Marks { layers, data, length: track.length })
-    }
-
     fn read(&self, s: f32, d: f32, channel: usize) -> f32 {
         let row = (s.rem_euclid(self.length) / self.length * (self.layers * INNER) as f32) as usize;
         let (layer, row) = ((row / INNER).min(self.layers - 1), row % INNER + GUARD);

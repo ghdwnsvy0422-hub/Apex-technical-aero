@@ -6,11 +6,11 @@ use crate::screens::Screens;
 use crate::sim::Car;
 use crate::street::Berth;
 use crate::track::Track;
-use crate::world::{Chunk, PlantPatch, World};
+use crate::world::{grass, Chunk, PlantPatch, World};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
 
-const EDITION: u32 = 1;
+const EDITION: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -114,9 +114,6 @@ impl World {
         out.list(&self.lamps);
         out.list(&self.people);
         out.plants(&self.trees);
-        out.plants(&self.grass);
-        out.list(&[self.marks.layers as u32]);
-        out.list(&self.marks.data);
         out.list(&self.berths.iter().map(|b| [b.centre.x, b.centre.y, b.ahead.x, b.ahead.y, b.length, b.beam]).collect::<Vec<[f32; 6]>>());
         let bay = |car: &crate::render::CarView| Bay {
             body: car.body.to_cols_array(),
@@ -138,8 +135,7 @@ impl World {
         let (ground, props) = (from.chunks()?, from.chunks()?);
         let hall = (from.chunks()?.pop()?, from.list::<Lamp>()?);
         let (lamps, people) = (from.list()?, from.list()?);
-        let (trees, grass) = (from.plants()?, from.plants()?);
-        let marks = Marks::kept(from.one::<u32>()? as usize, from.list()?, track)?;
+        let trees = from.plants()?;
         let berths = from.list::<[f32; 6]>()?.into_iter().map(|[x, z, along, across, length, beam]| Berth { centre: Vec2::new(x, z), ahead: Vec2::new(along, across), length, beam }).collect();
         let bays: Vec<Bay> = from.list()?;
         let car = Car::on_grid(track, 0.0, 0.0);
@@ -154,7 +150,8 @@ impl World {
             .collect();
         let cells: Vec<[i16; 3]> = from.list()?;
         track.screens.get_or_init(|| Screens::of(cells));
-        Some(World { marks, ground, props, trees, grass, lamps, hall, people, berths, bays })
+        let grass = if track.street { Vec::new() } else { grass(track) };
+        Some(World { marks: Marks::build(track), ground, props, trees, grass, lamps, hall, people, berths, bays })
     }
 
     pub fn ready(track: &Track) -> World {

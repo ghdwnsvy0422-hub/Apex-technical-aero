@@ -637,7 +637,7 @@ pub fn planted(pos: [f32; 3], kind: f32, size: f32, random: &mut Random) -> Plan
     Plant { pos, size, kind, turn: random.next() * std::f32::consts::TAU, tint: random.next(), dye: 0.0 }
 }
 
-fn grass(track: &Track) -> Vec<PlantPatch> {
+pub(crate) fn grass(track: &Track) -> Vec<PlantPatch> {
     let mut random = Random::new(5);
     let mut plants = Vec::new();
     let kerb = track.half_width + KERB_WIDTH;
