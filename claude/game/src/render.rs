@@ -1105,11 +1105,12 @@ struct Cut {
     skip: u32,
     cell: f32,
     sparing: bool,
+    phone: bool,
 }
 
 impl Cut {
     fn of(quality: &Quality) -> Cut {
-        Cut { skip: quality.skip, cell: quality.body_cell, sparing: quality.sparing }
+        Cut { skip: quality.skip, cell: quality.body_cell, sparing: quality.sparing, phone: quality.phone }
     }
 }
 
@@ -1151,12 +1152,18 @@ impl Kit {
         let car_spans = wheels.iter().enumerate().chain(inside.iter().enumerate().map(|(k, part)| (COCKPIT + k, part)));
         let mut car_spans: HashMap<usize, Span> = car_spans.map(|(k, part)| (k, mesh_span(device, part))).collect();
         for (k, wheel) in wheels.iter().enumerate() {
-            for (level, mesh) in detail::cached(&cache, &format!("simpler_wheel_{k}"), wheel).iter().enumerate() {
+            let mut simpler = detail::cached(&cache, &format!("simpler_wheel_{k}"), wheel);
+            simpler.extend(simpler.last().map(|mesh| detail::thinned(mesh, crate::phone::WHEEL)));
+            for (level, mesh) in simpler.iter().enumerate() {
                 car_spans.insert(k + (level + 1) * SIMPLER, mesh_span(device, mesh));
             }
         }
         for (k, part) in inside.iter().enumerate() {
-            for (level, mesh) in detail::cached_inner(&cache, &format!("simpler_cockpit_{k}"), part).iter().enumerate() {
+            let mut simpler = detail::cached_inner(&cache, &format!("simpler_cockpit_{k}"), part);
+            if quality.phone {
+                simpler.push(detail::thinned(&simpler[1], crate::phone::INNER_CELL));
+            }
+            for (level, mesh) in simpler.iter().enumerate() {
                 car_spans.insert(COCKPIT + k + (level + 1) * SIMPLER, mesh_span(device, mesh));
             }
         }
@@ -1889,7 +1896,7 @@ impl Renderer {
             let soil = Vec4::new(car.soil.dust, car.soil.mud, (car.team * 2 + car.driver) as f32, car.ghost as u8 as f32);
             let pose = [Vec4::new(car.wing, car.broken, car.lean.x, car.lean.z), Vec4::new((car.speed / TOP_SPEED).powi(2), car.lean.y, 1.0, if own { scene.glass.pillar } else { 0.0 })];
             let back = old_body * car.body.inverse();
-            let level = if first && !self.quality.sparing { 0 } else if first && self.quality.phone { SIMPLER } else if self.quality.phone && centre.distance(scene.camera.eye) > crate::phone::FAR { 3 * SIMPLER } else { detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness * if first { OWN_PLAINNESS } else { 1.0 }, scene.camera.fov) * SIMPLER };
+            let level = if first && !self.quality.sparing { 0 } else if first && self.quality.phone { SIMPLER } else if self.quality.phone { crate::phone::level(centre.distance(scene.camera.eye)) * SIMPLER } else { detail::choose(centre.distance(scene.camera.eye) * self.quality.plainness * if first { OWN_PLAINNESS } else { 1.0 }, scene.camera.fov) * SIMPLER };
             let mut place = |part: usize, model: Mat4, params: Vec4, pose: [Vec4; 2], shown: bool| {
                 let slot = matrices.len();
                 write(slot, model, back * model, params, soil, pose);
@@ -1904,12 +1911,11 @@ impl Renderer {
                 let spin = if car.spin > 45.0 { 1.0 } else { 0.0 };
                 let hand = wheel.x_axis.dot(car.body.x_axis).signum();
                 let pressed = [car.body.y_axis.truncate().extend(car.squash[k]), Vec4::new(car.shear[k] * hand, car.worn, 2.0, 0.0)];
-                place(k + level.min(detail::LEVELS.len() * SIMPLER), *wheel, Vec4::new(spin, car.heat, car.compound, paint), pressed, true);
+                place(k + level.min(3 * SIMPLER), *wheel, Vec4::new(spin, car.heat, car.compound, paint), pressed, true);
             }
             let away = centre.distance(scene.camera.eye);
             let near = away < if self.quality.phone { PHONE_COCKPIT } else { COCKPIT_DISTANCE };
-            let plainness = if self.quality.phone && own { 1.0 } else { self.quality.plainness };
-            let inner = COCKPIT + detail::choose_inner(away * plainness, scene.camera.fov) * SIMPLER;
+            let inner = COCKPIT + detail::choose_inner(away * self.quality.plainness, scene.camera.fov).max(if !self.quality.phone { 0 } else if own { crate::phone::OWN_INNER } else { crate::phone::INNER }) * SIMPLER;
             let pose = cockpit::pose(car.turn);
             place(inner, car.body * pose.wheel, Vec4::new(car.lights, if first { 1.0 } else { 0.0 }, 0.0, paint), [Vec4::ZERO; 2], near);
             for (k, arm) in pose.arms.iter().enumerate().filter(|_| !car.left) {
